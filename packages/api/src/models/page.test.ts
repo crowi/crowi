@@ -1,6 +1,8 @@
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
 import {
+  ensurePageIndexes,
   PageContentTypeConflictError,
+  readRawPageRowForAuthorization,
   STATUS_DELETED,
   STATUS_PUBLISHED,
   STATUS_RENAMING,
@@ -8,6 +10,7 @@ import {
   isTransitionalPageStatus,
   visiblePageGrantOr,
 } from 'src/models/page';
+import { captureNativeCalls } from 'src/test/authorization-fixtures';
 import { crowi, Fixture } from 'src/test/setup';
 
 describe('Page', () => {
@@ -1412,11 +1415,15 @@ describe('Page', () => {
       await Revision.deleteMany({ path: { $regex: '^/artifact-storage-model' } });
     });
 
-    test('AC-SC-3: the only new persisted fields are Page.contentType and Revision.contentType', () => {
+    test('AC-SC-3: the only new persisted fields are Page.contentType and Revision.contentType (plus the four RFC-0026 authorization fields)', () => {
       expect(Object.keys(Page.schema.paths).sort()).toEqual(
         [
           '__v',
           '_id',
+          'accessGeneration',
+          'accessPolicyTransition',
+          'authorizationPath',
+          'effectiveAccessPolicyId',
           'collabLifecycleVersion',
           'commentCount',
           'contentType',
@@ -2620,5 +2627,186 @@ describe('Page', () => {
       }
       expect(backlinks).toHaveLength(1);
     });
+  });
+});
+
+describe('Page authorization schema (RFC-0026 phase 1)', () => {
+  const pages = () => mongoose.connection.collection('pages');
+  const marker = () => ({ operationId: new Types.ObjectId(), kind: 'test', fence: 'f'.repeat(64), sourceDigestInputs: {} });
+
+  afterEach(async () => {
+    await pages().deleteMany({ path: /^\/authz-schema\// });
+  });
+
+  it('disables autoIndex and autoCreate keeps four absent RBAC fields absent and installs the operational partial marker index', async () => {
+    const PageModel = crowi.model('Page');
+    expect(PageModel.schema.options).toMatchObject({ autoIndex: false, autoCreate: false });
+
+    // The four fields have no default: a new Page, a hydrated save and a raw row all leave them absent on disk.
+    const created = await PageModel.create({ path: '/authz-schema/fresh', creator: new Types.ObjectId(), grant: 1 });
+    const raw = await pages().findOne({ _id: created._id });
+    for (const field of ['effectiveAccessPolicyId', 'accessGeneration', 'authorizationPath', 'accessPolicyTransition']) {
+      expect({ field, present: Object.hasOwn(raw ?? {}, field) }).toEqual({ field, present: false });
+      expect(created.get(field)).toBeUndefined();
+    }
+    const hydrated = await PageModel.findById(created._id);
+    hydrated.commentCount = 3;
+    await hydrated.save();
+    expect(Object.hasOwn((await pages().findOne({ _id: created._id })) ?? {}, 'accessGeneration')).toBe(false);
+
+    // The marker scan index is partial and non-unique; the two ordinary compounds are plain.
+    const indexes = await pages().listIndexes().toArray();
+    const byKey = (key: object) => indexes.find((i) => JSON.stringify(i.key) === JSON.stringify(key));
+    expect(byKey({ 'accessPolicyTransition.operationId': 1, _id: 1 })).toMatchObject({
+      partialFilterExpression: { 'accessPolicyTransition.operationId': { $exists: true } },
+    });
+    expect(byKey({ 'accessPolicyTransition.operationId': 1, _id: 1 })?.unique).toBeFalsy();
+    expect(byKey({ effectiveAccessPolicyId: 1, status: 1 })?.unique).toBeFalsy();
+    expect(byKey({ authorizationPath: 1, status: 1 })?.unique).toBeFalsy();
+  });
+
+  it('builds every expected Page schema index on a fresh database and rejects a second create at the same path with E11000', async () => {
+    const db = mongoose.connection.db;
+    if (!db) throw new Error('no db');
+    // A fresh catalog: drop everything the schema builds, then let the sanctioned ensure rebuild it.
+    await db.dropCollection('pages');
+    await ensurePageIndexes(crowi);
+
+    const indexes = await pages().listIndexes().toArray();
+    const keys = indexes.map((i) => JSON.stringify(i.key));
+    for (const expected of [
+      { path: 1 },
+      { redirectTo: 1 },
+      { status: 1 },
+      { grant: 1 },
+      { creator: 1 },
+      { lastUpdateUser: 1 },
+      { creator: 1, status: 1, createdAt: -1 },
+      { effectiveAccessPolicyId: 1, status: 1 },
+      { authorizationPath: 1, status: 1 },
+      { 'accessPolicyTransition.operationId': 1, _id: 1 },
+    ]) {
+      expect(keys).toContain(JSON.stringify(expected));
+    }
+    expect(indexes.find((i) => JSON.stringify(i.key) === JSON.stringify({ path: 1 }))?.unique).toBe(true);
+
+    const PageModel = crowi.model('Page');
+    await PageModel.create({ path: '/authz-schema/dup', creator: new Types.ObjectId() });
+    await expect(PageModel.create({ path: '/authz-schema/dup', creator: new Types.ObjectId() })).rejects.toMatchObject({ code: 11000 });
+  });
+
+  it('keeps six expected single indexes the descending creator status createdAt compound and all added index options after sanctioned fresh database bootstrap', async () => {
+    const indexes = await pages().listIndexes().toArray();
+    const single = (field: string) => indexes.find((i) => JSON.stringify(i.key) === JSON.stringify({ [field]: 1 }));
+    for (const field of ['path', 'redirectTo', 'status', 'grant', 'creator', 'lastUpdateUser'])
+      expect({ field, present: single(field) !== undefined }).toEqual({ field, present: true });
+    expect(single('path')?.unique).toBe(true);
+    expect(indexes.find((i) => JSON.stringify(i.key) === JSON.stringify({ creator: 1, status: 1, createdAt: -1 }))).toBeDefined();
+    expect(indexes.find((i) => JSON.stringify(i.key) === JSON.stringify({ 'accessPolicyTransition.operationId': 1, _id: 1 }))?.partialFilterExpression).toEqual(
+      {
+        'accessPolicyTransition.operationId': { $exists: true },
+      },
+    );
+    // An index outside the expected set is tolerated by the sanctioned check and left alone.
+    await pages().createIndex({ liker: 1 }, { name: 'liker_1' });
+    await ensurePageIndexes(crowi);
+    expect((await pages().listIndexes().toArray()).some((i) => i.name === 'liker_1')).toBe(true);
+    await pages().dropIndex('liker_1');
+  });
+
+  it('accepts the expected unique path index while a same-key index built with other options coexists, and rejects when only the wrong-option index exists', async () => {
+    const db = mongoose.connection.db;
+    if (!db) throw new Error('no db');
+    await db.dropCollection('pages');
+    // MongoDB lets a non-unique `{ path: 1 }` and the unique one live side by side; the legacy one is listed first.
+    await pages().createIndex({ path: 1 }, { name: 'legacy_path_lookup' });
+    try {
+      await expect(ensurePageIndexes(crowi)).resolves.toBeUndefined();
+      const indexes = await pages().listIndexes().toArray();
+      expect(indexes.find((i) => i.name === 'legacy_path_lookup')).toBeDefined();
+      expect(indexes.find((i) => i.name === 'path_1')?.unique).toBe(true);
+
+      // With the expected index gone and only the wrong-option one left, verification still refuses it.
+      await pages().dropIndex('path_1');
+      jest.spyOn(mongoose.Model, 'createIndexes').mockResolvedValue(undefined as never);
+      const error = await ensurePageIndexes(crowi).catch((e: unknown) => e);
+      jest.restoreAllMocks();
+      expect(error).toMatchObject({ code: 'index-option-mismatch', indexes: ['legacy_path_lookup'] });
+    } finally {
+      await pages()
+        .dropIndex('legacy_path_lookup')
+        .catch(() => undefined);
+      await ensurePageIndexes(crowi);
+    }
+  });
+
+  it('verifies partialFilterExpression and uses hinted IXSCAN for equality and compound cursor queries among unmarked Pages', async () => {
+    const unmarked = Array.from({ length: 5 }, (_, i) => ({ _id: new Types.ObjectId(), path: `/authz-schema/unmarked-${i}`, status: 'published', grant: 1 }));
+    const first = { ...marker() };
+    const second = { ...marker() };
+    const markedDocs = [
+      { _id: new Types.ObjectId(), path: '/authz-schema/marked-0', status: 'published', grant: 1, accessPolicyTransition: first },
+      { _id: new Types.ObjectId(), path: '/authz-schema/marked-1', status: 'published', grant: 1, accessPolicyTransition: second },
+    ];
+    await pages().insertMany([...unmarked, ...markedDocs]);
+    const hint = 'accessPolicyTransition.operationId_1__id_1';
+
+    // Unmarked Pages have no entry in the marker index: scanning it visits only the two marked rows.
+    const all = (await pages()
+      .find({ 'accessPolicyTransition.operationId': { $exists: true } })
+      .hint(hint)
+      .explain('executionStats')) as { executionStats: { totalKeysExamined: number; nReturned: number } };
+    expect(all.executionStats.nReturned).toBe(2);
+    expect(all.executionStats.totalKeysExamined).toBe(2);
+
+    // Equality on the operation id and the global `(operationId, _id)` cursor both plan as index scans of that index.
+    const stageNames = (plan: unknown): string[] => {
+      const found: string[] = [];
+      const walk = (node: unknown) => {
+        if (node && typeof node === 'object') {
+          const record = node as Record<string, unknown>;
+          if (typeof record.stage === 'string') found.push(record.stage);
+          if (typeof record.indexName === 'string') found.push(`index:${record.indexName}`);
+          for (const value of Object.values(record)) walk(value);
+        }
+      };
+      walk(plan);
+      return found;
+    };
+    const equality = await pages().find({ 'accessPolicyTransition.operationId': first.operationId }).hint(hint).explain('queryPlanner');
+    const cursor = await pages()
+      .find({ 'accessPolicyTransition.operationId': first.operationId, _id: { $gt: new Types.ObjectId('000000000000000000000000') } })
+      .sort({ _id: 1 })
+      .hint(hint)
+      .explain('queryPlanner');
+    for (const plan of [equality, cursor]) {
+      const stages = stageNames(plan);
+      expect(stages).toContain('IXSCAN');
+      expect(stages).toContain(`index:${hint}`);
+      expect(stages).not.toContain('COLLSCAN');
+    }
+  });
+
+  it('returns the raw row without hydration from the primary through the sanctioned reader', async () => {
+    const _id = new Types.ObjectId();
+    await pages().insertOne({ _id, path: '/authz-schema/raw', status: 'published' });
+    const calls = captureNativeCalls(['findOne']);
+    const row = await readRawPageRowForAuthorization(crowi, _id);
+    calls.restore();
+    expect(row).toEqual({ _id, path: '/authz-schema/raw', status: 'published' });
+    // No schema default appears: `grant`, `commentCount` and `historyTracking` are absent because nothing hydrated the row.
+    expect(Object.hasOwn(row ?? {}, 'grant')).toBe(false);
+    expect(Object.hasOwn(row ?? {}, 'commentCount')).toBe(false);
+    expect(row?.constructor).toBe(Object);
+    const call = calls.calls.find((c) => c.collection === 'pages');
+    expect((call?.args[1] as { readPreference?: string }).readPreference).toBe('primary');
+    expect(await readRawPageRowForAuthorization(crowi, new Types.ObjectId())).toBeNull();
+  });
+
+  it('keeps the legacy model surface and grant visibility exports intact', () => {
+    expect(crowi.model('Page').isGrantedFor).toBeUndefined();
+    expect(typeof crowi.model('Page').prototype.isGrantedFor).toBe('function');
+    expect(typeof visiblePageGrantOr).toBe('function');
+    expect(STATUSES).toContain('draft');
   });
 });

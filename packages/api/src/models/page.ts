@@ -9,6 +9,8 @@ import { deletePageWithMode, PageCleanupIncompleteError, type PageDeletionInput 
 import { escapeRegExp } from 'src/util/regex';
 import { mapWithConcurrency, RENAME_TREE_CONCURRENCY } from 'src/util/map-with-concurrency';
 import { type PopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
+import { type PageAccessTransition, pageAccessTransitionSchema } from './access-components';
+import { ensureCollectionAndIndexes, guarded } from './authorization-model-support';
 import {
   PAGE_HISTORY_EVENT_KINDS,
   PAGE_HISTORY_EVENT_SOURCES,
@@ -25,53 +27,49 @@ import {
 // this file's own use) AND re-exported below unchanged, so every existing
 // `from 'src/models/page'` import site keeps working.
 import { GRANT_OWNER, GRANT_PUBLIC, GRANT_RESTRICTED, GRANT_SPECIFIED, GRANTS, PAGE_GRANT_ERROR } from './page-grants';
+import {
+  creatorPageListMatch,
+  isDraftStatusHiddenFrom,
+  isLegacyPageGrantedFor,
+  isTransitionalPageStatus,
+  PAGE_TRANSITIONAL_STATUSES,
+  pageCreatorId,
+  startWithPageListMatch,
+  STATUS_DELETED,
+  STATUS_DEPRECATED,
+  STATUS_DRAFT,
+  STATUS_PUBLISHED,
+  STATUS_RENAMING,
+  STATUS_WIP,
+  STATUSES,
+  visiblePageGrantOr,
+  visiblePageStatusOr,
+} from './page-visibility';
 import { RevisionDocument } from './revision';
 import { UserDocument } from './user';
 
 export { GRANT_OWNER, GRANT_PUBLIC, GRANT_RESTRICTED, GRANT_SPECIFIED, GRANTS, PAGE_GRANT_ERROR };
 export { PageCleanupIncompleteError };
-
-export const STATUS_WIP = 'wip';
-export const STATUS_PUBLISHED = 'published';
-export const STATUS_DELETED = 'deleted';
-export const STATUS_DEPRECATED = 'deprecated';
-/**
- * RFC-0004: first-class draft state. A page created via `POST
- * /api/pages/drafts` (Phase 3) starts as `draft` and transitions to
- * `published` exactly once when the author first saves. The transition
- * is one-way — there is no path back to `draft`. Draft pages are
- * visible only to their author: listing / search / backlink queries
- * exclude other users' drafts (see `findListByStartWith` /
- * `findListByCreator`), and collab WebSocket connections to a draft
- * page are rejected for non-authors (see `routes/ts-rest/page-collab.ts`
- * + `@crowi/collab` `onAuthenticate`).
- */
-export const STATUS_DRAFT = 'draft';
-/**
- * RFC-0021 Phase 2c-2: the Page is between the entering and leaving CAS of a
- * path-moving command. Unlike every other status this one is transient and
- * belongs to no user-visible lifecycle — it exists so ordinary readers can skip
- * a Page whose path is momentarily ambiguous.
- *
- * It never carries ownership: which command owns the transition is
- * `historyTransition`'s job, and code asking "may I proceed?" must consult that
- * rather than the status.
- */
-export const STATUS_RENAMING = 'renaming';
-export const STATUSES = [STATUS_WIP, STATUS_PUBLISHED, STATUS_DELETED, STATUS_DEPRECATED, STATUS_DRAFT, STATUS_RENAMING] as const;
-
-/**
- * Statuses that mean "mid-transition, not a settled state". Readers exclude
- * these; the exclusion itself lands with the writers that produce them.
- *
- * Kept as one array plus one predicate so a future transitional status is added
- * in a single place instead of in every reader's inline string comparison.
- */
-export const PAGE_TRANSITIONAL_STATUSES = [STATUS_RENAMING] as const;
-
-export function isTransitionalPageStatus(status: string | null | undefined): boolean {
-  return status != null && (PAGE_TRANSITIONAL_STATUSES as readonly string[]).includes(status);
-}
+// The legacy visibility vocabulary lives in the dependency-free `page-visibility`
+// leaf (the authorization facade shares it without importing this module); it is
+// re-exported unchanged so every existing `from 'src/models/page'` import keeps working.
+export {
+  creatorPageListMatch,
+  isDraftStatusHiddenFrom,
+  isLegacyPageGrantedFor,
+  isTransitionalPageStatus,
+  PAGE_TRANSITIONAL_STATUSES,
+  startWithPageListMatch,
+  STATUS_DELETED,
+  STATUS_DEPRECATED,
+  STATUS_DRAFT,
+  STATUS_PUBLISHED,
+  STATUS_RENAMING,
+  STATUS_WIP,
+  STATUSES,
+  visiblePageGrantOr,
+  visiblePageStatusOr,
+};
 
 /**
  * A user's home page (`/user/<username>`). Its path is bound to the
@@ -83,113 +81,6 @@ export function isTransitionalPageStatus(status: string | null | undefined): boo
  * `isUserHomePath`.
  */
 export const USER_HOME_PAGE_PATH = /^\/user\/[^/]+\/?$/;
-
-/**
- * `$or` status clause for "pages visible to a given viewer" (RFC-0004):
- * published and legacy-null pages are always visible; a `draft` page is
- * visible only to its creator.
- *
- * When the surrounding query is already pinned to a single `creator`,
- * pass that as `creatorId` — the draft clause is then a bare
- * `{ status: 'draft' }`, included only when `viewerId === creatorId`.
- * When the query spans multiple creators, omit `creatorId` — the draft
- * clause carries its own `creator: viewerId` constraint.
- */
-export function visiblePageStatusOr(viewerId: Types.ObjectId | string, creatorId?: Types.ObjectId | string): Array<Record<string, unknown>> {
-  const or: Array<Record<string, unknown>> = [{ status: null }, { status: STATUS_PUBLISHED }];
-  if (creatorId === undefined) {
-    or.push({ status: STATUS_DRAFT, creator: viewerId });
-  } else if (String(viewerId) === String(creatorId)) {
-    or.push({ status: STATUS_DRAFT });
-  }
-  return or;
-}
-/**
- * `$or` grant clause for "pages readable by a given user": public and
- * legacy-null pages are always readable; restricted / specified / owner
- * pages only when the user is in `grantedUsers`; the page's creator can
- * always read it regardless of `grantedUsers` membership (kept in sync
- * with the in-memory `isGrantedFor` rule below).
- */
-export function visiblePageGrantOr(userId: Types.ObjectId | string): Array<Record<string, unknown>> {
-  return [
-    { grant: null },
-    { grant: GRANT_PUBLIC },
-    { grant: GRANT_RESTRICTED, grantedUsers: userId },
-    { grant: GRANT_SPECIFIED, grantedUsers: userId },
-    { grant: GRANT_OWNER, grantedUsers: userId },
-    { creator: userId },
-  ];
-}
-
-/**
- * Match conditions for "pages authored by `creatorId` that `viewerId` can
- * see" — the profile "created pages" set. `findListByCreator` builds its
- * `find()` from this; callers that need an accurate *count* of the same set
- * (`GET /user/{username}` `createdPagesCount`, `GET /user/{username}/pages`
- * `total`, `GET /pages/list?user=` `total` — feature-profile-stats-and-page-total)
- * call it directly instead of re-deriving the conditions inline, so the two
- * queries can never drift apart.
- *
- * Mirrors `findListByCreator`'s own rule: the creator's own drafts are
- * visible only to themself (`visiblePageStatusOr`), and any other viewer is
- * further restricted to `GRANT_PUBLIC` rows — the creator listing never
- * exposes restricted/specified/owner pages to someone other than the
- * creator, even if the viewer is in `grantedUsers`.
- */
-export function creatorPageListMatch(creatorId: Types.ObjectId | string, viewerId: Types.ObjectId | string): Record<string, unknown> {
-  const match: Record<string, unknown> = {
-    creator: creatorId,
-    redirectTo: null,
-    $or: visiblePageStatusOr(viewerId, creatorId),
-  };
-  if (String(creatorId) !== String(viewerId)) {
-    match.grant = GRANT_PUBLIC;
-  }
-  return match;
-}
-
-/**
- * Match conditions for "pages starting with `path`, visible to `viewerId`"
- * — the portal/path-listing set. `findListByStartWith` builds its `find()`
- * from this; `GET /pages/list`'s `total` for the same branch
- * (feature-profile-stats-and-page-total) calls it directly so the listing
- * and its count share one visibility rule.
- *
- * `path` is matched unescaped (`new RegExp('^' + path)`) — pre-existing
- * `findListByStartWith` behaviour, not changed here.
- *
- * `opt.excludeIds` (feature-profile-stats-and-page-total) folds a
- * `_id: $nin` clause into the SAME match `find` and `count` share, for the
- * `portalPage` / `contentPage` ids `GET /pages/list` surfaces separately
- * and drops from `pages`. Excluding them here — rather than filtering the
- * `find()` results afterward — keeps `pages.length` accurate against
- * `limit` at the skip/limit boundary, so `pager.next` and `total` never
- * drift from what a client can actually page through.
- */
-export function startWithPageListMatch(
-  path: string,
-  viewerId: Types.ObjectId | string,
-  opt: { includeDeletedPage?: boolean; excludeIds?: Types.ObjectId[] } = {},
-): Record<string, unknown> {
-  const pathCondition: Record<string, string | RegExp>[] = [{ path: new RegExp(`^${path}`) }];
-  if (path.match(/\/$/) && path.length > 1) {
-    pathCondition.push({ path: path.substring(0, path.length - 1) });
-  }
-  const andClauses: Record<string, unknown>[] = [{ $or: pathCondition }];
-  if (!opt.includeDeletedPage) {
-    andClauses.push({ $or: visiblePageStatusOr(viewerId) });
-  }
-  const match: Record<string, unknown> = {
-    redirectTo: null,
-    $or: visiblePageGrantOr(viewerId),
-    $and: andClauses,
-  };
-  if (opt.excludeIds && opt.excludeIds.length > 0) {
-    match._id = { $nin: opt.excludeIds };
-  }
-  return match;
-}
 
 /** Builds the `Crowi:Page:NotFound` error that callers map onto a 404. */
 function pageNotFoundError(): Error {
@@ -290,6 +181,22 @@ export interface PageDocument extends Document {
    * `'markdown'`.
    */
   contentType?: PageContentType;
+
+  /**
+   * Page authorization model (RFC-0026) — all four are optional and carry no
+   * default, so a pre-existing row stays byte-identical until a migration or a
+   * protected write sets them, and hydrating then saving a Page never writes
+   * defaults back. Absent `effectiveAccessPolicyId` reads as "not migrated" and
+   * is denied by the model evaluator.
+   */
+  /** The policy that currently governs this Page. */
+  effectiveAccessPolicyId?: Types.ObjectId | null;
+  /** Page-local version of the pointer / lifecycle / authorization path; absent reads as 0. */
+  accessGeneration?: number | null;
+  /** The stable path used to resolve authorization ancestors; kept across trash so a deleted Page stays protected by its old policy. */
+  authorizationPath?: string | null;
+  /** Present only while an authorization transition owns this Page; see `PageAccessTransition`. */
+  accessPolicyTransition?: PageAccessTransition | null;
 
   // dynamic fields
   latestRevision?: Types.ObjectId;
@@ -771,6 +678,12 @@ pendingHistoryEntrySchema.pre('validate', function () {
   }
 });
 
+// The shared predicate reads the creator's id instead of calling `isCreator`,
+// which throws on a missing creator.
+function isDraftHiddenFromViewer(page: PageDocument, viewer: { _id: Types.ObjectId | string } | null | undefined): boolean {
+  return isDraftStatusHiddenFrom(page.status, pageCreatorId(page), viewer?._id);
+}
+
 export default (crowi: Crowi) => {
   const debug = Debug('crowi:models:page');
   const pageEvent = crowi.event('Page');
@@ -922,10 +835,23 @@ export default (crowi: Crowi) => {
       // reading as `undefined` on disk; see the `PageDocument` interface
       // field doc above for the full authority contract.
       contentType: { type: String, enum: ['markdown', 'artifact'], required: false },
+      // RFC-0026 authorization fields. `default: undefined` on all four keeps an
+      // existing row's on-disk shape untouched and stops a hydrated document's
+      // `save()` from writing defaults back.
+      effectiveAccessPolicyId: { type: Schema.Types.ObjectId, ref: 'PageAccessPolicy', default: undefined },
+      accessGeneration: { type: Number, default: undefined },
+      authorizationPath: { type: String, default: undefined },
+      accessPolicyTransition: { type: pageAccessTransitionSchema, default: undefined },
     },
     {
       toJSON: { getters: true },
       toObject: { getters: true },
+      // Neither the collection nor its indexes are built at model compile time:
+      // `ensurePageIndexes`, run by the access-policy bootstrap boot step, is the
+      // only place that creates them, so an option conflict stops boot in a
+      // controlled way instead of surfacing as a swallowed index event.
+      autoIndex: false,
+      autoCreate: false,
     },
   );
 
@@ -933,6 +859,16 @@ export default (crowi: Crowi) => {
   // sorted by `createdAt` desc. Without it the listing scans a single-field
   // index then sorts in memory.
   pageSchema.index({ creator: 1, status: 1, createdAt: -1 });
+  // RFC-0026: resolve "which Pages sit under this policy" and "which Pages sit
+  // under this authorization path" without a collection scan.
+  pageSchema.index({ effectiveAccessPolicyId: 1, status: 1 });
+  pageSchema.index({ authorizationPath: 1, status: 1 });
+  // Operational marker scan. Partial and non-unique: only a Page that carries a
+  // transition marker enters it, and nothing semantic depends on it being unique.
+  pageSchema.index(
+    { 'accessPolicyTransition.operationId': 1, _id: 1 },
+    { partialFilterExpression: { 'accessPolicyTransition.operationId': { $exists: true } } },
+  );
 
   pageEvent.on('create', pageEvent.onCreate);
   pageEvent.on('update', pageEvent.onUpdate);
@@ -1282,7 +1218,7 @@ export default (crowi: Crowi) => {
     // RFC-0004: a draft page is visible only to its author. Collapse a
     // non-author's by-id access into a not-found error (not a grant
     // error) so draft existence is never leaked.
-    if (pageData.isDraft() && (!userData || !pageData.isCreator(userData))) {
+    if (isDraftHiddenFromViewer(pageData, userData)) {
       throw pageNotFoundError();
     }
 
@@ -1329,7 +1265,7 @@ export default (crowi: Crowi) => {
     const populated = await Page.populatePageData(pageData, null);
 
     // RFC-0004: same draft existence-hiding rule as `findPageByIdAndGrantedUser`.
-    if (populated.isDraft() && (!userData || !populated.isCreator(userData))) {
+    if (isDraftHiddenFromViewer(populated, userData)) {
       throw pageNotFoundError();
     }
 
@@ -1380,7 +1316,7 @@ export default (crowi: Crowi) => {
 
     // RFC-0004: a draft page is visible only to its author — same
     // existence-hiding rule as `findPageByIdAndGrantedUser` above.
-    if (pageData.isDraft() && (!userData || !pageData.isCreator(userData))) {
+    if (isDraftHiddenFromViewer(pageData, userData)) {
       throw pageNotFoundError();
     }
 
@@ -1449,7 +1385,7 @@ export default (crowi: Crowi) => {
     // access by anyone else collapses into the same not-found error a
     // missing page raises, so a draft's existence at a path is never
     // leaked to non-authors.
-    if (pageData.isDraft() && (!userData || !pageData.isCreator(userData))) {
+    if (isDraftHiddenFromViewer(pageData, userData)) {
       throw pageNotFoundError();
     }
 
@@ -2712,3 +2648,105 @@ export default (crowi: Crowi) => {
 
   return Page;
 };
+
+declare const rawPageRowBrand: unique symbol;
+/**
+ * A Page row exactly as BSON stores it — never hydrated, so property presence
+ * (absent vs `null` vs a schema default) survives. Only `readRawPageRowForAuthorization`
+ * returns one, and only the authorization evaluator's evidence loader consumes it.
+ */
+export type RawPageRow = Readonly<Record<string, unknown>> & { readonly [rawPageRowBrand]: true };
+
+/**
+ * The sanctioned raw reader for authorization evidence: a native `findOne` pinned to the
+ * primary, with no Mongoose hydration in between. Reading a Page through a document
+ * and reconstructing presence afterwards would lose the very distinction this exists for.
+ * A driver failure surfaces as the redacted operational error and is never retried on a secondary.
+ */
+export async function readRawPageRowForAuthorization(crowi: Crowi, pageId: Types.ObjectId): Promise<RawPageRow | null> {
+  const row = await guarded('page', () => crowi.model('Page').collection.findOne({ _id: pageId }, { readPreference: 'primary' }));
+  return (row ?? null) as RawPageRow | null;
+}
+
+/**
+ * Create the Page collection and every expected index, then verify them on the primary. Called only
+ * from the access-policy bootstrap boot step. Verification is presence-based: an index outside this list
+ * (an old `liker_1`, say) is tolerated and never dropped, while a missing or option-mismatched expected
+ * index stops boot.
+ */
+export async function ensurePageIndexes(crowi: Crowi): Promise<void> {
+  await ensureCollectionAndIndexes('page', crowi.model('Page'), [
+    { key: { path: 1 }, unique: true },
+    { key: { redirectTo: 1 } },
+    { key: { status: 1 } },
+    { key: { grant: 1 } },
+    { key: { creator: 1 } },
+    { key: { lastUpdateUser: 1 } },
+    { key: { creator: 1, status: 1, createdAt: -1 } },
+    { key: { effectiveAccessPolicyId: 1, status: 1 } },
+    { key: { authorizationPath: 1, status: 1 } },
+    { key: { 'accessPolicyTransition.operationId': 1, _id: 1 }, partialFilterExpression: { 'accessPolicyTransition.operationId': { $exists: true } } },
+  ]);
+}
+
+/**
+ * A Page as new code may hold it: data fields and pure predicates only. There is no `save`, no
+ * `updateOne`, no `$set` — the four authorization fields in particular cannot be written through it.
+ */
+export type PageDocumentReadView = Readonly<
+  Pick<
+    PageDocument,
+    | '_id'
+    | 'path'
+    | 'redirectTo'
+    | 'status'
+    | 'grant'
+    | 'grantedUsers'
+    | 'creator'
+    | 'lastUpdateUser'
+    | 'revision'
+    | 'currentRevision'
+    | 'commentCount'
+    | 'createdAt'
+    | 'updatedAt'
+    | 'contentType'
+    | 'collabLifecycleVersion'
+    | 'historyTransition'
+    | 'effectiveAccessPolicyId'
+    | 'accessGeneration'
+    | 'authorizationPath'
+    | 'accessPolicyTransition'
+    | 'isPublished'
+    | 'isDeleted'
+    | 'isDeprecated'
+    | 'isDraft'
+    | 'isPublic'
+    | 'isPortal'
+    | 'isWIP'
+    | 'isRedirectOriginPage'
+    | 'isGrantedFor'
+  >
+>;
+
+/**
+ * The read-only statics of the Page model for new code: lookups that return read views, with no generic
+ * `find` / `updateOne` / `create`, no raw collection handle and no arbitrary-object `updatePageProperty`.
+ * The existing `crowi.model('Page')` type is unchanged.
+ */
+export interface PageModelReadView {
+  readonly GRANT_PUBLIC: number;
+  readonly GRANT_RESTRICTED: number;
+  readonly GRANT_SPECIFIED: number;
+  readonly GRANT_OWNER: number;
+  findPageById(id: Types.ObjectId | string): Promise<PageDocumentReadView>;
+  findPageByIdAndGrantedUser(id: Types.ObjectId | string, userData: UserDocument | null | undefined): Promise<PageDocumentReadView>;
+  findPage(
+    path: string,
+    userData: UserDocument | null | undefined,
+    revisionId?: Types.ObjectId | string,
+    ignoreNotFound?: boolean,
+  ): Promise<PageDocumentReadView | null>;
+  findPageByPath(path: string): Promise<PageDocumentReadView>;
+  normalizePath(path: string): string;
+  getUserPagePath(user: UserDocument): string;
+}

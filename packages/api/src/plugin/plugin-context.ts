@@ -1,6 +1,7 @@
 import Debug from 'debug';
 import type { CrowiPlugin, PageMetadataAccessor, PluginContext, PluginLogger, StateCell } from '@crowi/plugin-api';
 import type Crowi from 'src/crowi';
+import { authorizationModelNamesList, isAuthorizationModel } from './authorization-models';
 import { credentialVaultModelNamesList, isCredentialVaultModel } from './credential-vault-models';
 import { formatPluginConfigKey, pluginConfigKeyPrefix } from './plugin-namespace';
 
@@ -123,6 +124,15 @@ export function createPluginContext(plugin: CrowiPlugin, crowi: Crowi, lookup: P
       if (isCredentialVaultModel(name)) {
         throw new Error(
           `Plugin '${plugin.name}' called model('${name}'), but credential-bearing core models cannot be granted to plugins. Denied models: ${credentialVaultModelNamesList()}.`,
+        );
+      }
+      // Same deny-first rule for the authorization models: they decide who may
+      // read and write pages, so a plugin never receives one even when it lists
+      // the name in `modelAccess`. This is misuse prevention for plugin authors,
+      // not isolation from code running in the same process.
+      if (isAuthorizationModel(name)) {
+        throw new Error(
+          `Plugin '${plugin.name}' called model('${name}'), but authorization models cannot be granted to plugins. Denied models: ${authorizationModelNamesList()}.`,
         );
       }
       if (!plugin.modelAccess?.includes(name)) {

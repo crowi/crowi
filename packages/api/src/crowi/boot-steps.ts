@@ -113,6 +113,20 @@ export const ALL_BOOT_STEPS: BootStep[] = [
     },
   },
   {
+    name: 'accessPolicyBootstrap',
+    layer: 'config',
+    // Owns every RBAC collection and the Page collection's index build (their
+    // schemas set `autoIndex`/`autoCreate` off), so it must run after the boot
+    // migrations have cleaned the data an index could be built against. It only
+    // ever starts on a server boot: the CLI must not change collections as a
+    // side effect of starting up.
+    after: ['models', 'bootMigrations', 'relationUniqueIndexes'],
+    debugLabel: 'ensureAccessPolicyBootstrap',
+    run: async (crowi) => {
+      await crowi.ensureAccessPolicyBootstrap();
+    },
+  },
+  {
     name: 'seedOAuthClients',
     layer: 'config',
     // Idempotent upsert ($setOnInsert) — runs after setupModels so the
@@ -177,6 +191,7 @@ export const CLI_SKIP_STEPS: ReadonlySet<string> = new Set([
   'artifactPolicy',
   'bootMigrations',
   'relationUniqueIndexes',
+  'accessPolicyBootstrap',
   'seedOAuthClients',
   'mailer',
   'lru',

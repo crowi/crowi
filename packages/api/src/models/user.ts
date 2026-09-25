@@ -8,6 +8,7 @@ import { UsernameSchema } from '@crowi/api-contract';
 import { googleLoginEnabled, githubLoginEnabled, isDisabledPasswordAuth } from 'src/models/config';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { applyPaginatePlugin } from 'src/util/mongoose-paginate';
+import { guarded } from './authorization-model-support';
 
 const STATUS_REGISTERED = 1;
 const STATUS_ACTIVE = 2;
@@ -198,6 +199,32 @@ export interface UserModel extends PaginateModel<UserDocument> {
   THEME_SYSTEM: string;
   THEME_LIGHT: string;
   THEME_DARK: string;
+}
+
+/**
+ * Ids of the ACTIVE users among `ids` (or among all users when `ids` is omitted),
+ * read from the primary so a user suspended a moment ago is never counted from a
+ * stale secondary. The authorization witness reads use it to decide whether a
+ * Role or `everyone` binding still has someone who can act on it; the status is
+ * the numeric `User.STATUS_ACTIVE`, never the string `'active'`. Unlike
+ * `findUsersByIds`, it lets the caller pin the read preference. A driver failure
+ * surfaces as the authorization family's redacted operational error, like every
+ * other sanctioned authorization read.
+ */
+export async function findActiveUserIdsPrimary(
+  crowi: Crowi,
+  input: { ids?: readonly Types.ObjectId[]; excludeIds?: readonly Types.ObjectId[]; limit: number },
+): Promise<Types.ObjectId[]> {
+  return guarded('user', async () => {
+    const User = crowi.model('User');
+    const idFilter: Record<string, unknown> = {};
+    if (input.ids) idFilter.$in = [...input.ids];
+    if (input.excludeIds && input.excludeIds.length > 0) idFilter.$nin = [...input.excludeIds];
+    const filter: Record<string, unknown> = { status: User.STATUS_ACTIVE };
+    if (Object.keys(idFilter).length > 0) filter._id = idFilter;
+    const rows = await User.find(filter).select('_id').sort({ _id: 1 }).limit(input.limit).read('primary').lean<{ _id: Types.ObjectId }[]>().exec();
+    return rows.map((row) => row._id);
+  });
 }
 
 export default (crowi: Crowi) => {

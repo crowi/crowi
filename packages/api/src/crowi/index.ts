@@ -20,6 +20,7 @@ import { PluginManager, type PluginRegistries } from 'src/plugin';
 import { type AttachedPresence, attachPresenceServer } from 'src/presence/attach';
 import { createRenderer, type Renderer } from 'src/renderer';
 import { MailService } from 'src/service/mail';
+import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
 import { type BootLayer, type BootReporter, createBootReporter, formatFailMarker } from 'src/util/boot-reporter';
 import { resetKeyProvider } from 'src/util/crypto';
 import { type ArtifactDeliveryEnv, validateEnv } from 'src/util/env-schema';
@@ -782,6 +783,16 @@ class Crowi {
   async ensureRelationUniqueIndexes(): Promise<void> {
     await this.model('Like').ensureUniqueIndex();
     await this.model('Seen').ensureUniqueIndex();
+  }
+
+  /**
+   * Create every authorization collection and index and converge on the
+   * protected `everyone` Role and the fully-headed root policy. Delegates to the
+   * fixed-effect coordinator only, so the `accessPolicyBootstrap` boot step can be
+   * observed on a fake `Crowi` the same way `relationUniqueIndexes` is.
+   */
+  async ensureAccessPolicyBootstrap(): Promise<void> {
+    await ensureAccessPolicyBootstrap(this);
   }
 
   /**

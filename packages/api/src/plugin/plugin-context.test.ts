@@ -1,4 +1,5 @@
 import type { CrowiPlugin, PluginContext } from '@crowi/plugin-api';
+import { AUTHORIZATION_MODEL_NAMES } from './authorization-models';
 import { CREDENTIAL_VAULT_MODEL_NAMES } from './credential-vault-models';
 import { createPluginContext, type PluginLookup } from './plugin-context';
 
@@ -87,6 +88,48 @@ describe('createPluginContext — ctx.model() credential-vault deny-list call-ti
     const ctx = createPluginContext(plugin, makeFakeCrowi({ Page: PageModel }), noopLookup);
 
     expect(ctx.model('Page')).toBe(PageModel);
+  });
+});
+
+describe('createPluginContext — ctx.model() authorization model deny (RFC-0026)', () => {
+  // Accidental-use prevention for plugin authors, NOT isolation: code running in the same process can still reach
+  // Mongoose's global registry directly. The denial only makes the sanctioned path the only one `ctx.model()` offers.
+  const authorityModels = [
+    'Role',
+    'RoleMembership',
+    'PageAccessPolicy',
+    'PageAccessSnapshotManifest',
+    'PageAccessGrant',
+    'PageLinkClaim',
+    'UserAuthorizationState',
+    'AuthorizationOperation',
+  ];
+
+  it('keeps the accidental use denial for every authority model declared in modelAccess without treating it as in process plugin isolation', () => {
+    expect([...AUTHORIZATION_MODEL_NAMES].sort()).toEqual([...authorityModels].sort());
+    for (const name of authorityModels) {
+      const modelSpy = jest.fn(() => ({ find: jest.fn() }));
+      const crowi = makeFakeCrowi();
+      crowi.model = modelSpy;
+      const plugin = stubPlugin({ name: '@crowi/plugin-authz-grab', modelAccess: [name] });
+      const ctx = createPluginContext(plugin, crowi, noopLookup);
+
+      expect(() => ctx.model(name)).toThrow('authorization models cannot be granted to plugins');
+      // The denial comes before the underlying registry is ever consulted.
+      expect(modelSpy).not.toHaveBeenCalled();
+    }
+  });
+
+  it('keeps ordinary models, including the non-authoritative RoleExternalKey, grantable through modelAccess', () => {
+    const RoleExternalKey = { find: jest.fn() };
+    const Page = { find: jest.fn() };
+    const plugin = stubPlugin({ name: '@crowi/plugin-ordinary', modelAccess: ['Page', 'RoleExternalKey'] });
+    const ctx = createPluginContext(plugin, makeFakeCrowi({ Page, RoleExternalKey }), noopLookup);
+    expect(ctx.model('Page')).toBe(Page);
+    expect(ctx.model('RoleExternalKey')).toBe(RoleExternalKey);
+    // An undeclared authority model reports the authorization denial, not the generic missing-declaration error.
+    const undeclared = createPluginContext(stubPlugin({ name: '@crowi/plugin-undeclared' }), makeFakeCrowi(), noopLookup);
+    expect(() => undeclared.model('Role')).toThrow('authorization models cannot be granted to plugins');
   });
 });
 

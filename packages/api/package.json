@@ -43,7 +43,7 @@
     "test:server": "env -u DEBUG jest lib --maxWorkers=5",
     "coverage": "npm test -- --coverage",
     "build": "tsc && tsc-alias",
-    "type-check": "tsc --noEmit",
+    "type-check": "tsc --noEmit -p tsconfig.typecheck.json",
     "type-check:watch": "npm run type-check -- --watch",
     "clean": "rm -rf dist tsconfig.tsbuildinfo",
     "crypto:gen-key": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",

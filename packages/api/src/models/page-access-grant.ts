@@ -1,0 +1,176 @@
+import type { Model, Types } from 'mongoose';
+import { model, Schema } from 'mongoose';
+import type Crowi from 'src/crowi';
+import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
+import {
+  AuthorizationModelValidationError,
+  assertRuntimeBrand,
+  ensureCollectionAndIndexes,
+  guarded,
+  RUNTIME_BRANDS,
+  sameObjectId,
+  sameStringList,
+  SnapshotIntegrityError,
+} from './authorization-model-support';
+import {
+  type CanonicalPageAccessBinding,
+  canonicalizeBindings,
+  isLowercaseObjectIdHex,
+  type LowercaseObjectIdHex,
+  principalKeyOf,
+  type ValidatedPageAccessBindings,
+} from './page-access-canonical';
+import type { PolicySnapshotHead } from './page-access-policy';
+import { readSnapshotManifest, type SnapshotManifestClaim } from './page-access-snapshot-manifest';
+import { isPagePermissionLevel } from './page-permission-level';
+
+export { SnapshotIntegrityError };
+
+const MODULE = 'page-access-grant';
+
+interface GrantFields {
+  policyId: Types.ObjectId;
+  policyRevision: string;
+  principalType: 'role' | 'user' | 'linkClaimant';
+  principalId: string;
+  level: string;
+}
+
+const grantSchema = new Schema<GrantFields>(
+  {
+    policyId: { type: Schema.Types.ObjectId, required: true },
+    policyRevision: { type: String, required: true },
+    principalType: { type: String, enum: ['role', 'user', 'linkClaimant'], required: true },
+    principalId: { type: String, required: true },
+    level: { type: String, enum: ['none', 'read', 'comment', 'edit', 'manage'], required: true },
+  },
+  { autoIndex: false, autoCreate: false },
+);
+grantSchema.index({ policyId: 1, policyRevision: 1, principalType: 1, principalId: 1 }, { unique: true });
+
+let compiled: Model<GrantFields> | undefined;
+
+function compilePageAccessGrant(_crowi: Crowi) {
+  compiled ??= model('PageAccessGrant', grantSchema) as unknown as Model<GrantFields>;
+  return compiled;
+}
+
+export async function ensurePageAccessGrantIndexes(crowi: Crowi): Promise<void> {
+  await ensureCollectionAndIndexes(MODULE, compilePageAccessGrant(crowi), [
+    { key: { policyId: 1, policyRevision: 1, principalType: 1, principalId: 1 }, unique: true },
+  ]);
+}
+
+/** A stored row as a canonical binding, or `null` when its shape breaks the binding rules. */
+function toBinding(row: GrantFields): CanonicalPageAccessBinding | null {
+  if (!isPagePermissionLevel(row.level)) return null;
+  if (row.principalType === 'linkClaimant') {
+    return row.principalId === '*' && row.level !== 'none' ? { principalType: 'linkClaimant', principalId: '*', level: row.level } : null;
+  }
+  if (row.principalType === 'role') {
+    return isLowercaseObjectIdHex(row.principalId) && row.level !== 'none' ? { principalType: 'role', principalId: row.principalId, level: row.level } : null;
+  }
+  if (row.principalType === 'user') {
+    return isLowercaseObjectIdHex(row.principalId) ? { principalType: 'user', principalId: row.principalId, level: row.level } : null;
+  }
+  return null;
+}
+
+async function readGrantRows(crowi: Crowi, policyId: Types.ObjectId, policyRevision: string): Promise<CanonicalPageAccessBinding[]> {
+  const rows = await compilePageAccessGrant(crowi)
+    .find({ policyId, policyRevision })
+    .sort({ principalType: 1, principalId: 1 })
+    .read('primary')
+    .lean<GrantFields[]>()
+    .exec();
+  const bindings: CanonicalPageAccessBinding[] = [];
+  for (const row of rows) {
+    const binding = toBinding(row);
+    if (!binding) throw new SnapshotIntegrityError('malformed-row');
+    bindings.push(binding);
+  }
+  // The unique index forbids duplicates; a repeated principal means the index is missing or bypassed.
+  for (let i = 1; i < bindings.length; i++) {
+    if (principalKeyOf(bindings[i]) === principalKeyOf(bindings[i - 1])) throw new SnapshotIntegrityError('malformed-row');
+  }
+  return bindings;
+}
+
+/**
+ * Insert the snapshot's grant rows for a claimed `(policyId, policyRevision)`. Only the
+ * matching manifest claim may write, and only while the manifest is still `writing` with the
+ * claimed owner and digest, so a competing producer can never add a row to another's snapshot
+ * and a complete snapshot is immutable. Each row is an idempotent `$setOnInsert`, which is
+ * what makes a crashed producer's replay converge on the same rows.
+ */
+export async function upsertSnapshotGrants(
+  crowi: Crowi,
+  input: { claim: SnapshotManifestClaim; bindings: ValidatedPageAccessBindings },
+): Promise<{ written: number }> {
+  assertRuntimeBrand(MODULE, input?.claim, RUNTIME_BRANDS.snapshotManifestClaim, 'manifest claim');
+  const { claim, bindings } = input;
+  const canonical = canonicalizeBindings(bindings);
+  if (canonical.digest !== claim.digest || bindings.length !== claim.bindingCount) {
+    throw new AuthorizationModelValidationError(MODULE, 'bindings do not match the claimed snapshot');
+  }
+
+  return guarded(MODULE, async () => {
+    const manifest = await readSnapshotManifest(crowi, { policyId: claim.policyId, policyRevision: claim.policyRevision });
+    if (!manifest || manifest.bindingDigest !== claim.digest || !sameObjectId(manifest.ownerOperationId, claim.ownerOperationId)) {
+      throw new AuthorizationModelValidationError(MODULE, 'claim no longer matches its manifest');
+    }
+    if (manifest.state !== 'writing') return { written: 0 };
+
+    const Grant = compilePageAccessGrant(crowi);
+    try {
+      const result = await Grant.bulkWrite(
+        canonical.sorted.map((binding) => ({
+          updateOne: {
+            filter: { policyId: claim.policyId, policyRevision: claim.policyRevision, principalType: binding.principalType, principalId: binding.principalId },
+            update: { $setOnInsert: { level: binding.level } },
+            upsert: true,
+          },
+        })),
+        { ordered: false },
+      );
+      return { written: result.upsertedCount };
+    } catch (err) {
+      // A concurrent resumer with the same claim inserting the same row first is a
+      // benign collision; the read-back verifies the final content either way.
+      const writeErrors = (err as { writeErrors?: { err?: unknown }[] }).writeErrors;
+      const onlyDuplicates =
+        isDuplicateKeyError(err) || (Array.isArray(writeErrors) && writeErrors.length > 0 && writeErrors.every((e) => isDuplicateKeyError(e.err)));
+      if (!onlyDuplicates) throw err;
+      return { written: 0 };
+    }
+  });
+}
+
+/** Every grant row of one snapshot in canonical order, from the primary, each verified to be a well-formed binding. */
+export async function readSnapshotGrants(
+  crowi: Crowi,
+  input: { policyId: Types.ObjectId; policyRevision: LowercaseObjectIdHex },
+): Promise<readonly CanonicalPageAccessBinding[]> {
+  return guarded(MODULE, async () => Object.freeze((await readGrantRows(crowi, input.policyId, input.policyRevision)).map((b) => Object.freeze(b))));
+}
+
+/**
+ * The bindings of a captured policy head, verified against everything that could make them
+ * untrustworthy: the head must carry a revision, its manifest must exist and be complete, the
+ * manifest's principal summary must equal the head's, and the rows must match the manifest's
+ * count and canonical digest. Any failure throws a `SnapshotIntegrityError` instead of
+ * yielding an empty or partial set.
+ */
+export async function readCurrentPolicyGrants(crowi: Crowi, head: PolicySnapshotHead): Promise<readonly CanonicalPageAccessBinding[]> {
+  return guarded(MODULE, async () => {
+    if (head.headRevision == null) throw new SnapshotIntegrityError('null-head');
+    const manifest = await readSnapshotManifest(crowi, { policyId: head._id, policyRevision: head.headRevision });
+    if (!manifest) throw new SnapshotIntegrityError('manifest-missing');
+    if (manifest.state !== 'complete') throw new SnapshotIntegrityError('manifest-incomplete');
+    if (!sameStringList(manifest.principalSummary, head.headPrincipals)) throw new SnapshotIntegrityError('principal-mismatch');
+    const bindings = await readGrantRows(crowi, head._id, head.headRevision);
+    if (bindings.length !== manifest.bindingCount) throw new SnapshotIntegrityError('count-mismatch');
+    if (canonicalizeBindings(bindings).digest !== manifest.bindingDigest) throw new SnapshotIntegrityError('digest-mismatch');
+    return Object.freeze(bindings.map((b) => Object.freeze(b)));
+  });
+}
