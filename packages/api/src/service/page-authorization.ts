@@ -1,0 +1,493 @@
+import type { SerializedAccessVectorV1 } from '@crowi/api-contract';
+import { Types } from 'mongoose';
+import type Crowi from 'src/crowi';
+import type { PageAccessTransition } from 'src/models/access-components';
+import { AuthorizationModelError, sha256Hex } from 'src/models/authorization-model-support';
+import { objectIdHex as hex } from 'src/models/page-access-canonical';
+import type { PagePermissionLevel } from 'src/models/page-permission-level';
+import { isLegacyPageGrantedFor } from 'src/models/page-visibility';
+import { mapWithConcurrency } from 'src/util/map-with-concurrency';
+import {
+  buildLifecycleClause,
+  decideByModel,
+  decisionEvidenceKey,
+  describeModelHandle,
+  hasTransitionMarker,
+  isHiddenByLifecycle,
+  loadRawPageVersionEvidence,
+  type ModelAccessHandle,
+  modelHandleRestsOnEvidence,
+  normalizeDecisionPageEvidence,
+  PageEvidenceMalformedError,
+  readActiveUserPrimary,
+  readRequestAuthority,
+  resolveModelAccessContext,
+  describeModelPage,
+} from './page-authorization-evaluator';
+
+export type { RawFieldEvidence } from 'src/models/access-components';
+export { buildLifecycleClause };
+
+/** A user reference as it turns up on a Page: a bare id, or a populated document. */
+export type AuthorizationUserRef = Types.ObjectId | { _id: Types.ObjectId };
+
+/**
+ * A Page as callers hold it at the database boundary. Every legacy field is optional so the shape a native
+ * projection returns — with properties simply absent — is accepted without a cast; absent, `undefined` and
+ * `null` all mean "unset" for the read decision.
+ */
+export type AuthorizationPageSnapshot = {
+  _id: Types.ObjectId;
+  redirectTo?: string | null | undefined;
+  effectiveAccessPolicyId?: Types.ObjectId | null;
+  accessGeneration?: number | null;
+  accessPolicyTransition?: PageAccessTransition | null;
+  revision?: Types.ObjectId | null;
+  currentRevision?: Types.ObjectId | null;
+  status?: string | null | undefined;
+  creator?: AuthorizationUserRef | null | undefined;
+  grant?: number | null | undefined;
+  grantedUsers?: readonly AuthorizationUserRef[] | null | undefined;
+};
+
+/** Canonical decision evidence: every unset legacy field folded into one representation. */
+export type DecisionPageEvidence = {
+  pageId: Types.ObjectId;
+  redirectTo: string | null;
+  effectiveAccessPolicyId: Types.ObjectId | null;
+  accessGeneration: number;
+  accessPolicyTransition: PageAccessTransition | null;
+  status: 'wip' | 'published' | 'deleted' | 'deprecated' | 'draft' | 'renaming' | null;
+  creator: Types.ObjectId | null;
+  grant: 1 | 2 | 3 | 4 | null;
+  grantedUsers: readonly Types.ObjectId[];
+};
+
+export type ReadLifecycle = 'live' | 'any' | 'notification';
+export type AuthorizePageReadOptions = { lifecycle?: 'live' | 'any'; reentry?: boolean };
+export type ReadViewerOptions = { lifecycle?: 'live' | 'any' };
+
+export type Decision = 'allow' | 'deny-hidden' | 'deny-forbidden' | 'pending';
+
+export type AccessScope = Readonly<{ kind: 'page'; pageIds: readonly Types.ObjectId[] }> | Readonly<{ kind: 'query' }>;
+
+const accessContextBrand: unique symbol = Symbol('AccessContext');
+
+/** The service-created, frozen description of one resolved authorization snapshot. It cannot be built outside this module. */
+export type AccessContext = Readonly<{
+  actorId: Types.ObjectId;
+  actorGeneration: number;
+  authorityMode: 'legacy' | 'model';
+  authorityVersion: number;
+  scope: AccessScope;
+  readonly [accessContextBrand]: true;
+}>;
+
+export type ResolveAccessContextResult =
+  | { kind: 'ok'; context: AccessContext }
+  | { kind: 'denied'; reason: 'actor-unavailable' }
+  | { kind: 'unstable'; attempts: 3 };
+
+export type LegacyAccessVector = {
+  authorityMode: 'legacy';
+  pageId: Types.ObjectId;
+  pageAccessGeneration: number;
+  effectivePolicyId: Types.ObjectId | null;
+  actorId: Types.ObjectId;
+  authorityVersion: number;
+  legacyPageAuthorizationDigest: string;
+};
+
+export type ModelAccessVector = {
+  authorityMode: 'model';
+  pageId: Types.ObjectId;
+  pageAccessGeneration: number;
+  effectivePolicyId: Types.ObjectId;
+  policyAuthorizationEpoch: number;
+  actorId: Types.ObjectId;
+  actorAuthorizationGeneration: number;
+  authorityVersion: number;
+  pageLifecycleDigest: string;
+};
+
+export type AccessVector = LegacyAccessVector | ModelAccessVector;
+
+export type CollabAuthorizationProbeResult =
+  | { kind: 'versioned'; decisions: { read: Decision; edit: Decision }; vector: AccessVector }
+  | {
+      kind: 'unversioned-deny';
+      decisions: { read: 'deny-hidden'; edit: 'deny-hidden' };
+      code: 'malformed-page-evidence' | 'unresolved-policy' | 'actor-unavailable';
+    };
+
+export type CollabAuthorizationProbe = (page: AuthorizationPageSnapshot, actorId: Types.ObjectId) => Promise<CollabAuthorizationProbeResult>;
+
+export interface PageAuthorizationService {
+  resolveAccessContext(actorId: Types.ObjectId, scope: AccessScope): Promise<ResolveAccessContextResult>;
+  decide(page: AuthorizationPageSnapshot, context: AccessContext, level: PagePermissionLevel, opts?: AuthorizePageReadOptions): Promise<Decision>;
+  decideMany(
+    pages: readonly AuthorizationPageSnapshot[],
+    context: AccessContext,
+    level: PagePermissionLevel,
+    opts?: AuthorizePageReadOptions,
+  ): Promise<Map<string, Decision>>;
+  filterRecipients(page: AuthorizationPageSnapshot, actorIds: readonly Types.ObjectId[]): Promise<{ allowed: Types.ObjectId[]; dropped: Types.ObjectId[] }>;
+  createCollabAuthorizationProbe(): CollabAuthorizationProbe;
+}
+
+/** The authorization state kept changing across every retry; nothing was decided. Carries no identifiers. */
+export class AuthorizationUnstableError extends AuthorizationModelError {
+  constructor() {
+    super('unstable', 'authorization state kept changing during evaluation');
+  }
+}
+
+/** A context or handle that this service did not create. */
+class ForeignAccessContextError extends AuthorizationModelError {
+  constructor() {
+    super('foreign-context', 'not an access context created by the authorization service');
+  }
+}
+
+interface ContextRecord {
+  crowi: Crowi;
+  actorId: Types.ObjectId;
+  mode: 'legacy' | 'model';
+  handle: ModelAccessHandle | null;
+  pageHexes: ReadonlySet<string> | null;
+}
+
+/** Private state behind each public context: the opaque handle and the scope, unreachable from the context object. */
+const contexts = new WeakMap<object, ContextRecord>();
+
+function createAccessContext(record: ContextRecord, fields: { actorGeneration: number; authorityVersion: number; scope: AccessScope }): AccessContext {
+  const scope: AccessScope =
+    fields.scope.kind === 'page' ? Object.freeze({ kind: 'page', pageIds: Object.freeze([...fields.scope.pageIds]) }) : Object.freeze({ kind: 'query' });
+  const context = Object.freeze({
+    actorId: record.actorId,
+    actorGeneration: fields.actorGeneration,
+    authorityMode: record.mode,
+    authorityVersion: fields.authorityVersion,
+    scope,
+    [accessContextBrand]: true,
+  }) as AccessContext;
+  contexts.set(context, record);
+  return context;
+}
+
+const uniqueIds = (ids: readonly Types.ObjectId[]): Types.ObjectId[] => {
+  const seen = new Set<string>();
+  const unique: Types.ObjectId[] = [];
+  for (const id of ids) {
+    if (!seen.has(hex(id))) {
+      seen.add(hex(id));
+      unique.push(id);
+    }
+  }
+  return unique;
+};
+
+/**
+ * The legacy read rule for one Page as a pure function of its evidence: lifecycle and draft hiding first, then
+ * the binary grant rule, then the transition overlay. `none` is not a legacy level and is always refused. Every
+ * requested level (`read` .. `manage`) shares the one binary decision until the cutover.
+ */
+function decideLegacyEvidence(
+  evidence: DecisionPageEvidence,
+  actorId: Types.ObjectId,
+  level: PagePermissionLevel,
+  opts: { lifecycle?: ReadLifecycle; reentry?: boolean },
+): Decision {
+  if (level === 'none') return 'deny-forbidden';
+  if (isHiddenByLifecycle(evidence, actorId, opts.lifecycle ?? 'live')) return 'deny-hidden';
+  if (!isLegacyPageGrantedFor({ grant: evidence.grant, creator: evidence.creator, grantedUsers: evidence.grantedUsers }, actorId)) return 'deny-forbidden';
+  if (hasTransitionMarker(evidence) && !opts.reentry) return 'pending';
+  return 'allow';
+}
+
+/** Legacy point decision: the caller's snapshot decides for itself — a redirect stub is judged as the Page it is, and its target is never loaded. */
+export function decideLegacyPoint(
+  page: AuthorizationPageSnapshot,
+  actorId: Types.ObjectId,
+  level: PagePermissionLevel,
+  opts: AuthorizePageReadOptions & { lifecycle?: ReadLifecycle } = {},
+): Decision {
+  const evidence = normalizeDecisionPageEvidence(page);
+  if (!evidence) return 'deny-hidden';
+  return decideLegacyEvidence(evidence, actorId, level, opts);
+}
+
+/** Legacy batch decision: only real Pages are decided; a redirect stub is hidden. */
+export function decideLegacyBatchItem(
+  page: AuthorizationPageSnapshot,
+  actorId: Types.ObjectId,
+  level: PagePermissionLevel,
+  opts: AuthorizePageReadOptions & { lifecycle?: ReadLifecycle } = {},
+): Decision {
+  const evidence = normalizeDecisionPageEvidence(page);
+  if (!evidence || evidence.redirectTo !== null) return 'deny-hidden';
+  return decideLegacyEvidence(evidence, actorId, level, opts);
+}
+
+/** `SHA-256` over `['page-lifecycle-v1', status|null, creatorHex|null]` — the inputs that decide draft visibility and the lifecycle whitelist. */
+function pageLifecycleDigest(status: DecisionPageEvidence['status'], creator: Types.ObjectId | null): string {
+  return sha256Hex(JSON.stringify(['page-lifecycle-v1', status, creator ? hex(creator) : null]));
+}
+
+/** `SHA-256` over the four legacy decision inputs in stored order; the grantedUsers order is part of it on purpose. */
+function legacyPageAuthorizationDigest(evidence: DecisionPageEvidence): string {
+  return sha256Hex(
+    JSON.stringify([
+      'legacy-page-authorization-v1',
+      evidence.grant,
+      evidence.grantedUsers.map(hex),
+      evidence.status,
+      evidence.creator ? hex(evidence.creator) : null,
+    ]),
+  );
+}
+
+/**
+ * The wire form of an access vector. Only a `versioned` probe result carries a vector, so an unversioned
+ * denial cannot be serialized: there is nothing to serialize.
+ */
+export function serializeAccessVectorV1(vector: AccessVector): SerializedAccessVectorV1 {
+  if (vector.authorityMode === 'legacy') {
+    return {
+      version: 1,
+      authorityMode: 'legacy',
+      pageId: hex(vector.pageId),
+      pageAccessGeneration: vector.pageAccessGeneration,
+      effectivePolicyId: vector.effectivePolicyId ? hex(vector.effectivePolicyId) : null,
+      actorId: hex(vector.actorId),
+      authorityVersion: vector.authorityVersion,
+      legacyPageAuthorizationDigest: vector.legacyPageAuthorizationDigest,
+    };
+  }
+  return {
+    version: 1,
+    authorityMode: 'model',
+    pageId: hex(vector.pageId),
+    pageAccessGeneration: vector.pageAccessGeneration,
+    effectivePolicyId: hex(vector.effectivePolicyId),
+    policyAuthorizationEpoch: vector.policyAuthorizationEpoch,
+    actorId: hex(vector.actorId),
+    actorAuthorizationGeneration: vector.actorAuthorizationGeneration,
+    authorityVersion: vector.authorityVersion,
+    pageLifecycleDigest: vector.pageLifecycleDigest,
+  };
+}
+
+const PROBE_ATTEMPTS = 3;
+const RECIPIENT_CHUNK = 512;
+const RECIPIENT_CONCURRENCY = 8;
+
+const unversionedProbeDenial = (code: 'malformed-page-evidence' | 'unresolved-policy' | 'actor-unavailable'): CollabAuthorizationProbeResult => ({
+  kind: 'unversioned-deny',
+  decisions: { read: 'deny-hidden', edit: 'deny-hidden' },
+  code,
+});
+
+class Service implements PageAuthorizationService {
+  constructor(private readonly crowi: Crowi) {}
+
+  async resolveAccessContext(actorId: Types.ObjectId, scope: AccessScope): Promise<ResolveAccessContextResult> {
+    const authority = readRequestAuthority(this.crowi);
+    const canonicalScope: AccessScope = scope.kind === 'page' ? { kind: 'page', pageIds: uniqueIds(scope.pageIds) } : { kind: 'query' };
+    const pageHexes = canonicalScope.kind === 'page' ? new Set(canonicalScope.pageIds.map(hex)) : null;
+
+    if (authority.mode === 'legacy') {
+      // Legacy authority decides from the caller's own snapshots: no user, page or policy read happens here.
+      const context = createAccessContext(
+        { crowi: this.crowi, actorId, mode: 'legacy', handle: null, pageHexes },
+        { actorGeneration: 0, authorityVersion: authority.version, scope: canonicalScope },
+      );
+      return { kind: 'ok', context };
+    }
+
+    const resolved = await resolveModelAccessContext(this.crowi, actorId, canonicalScope);
+    if (resolved.kind !== 'ok') return resolved;
+    const facts = describeModelHandle(resolved.handle);
+    const context = createAccessContext(
+      { crowi: this.crowi, actorId, mode: 'model', handle: resolved.handle, pageHexes },
+      { actorGeneration: facts.actorGeneration, authorityVersion: facts.authorityVersion, scope: canonicalScope },
+    );
+    return { kind: 'ok', context };
+  }
+
+  private recordOf(context: AccessContext): ContextRecord {
+    const record = contexts.get(context);
+    if (!record || record.crowi !== this.crowi) throw new ForeignAccessContextError();
+    return record;
+  }
+
+  async decide(page: AuthorizationPageSnapshot, context: AccessContext, level: PagePermissionLevel, opts: AuthorizePageReadOptions = {}): Promise<Decision> {
+    const record = this.recordOf(context);
+    // Only a page-scoped context can decide a Page, and only the Pages it was resolved for; anything else is
+    // hidden without loading a thing.
+    if (record.pageHexes === null || !record.pageHexes.has(hex(page._id))) return 'deny-hidden';
+    if (record.mode === 'legacy') return decideLegacyPoint(page, record.actorId, level, opts);
+    if (!record.handle) return 'deny-hidden';
+    return decideByModel(page._id, record.handle, level, { ...opts, redirect: 'pair' });
+  }
+
+  async decideMany(
+    pages: readonly AuthorizationPageSnapshot[],
+    context: AccessContext,
+    level: PagePermissionLevel,
+    opts: AuthorizePageReadOptions = {},
+  ): Promise<Map<string, Decision>> {
+    const record = this.recordOf(context);
+    const decisions = new Map<string, Decision>();
+    for (const page of pages) {
+      const key = hex(page._id);
+      if (decisions.has(key)) continue;
+      if (record.pageHexes === null || !record.pageHexes.has(key)) decisions.set(key, 'deny-hidden');
+      else if (record.mode === 'legacy') decisions.set(key, decideLegacyBatchItem(page, record.actorId, level, opts));
+      else decisions.set(key, record.handle ? decideByModel(page._id, record.handle, level, opts) : 'deny-hidden');
+    }
+    return decisions;
+  }
+
+  async filterRecipients(
+    page: AuthorizationPageSnapshot,
+    actorIds: readonly Types.ObjectId[],
+  ): Promise<{ allowed: Types.ObjectId[]; dropped: Types.ObjectId[] }> {
+    const unique = uniqueIds(actorIds);
+    const allowed: Types.ObjectId[] = [];
+    const dropped: Types.ObjectId[] = [];
+
+    // Facts about the Page itself decide for every recipient at once: an unreadable, redirecting or
+    // mid-transition Page notifies nobody, and no actor context needs resolving to know it.
+    const evidence = normalizeDecisionPageEvidence(page);
+    if (!evidence || evidence.redirectTo !== null || hasTransitionMarker(evidence)) return { allowed, dropped: unique };
+
+    const authority = readRequestAuthority(this.crowi);
+    const decideOne = async (actorId: Types.ObjectId): Promise<Decision> => {
+      if (authority.mode === 'legacy') return decideLegacyEvidence(evidence, actorId, 'read', { lifecycle: 'notification' });
+      try {
+        const resolved = await resolveModelAccessContext(this.crowi, actorId, { kind: 'page', pageIds: [evidence.pageId] });
+        return resolved.kind === 'ok' ? decideByModel(evidence.pageId, resolved.handle, 'read', { lifecycle: 'notification' }) : 'deny-hidden';
+      } catch {
+        // One recipient failing to resolve must not decide anyone else's outcome.
+        return 'deny-hidden';
+      }
+    };
+
+    for (let start = 0; start < unique.length; start += RECIPIENT_CHUNK) {
+      const chunk = unique.slice(start, start + RECIPIENT_CHUNK);
+      const decisions = await mapWithConcurrency(chunk, RECIPIENT_CONCURRENCY, decideOne);
+      chunk.forEach((actorId, i) => (decisions[i] === 'allow' ? allowed : dropped).push(actorId));
+    }
+    return { allowed, dropped };
+  }
+
+  createCollabAuthorizationProbe(): CollabAuthorizationProbe {
+    return async (page, actorId) => {
+      for (let attempt = 1; attempt <= PROBE_ATTEMPTS; attempt++) {
+        const outcome = await this.probeOnce(page, actorId);
+        if (outcome !== 'changed') return outcome;
+      }
+      throw new AuthorizationUnstableError();
+    };
+  }
+
+  /** One probe attempt; `'changed'` means something it rests on moved before it was final, so nothing may be minted from it. */
+  private async probeOnce(page: AuthorizationPageSnapshot, actorId: Types.ObjectId): Promise<CollabAuthorizationProbeResult | 'changed'> {
+    const authority = readRequestAuthority(this.crowi);
+
+    if (!(await readActiveUserPrimary(this.crowi, actorId))) return unversionedProbeDenial('actor-unavailable');
+
+    // Both authorities need the full native evidence to be sound before anything is minted: a row whose
+    // content pointers or collab epoch cannot be understood yields no vector even when its permission
+    // fields look fine. A redirect stub has no content to edit, so no collaboration token is minted for one.
+    let fresh: Awaited<ReturnType<typeof loadRawPageVersionEvidence>>;
+    try {
+      fresh = await loadRawPageVersionEvidence(this.crowi, page._id);
+    } catch (err) {
+      if (err instanceof PageEvidenceMalformedError) return unversionedProbeDenial('malformed-page-evidence');
+      throw err;
+    }
+    if (!fresh || fresh.redirectTo !== null) return unversionedProbeDenial('malformed-page-evidence');
+
+    // Whether a later read of the Page still shows the evidence the decisions below were computed from.
+    let restsOn: (later: DecisionPageEvidence) => boolean;
+    let result: CollabAuthorizationProbeResult;
+    if (authority.mode === 'legacy') {
+      restsOn = (later) => decisionEvidenceKey(later) === decisionEvidenceKey(fresh);
+      result = {
+        kind: 'versioned',
+        decisions: {
+          read: decideLegacyEvidence(fresh, actorId, 'read', { lifecycle: 'any' }),
+          edit: decideLegacyEvidence(fresh, actorId, 'edit', { lifecycle: 'any' }),
+        },
+        vector: {
+          authorityMode: 'legacy',
+          pageId: fresh.pageId,
+          pageAccessGeneration: fresh.accessGeneration,
+          effectivePolicyId: fresh.effectiveAccessPolicyId,
+          actorId,
+          authorityVersion: authority.version,
+          legacyPageAuthorizationDigest: legacyPageAuthorizationDigest(fresh),
+        },
+      };
+    } else {
+      const resolved = await resolveModelAccessContext(this.crowi, actorId, { kind: 'page', pageIds: [page._id] });
+      if (resolved.kind === 'denied') return unversionedProbeDenial('actor-unavailable');
+      if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
+      const description = describeModelPage(resolved.handle, page._id);
+      if (description.kind === 'unversioned') return unversionedProbeDenial(description.code);
+      const facts = describeModelHandle(resolved.handle);
+      restsOn = (later) => modelHandleRestsOnEvidence(resolved.handle, page._id, later);
+      result = {
+        kind: 'versioned',
+        decisions: {
+          read: decideByModel(page._id, resolved.handle, 'read', { lifecycle: 'any' }),
+          edit: decideByModel(page._id, resolved.handle, 'edit', { lifecycle: 'any' }),
+        },
+        vector: {
+          authorityMode: 'model',
+          pageId: description.pageId,
+          pageAccessGeneration: description.pageAccessGeneration,
+          effectivePolicyId: description.effectivePolicyId,
+          policyAuthorizationEpoch: description.policyAuthorizationEpoch,
+          actorId,
+          actorAuthorizationGeneration: facts.actorGeneration,
+          authorityVersion: facts.authorityVersion,
+          pageLifecycleDigest: pageLifecycleDigest(description.status, description.creator),
+        },
+      };
+    }
+
+    // The actor must still be active after the decision: a suspension that landed while the Page and
+    // policy were being read must not survive into a minted vector.
+    if (!(await readActiveUserPrimary(this.crowi, actorId))) return unversionedProbeDenial('actor-unavailable');
+
+    // Then the authority and the Page are read one last time. Anything that moved discards the attempt, so a
+    // Page made private while the actor was being re-checked never yields the allow decided from its old state.
+    const settled = readRequestAuthority(this.crowi);
+    if (settled.mode !== authority.mode || settled.version !== authority.version) return 'changed';
+    let final: Awaited<ReturnType<typeof loadRawPageVersionEvidence>>;
+    try {
+      final = await loadRawPageVersionEvidence(this.crowi, page._id);
+    } catch (err) {
+      // A row that became unreadable is a change too; the next attempt reports it through the ordinary path.
+      if (err instanceof PageEvidenceMalformedError) return 'changed';
+      throw err;
+    }
+    if (!final || final.redirectTo !== null || !restsOn(final)) return 'changed';
+    return result;
+  }
+}
+
+const services = new WeakMap<Crowi, PageAuthorizationService>();
+
+/** The one authorization facade of a Crowi instance. */
+export function getPageAuthorizationService(crowi: Crowi): PageAuthorizationService {
+  let service = services.get(crowi);
+  if (!service) {
+    service = new Service(crowi);
+    services.set(crowi, service);
+  }
+  return service;
+}

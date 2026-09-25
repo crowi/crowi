@@ -1,0 +1,728 @@
+import { type QueryFilter, Types } from 'mongoose';
+import type Crowi from 'src/crowi';
+import type { PageAccessTransition, RawFieldEvidence } from 'src/models/access-components';
+import { AuthorizationModelError, guarded, SnapshotIntegrityError } from 'src/models/authorization-model-support';
+import { type CanonicalPageAccessBinding, objectIdHex as hex, principalKeyOf } from 'src/models/page-access-canonical';
+import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
+import { type PolicySnapshotHead, readCurrentPolicy, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
+import { compareLevel, maxLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
+import { type PageDocument, type PageHistoryTransition, readRawPageRowForAuthorization } from 'src/models/page';
+import { isDraftStatusHiddenFrom, STATUSES } from 'src/models/page-visibility';
+import { readActiveRoles, readEveryoneRole } from 'src/models/role';
+import { readUserAuthorizationState, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
+import type { AccessScope, AuthorizePageReadOptions, Decision, DecisionPageEvidence, ReadLifecycle } from './page-authorization';
+
+/**
+ * The model authority's semantics: which Pages an actor may read at a level under the RFC-0026
+ * policy model. Everything here reads from the PRIMARY and never trusts a single read: an attempt
+ * gathers the actor, Role, claim, policy and Page state, then re-reads every version owner and
+ * discards the whole attempt if any of it moved. Nothing here is wired to a caller yet — the runtime
+ * authority is still legacy.
+ */
+
+const PAGE_SCAN_CHUNK = 2048;
+const MAX_ATTEMPTS = 3;
+const POLICY_ID_INLINE_CHUNK = 2048;
+const CLAIM_PAIR_INLINE_CHUNK = 512;
+
+/** The authority a request runs under. Until the cutover a fixed legacy value with version 0. */
+export interface RequestAuthority {
+  mode: 'legacy' | 'model';
+  version: number;
+}
+
+const authorities = new WeakMap<object, RequestAuthority>();
+
+export function readRequestAuthority(crowi: Crowi): RequestAuthority {
+  return authorities.get(crowi) ?? { mode: 'legacy', version: 0 };
+}
+
+/** Test seam: switches a Crowi instance to model authority. Refuses to run outside a test process. */
+export function setRequestAuthorityForTests(crowi: Crowi, authority: RequestAuthority | null): void {
+  if (process.env.NODE_ENV !== 'test') throw new Error('setRequestAuthorityForTests is only available under test');
+  if (authority === null) authorities.delete(crowi);
+  else authorities.set(crowi, authority);
+}
+
+/** The authority state cannot be trusted to answer (a broken `everyone`, a corrupt policy reachable by the actor). No query is issued. */
+export class AuthorizationUnavailableError extends AuthorizationModelError {
+  readonly policyIds: readonly string[];
+  readonly codes: readonly string[];
+
+  constructor(policyIds: readonly string[], codes: readonly string[]) {
+    super('authority-unavailable', 'authorization state is unavailable');
+    this.policyIds = policyIds;
+    this.codes = codes;
+  }
+}
+
+/** A Page row whose authorization inputs are unreadable (unknown status, malformed creator, ...). Carries no values. */
+export class PageEvidenceMalformedError extends AuthorizationModelError {
+  constructor() {
+    super('malformed-page-evidence', 'page authorization evidence is malformed');
+  }
+}
+
+const isObjectId = (value: unknown): value is Types.ObjectId =>
+  typeof value === 'object' && value !== null && (value as { _bsontype?: unknown })._bsontype === 'ObjectId';
+
+/** An ObjectId from a bare id or a populated document; never from `String()`/JSON of an arbitrary value. */
+function extractId(ref: unknown): Types.ObjectId | null {
+  if (isObjectId(ref)) return ref;
+  if (typeof ref === 'object' && ref !== null && isObjectId((ref as { _id?: unknown })._id)) return (ref as { _id: Types.ObjectId })._id;
+  return null;
+}
+
+const KNOWN_STATUS = new Set<string>(STATUSES);
+type PageStatus = NonNullable<DecisionPageEvidence['status']>;
+
+/**
+ * Turn whatever a caller or the database hands over into canonical decision evidence, or `null` when
+ * a value cannot be understood. An absent or `null` grant, status or creator is the legacy "unset"; an
+ * unknown status, an out-of-range grant, or a user reference that is not an ObjectId is malformed and
+ * must never be treated as access. `revision` / `currentRevision` are deliberately not part of it: a
+ * save moves them without changing who may read.
+ */
+export function normalizeDecisionPageEvidence(input: Record<string, unknown>): DecisionPageEvidence | null {
+  const pageId = extractId(input._id);
+  if (!pageId) return null;
+
+  const redirectTo = input.redirectTo ?? null;
+  if (redirectTo !== null && typeof redirectTo !== 'string') return null;
+
+  const policyRaw = input.effectiveAccessPolicyId ?? null;
+  const effectiveAccessPolicyId = policyRaw === null ? null : extractId(policyRaw);
+  if (policyRaw !== null && !effectiveAccessPolicyId) return null;
+
+  const generationRaw = input.accessGeneration ?? 0;
+  if (typeof generationRaw !== 'number' || !Number.isInteger(generationRaw) || generationRaw < 0) return null;
+
+  const transitionRaw = input.accessPolicyTransition ?? null;
+  if (transitionRaw !== null && (typeof transitionRaw !== 'object' || Array.isArray(transitionRaw))) return null;
+
+  const statusRaw = input.status ?? null;
+  if (statusRaw !== null && (typeof statusRaw !== 'string' || !KNOWN_STATUS.has(statusRaw))) return null;
+
+  const creatorRaw = input.creator ?? null;
+  const creator = creatorRaw === null ? null : extractId(creatorRaw);
+  if (creatorRaw !== null && !creator) return null;
+
+  const grantRaw = input.grant ?? null;
+  if (grantRaw !== null && grantRaw !== 1 && grantRaw !== 2 && grantRaw !== 3 && grantRaw !== 4) return null;
+
+  const usersRaw = input.grantedUsers ?? [];
+  if (!Array.isArray(usersRaw)) return null;
+  const grantedUsers: Types.ObjectId[] = [];
+  for (const ref of usersRaw) {
+    const id = extractId(ref);
+    if (!id) return null;
+    grantedUsers.push(id);
+  }
+
+  return {
+    pageId,
+    redirectTo,
+    effectiveAccessPolicyId,
+    accessGeneration: generationRaw,
+    accessPolicyTransition: transitionRaw as PageAccessTransition | null,
+    status: statusRaw as PageStatus | null,
+    creator,
+    grant: grantRaw as DecisionPageEvidence['grant'],
+    grantedUsers,
+  };
+}
+
+const LIFECYCLE_STATUSES: Record<ReadLifecycle, readonly (string | null)[]> = {
+  live: [null, 'published'],
+  any: [null, 'published', 'deleted', 'wip', 'deprecated'],
+  // The internal recipient lifecycle: everything a reader could reach except trash.
+  notification: [null, 'published', 'wip', 'deprecated'],
+};
+
+/**
+ * The positive lifecycle whitelist, shared by point decisions and query clauses so they cannot drift:
+ * a status is visible only if it is listed (or it is the actor's own draft). A status added later is
+ * hidden until listed here, which is a false negative rather than a leak.
+ */
+export function isHiddenByLifecycle(
+  evidence: { status: string | null; creator: Types.ObjectId | null },
+  actorId: Types.ObjectId,
+  lifecycle: ReadLifecycle,
+): boolean {
+  if (evidence.status === 'draft') return isDraftStatusHiddenFrom('draft', evidence.creator, actorId);
+  return !LIFECYCLE_STATUSES[lifecycle].includes(evidence.status);
+}
+
+export function buildLifecycleClause(actorId: Types.ObjectId, lifecycle: ReadLifecycle): Record<string, unknown> {
+  return { $or: [{ status: { $in: [...LIFECYCLE_STATUSES[lifecycle]] } }, { status: 'draft', creator: actorId }] };
+}
+
+declare const pageVersionEvidenceBrand: unique symbol;
+
+/**
+ * Everything a protected write, a collab probe or a Revision-reachability check needs to know about a
+ * Page, including the content pointers, the path and the collab epoch, and — per field — whether the
+ * property was absent, `null` or a value on disk. Only `loadRawPageVersionEvidence` can construct it.
+ */
+export type PageVersionEvidence = DecisionPageEvidence & {
+  readonly [pageVersionEvidenceBrand]: true;
+  revision: Types.ObjectId | null;
+  currentRevision: Types.ObjectId | null;
+  path: string;
+  historyTransition: PageHistoryTransition | null;
+  collabLifecycleVersion: number;
+  raw: {
+    redirectTo: RawFieldEvidence<string | null>;
+    effectiveAccessPolicyId: RawFieldEvidence<Types.ObjectId | null>;
+    accessGeneration: RawFieldEvidence<number | null>;
+    accessPolicyTransition: RawFieldEvidence<PageAccessTransition | null>;
+    revision: RawFieldEvidence<Types.ObjectId | null>;
+    currentRevision: RawFieldEvidence<Types.ObjectId | null>;
+    path: RawFieldEvidence<string | null>;
+    historyTransition: RawFieldEvidence<PageHistoryTransition | null>;
+    collabLifecycleVersion: RawFieldEvidence<number | null>;
+    status: RawFieldEvidence<DecisionPageEvidence['status']>;
+    creator: RawFieldEvidence<Types.ObjectId | null>;
+    grant: RawFieldEvidence<DecisionPageEvidence['grant']>;
+    grantedUsers: RawFieldEvidence<readonly Types.ObjectId[]>;
+  };
+};
+
+/**
+ * The only constructor of `PageVersionEvidence`: read the Page as BSON from the primary, never through a
+ * hydrated document, so absent / `null` / default stay distinguishable. `null` means no such Page; a row
+ * whose authorization inputs cannot be understood throws a sanitized `PageEvidenceMalformedError`.
+ */
+export async function loadRawPageVersionEvidence(crowi: Crowi, pageId: Types.ObjectId): Promise<PageVersionEvidence | null> {
+  const row = await readRawPageRowForAuthorization(crowi, pageId);
+  if (!row) return null;
+  const record = row as Record<string, unknown>;
+  const decision = normalizeDecisionPageEvidence(record);
+  if (!decision) throw new PageEvidenceMalformedError();
+
+  const has = (name: string) => Object.hasOwn(record, name);
+  const nullableId = (name: string): Types.ObjectId | null => {
+    const value = record[name] ?? null;
+    if (value === null) return null;
+    const id = extractId(value);
+    if (!id) throw new PageEvidenceMalformedError();
+    return id;
+  };
+  const pathValue = record.path;
+  if (typeof pathValue !== 'string') throw new PageEvidenceMalformedError();
+  const epochRaw = record.collabLifecycleVersion ?? 0;
+  if (typeof epochRaw !== 'number' || !Number.isInteger(epochRaw) || epochRaw < 0) throw new PageEvidenceMalformedError();
+  const historyRaw = record.historyTransition ?? null;
+  if (historyRaw !== null && (typeof historyRaw !== 'object' || Array.isArray(historyRaw))) throw new PageEvidenceMalformedError();
+
+  const raw = <T>(name: string, value: T): RawFieldEvidence<T> => (has(name) ? { present: true, value } : { present: false });
+  const revision = nullableId('revision');
+  const currentRevision = nullableId('currentRevision');
+
+  return {
+    ...decision,
+    revision,
+    currentRevision,
+    path: pathValue,
+    historyTransition: historyRaw as PageHistoryTransition | null,
+    collabLifecycleVersion: epochRaw,
+    raw: {
+      redirectTo: raw('redirectTo', decision.redirectTo),
+      effectiveAccessPolicyId: raw('effectiveAccessPolicyId', decision.effectiveAccessPolicyId),
+      accessGeneration: raw('accessGeneration', has('accessGeneration') ? (record.accessGeneration === null ? null : decision.accessGeneration) : null),
+      accessPolicyTransition: raw('accessPolicyTransition', decision.accessPolicyTransition),
+      revision: raw('revision', revision),
+      currentRevision: raw('currentRevision', currentRevision),
+      path: raw('path', pathValue),
+      historyTransition: raw('historyTransition', historyRaw as PageHistoryTransition | null),
+      collabLifecycleVersion: raw('collabLifecycleVersion', has('collabLifecycleVersion') && record.collabLifecycleVersion === null ? null : epochRaw),
+      status: raw('status', decision.status),
+      creator: raw('creator', decision.creator),
+      grant: raw('grant', decision.grant),
+      grantedUsers: raw('grantedUsers', decision.grantedUsers),
+    },
+  } as unknown as PageVersionEvidence;
+}
+
+/** Whether `actorId` is an ACTIVE user, read from the primary. `everyone` and every binding apply to active users only. */
+export async function readActiveUserPrimary(crowi: Crowi, actorId: Types.ObjectId): Promise<boolean> {
+  return guarded('user', async () => {
+    const User = crowi.model('User');
+    const row = await User.findOne({ _id: actorId, status: User.STATUS_ACTIVE }).select('_id status').read('primary').lean().exec();
+    return row != null;
+  });
+}
+
+type PageEntry = { kind: 'ok'; evidence: DecisionPageEvidence } | { kind: 'malformed' } | { kind: 'missing' };
+
+type PolicyEntry =
+  | { kind: 'ok'; head: PolicySnapshotHead; bindings: readonly CanonicalPageAccessBinding[] }
+  | { kind: 'unresolved'; code: string; head: PolicySnapshotHead | null };
+
+const DECISION_FIELDS = '_id path redirectTo effectiveAccessPolicyId accessGeneration accessPolicyTransition status creator grant grantedUsers';
+
+const chunked = <T>(items: readonly T[], size: number): T[][] => {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
+  return chunks;
+};
+
+async function loadPageRows(crowi: Crowi, filter: Record<string, unknown>): Promise<Record<string, unknown>[]> {
+  return guarded('page', () => crowi.model('Page').find(filter).select(DECISION_FIELDS).read('primary').lean<Record<string, unknown>[]>().exec());
+}
+
+const entryFromRow = (row: Record<string, unknown>): PageEntry => {
+  const evidence = normalizeDecisionPageEvidence(row);
+  return evidence ? { kind: 'ok', evidence } : { kind: 'malformed' };
+};
+
+async function loadPagesById(crowi: Crowi, ids: readonly Types.ObjectId[]): Promise<Map<string, PageEntry>> {
+  const entries = new Map<string, PageEntry>();
+  for (const chunk of chunked(ids, PAGE_SCAN_CHUNK)) {
+    for (const row of await loadPageRows(crowi, { _id: { $in: chunk } })) {
+      const id = extractId(row._id);
+      if (id) entries.set(hex(id), entryFromRow(row));
+    }
+  }
+  for (const id of ids) if (!entries.has(hex(id))) entries.set(hex(id), { kind: 'missing' });
+  return entries;
+}
+
+async function loadPagesByPath(crowi: Crowi, paths: readonly string[]): Promise<Map<string, PageEntry>> {
+  const entries = new Map<string, PageEntry>();
+  for (const chunk of chunked(paths, PAGE_SCAN_CHUNK)) {
+    for (const row of await loadPageRows(crowi, { path: { $in: chunk } })) {
+      if (typeof row.path === 'string') entries.set(row.path, entryFromRow(row));
+    }
+  }
+  for (const path of paths) if (!entries.has(path)) entries.set(path, { kind: 'missing' });
+  return entries;
+}
+
+async function loadPolicyEntry(crowi: Crowi, policyId: Types.ObjectId, withGrants: boolean): Promise<PolicyEntry> {
+  let head: PolicySnapshotHead | null;
+  try {
+    head = await readCurrentPolicy(crowi, policyId);
+  } catch (err) {
+    if (err instanceof SnapshotIntegrityError) return { kind: 'unresolved', code: err.code, head: null };
+    throw err;
+  }
+  if (!head) return { kind: 'unresolved', code: 'policy-missing', head: null };
+  return resolveHead(crowi, head, withGrants);
+}
+
+async function resolveHead(crowi: Crowi, head: PolicySnapshotHead, withGrants: boolean): Promise<PolicyEntry> {
+  if (head.headRevision === null) return { kind: 'unresolved', code: 'null-head', head };
+  if (!Number.isInteger(head.authorizationEpoch) || head.authorizationEpoch < 1) return { kind: 'unresolved', code: 'invalid-epoch', head };
+  if (!withGrants) return { kind: 'ok', head, bindings: [] };
+  try {
+    return { kind: 'ok', head, bindings: await readCurrentPolicyGrants(crowi, head) };
+  } catch (err) {
+    if (err instanceof SnapshotIntegrityError) return { kind: 'unresolved', code: err.code, head };
+    throw err;
+  }
+}
+
+type ScopePages = { pages: Map<string, PageEntry>; redirectTargets: Map<string, PageEntry> };
+
+/**
+ * The Pages a snapshot rests on, read from the primary: for a page scope the requested Pages plus the targets
+ * of their stubs, for a query the actor's claimed Pages. Every claimed Page is kept, even a missing or
+ * malformed one, so a change to it reaches the fingerprint.
+ */
+async function loadScopePages(crowi: Crowi, scope: AccessScope, claimPageIds: readonly Types.ObjectId[]): Promise<ScopePages> {
+  if (scope.kind !== 'page') return { pages: await loadPagesById(crowi, claimPageIds), redirectTargets: new Map() };
+
+  const pages = await loadPagesById(crowi, scope.pageIds);
+  const paths = new Set<string>();
+  for (const entry of pages.values()) if (entry.kind === 'ok' && entry.evidence.redirectTo !== null) paths.add(entry.evidence.redirectTo);
+  return { pages, redirectTargets: await loadPagesByPath(crowi, [...paths]) };
+}
+
+const byKey = <T>([a]: [string, T], [b]: [string, T]): number => (a < b ? -1 : 1);
+
+const scopePagesTuple = ({ pages, redirectTargets }: ScopePages) => [
+  [...pages.entries()].sort(byKey).map(([key, entry]) => [key, evidenceTuple(entry)]),
+  [...redirectTargets.entries()].sort(byKey).map(([path, entry]) => [path, evidenceTuple(entry)]),
+];
+
+const headTuple = (head: PolicySnapshotHead | null) => (head ? [hex(head._id), head.headRevision, head.authorizationEpoch, [...head.headPrincipals]] : null);
+
+const evidenceTuple = (entry: PageEntry | undefined) => {
+  if (!entry || entry.kind !== 'ok') return entry?.kind ?? 'missing';
+  const e = entry.evidence;
+  return [
+    hex(e.pageId),
+    e.redirectTo,
+    e.effectiveAccessPolicyId ? hex(e.effectiveAccessPolicyId) : null,
+    e.accessGeneration,
+    e.accessPolicyTransition ? [hex(e.accessPolicyTransition.operationId), e.accessPolicyTransition.kind, e.accessPolicyTransition.fence] : null,
+    e.status,
+    e.creator ? hex(e.creator) : null,
+    e.grant,
+    e.grantedUsers.map(hex),
+  ];
+};
+
+/** A canonical key over the decision inputs of one Page: equal keys decide equally. `revision` / `currentRevision` are not among them. */
+export const decisionEvidenceKey = (evidence: DecisionPageEvidence): string => JSON.stringify(evidenceTuple({ kind: 'ok', evidence }));
+
+declare const modelAccessHandleBrand: unique symbol;
+/** Opaque handle to one resolved model-authority snapshot; its contents never leave this module. */
+export type ModelAccessHandle = { readonly [modelAccessHandleBrand]: true };
+
+interface HandleData {
+  actorId: Types.ObjectId;
+  actorHex: string;
+  actorGeneration: number;
+  authorityMode: RequestAuthority['mode'];
+  authorityVersion: number;
+  /** Set when `everyone` is missing or malformed: nothing can be decided. */
+  broken: boolean;
+  roleHexes: ReadonlySet<string>;
+  claimHexes: ReadonlySet<string>;
+  scope: { kind: 'page'; ids: readonly Types.ObjectId[]; hexes: ReadonlySet<string> } | { kind: 'query' };
+  pages: Map<string, PageEntry>;
+  redirectTargets: Map<string, PageEntry>;
+  policies: Map<string, PolicyEntry>;
+  directPolicyHexes: readonly string[];
+  claimPairs: readonly { pageHex: string; policyHex: string }[];
+  fingerprint: string;
+}
+
+const handles = new WeakMap<object, HandleData>();
+
+const dataOf = (handle: ModelAccessHandle): HandleData => {
+  const data = handles.get(handle);
+  if (!data) throw new AuthorizationModelError('foreign-handle', 'not an access handle issued by the evaluator');
+  return data;
+};
+
+export type ResolveModelAccessContextResult =
+  | { kind: 'ok'; handle: ModelAccessHandle }
+  | { kind: 'denied'; reason: 'actor-unavailable' }
+  | { kind: 'unstable'; attempts: 3 };
+
+interface GatherInput {
+  crowi: Crowi;
+  actorId: Types.ObjectId;
+  scope: AccessScope;
+  withGrants: boolean;
+}
+
+/** One pass over every version owner. `withGrants: false` is the cheap re-read: tuples only, since a head tuple pins its immutable grants. */
+async function gather(input: GatherInput): Promise<HandleData | 'inactive'> {
+  const { crowi, actorId, scope } = input;
+  // The authority is a version owner like every other input: it is read here, not carried in from the caller,
+  // so a change between two passes shows up in the fingerprint.
+  const authority = readRequestAuthority(crowi);
+  if (!(await readActiveUserPrimary(crowi, actorId))) return 'inactive';
+
+  const everyone = await readEveryoneRole(crowi);
+  const broken = !everyone || everyone.membership !== 'implicit-all' || !everyone.protected || everyone.normalizedName !== 'everyone';
+  const state: UserAuthorizationSnapshot = await readUserAuthorizationState(crowi, actorId);
+
+  const activeRoleHexes = new Set<string>();
+  if (state.roleIds.length > 0) {
+    let after: Types.ObjectId | undefined;
+    do {
+      const page = await readActiveRoles(crowi, { ids: state.roleIds, after });
+      for (const role of page.items) activeRoleHexes.add(hex(role._id));
+      after = page.next ?? undefined;
+    } while (after);
+  }
+  const roleHexes = new Set(activeRoleHexes);
+  if (everyone && !broken) roleHexes.add(hex(everyone._id));
+  const claimHexes = new Set(state.claims.map((c) => hex(c.pageId)));
+
+  let scopePages: ScopePages;
+  const policies = new Map<string, PolicyEntry>();
+  let directPolicyHexes: string[] = [];
+  const claimPairs: { pageHex: string; policyHex: string }[] = [];
+  const policyIdsToLoad = new Map<string, Types.ObjectId>();
+
+  const collectPolicy = (entry: PageEntry | undefined) => {
+    if (entry?.kind === 'ok' && entry.evidence.effectiveAccessPolicyId)
+      policyIdsToLoad.set(hex(entry.evidence.effectiveAccessPolicyId), entry.evidence.effectiveAccessPolicyId);
+  };
+
+  let scopeData: HandleData['scope'];
+  if (scope.kind === 'page') {
+    const ids = scope.pageIds;
+    scopeData = { kind: 'page', ids, hexes: new Set(ids.map(hex)) };
+    scopePages = await loadScopePages(crowi, scope, []);
+    for (const entry of scopePages.pages.values()) collectPolicy(entry);
+    for (const entry of scopePages.redirectTargets.values()) collectPolicy(entry);
+  } else {
+    scopeData = { kind: 'query' };
+    const principalKeys = [
+      principalKeyOf({ principalType: 'user', principalId: hex(actorId) }),
+      ...[...roleHexes].map((principalId) => principalKeyOf({ principalType: 'role', principalId })),
+    ];
+    const direct: string[] = [];
+    let after: Types.ObjectId | undefined;
+    do {
+      const page = await readPolicyHeadsByPrincipals(crowi, { principalKeys, after });
+      for (const head of page.items) {
+        policies.set(hex(head._id), await resolveHead(crowi, head, input.withGrants));
+        direct.push(hex(head._id));
+      }
+      after = page.next ?? undefined;
+    } while (after);
+    directPolicyHexes = direct;
+
+    scopePages = await loadScopePages(
+      crowi,
+      scope,
+      state.claims.map((c) => c.pageId),
+    );
+    for (const [pageHex, entry] of scopePages.pages) {
+      if (entry.kind !== 'ok' || !entry.evidence.effectiveAccessPolicyId) continue;
+      claimPairs.push({ pageHex, policyHex: hex(entry.evidence.effectiveAccessPolicyId) });
+      collectPolicy(entry);
+    }
+    claimPairs.sort((a, b) => (a.pageHex < b.pageHex ? -1 : a.pageHex > b.pageHex ? 1 : a.policyHex < b.policyHex ? -1 : a.policyHex > b.policyHex ? 1 : 0));
+  }
+
+  for (const [key, id] of policyIdsToLoad) {
+    if (!policies.has(key)) policies.set(key, await loadPolicyEntry(crowi, id, input.withGrants));
+  }
+
+  const fingerprint = JSON.stringify([
+    hex(actorId),
+    everyone ? [hex(everyone._id), everyone.membership, everyone.protected, everyone.normalizedName] : null,
+    [...activeRoleHexes].sort(),
+    [state.generation, state.roleIds.map(hex).sort(), state.claims.map((c) => hex(c.pageId)).sort()],
+    [authority.mode, authority.version],
+    ...scopePagesTuple(scopePages),
+    [...policies.entries()].sort(byKey).map(([key, entry]) => [key, entry.head ? headTuple(entry.head) : [entry.kind === 'unresolved' ? entry.code : null]]),
+    directPolicyHexes,
+  ]);
+
+  return {
+    actorId,
+    actorHex: hex(actorId),
+    actorGeneration: state.generation,
+    authorityMode: authority.mode,
+    authorityVersion: authority.version,
+    broken,
+    roleHexes,
+    claimHexes,
+    scope: scopeData,
+    pages: scopePages.pages,
+    redirectTargets: scopePages.redirectTargets,
+    policies,
+    directPolicyHexes,
+    claimPairs,
+    fingerprint,
+  };
+}
+
+/**
+ * Resolve one actor's model-authority snapshot for a page set or a query. The actor must be an active
+ * user; then the actor's Roles, exact claims, the policies and the Pages in scope are read from the
+ * primary, and every version owner is read AGAIN before the snapshot is returned — if anything differs
+ * the whole attempt is discarded, at most three times. A page-scoped snapshot whose policy cannot be
+ * verified denies only the affected Pages; a query-scoped one refuses outright, because a query cannot
+ * silently omit a policy it failed to read.
+ */
+export async function resolveModelAccessContext(crowi: Crowi, actorId: Types.ObjectId, scope: AccessScope): Promise<ResolveModelAccessContextResult> {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const first = await gather({ crowi, actorId, scope, withGrants: true });
+    if (first === 'inactive') return { kind: 'denied', reason: 'actor-unavailable' };
+    const second = await gather({ crowi, actorId, scope, withGrants: false });
+    if (second === 'inactive') return { kind: 'denied', reason: 'actor-unavailable' };
+    if (first.fingerprint !== second.fingerprint) continue;
+
+    // The Pages are read last, after every other version owner was verified again: a Page that changes while
+    // the actor, Roles or policies were being re-read must not be paired with the evidence read before it.
+    const finalPages = await loadScopePages(
+      crowi,
+      scope,
+      [...first.claimHexes].map((claimHex) => new Types.ObjectId(claimHex)),
+    );
+    if (JSON.stringify(scopePagesTuple(finalPages)) !== JSON.stringify(scopePagesTuple(first))) continue;
+
+    // Last read of the authority: a mode or version that moved during the passes above leaves this snapshot
+    // describing an authority that is no longer in force.
+    const settled = readRequestAuthority(crowi);
+    if (settled.mode !== first.authorityMode || settled.version !== first.authorityVersion) continue;
+
+    if (scope.kind === 'query') {
+      const unresolved = [...first.policies.entries()].filter(([key, entry]) => entry.kind === 'unresolved' && first.directPolicyHexes.includes(key));
+      if (first.broken || unresolved.length > 0) {
+        throw new AuthorizationUnavailableError(
+          unresolved.map(([key]) => key),
+          first.broken
+            ? ['everyone-invalid', ...unresolved.map(([, e]) => (e.kind === 'unresolved' ? e.code : ''))]
+            : unresolved.map(([, e]) => (e.kind === 'unresolved' ? e.code : '')),
+        );
+      }
+    }
+    const handle = Object.freeze({}) as ModelAccessHandle;
+    handles.set(handle, first);
+    return { kind: 'ok', handle };
+  }
+  return { kind: 'unstable', attempts: 3 };
+}
+
+/** Public read fields of a handle that the facade mirrors onto its own opaque context. */
+export function describeModelHandle(handle: ModelAccessHandle): { actorId: Types.ObjectId; actorGeneration: number; authorityVersion: number } {
+  const data = dataOf(handle);
+  return { actorId: data.actorId, actorGeneration: data.actorGeneration, authorityVersion: data.authorityVersion };
+}
+
+/** The actor's effective level under one policy: an exact user binding replaces everything, else the maximum over their Roles, `everyone` and — for a claimed Page — `linkClaimant`. */
+function effectiveLevel(data: HandleData, bindings: readonly CanonicalPageAccessBinding[], pageHex: string | null): PagePermissionLevel {
+  let max: PagePermissionLevel = 'none';
+  let exact: PagePermissionLevel | null = null;
+  for (const binding of bindings) {
+    if (binding.principalType === 'role') {
+      if (data.roleHexes.has(binding.principalId)) max = maxLevel(max, binding.level);
+    } else if (binding.principalType === 'linkClaimant') {
+      if (pageHex !== null && data.claimHexes.has(pageHex)) max = maxLevel(max, binding.level);
+    } else if (binding.principalId === data.actorHex) {
+      exact = binding.level;
+    }
+  }
+  return exact ?? max;
+}
+
+export interface ModelDecisionOptions extends Omit<AuthorizePageReadOptions, 'lifecycle'> {
+  /** Internal lifecycle selector; the public options only allow `live` and `any`. */
+  lifecycle?: ReadLifecycle;
+  /** `'pair'` applies the redirect stub/target rule of a point read; batch decisions leave it off. */
+  redirect?: 'pair';
+}
+
+/** Decide one Page (already known real, i.e. its own redirect ignored) from a handle's captured evidence. */
+function decideEvidence(data: HandleData, evidence: DecisionPageEvidence, level: PagePermissionLevel, opts: ModelDecisionOptions): Decision {
+  if (isHiddenByLifecycle(evidence, data.actorId, opts.lifecycle ?? 'live')) return 'deny-hidden';
+  if (evidence.effectiveAccessPolicyId === null) return 'deny-hidden';
+  const policy = data.policies.get(hex(evidence.effectiveAccessPolicyId));
+  if (!policy || policy.kind !== 'ok') return 'deny-hidden';
+
+  const effective = effectiveLevel(data, policy.bindings, hex(evidence.pageId));
+  // Below READ the Page is hidden, not merely forbidden: the existing existence-hiding outcome.
+  if (compareLevel(effective, 'read') < 0) return 'deny-hidden';
+  if (compareLevel(effective, level) < 0) return 'deny-forbidden';
+  if (evidence.accessPolicyTransition !== null && !opts.reentry) return 'pending';
+  return 'allow';
+}
+
+/**
+ * The model decision for one Page of a resolved handle. Batch semantics by default: a redirect stub is
+ * hidden. With `redirect: 'pair'` (a point read) the stub is revealed only when both the stub and its
+ * target authorize — anything else about either side hides the relationship itself.
+ */
+export function decideByModel(pageId: Types.ObjectId, handle: ModelAccessHandle, level: PagePermissionLevel, opts: ModelDecisionOptions = {}): Decision {
+  const data = dataOf(handle);
+  if (level === 'none' || data.broken) return 'deny-hidden';
+  if (data.scope.kind !== 'page' || !data.scope.hexes.has(hex(pageId))) return 'deny-hidden';
+  const entry = data.pages.get(hex(pageId));
+  if (!entry || entry.kind !== 'ok') return 'deny-hidden';
+  const evidence = entry.evidence;
+
+  if (evidence.redirectTo === null) return decideEvidence(data, evidence, level, opts);
+  if (opts.redirect !== 'pair') return 'deny-hidden';
+
+  const target = data.redirectTargets.get(evidence.redirectTo);
+  if (!target || target.kind !== 'ok' || target.evidence.pageId.equals(evidence.pageId)) return 'deny-hidden';
+  const stubDecision = decideEvidence(data, evidence, level, opts);
+  const targetDecision = decideEvidence(data, target.evidence, level, opts);
+  return stubDecision === 'allow' && targetDecision === 'allow' ? 'allow' : 'deny-hidden';
+}
+
+/** The canonical authorization sets a query (or a search) needs for one level. */
+export function collectModelAuthorizationSets(
+  handle: ModelAccessHandle,
+  level: PagePermissionLevel,
+): { allowedPolicyIds: string[]; allowedClaims: { pageId: string; policyId: string }[] } {
+  const data = dataOf(handle);
+  if (data.scope.kind !== 'query') throw new AuthorizationModelError('wrong-scope', 'authorization sets require a query-scoped handle');
+  if (level === 'none' || data.broken) return { allowedPolicyIds: [], allowedClaims: [] };
+
+  // Only what the direct principal discovery itself lets through, after the exact-user override, earns a
+  // whole-policy arm. Reaching a policy through a claim never widens it to the Pages nobody claimed.
+  const allowedPolicyIds = data.directPolicyHexes
+    .filter((key) => {
+      const entry = data.policies.get(key);
+      return entry?.kind === 'ok' && compareLevel(effectiveLevel(data, entry.bindings, null), level) >= 0;
+    })
+    .sort();
+  const direct = new Set(allowedPolicyIds);
+
+  const allowedClaims: { pageId: string; policyId: string }[] = [];
+  for (const { pageHex, policyHex } of data.claimPairs) {
+    if (direct.has(policyHex)) continue;
+    const entry = data.policies.get(policyHex);
+    if (entry?.kind !== 'ok') continue;
+    if (compareLevel(effectiveLevel(data, entry.bindings, pageHex), level) >= 0) allowedClaims.push({ pageId: pageHex, policyId: policyHex });
+  }
+  return { allowedPolicyIds, allowedClaims };
+}
+
+/**
+ * The query predicate for one level: real Pages, no transition marker, inside the lifecycle whitelist, and
+ * either under a policy the actor's principals earn outright or exactly one claimed Page under its current
+ * policy. Every clause is an equality on state the point decision reads, which is what keeps the two equal.
+ */
+export function buildModelReadPredicate(handle: ModelAccessHandle, level: PagePermissionLevel, opts: ModelDecisionOptions = {}): QueryFilter<PageDocument> {
+  const data = dataOf(handle);
+  if (data.broken) throw new AuthorizationUnavailableError([], ['everyone-invalid']);
+  const { allowedPolicyIds, allowedClaims } = collectModelAuthorizationSets(handle, level);
+  const arms: Record<string, unknown>[] = [];
+  for (const chunk of chunked(allowedPolicyIds, POLICY_ID_INLINE_CHUNK)) {
+    arms.push({ effectiveAccessPolicyId: { $in: chunk.map((id) => new Types.ObjectId(id)) } });
+  }
+  for (const chunk of chunked(allowedClaims, CLAIM_PAIR_INLINE_CHUNK)) {
+    arms.push({
+      $or: chunk.map((pair) => ({ _id: new Types.ObjectId(pair.pageId), redirectTo: null, effectiveAccessPolicyId: new Types.ObjectId(pair.policyId) })),
+    });
+  }
+  if (arms.length === 0) return { _id: { $in: [] } } as QueryFilter<PageDocument>;
+  return {
+    $and: [{ redirectTo: null }, { accessPolicyTransition: null }, buildLifecycleClause(data.actorId, opts.lifecycle ?? 'live'), { $or: arms }],
+  } as unknown as QueryFilter<PageDocument>;
+}
+
+export type ModelPageDescription =
+  | {
+      kind: 'ok';
+      pageId: Types.ObjectId;
+      pageAccessGeneration: number;
+      effectivePolicyId: Types.ObjectId;
+      policyAuthorizationEpoch: number;
+      status: DecisionPageEvidence['status'];
+      creator: Types.ObjectId | null;
+    }
+  | { kind: 'unversioned'; code: 'malformed-page-evidence' | 'unresolved-policy' };
+
+/** What the facade needs to mint a model access vector for one in-scope Page, or why none can be minted. */
+export function describeModelPage(handle: ModelAccessHandle, pageId: Types.ObjectId): ModelPageDescription {
+  const data = dataOf(handle);
+  const entry = data.scope.kind === 'page' && data.scope.hexes.has(hex(pageId)) ? data.pages.get(hex(pageId)) : undefined;
+  if (!entry || entry.kind !== 'ok') return { kind: 'unversioned', code: 'malformed-page-evidence' };
+  const evidence = entry.evidence;
+  if (data.broken || evidence.effectiveAccessPolicyId === null) return { kind: 'unversioned', code: 'unresolved-policy' };
+  const policy = data.policies.get(hex(evidence.effectiveAccessPolicyId));
+  if (!policy || policy.kind !== 'ok') return { kind: 'unversioned', code: 'unresolved-policy' };
+  return {
+    kind: 'ok',
+    pageId: evidence.pageId,
+    pageAccessGeneration: evidence.accessGeneration,
+    effectivePolicyId: evidence.effectiveAccessPolicyId,
+    policyAuthorizationEpoch: policy.head.authorizationEpoch,
+    status: evidence.status,
+    creator: evidence.creator,
+  };
+}
+
+/** Whether a later read of a Page still shows the decision inputs the handle captured for it. */
+export function modelHandleRestsOnEvidence(handle: ModelAccessHandle, pageId: Types.ObjectId, later: DecisionPageEvidence): boolean {
+  const entry = dataOf(handle).pages.get(hex(pageId));
+  return entry?.kind === 'ok' && decisionEvidenceKey(entry.evidence) === decisionEvidenceKey(later);
+}
+
+/** Marker check used to drop every recipient without resolving a single actor. */
+export const hasTransitionMarker = (evidence: DecisionPageEvidence): boolean => evidence.accessPolicyTransition !== null;
