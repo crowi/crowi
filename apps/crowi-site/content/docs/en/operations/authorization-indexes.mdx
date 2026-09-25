@@ -1,0 +1,56 @@
+---
+title: Repairing the authorization indexes
+description: How to recognize and fix a startup that stops on an index conflict
+---
+
+On every start, Crowi creates the collections and indexes of the page authorization model and of the `pages` collection, then verifies that an index with the declared keys and options exists for each declared index. An index with **the same keys but different options** (for example a non-unique index on `path`) that sits alongside does not stop startup as long as the declared index exists. Crowi stops starting when building a declared index collides with an existing one (`mongoCode` `85` or `86`), or when no index with the declared keys and options exists.
+
+Only the startup stops. No data is changed and no authorization decision changes.
+
+## Recognizing a conflict
+
+The startup log carries one line of this shape:
+
+```text
+authorization index bootstrap failed: collection=pages step=create-indexes-failed mongoCode=86 indexes=path_1
+```
+
+Four fields matter:
+
+| Field | Meaning |
+| ----- | ------- |
+| `collection` | The collection at fault: `pages`, or one of the authorization collections such as `roles` |
+| `step` | The stage that stopped. See the table below |
+| `mongoCode` | The MongoDB error code. `85` is an index options mismatch and `86` is an index with the same name but different keys |
+| `indexes` | The conflicting index names. Pass them to `dropIndex` in the next section |
+
+| `step` | Meaning |
+| ------ | ------- |
+| `create-collection-failed` | The collection could not be created. Check `mongoCode`, for example a permissions error |
+| `create-indexes-failed` | An index could not be built. A `mongoCode` of `85` or `86` is a conflict |
+| `index-missing` | The post-build check did not find an index with an expected key |
+| `index-option-mismatch` | Indexes with an expected key exist, but none carries the expected options (uniqueness or partial filter) |
+
+When two Crowi instances start for the first time at once, the one that loses the race to create a collection does not fail: it continues straight to verifying the indexes.
+
+## Repair steps
+
+1. Look at the conflicting index.
+
+   ```javascript
+   db.pages.getIndexes()
+   ```
+
+2. Drop the index named in the `indexes` field of the log.
+
+   ```javascript
+   db.pages.dropIndex("path_1")
+   ```
+
+3. Restart Crowi. The index is rebuilt with the declared options.
+
+`path_1` is the index that guarantees `path` is unique. Between the drop and the rebuild, duplicate `path` values are not prevented. Do the drop and the restart back to back, during a quiet period. If duplicate `path` values already exist, the rebuild fails on the uniqueness violation, so resolve the duplicate pages first.
+
+## Indexes you can leave alone
+
+Indexes Crowi does not declare are outside the check and are never dropped. If `liker_1` or `seenUsers_1`, built by an earlier version, are still present, startup is not affected. You may remove them whenever you like; Crowi behaves the same either way.
