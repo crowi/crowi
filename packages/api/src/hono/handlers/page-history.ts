@@ -4,7 +4,7 @@ import Debug from 'debug';
 import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
-import { isTransitionalPageStatus, visiblePageGrantOr } from 'src/models/page';
+import { isDraftStatusHiddenFrom, isTransitionalPageStatus, visiblePageGrantOr } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
 import { type PageHistoryCursor, PageHistoryCorruptionError, PageHistoryCursorError, decodeCursor, readPageHistory } from 'src/service/page-history/read';
 
@@ -70,7 +70,7 @@ export const registerPageHistoryRoutes = <E extends OpenAPIHono<CrowiHonoBinding
 
     // A draft is visible only to its author — mirroring the page reads keeps
     // history from leaking that a draft exists.
-    const isHiddenDraft = visible != null && visible.status === 'draft' && String(visible.creator ?? '') !== String(user._id);
+    const isHiddenDraft = visible != null && isDraftStatusHiddenFrom(visible.status, visible.creator, user._id);
     if (visible == null || isHiddenDraft || isTransitionalPageStatus(visible.status)) {
       return c.json({ error: { code: 'PAGE_NOT_FOUND' as const, message: 'Page not found' as const } }, 404);
     }

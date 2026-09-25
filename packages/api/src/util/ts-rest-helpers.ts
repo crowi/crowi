@@ -3,6 +3,7 @@ import { UserPublicStatus } from '@crowi/api-contract';
 import type { RenderActor } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import type { PageDocument } from 'src/models/page';
+import { isDraftStatusHiddenFrom, pageCreatorId } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
 
 /**
@@ -177,11 +178,8 @@ interface PageFindByIdLike {
  * unattributable draft is hidden from everyone rather than shown to anyone,
  * and `isCreator` would throw on the missing ref anyway.
  */
-export const isDraftHiddenFrom = (page: PageDocument, user: UserDocument | null | undefined): boolean => {
-  if (!page.isDraft()) return false;
-  if (!user || !page.creator) return true;
-  return !page.isCreator(user);
-};
+export const isDraftHiddenFrom = (page: PageDocument, user: UserDocument | null | undefined): boolean =>
+  isDraftStatusHiddenFrom(page.status, pageCreatorId(page), user?._id);
 
 /**
  * DC-5 (`feature-revision-page-ref`): resolve the page that OWNS a revision
@@ -205,7 +203,10 @@ export const resolveGrantedRevisionOwner = async (
 ): Promise<PageDocument | null> => {
   if (!pageId) return null;
   const page = (await Page.findById(pageId).exec()) as PageDocument | null;
-  if (!page || !page.isGrantedFor(user)) return null;
+  if (!page) return null;
+  // The draft rule runs first: `isGrantedFor` reaches `isCreator`, which throws
+  // on a creator-less non-public draft instead of hiding it.
   if (isDraftHiddenFrom(page, user)) return null;
+  if (!page.isGrantedFor(user)) return null;
   return page;
 };

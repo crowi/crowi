@@ -71,6 +71,19 @@ describe('GET /api/pages/:pageId/history', () => {
     expect(revisionFind).not.toHaveBeenCalled();
   });
 
+  it('returns 404 for a creator-less draft before querying history (RFC-0026 draft helper)', async () => {
+    const pageId = new Types.ObjectId();
+    await crowi.model('Page').collection.insertOne({ _id: pageId, path: `${PATH_PREFIX}creatorless-draft`, status: 'draft', grant: 1, grantedUsers: [] });
+    const revisionFind = jest.spyOn(crowi.model('Revision'), 'find');
+
+    const res = await request(app).get(`/api/pages/${pageId}/history`).set(authHeaders(ownerToken));
+
+    // An unattributable draft is hidden from every caller, not treated as anyone's own.
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+    expect(revisionFind).not.toHaveBeenCalled();
+  });
+
   it('classifies an authorization lookup failure as 500 with pageId', async () => {
     const pageId = String(new Types.ObjectId());
     jest.spyOn(crowi.model('Page'), 'findOne').mockReturnValueOnce({

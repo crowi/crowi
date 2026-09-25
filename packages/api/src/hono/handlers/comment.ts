@@ -130,7 +130,7 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
           // `isDraftHiddenFrom`). Both collapse to 404 so a draft's existence
           // is not leaked.
           const page = (await Page.findPageById(page_id!)) as PageDocument | null;
-          if (!page || !page.isGrantedFor(user) || isDraftHiddenFrom(page, user)) {
+          if (!page || isDraftHiddenFrom(page, user) || !page.isGrantedFor(user)) {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
           comments = await Comment.getCommentsByPageId(new Types.ObjectId(page_id!));

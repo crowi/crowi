@@ -217,6 +217,19 @@ describe('Routes /api/backlinks (Hono)', () => {
       expect(otherFromPageIds).toContain(hiddenSource._id);
     });
 
+    it('drops a backlink whose source is a creator-less draft instead of failing (RFC-0026 draft helper)', async () => {
+      const target = await createPageViaApi(accessToken, `${PATH_PREFIX}target-creatorless`, '# target');
+      const source = await createPageViaApi(accessToken, `${PATH_PREFIX}src-creatorless`, `<${target.path}>`);
+      await waitForBacklinkCount(target._id, 1, accessToken);
+
+      // The source loses its creator and becomes a draft: nobody can be its author, so every viewer misses it.
+      await crowi.model('Page').collection.updateOne({ _id: new Types.ObjectId(source._id) }, { $set: { status: 'draft', grant: 1 }, $unset: { creator: '' } });
+
+      const res = await request(app).get('/api/backlinks').set(authHeaders(accessToken)).query({ page_id: target._id, limit: 100 });
+      expect(res.status).toBe(200);
+      expect(res.body.backlinks).toEqual([]);
+    });
+
     it('applies the draft filter and the grant filter together', async () => {
       const target = await createPageViaApi(accessToken, `${PATH_PREFIX}target-combined`, '# target');
       const source = await createPageViaApi(accessToken, `${PATH_PREFIX}src-combined`, `<${target.path}>`);

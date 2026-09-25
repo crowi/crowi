@@ -21,7 +21,8 @@ import Debug from 'debug';
 import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
-import { type PageDocument, STATUS_DRAFT } from 'src/models/page';
+import type { PageDocument } from 'src/models/page';
+import { isDraftStatusHiddenFrom } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
 import { isPopulatedUser, isValidObjectId, loadGrantedPage, toISOStringOrNull, toStringId, toUserPublic } from 'src/util/ts-rest-helpers';
 
@@ -50,10 +51,8 @@ const isPopulatedFromPage = (value: unknown): value is PageDocument => {
  * backlink so a draft can never leak its existence / path through
  * another user's backlink view.
  */
-const isHiddenDraftFromPage = (fromPage: { status?: string; creator?: Types.ObjectId | string }, viewerId: string): boolean => {
-  if (fromPage.status !== STATUS_DRAFT) return false;
-  return fromPage.creator?.toString() !== viewerId;
-};
+const isHiddenDraftFromPage = (fromPage: { status?: string; creator?: Types.ObjectId | string }, viewerId: string): boolean =>
+  isDraftStatusHiddenFrom(fromPage.status, fromPage.creator, viewerId);
 
 const isPopulatedFromRevision = (value: unknown): value is { _id: Types.ObjectId | string; author?: unknown } => {
   return !!value && typeof value === 'object' && '_id' in value;

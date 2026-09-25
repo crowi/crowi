@@ -57,6 +57,7 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
 import { pageToResponse, populatePageRelationData } from 'src/util/page-response';
+import { isDraftHiddenFrom } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
@@ -178,7 +179,7 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
         // creator. `deleted` (and any other status) falls outside this and
         // is dropped — soft-deleted pages must never surface in search
         // results even if a reindex gap left them in the index.
-        const isVisibleByStatus = populated.isPublished() || (populated.isDraft() && populated.isCreator(user));
+        const isVisibleByStatus = populated.isDraft() ? !isDraftHiddenFrom(populated, user) : populated.isPublished();
         if (!isVisibleByStatus) continue;
         authorizedHits.push({ hit, page: populated });
       }

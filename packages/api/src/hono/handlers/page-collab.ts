@@ -37,9 +37,9 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
-import { STATUS_DELETED, STATUS_DRAFT } from 'src/models/page';
+import { STATUS_DELETED } from 'src/models/page';
 import { checkEditorCap } from 'src/util/collab-cap';
-import { isValidObjectId, loadGrantedPage } from 'src/util/ts-rest-helpers';
+import { isDraftHiddenFrom, isValidObjectId, loadGrantedPage } from 'src/util/ts-rest-helpers';
 import { createWsTokenUtil } from 'src/util/ws-token';
 
 import type { CrowiHonoBindings } from '../app';
@@ -78,7 +78,7 @@ export const registerPageCollabRoutes = <E extends OpenAPIHono<CrowiHonoBindings
     // second is the Hocuspocus `onAuthenticate` hook). Collapse "draft
     // owned by someone else" into the same 404 the grant check uses so
     // draft existence is never leaked.
-    if (loaded.page.status === STATUS_DRAFT && !loaded.page.isCreator(user)) {
+    if (isDraftHiddenFrom(loaded.page, user)) {
       debug('getYjsToken rejected: draft page %s not owned by %s', pageId, user._id.toString());
       return c.json(PAGE_NOT_FOUND_BODY, 404);
     }

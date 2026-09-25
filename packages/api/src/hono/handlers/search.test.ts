@@ -499,6 +499,18 @@ describe('Routes /api/search (Hono)', () => {
       });
     });
 
+    it('drops a stale-indexed creator-less draft instead of failing the whole search (RFC-0026 draft helper)', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}creatorless-draft`, '# creatorless-draft-marker');
+      await crowi.model('Page').collection.updateOne({ _id: new Types.ObjectId(page._id) }, { $set: { status: 'draft' }, $unset: { creator: '' } });
+
+      const driver = buildMockDriver({ total: 1, hits: [{ id: page._id, path: page.path }] });
+      await withMockDriver(driver, async () => {
+        const res = await search(accessToken, { q: 'creatorless-draft-marker' });
+        expect(res.status).toBe(200);
+        expect(res.body.data).toEqual([]);
+      });
+    });
+
     it('does not over-filter: a normal published page and a granted GRANT_RESTRICTED page still appear', async () => {
       const publicPage = await createPageViaApi(accessToken, `${PATH_PREFIX}ok-published-public`, '# ok-published-marker');
       const restrictedPage = await createPageViaApi(accessToken, `${PATH_PREFIX}ok-published-restricted`, '# ok-restricted-marker', 2);

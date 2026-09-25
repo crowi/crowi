@@ -148,6 +148,19 @@ describe('Routes /api/pages/drafts (Hono draft)', () => {
       expect(bobRes.body.message).toContain('@draftAlice');
     });
 
+    it('returns the existing opaque occupied response instead of five hundred when a creator-less draft owns the requested path', async () => {
+      const path = `${PATH_PREFIX}creatorless`;
+      await crowi.model('Page').collection.insertOne({ path, status: 'draft', grant: 1, grantedUsers: [] });
+
+      const res = await request(app).post('/api/pages/drafts').set(authHeaders(aliceToken)).send({ path });
+
+      // The same conflict answer as another user's draft, with no owner to disclose and no identifiers leaked.
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('path_taken_by_draft');
+      expect(res.body.owner).toEqual({ id: '', username: 'unknown', displayName: 'unknown' });
+      expect(JSON.stringify(res.body)).not.toMatch(/[0-9a-f]{24}/);
+    });
+
     it('is idempotent for the same author on their own draft path', async () => {
       const path = `${PATH_PREFIX}idempotent`;
       const first = await request(app).post('/api/pages/drafts').set(authHeaders(aliceToken)).send({ path });

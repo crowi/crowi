@@ -116,6 +116,51 @@ describe('Routes /api/comments (Hono)', () => {
     });
   });
 
+  describe('creator-less drafts (RFC-0026 draft helper)', () => {
+    it('hides a creator-less restricted draft before invoking legacy grant or creator evaluation', async () => {
+      // A restricted draft with no `creator`: `isGrantedFor` reaches `isCreator`, which throws on the missing ref.
+      const pageId = new Types.ObjectId();
+      await Page.collection.insertOne({ _id: pageId, path: `${PATH_PREFIX}creatorless`, status: 'draft', grant: 2, grantedUsers: [] });
+      const commentId = new Types.ObjectId();
+      await Comment.collection.insertOne({
+        _id: commentId,
+        page: pageId,
+        creator: otherUserId,
+        comment: 'orphan note',
+        revision: new Types.ObjectId(),
+        commentPosition: -1,
+        createdAt: new Date(),
+      });
+
+      const grantSpy = jest.spyOn(Page.prototype, 'isGrantedFor');
+      const creatorSpy = jest.spyOn(Page.prototype, 'isCreator');
+      try {
+        const listed = await request(app).get('/api/comments').query({ page_id: pageId.toString() }).set(authHeaders(accessToken));
+        expect(listed.status).toBe(404);
+        expect(listed.body.error.code).toBe('PAGE_NOT_FOUND');
+
+        const deleted = await request(app)
+          .delete('/api/comments')
+          .set(authHeaders(accessToken))
+          .send({ comment_id: commentId.toString(), page_id: pageId.toString() });
+        expect(deleted.status).toBe(404);
+        expect(await Comment.countDocuments({ _id: commentId })).toBe(1);
+
+        // The hidden answer came from the draft rule alone: neither legacy evaluator ran.
+        expect(grantSpy).not.toHaveBeenCalled();
+        expect(creatorSpy).not.toHaveBeenCalled();
+      } finally {
+        grantSpy.mockRestore();
+        creatorSpy.mockRestore();
+      }
+
+      // A normal restricted page keeps its existing answers: the owner lists, another user is 404 and delete is 403.
+      const normal = await createTestPage(`${PATH_PREFIX}normal-restricted`, '# restricted', 2);
+      expect((await request(app).get('/api/comments').query({ page_id: normal.pageId }).set(authHeaders(accessToken))).status).toBe(200);
+      expect((await request(app).get('/api/comments').query({ page_id: normal.pageId }).set(authHeaders(otherAccessToken))).status).toBe(404);
+    });
+  });
+
   describe('GET /api/comments', () => {
     it('returns 401 when no Authorization header is provided', async () => {
       const res = await request(app).get('/api/comments').query({ page_id: '000000000000000000000000' }).set('Content-Type', 'application/json');

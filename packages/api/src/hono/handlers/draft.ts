@@ -37,7 +37,7 @@ import Debug from 'debug';
 import type Crowi from 'src/crowi';
 import { GRANT_PUBLIC, type PageDocument, STATUS_DRAFT } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
-import { isValidObjectId, toISOStringOrNull } from 'src/util/ts-rest-helpers';
+import { isDraftHiddenFrom, isValidObjectId, toISOStringOrNull } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { applyScope } from '../middleware/require-scope';
@@ -116,10 +116,13 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           if (existing.status !== STATUS_DRAFT) {
             return c.json({ error: 'path_taken' as const, message: `A page already exists at ${path}.` }, 400);
           }
-          if (existing.isCreator(user)) {
+          // A creator-less draft is hidden from every caller, so it lands in the
+          // "occupied by another user" answer below instead of throwing from
+          // `isCreator`; it resolves to no owner and yields the opaque body.
+          if (!isDraftHiddenFrom(existing, user)) {
             return c.json({ pageId: existing._id.toString() }, 201);
           }
-          const owner = (await User.findById(existing.creator)) as UserDocument | null;
+          const owner = existing.creator ? ((await User.findById(existing.creator)) as UserDocument | null) : null;
           return c.json(
             {
               error: 'path_taken_by_draft' as const,
