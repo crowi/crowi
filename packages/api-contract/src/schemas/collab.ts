@@ -109,6 +109,66 @@ export const WsTokenPayloadSchema = z.object({
 });
 export type WsTokenPayload = z.infer<typeof WsTokenPayloadSchema>;
 
+const ObjectIdHexSchema = z.string().regex(/^[0-9a-f]{24}$/);
+const Sha256HexSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
+export const SerializedLegacyAccessVectorV1Schema = z
+  .object({
+    version: z.literal(1),
+    authorityMode: z.literal('legacy'),
+    pageId: ObjectIdHexSchema,
+    pageAccessGeneration: z.number().int().nonnegative(),
+    effectivePolicyId: ObjectIdHexSchema.nullable(),
+    actorId: ObjectIdHexSchema,
+    authorityVersion: z.number().int().nonnegative(),
+    legacyPageAuthorizationDigest: Sha256HexSchema,
+  })
+  .strict();
+
+export const SerializedModelAccessVectorV1Schema = z
+  .object({
+    version: z.literal(1),
+    authorityMode: z.literal('model'),
+    pageId: ObjectIdHexSchema,
+    pageAccessGeneration: z.number().int().nonnegative(),
+    effectivePolicyId: ObjectIdHexSchema,
+    policyAuthorizationEpoch: z.number().int().positive(),
+    actorId: ObjectIdHexSchema,
+    actorAuthorizationGeneration: z.number().int().nonnegative(),
+    authorityVersion: z.number().int().nonnegative(),
+    pageLifecycleDigest: Sha256HexSchema,
+  })
+  .strict();
+
+/**
+ * Wire form of an `AccessVector` — the evidence of exactly which authorization state a decision
+ * was made under (RFC-0026). It is an internal, shared contract between the api's decision
+ * service and whatever carries the vector across a boundary (the realtime token, a save, a
+ * checkpoint): deliberately independent of `WsTokenPayloadSchema`, and referenced from no HTTP
+ * route, so it never appears in the OpenAPI document.
+ *
+ * Two variants, discriminated by `authorityMode`. The legacy variant carries a digest of the four
+ * legacy decision inputs and no policy epoch or actor generation, because none exists to invent;
+ * the model variant carries the policy's epoch, the actor's generation and a digest of the Page's
+ * lifecycle inputs. Both are strict: a missing field, an unknown field, an unknown `version` and an
+ * unknown variant are all rejected, and every boundary compares the WHOLE vector with
+ * `equalSerializedAccessVector`, so a change to any single field invalidates it.
+ */
+export const SerializedAccessVectorV1Schema = z.discriminatedUnion('authorityMode', [
+  SerializedLegacyAccessVectorV1Schema,
+  SerializedModelAccessVectorV1Schema,
+]);
+export type SerializedAccessVectorV1 = z.infer<typeof SerializedAccessVectorV1Schema>;
+
+/** Whole-vector equality: same variant and every field equal. There is no partial comparison on purpose. */
+export function equalSerializedAccessVector(a: SerializedAccessVectorV1, b: SerializedAccessVectorV1): boolean {
+  if (a.authorityMode !== b.authorityMode) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => Object.prototype.hasOwnProperty.call(right, key) && left[key] === right[key]);
+}
+
 /**
  * Client → server custom message that triggers a checkpoint Revision
  * inside Hocuspocus. Phase 5 wires this into the Hocuspocus message
