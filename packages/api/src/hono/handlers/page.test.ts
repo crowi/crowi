@@ -7,6 +7,7 @@ import { ARTIFACT_HARD_MAX_BYTES, ARTIFACT_MIN_MAX_BYTES, ARTIFACT_SCRIPT_DIGEST
 import * as artifactIngest from 'src/artifact/ingest';
 import * as artifactPolicy from 'src/artifact/policy';
 import { PageContentTypeConflictError } from 'src/models/page';
+import { deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure } from 'src/test/authorization-fixtures';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { app, crowi, Fixture } from 'src/test/setup';
@@ -6031,5 +6032,89 @@ describe('Routes /api/pages/children (Hono listPageChildren — depth)', () => {
     const res = await request(app).get('/api/pages/children').set(authHeaders(accessToken)).query({ path: MONTH, depth: 5 });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
+  });
+});
+
+describe('Routes /api/pages (explicit update target missing, RFC-0026 phase 1)', () => {
+  const PATH_PREFIX = '/hono-page-target-missing-test/';
+  let Page;
+  let Revision;
+  let accessToken: string;
+
+  beforeAll(async () => {
+    Page = crowi.model('Page');
+    Revision = crowi.model('Revision');
+    ({ accessToken } = await createTestUser({ name: 'TargetMissing Test', username: 'targetMissingTester', email: 'target-missing-tester@example.com' }));
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await cleanupPathPrefix(PATH_PREFIX);
+  });
+
+  const expectSanitized = (res: { body: unknown }, ids: string[]) => {
+    const text = JSON.stringify(res.body);
+    for (const secret of [...ids, '_id', '$set', 'filter', 'matchedCount', 'MongoServerError'])
+      expect({ secret, leaked: text.includes(secret) }).toEqual({ secret, leaked: false });
+  };
+
+  it('maps deletion after load to four hundred PAGE_UPDATE_FAILED without exposing ids filters or commands', async () => {
+    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}update`, '# v1');
+    deletePageRowAfterPrepareRevision(crowi, (target) => String(target._id) === page._id);
+
+    const res = await request(app).put('/api/pages').set(authHeaders(accessToken)).send({ page_id: page._id, body: '# v2' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatchObject({ code: 'PAGE_UPDATE_FAILED', message: 'page write target missing' });
+    expectSanitized(res, [page._id, page.path]);
+    expect(await Page.countDocuments({ path: page.path })).toBe(0);
+  });
+
+  it('maps a driver failure of the explicit pointer update to four hundred PAGE_UPDATE_FAILED without any driver text in the body', async () => {
+    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}driver-failure`, '# v1');
+    const failing = failNativeCalls('pages', 'updateOne', newDriverFailure());
+    const res = await request(app).put('/api/pages').set(authHeaders(accessToken)).send({ page_id: page._id, body: '# v2' });
+    failing.restore();
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatchObject({ code: 'PAGE_UPDATE_FAILED', message: 'authorization model operation failed in page' });
+    const text = JSON.stringify(res.body);
+    for (const leaked of ['not authorized', 'crowi_test', '0123456789abcdef', 'MongoServerError', page._id]) {
+      expect({ leaked, present: text.includes(leaked) }).toEqual({ leaked, present: false });
+    }
+  });
+
+  it('maps deletion after load to four hundred PAGE_REVERT_TO_REVISION_FAILED on revert', async () => {
+    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}revert`, '# v1');
+    const created = await Page.findById(page._id).lean();
+    const target = await Revision.create({
+      path: page.path,
+      page: new Types.ObjectId(page._id),
+      body: '# older body',
+      author: created.creator,
+      contentType: 'markdown',
+    });
+    deletePageRowAfterPrepareRevision(crowi, (target) => String(target._id) === page._id);
+
+    const res = await request(app)
+      .post('/api/pages/revert-to-revision')
+      .set(authHeaders(accessToken))
+      .send({ page_id: page._id, revision_id: target._id.toString() });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatchObject({ code: 'PAGE_REVERT_TO_REVISION_FAILED', message: 'page write target missing' });
+    expectSanitized(res, [page._id, String(target._id), page.path]);
+    expect(await Page.countDocuments({ path: page.path })).toBe(0);
+  });
+
+  it('deletes the Page in the real database after load and before create-path update maps the result to four hundred PAGE_CREATE_FAILED and leaves only the orphan Revision', async () => {
+    const path = `${PATH_PREFIX}create`;
+    deletePageRowAfterPrepareRevision(crowi, (target) => target.path === path);
+
+    const res = await request(app).post('/api/pages').set(authHeaders(accessToken)).send({ path, body: '# created then deleted' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatchObject({ code: 'PAGE_CREATE_FAILED', message: 'page write target missing' });
+    expectSanitized(res, [path]);
+    // The Page is gone, and the Revision that was made durable first is the only trace left.
+    expect(await Page.countDocuments({ path })).toBe(0);
+    expect(await Revision.countDocuments({ path })).toBe(1);
   });
 });

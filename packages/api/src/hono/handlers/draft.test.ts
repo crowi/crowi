@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import request from 'supertest';
@@ -580,6 +580,37 @@ describe('Routes /api/pages/drafts (Hono draft)', () => {
       const res = await request(app).get('/api/pages').query({ path }).set(authHeaders(bobToken));
       expect(res.status).toBe(200);
       expect(res.body.page.path).toBe(path);
+    });
+  });
+
+  describe('a seed revision whose Page row is gone (RFC-0026 phase 1)', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('compensates a draft seed target missing error by removing the Page', async () => {
+      const Page = crowi.model('Page');
+      const Revision = crowi.model('Revision');
+      const path = `${PATH_PREFIX}seed-target-missing`;
+      // The pointer update matches nothing (as it would if another process removed the Page after it was created).
+      const collection = mongoose.model('Page').collection;
+      const original = collection.updateOne.bind(collection);
+      jest.spyOn(collection, 'updateOne').mockImplementation((async (filter: unknown, update: { $set?: Record<string, unknown> }, ...rest: unknown[]) => {
+        if (update.$set && 'revision' in update.$set) return { acknowledged: true, matchedCount: 0, modifiedCount: 0, upsertedCount: 0, upsertedId: null };
+        return (original as (...args: unknown[]) => unknown)(filter, update, ...rest);
+      }) as never);
+      const removePage = jest.spyOn(Page, 'removePage');
+
+      const res = await request(app).post('/api/pages/drafts').set(authHeaders(aliceToken)).send({ path });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'invalid_path', message: 'page write target missing' });
+      // The existing compensation ran, and nothing is left behind: no Page and no orphan Revision.
+      expect(removePage).toHaveBeenCalledTimes(1);
+      expect(await Page.countDocuments({ path })).toBe(0);
+      expect(await Revision.countDocuments({ path })).toBe(0);
+      const text = JSON.stringify(res.body);
+      for (const secret of [aliceId, path, '_id', '$set', 'filter']) expect({ secret, leaked: text.includes(secret) }).toEqual({ secret, leaked: false });
     });
   });
 });

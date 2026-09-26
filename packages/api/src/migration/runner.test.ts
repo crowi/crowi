@@ -1,4 +1,6 @@
-import { crowi } from 'src/test/setup';
+import { PageWriteTargetMissingError } from 'src/models/page';
+import { deletePageRowAfterPrepareRevision } from 'src/test/authorization-fixtures';
+import { crowi, Fixture } from 'src/test/setup';
 import type { MigrationApplicationModel } from 'src/models/migration-application';
 
 import { relocateReservedApiPaths } from './migrations/relocate-reserved-api-paths';
@@ -302,5 +304,61 @@ describe('registered migration severities (regression guard)', () => {
 
   it('keeps relocate-reserved-api-paths cosmetic (a path move is no E11000 hazard; must not gate boot)', () => {
     expect(relocateReservedApiPaths.severity).toBe('cosmetic');
+  });
+});
+
+describe('MigrationRunner.apply — a rewrite target that vanished (RFC-0026 phase 1)', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('aborts the migration and records failed when the rewrite target is missing', async () => {
+    const Page = crowi.model('Page');
+    const Revision = crowi.model('Revision');
+    const [user] = await Fixture.generate('User', [{ name: 'Rewrite Tester', username: 'rewrite-tester', email: 'rewrite-tester@example.com' }]);
+    const page = await Page.createPage('/migration-target-missing/page', 'before', user, {});
+    // The Page row is removed after the rewrite loaded it and prepared the new revision, before the explicit update.
+    deletePageRowAfterPrepareRevision(crowi);
+
+    let laterStage = 0;
+    const def = defineMigration({
+      id: 'frt-rewrite-target-missing',
+      fromVersion: '1.x',
+      toVersion: '2.0',
+      layer: 'preflight',
+      severity: 'blocking',
+      description: 'rewrites a page body that disappears',
+      isPending: async () => true,
+      stages: [
+        {
+          name: 'rewrite',
+          fn: async (ctx: MigrationContext) => {
+            await ctx.rewritePageBody(String(page._id), 'after');
+            return { name: 'rewrite', transformed: 1 };
+          },
+        },
+        {
+          name: 'never-reached',
+          fn: async () => {
+            laterStage += 1;
+            return { name: 'never-reached' };
+          },
+        },
+      ],
+    });
+
+    // The same sanitized error reaches the CLI / boot caller, and the migration stops there.
+    const failure = await new MigrationRunner(crowi).apply(def).catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(PageWriteTargetMissingError);
+    expect(laterStage).toBe(0);
+
+    // The application is recorded as failed, with only the fixed message: no id, path, filter or command.
+    const latest = await MigrationApplication().latestFor('frt-rewrite-target-missing');
+    expect(latest?.result).toBe('failed');
+    expect(latest?.error).toBe('page write target missing');
+    const recorded = JSON.stringify(latest);
+    for (const secret of [String(page._id), '/migration-target-missing', '$set', 'filter'])
+      expect({ secret, leaked: recorded.includes(secret) }).toEqual({ secret, leaked: false });
+    await Revision.deleteMany({ path: /^\/migration-target-missing/ });
   });
 });

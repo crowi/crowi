@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { STATUS_DELETED, STATUS_PUBLISHED, STATUS_RENAMING } from 'src/models/page';
+import { deletePageRowAfterPrepareRevision } from 'src/test/authorization-fixtures';
 import { crowi, Fixture } from 'src/test/setup';
 import { resumeTrashCommand, trashPageCommand } from './trash';
 
@@ -224,6 +225,27 @@ describe('service/page-history/commands/trash (RFC-0021 Phase 2c-2a)', () => {
       expect(action).toBe('resumed');
       const raw = await Page.collection.findOne({ _id: page._id });
       expect(raw.status).toBe(STATUS_DELETED);
+      expect(await PageHistoryEvent.countDocuments({ page: page._id, kind: 'page_trashed' })).toBe(1);
+    });
+  });
+
+  describe('a redirect stub that cannot be written (RFC-0026 phase 1)', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    test('swallows a redirect stub target missing error after soft delete', async () => {
+      const page = await createReadyPage('/trash-cmd/stub-target-missing');
+      deletePageRowAfterPrepareRevision(crowi, (stub) => stub.path === '/trash-cmd/stub-target-missing');
+
+      // The soft delete lands and is reported as landed; the missing stub does not reach the caller.
+      const outcome = await run(page);
+      expect(outcome.status).toBe('committed');
+      expect(outcome).toMatchObject({ redirectCreated: false });
+      const raw = await Page.collection.findOne({ _id: page._id });
+      expect(raw.path).toBe('/trash/trash-cmd/stub-target-missing');
+      expect(raw.status).toBe(STATUS_DELETED);
+      expect(await Page.countDocuments({ path: '/trash-cmd/stub-target-missing' })).toBe(0);
       expect(await PageHistoryEvent.countDocuments({ page: page._id, kind: 'page_trashed' })).toBe(1);
     });
   });

@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { STATUS_PUBLISHED, STATUS_RENAMING } from 'src/models/page';
+import { deletePageRowAfterPrepareRevision } from 'src/test/authorization-fixtures';
 import { crowi, Fixture } from 'src/test/setup';
 import * as contentSequenceModule from '../content-sequence';
 import { renamePageCommand, resumeRenameCommand } from './rename';
@@ -656,6 +657,31 @@ describe('service/page-history/commands/rename (RFC-0021 Phase 2c-2a)', () => {
         expect(raw.pendingHistoryEntry).toBeDefined();
         expect(await PageHistoryEvent.countDocuments({ page: page._id })).toBe(0);
       });
+    });
+  });
+
+  describe('a redirect stub that cannot be written (RFC-0026 phase 1)', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    test('returns false and does not propagate a redirect stub target missing error after durable rename', async () => {
+      const page = await createReadyPage('/rename/stub-target-missing');
+      // The stub Page is created, then vanishes before its first revision is pointed at: the explicit update matches nothing.
+      deletePageRowAfterPrepareRevision(crowi, (stub) => stub.path === '/rename/stub-target-missing');
+
+      const outcome = await run(page, '/rename/stub-target-missing-moved', true);
+
+      // The move is durable and reported as such; the stub is simply not there.
+      expect(outcome.status).toBe('committed');
+      expect(outcome).toMatchObject({ redirectCreated: false });
+      const raw = await Page.collection.findOne({ _id: page._id });
+      expect(raw.path).toBe('/rename/stub-target-missing-moved');
+      expect(raw.historyTransition).toBeNull();
+      expect(await Page.countDocuments({ path: '/rename/stub-target-missing' })).toBe(0);
+      const events = await PageHistoryEvent.find({ page: page._id, kind: 'page_renamed' }).lean();
+      expect(events).toHaveLength(1);
+      expect(events[0].payload).toMatchObject({ redirectCreated: false });
     });
   });
 });

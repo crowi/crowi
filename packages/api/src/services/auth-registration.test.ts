@@ -5,7 +5,9 @@ import { Types } from 'mongoose';
 import request from 'supertest';
 import type { UserDocument } from 'src/models/user';
 import { unlinkFederatedIdentity } from 'src/auth/auth-provider-linking';
-import { createAuthRegistrationTerminal, drainUserActivation, provisionPendingRegistration } from 'src/services/auth-registration';
+import { PageWriteTargetMissingError } from 'src/models/page';
+import { createAuthRegistrationTerminal, drainUserActivation, ensureUserPage, provisionPendingRegistration } from 'src/services/auth-registration';
+import { deletePageRowAfterPrepareRevision } from 'src/test/authorization-fixtures';
 import { app, crowi, Fixture, randomUsername } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 
@@ -2043,5 +2045,31 @@ describe('provisionPendingRegistration / drainUserActivation (RFC-0014 phase 2)'
         expect(resumed.handoffJkt).toBe('fresh-reset-handoff-jkt');
       }
     });
+  });
+});
+
+describe('ensureUserPage — the user Page vanishes during creation (RFC-0026 phase 1)', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('deletes the user Page in the real database after load and before update rechecks absence rethrows the sanitized error and leaves only the orphan Revision', async () => {
+    const Page = crowi.model('Page');
+    const Revision = crowi.model('Revision');
+    const username = randomUsername();
+    const [user] = (await Fixture.generate('User', [{ name: faker.person.fullName(), username, email: faker.internet.email() }])) as UserDocument[];
+    const userPagePath = Page.getUserPagePath(user);
+    // The Page row is removed after it was created and its revision prepared, before the explicit update.
+    deletePageRowAfterPrepareRevision(crowi);
+
+    // The re-check finds no Page, so this is not the idempotent-race case: the same sanitized error is rethrown.
+    const failure = await ensureUserPage(crowi, user).catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(PageWriteTargetMissingError);
+    expect(failure).toMatchObject({ code: 'page-write-target-missing', message: 'page write target missing' });
+    expect(`${(failure as Error).message} ${JSON.stringify(failure)}`).not.toContain(userPagePath);
+    // Only the orphan Revision is left behind.
+    expect(await Page.countDocuments({ path: userPagePath })).toBe(0);
+    expect(await Revision.countDocuments({ path: userPagePath })).toBe(1);
+    await Revision.deleteMany({ path: userPagePath });
   });
 });

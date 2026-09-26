@@ -158,6 +158,26 @@ export function failNativeCalls(collectionName: string, method: string, error: E
   return { restore: () => spy.mockRestore() };
 }
 
+/**
+ * Delete a Page row with the driver, as another process would, right after the Revision for an explicit
+ * update (or a redirect stub, or a seed) is prepared: the Page was loaded or created, its pointer update
+ * has not run yet. `select` limits it to the prepared targets whose row should go; by default every one.
+ */
+export function deletePageRowAfterPrepareRevision(
+  crowi: Crowi,
+  select: (target: { _id: Types.ObjectId; path?: string }) => boolean = () => true,
+): { restore: () => void } {
+  const Page = crowi.model('Page');
+  const Revision = crowi.model('Revision');
+  const original = Revision.prepareRevision.bind(Revision);
+  const spy = jest.spyOn(Revision, 'prepareRevision').mockImplementation((async (target: { _id: Types.ObjectId; path?: string }, ...rest: unknown[]) => {
+    const prepared = await original(target as never, ...(rest as []));
+    if (select(target)) await Page.collection.deleteOne({ _id: target._id });
+    return prepared;
+  }) as never);
+  return { restore: () => spy.mockRestore() };
+}
+
 /** The error is the sanitized operational error, not the injected driver error, and nothing the driver said survives in it. */
 export function expectRedactedOperationalError(thrown: unknown, injected: Error): void {
   expect(thrown).toBeInstanceOf(AuthorizationModelOperationalError);
