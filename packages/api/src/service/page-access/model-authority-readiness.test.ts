@@ -1,0 +1,274 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as ts from 'typescript';
+import { installPageWriteBoundary, isPageWriteBoundaryClosed, isPageWriteBoundaryViewInstalled } from 'src/models/page-write-boundary';
+import type { PageModel } from 'src/models/page';
+import { crowi } from 'src/test/setup';
+import * as readinessModule from './model-authority-readiness';
+import {
+  ACTIVATION_REQUIRED_CLOSURES,
+  assertModelAuthorityWriteReady,
+  evaluateModelAuthorityWriteReadiness,
+  type ModelAuthorityReadinessInputs,
+  readLoadedPluginCapabilities,
+} from './model-authority-readiness';
+import { deriveLiveCommandStatics, PAGE_WRITE_COMMANDS, PAGE_WRITE_SITES, REVISION_READ_SITES } from './page-write-registry';
+
+const SRC = path.resolve(__dirname, '../..');
+
+/** The specifiers a file imports at run time: a type-only import, or one whose every name is `type`, is erased. */
+function runtimeImports(relativeToSrc: string): string[] {
+  const file = path.join(SRC, relativeToSrc);
+  const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.ES2022, true);
+  const specifiers: string[] = [];
+  for (const statement of source.statements) {
+    if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
+      const clause = statement.importClause;
+      const erased =
+        !!clause &&
+        (clause.isTypeOnly ||
+          (!clause.name &&
+            !!clause.namedBindings &&
+            ts.isNamedImports(clause.namedBindings) &&
+            clause.namedBindings.elements.length > 0 &&
+            clause.namedBindings.elements.every((element) => element.isTypeOnly)));
+      if (!erased) specifiers.push(statement.moduleSpecifier.text);
+    }
+    if (ts.isExportDeclaration(statement) && statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier) && !statement.isTypeOnly) {
+      specifiers.push(statement.moduleSpecifier.text);
+    }
+  }
+  return specifiers;
+}
+
+const green: ModelAuthorityReadinessInputs = {
+  plugins: [],
+  sites: [{ key: 'site', landed: true }],
+  commands: [{ id: 'command', landed: true }],
+  readers: [{ key: 'reader', landed: true }],
+  boundaryViewInstalled: true,
+};
+
+describe('model authority readiness', () => {
+  let raw: PageModel;
+
+  beforeAll(() => {
+    raw = crowi.model('Page');
+  });
+
+  afterEach(() => {
+    crowi.model('Page', raw);
+  });
+
+  const withPluginManager = <T>(manager: unknown, run: () => T): T => {
+    const original = crowi.pluginManager;
+    (crowi as unknown as { pluginManager: unknown }).pluginManager = manager;
+    try {
+      return run();
+    } finally {
+      (crowi as unknown as { pluginManager: unknown }).pluginManager = original;
+    }
+  };
+
+  it('keeps runtime imports one way through shared keys profiles while allowing erased PageModel PageDocument and Crowi type imports', () => {
+    // The profile data is a leaf: no imports at all.
+    expect(runtimeImports('models/page-write-site-keys.ts')).toEqual([]);
+    // The writer's only runtime dependency is that leaf; PageModel, PageDocument and Crowi are erased type imports.
+    expect(runtimeImports('models/page-write-site.ts')).toEqual(['./page-write-site-keys']);
+    const writerSource = fs.readFileSync(path.join(SRC, 'models/page-write-site.ts'), 'utf8');
+    expect(writerSource).toMatch(/import type \{ PageDocument, PageModel \} from '\.\/page'/);
+    expect(writerSource).toMatch(/import type Crowi from 'src\/crowi'/);
+
+    // The registry reads the profile data and (for the revision inventory) its own data module; nothing of the runtime graph above it.
+    const registry = runtimeImports('service/page-access/page-write-registry.ts');
+    expect(registry).toEqual(['src/models/page-write-site-keys', './revision-read-registry-data']);
+    // The boundary uses the writer's error type and never imports the registry or readiness.
+    const boundary = runtimeImports('models/page-write-boundary.ts');
+    expect(boundary).toEqual(['./page-write-site']);
+    // Readiness sits above both and nothing imports it back.
+    const readiness = runtimeImports('service/page-access/model-authority-readiness.ts');
+    expect(readiness).toEqual(expect.arrayContaining(['src/models/page-write-boundary', './page-write-registry']));
+    for (const lower of [
+      'models/page-write-site-keys.ts',
+      'models/page-write-site.ts',
+      'models/page-write-boundary.ts',
+      'service/page-access/page-write-registry.ts',
+      'service/page-access/revision-read-registry-data.ts',
+    ]) {
+      expect(runtimeImports(lower).filter((specifier) => /model-authority-readiness|activation-arm/.test(specifier))).toEqual([]);
+    }
+    // The registry and the boundary do not know each other.
+    expect(registry.some((specifier) => /page-write-boundary/.test(specifier))).toBe(false);
+    expect(boundary.some((specifier) => /page-write-registry/.test(specifier))).toBe(false);
+  });
+
+  it('rejects activation when an unknown loaded plugin declares Page or Revision model access', () => {
+    const verdict = withPluginManager(
+      { getLoadedPlugins: () => [{ name: '@evil/plugin', modelAccess: ['Revision', 'Page'], config: { token: 'secret-value' } }] },
+      () => assertModelAuthorityWriteReady(crowi),
+    );
+    expect(verdict).toMatchObject({ ok: false, reason: 'plugin-model-access-not-allowlisted' });
+    // The operator-facing message names the plugin package and nothing else about it.
+    const message = (verdict as { message: string }).message;
+    expect(message).toContain('@evil/plugin');
+    expect(message).not.toContain('secret-value');
+
+    // A plugin that declares neither, and a first-party one that is allowlisted, do not trip this check.
+    const clean = withPluginManager(
+      {
+        getLoadedPlugins: () => [
+          { name: '@vendor/other', modelAccess: ['User'] },
+          { name: '@crowi/plugin-slack', modelAccess: ['Page'] },
+        ],
+      },
+      () => assertModelAuthorityWriteReady(crowi),
+    );
+    expect(clean).not.toMatchObject({ reason: 'plugin-model-access-not-allowlisted' });
+  });
+
+  it('reads typed landed and liveness state plugin inventory and installed crowi Page interposition without requiring closed mode', () => {
+    // Nothing installed: the runtime self-check says the view is missing.
+    expect(isPageWriteBoundaryViewInstalled(crowi)).toBe(false);
+    expect(evaluateModelAuthorityWriteReadiness({ ...green, boundaryViewInstalled: isPageWriteBoundaryViewInstalled(crowi) })).toEqual({
+      ok: false,
+      reason: 'boundary-view-not-installed',
+    });
+
+    // Installed in compatibility mode: that is enough. Closed is the arm's admission, after the flip.
+    installPageWriteBoundary(crowi, { liveCommandStatics: deriveLiveCommandStatics() });
+    expect(isPageWriteBoundaryViewInstalled(crowi)).toBe(true);
+    expect(isPageWriteBoundaryClosed(crowi)).toBe(false);
+    expect(evaluateModelAuthorityWriteReadiness({ ...green, boundaryViewInstalled: isPageWriteBoundaryViewInstalled(crowi) })).toEqual({ ok: true });
+
+    // Landed and liveness come from the typed registry: the real inventory is not landed in this release.
+    const real = withPluginManager({ getLoadedPlugins: () => [] }, () => assertModelAuthorityWriteReady(crowi));
+    expect(real).toMatchObject({ ok: false, reason: 'page-write-sites-not-landed' });
+    expect((real as { keys: string[] }).keys.length).toBe(PAGE_WRITE_SITES.filter((site) => !site.landed).length);
+    expect(PAGE_WRITE_COMMANDS.some((command) => command.liveness === 'dead' && !command.landed)).toBe(true);
+  });
+
+  it('keeps readiness false for every unwired writer or reader every reappearing expected-absent site and missing stable Page view interposition', () => {
+    expect(evaluateModelAuthorityWriteReadiness({ ...green, sites: [...green.sites, { key: 'unwired-writer', landed: false }] })).toEqual({
+      ok: false,
+      reason: 'page-write-sites-not-landed',
+      keys: ['unwired-writer'],
+    });
+    // A tombstone whose site reappeared is not landed either.
+    expect(evaluateModelAuthorityWriteReadiness({ ...green, sites: [{ key: 'reappeared-tombstone', landed: false }] })).toMatchObject({
+      reason: 'page-write-sites-not-landed',
+      keys: ['reappeared-tombstone'],
+    });
+    expect(evaluateModelAuthorityWriteReadiness({ ...green, commands: [{ id: 'dead-command', landed: false }] })).toEqual({
+      ok: false,
+      reason: 'page-write-commands-not-landed',
+      ids: ['dead-command'],
+    });
+    expect(evaluateModelAuthorityWriteReadiness({ ...green, readers: [{ key: 'unwired-reader', landed: false }] })).toEqual({
+      ok: false,
+      reason: 'revision-readers-not-landed',
+      keys: ['unwired-reader'],
+    });
+    expect(evaluateModelAuthorityWriteReadiness({ ...green, boundaryViewInstalled: false })).toEqual({ ok: false, reason: 'boundary-view-not-installed' });
+    expect(evaluateModelAuthorityWriteReadiness({ ...green, plugins: null })).toEqual({ ok: false, reason: 'plugin-inventory-unavailable' });
+
+    // Every entry of the shipped registries is judged: nothing in the real inventory is exempt.
+    expect(REVISION_READ_SITES.every((site) => !site.landed)).toBe(true);
+    const real = evaluateModelAuthorityWriteReadiness({
+      plugins: [],
+      sites: PAGE_WRITE_SITES,
+      commands: PAGE_WRITE_COMMANDS,
+      readers: REVISION_READ_SITES,
+      boundaryViewInstalled: false,
+    });
+    expect(real.ok).toBe(false);
+  });
+
+  it('returns green from assertModelAuthorityWriteReady only when registry plugin and installed boundary inputs are green', () => {
+    expect(evaluateModelAuthorityWriteReadiness(green)).toEqual({ ok: true });
+    // Each input alone turns it red.
+    expect(evaluateModelAuthorityWriteReadiness({ ...green, plugins: [{ packageName: '@vendor/x', modelAccess: ['Page'] }] })).toMatchObject({
+      ok: false,
+      reason: 'plugin-model-access-not-allowlisted',
+    });
+    expect(evaluateModelAuthorityWriteReadiness({ ...green, sites: [{ key: 's', landed: false }] }).ok).toBe(false);
+    expect(evaluateModelAuthorityWriteReadiness({ ...green, boundaryViewInstalled: false }).ok).toBe(false);
+    // The public function composes the same verdict from the real registry, the plugin inventory and the runtime view.
+    const verdict = withPluginManager({ getLoadedPlugins: () => [] }, () => assertModelAuthorityWriteReady(crowi));
+    expect(verdict.ok).toBe(false);
+  });
+
+  it('returns plugin inventory unavailable for a null manager and projects a fake manager to sorted package capabilities without an injection API', () => {
+    expect(withPluginManager(null, () => readLoadedPluginCapabilities(crowi))).toBeNull();
+    expect(withPluginManager(null, () => assertModelAuthorityWriteReady(crowi))).toEqual({ ok: false, reason: 'plugin-inventory-unavailable' });
+
+    const projected = withPluginManager(
+      {
+        getLoadedPlugins: () => [
+          { name: '@crowi/plugin-b', modelAccess: ['Revision', 'Page'], other: 'ignored' },
+          { name: '@crowi/plugin-a' },
+          { name: '@crowi/plugin-c', modelAccess: [] },
+        ],
+      },
+      () => readLoadedPluginCapabilities(crowi),
+    );
+    expect(projected).toEqual([
+      { packageName: '@crowi/plugin-b', modelAccess: ['Page', 'Revision'] },
+      { packageName: '@crowi/plugin-a', modelAccess: [] },
+      { packageName: '@crowi/plugin-c', modelAccess: [] },
+    ]);
+    // There is no injection API: the only way in is the manager the Crowi already holds.
+    expect(Object.keys(readinessModule).filter((name) => /inject|setLoadedPlugins|setPluginInventory/i.test(name))).toEqual([]);
+  });
+
+  it('exports the closed activation result interface and required closure table without implementing assertActivationReady', () => {
+    expect('assertActivationReady' in readinessModule).toBe(false);
+    expect(Object.keys(ACTIVATION_REQUIRED_CLOSURES).sort()).toEqual(['model-authority', 'page-marker-producers', 'revision-staging']);
+
+    const staging = ACTIVATION_REQUIRED_CLOSURES['revision-staging'];
+    expect(staging).toEqual(['page-write-source-gate', 'revision-read-source-gate', 'revision-reader-closure', 'plugin-inventory', 'fleet-homogeneity']);
+    // The marker-producing arm needs everything staging does, plus the creation protocol, the recovery resumer, the read closure and the interlock.
+    expect(ACTIVATION_REQUIRED_CLOSURES['page-marker-producers']).toEqual([
+      ...staging,
+      'creation-protocol',
+      'recovery-repair-resumer',
+      'marker-hidden-read-closure',
+      'user-pinned-writers-interlocked',
+    ]);
+    expect(ACTIVATION_REQUIRED_CLOSURES['model-authority']).toEqual([
+      'all-page-write-sites-landed',
+      'plugin-inventory',
+      'boundary-view-installed',
+      'fleet-homogeneity',
+    ]);
+
+    // The readiness result the gate returns is a closed union: a value, never an open record.
+    const results: readinessModule.ActivationReadiness[] = [
+      { ok: true, arm: 'revision-staging', state: 'enabled' },
+      { ok: false, arm: 'model-authority', reason: 'fleet-not-homogeneous' },
+    ];
+    expect(results.map((result) => result.ok)).toEqual([true, false]);
+    // The source declares the interface and never defines the function.
+    const text = fs.readFileSync(path.join(SRC, 'service/page-access/model-authority-readiness.ts'), 'utf8');
+    expect(text).toMatch(/interface ActivationReadinessGate/);
+    expect(text).not.toMatch(/(async )?function assertActivationReady|const assertActivationReady/);
+  });
+
+  it('requires the installed stable view and registry derived live command static allowlist while keeping closed mode a post readiness condition', () => {
+    const before = evaluateModelAuthorityWriteReadiness({ ...green, boundaryViewInstalled: isPageWriteBoundaryViewInstalled(crowi) });
+    expect(before).toEqual({ ok: false, reason: 'boundary-view-not-installed' });
+
+    // The view is installed with the allowlist the registry derives from the live commands, and starts in compatibility.
+    const allowlist = deriveLiveCommandStatics();
+    const { view, controller } = installPageWriteBoundary(crowi, { liveCommandStatics: allowlist });
+    expect(crowi.model('Page')).toBe(view);
+    expect(controller.mode).toBe('compatibility');
+    const after = evaluateModelAuthorityWriteReadiness({ ...green, boundaryViewInstalled: isPageWriteBoundaryViewInstalled(crowi) });
+    expect(after).toEqual({ ok: true });
+
+    // Closing the boundary changes nothing about readiness: closed is what the arm's admission enforces afterwards.
+    controller.setMode('closed');
+    expect(evaluateModelAuthorityWriteReadiness({ ...green, boundaryViewInstalled: isPageWriteBoundaryViewInstalled(crowi) })).toEqual({ ok: true });
+    expect(ACTIVATION_REQUIRED_CLOSURES['model-authority']).toContain('boundary-view-installed');
+    expect(ACTIVATION_REQUIRED_CLOSURES['model-authority'].some((closure) => /closed/.test(closure))).toBe(false);
+  });
+});
