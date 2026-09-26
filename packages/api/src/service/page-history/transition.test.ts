@@ -1,5 +1,8 @@
-import { Types } from 'mongoose';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import mongoose, { Types } from 'mongoose';
 import { STATUS_PUBLISHED, STATUS_RENAMING } from 'src/models/page';
+import { PAGE_WRITE_DELEGATES, PAGE_WRITE_SITES } from 'src/service/page-access/page-write-registry';
 import { crowi, Fixture } from 'src/test/setup';
 import { classifyResume, enterTransition, runPageTransition } from './transition';
 import type { PageTransitionInput } from './transition';
@@ -261,6 +264,67 @@ describe('service/page-history/transition — runPageTransition (RFC-0021 Phase 
       await Page.collection.deleteOne({ _id: page._id });
 
       expect(await runPageTransition(crowi, input)).toEqual({ status: 'page-missing' });
+    });
+  });
+
+  describe('the authorization marker is the other half of the mutual exclusion', () => {
+    test('does not match a database Page row carrying a nonnull access policy transition', async () => {
+      const page = await createReadyPage('/transition/held-by-marker');
+      const marker = { operationId: new Types.ObjectId(), kind: 'pointer', fence: 'f'.repeat(64), sourceDigestInputs: {} };
+      await Page.collection.updateOne({ _id: page._id }, { $set: { accessPolicyTransition: marker, accessGeneration: 2 } });
+      const before = await Page.collection.findOne({ _id: page._id });
+
+      // The entering CAS is issued for real against the row and matches nothing.
+      expect(await enterTransition(crowi, inputFor(page._id, '/transition/held-by-marker', '/transition/held-by-marker-moved'))).toBeNull();
+      const outcome = await runPageTransition(crowi, inputFor(page._id, '/transition/held-by-marker', '/transition/held-by-marker-moved'));
+      expect(['contended', 'incomplete', 'owned-elsewhere']).toContain(outcome.status);
+
+      // Nothing moved: path, status, epoch, transition and the marker itself are exactly as they were.
+      expect(await Page.collection.findOne({ _id: page._id })).toEqual(before);
+      expect(await PageHistoryEvent.countDocuments({ page: page._id, kind: 'page_renamed' })).toBe(0);
+    });
+
+    test('sets path status and history transition while incrementing the collab lifecycle epoch exactly once and leaves exitTransition delegate-only', async () => {
+      const page = await createReadyPage('/transition/enter-shape');
+      const before = await Page.collection.findOne({ _id: page._id });
+      const calls: { filter: Record<string, unknown>; update: Record<string, Record<string, unknown>> }[] = [];
+      const original = mongoose.model('Page').collection.findOneAndUpdate.bind(mongoose.model('Page').collection);
+      const spy = jest.spyOn(mongoose.model('Page').collection, 'findOneAndUpdate').mockImplementation(((
+        filter: Record<string, unknown>,
+        update: Record<string, Record<string, unknown>>,
+        ...rest: unknown[]
+      ) => {
+        calls.push({ filter, update });
+        return (original as (...args: unknown[]) => unknown)(filter, update, ...rest);
+      }) as never);
+
+      const entered = await enterTransition(crowi, inputFor(page._id, '/transition/enter-shape', '/transition/enter-shape-moved'));
+      spy.mockRestore();
+      expect(entered).not.toBeNull();
+
+      // One write does all of it: the three $set fields and a single $inc of exactly one.
+      expect(calls).toHaveLength(1);
+      expect(Object.keys(calls[0].update).sort()).toEqual(['$inc', '$set']);
+      expect(Object.keys(calls[0].update.$set).sort()).toEqual(['historyTransition', 'path', 'status']);
+      expect(calls[0].update.$inc).toEqual({ collabLifecycleVersion: 1 });
+      expect(calls[0].filter).toMatchObject({ historyTransition: null, accessPolicyTransition: null });
+      const after = await Page.collection.findOne({ _id: page._id });
+      expect(after.path).toBe('/transition/enter-shape-moved');
+      expect(after.status).toBe(STATUS_RENAMING);
+      expect(after.historyTransition).toEqual({ operationId: 'op-/transition/enter-shape-moved', kind: 'rename' });
+      expect(after.collabLifecycleVersion).toBe(before.collabLifecycleVersion + 1);
+
+      // exitTransition holds no site of its own: it hands the leaving write to the event command runner.
+      expect(PAGE_WRITE_DELEGATES.find((delegate) => delegate.symbol === 'exitTransition')).toMatchObject({ delegatesTo: 'page-event', liveness: 'live' });
+      expect(PAGE_WRITE_SITES.filter((site) => site.key.startsWith('service/page-history/transition.ts#')).map((site) => site.key)).toEqual([
+        'service/page-history/transition.ts#enterTransition',
+      ]);
+      const source = fs.readFileSync(path.join(__dirname, 'transition.ts'), 'utf8');
+      expect(source.match(/acquirePageWriteSite\(/g)).toHaveLength(1);
+      expect(source.match(/enterWriter\./g)).toHaveLength(1);
+      const exitBody = source.slice(source.indexOf('export async function exitTransition'), source.indexOf('export async function runPageTransition'));
+      expect(exitBody).toContain('runPageEventCommand');
+      expect(exitBody).not.toMatch(/Writer\b|findOneAndUpdate|updateOne|\.save\(/);
     });
   });
 

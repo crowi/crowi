@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 
 import Crowi from 'src/crowi';
 import type { PageDocument, PendingHistoryEntry } from 'src/models/page';
+import { acquirePageWriteSite } from 'src/models/page-write-site';
 import {
   PAGE_HISTORY_EVENT_SOURCES,
   type PageHistoryEventKind,
@@ -112,6 +113,28 @@ export interface PageEventCommandInput {
 }
 
 /**
+ * The predicate a history command pins when it runs UNDER an authorization marker it owns, in place
+ * of the ordinary `accessPolicyTransition: null`: the marker's operation id and fence, and the
+ * Page's `accessGeneration` at N + 1 (the generation the marker installed). The two are exclusive —
+ * a command either requires no marker or requires one specific marker.
+ *
+ * Only the shape is declared here. Nothing executes it in this release: `runPageEventCommand` always
+ * pins `accessPolicyTransition: null`, and it accepts neither this contract nor a fence.
+ */
+export type MarkerPinnedPageEventExpected = {
+  readonly 'accessPolicyTransition.operationId': Types.ObjectId;
+  readonly 'accessPolicyTransition.fence': string;
+  readonly accessGeneration: number;
+  readonly accessPolicyTransition?: never;
+};
+
+/** What a marker-owning history command would hand a marker-pinned runner: the pinned predicate and the same plan a plain command has. */
+export interface MarkerPinnedPageEventCommandContract {
+  readonly expected: MarkerPinnedPageEventExpected;
+  readonly plan: PageCommandPlan;
+}
+
+/**
  * Never thrown by {@link runPageEventCommand} — every outcome is a value.
  * `rejected` (the plan declined based on the state it observed — retrying
  * changes nothing) is distinct from `contended` (a CAS/outbox race burned
@@ -125,6 +148,12 @@ export type PageEventCommandOutcome =
   | { status: 'rejected'; reason: string }
   | { status: 'contended'; reason: 'claim-budget-exhausted' | 'drain-budget-exhausted' }
   | { status: 'not-found' };
+
+// Two terminal writes, two sites: the event branch and the no-event branch differ in what they may
+// touch (the outbox and the sequence counter are event-only), and both refuse a Page that an
+// authorization transition currently holds.
+const eventWriter = acquirePageWriteSite('service/page-history/page-event-command.ts#runPageEventCommand:event');
+const noEventWriter = acquirePageWriteSite('service/page-history/page-event-command.ts#runPageEventCommand:noEvent');
 
 const DEFAULT_MAX_CLAIM_ATTEMPTS = 3;
 const DEFAULT_MAX_DRAIN_ASSISTS = 5;
@@ -225,6 +254,7 @@ export async function runPageEventCommand(crowi: Crowi, input: PageEventCommandI
           'historyTracking.state': 'ready',
           historySequence: n,
           pendingHistoryEntry: null,
+          accessPolicyTransition: null,
         };
         const update = {
           $set: {
@@ -248,7 +278,7 @@ export async function runPageEventCommand(crowi: Crowi, input: PageEventCommandI
           },
         };
 
-        const after = await Page.findOneAndUpdate(filter, update, { returnDocument: 'after' }).exec();
+        const after = await eventWriter.findOneAndUpdate(crowi, filter, update, { returnDocument: 'after' });
         if (after == null) {
           // Lost the race — a concurrent writer advanced `historySequence`
           // or filled the outbox between our read and this write. Re-read
@@ -290,8 +320,8 @@ export async function runPageEventCommand(crowi: Crowi, input: PageEventCommandI
       }
       claimAttemptsUsed += 1;
 
-      const noEventFilter: Record<string, unknown> = { _id: input.pageId, ...result.expected, ...trackingFilter };
-      const after = await Page.findOneAndUpdate(noEventFilter, { $set: { ...result.set } }, { returnDocument: 'after' }).exec();
+      const noEventFilter: Record<string, unknown> = { _id: input.pageId, ...result.expected, ...trackingFilter, accessPolicyTransition: null };
+      const after = await noEventWriter.findOneAndUpdate(crowi, noEventFilter, { $set: { ...result.set } }, { returnDocument: 'after' });
       if (after == null) {
         // Lost the race, or the tracking state moved between our read and
         // this write (e.g. a concurrent content save promoted the Page to

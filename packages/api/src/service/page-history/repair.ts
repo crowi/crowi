@@ -4,6 +4,7 @@ import Crowi from 'src/crowi';
 import type { PendingHistoryEntry } from 'src/models/page';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import { materializePendingEntry } from './materialize';
+import { isObjectIdLike } from './pending-entry-shape';
 
 /**
  * RFC-0021 §6.4/§13.2a (`feature-page-history-phase1-model`, Phase 1) —
@@ -53,22 +54,6 @@ export interface OutboxRepairFailure {
 }
 
 /**
- * AC-8b (advisor follow-up): `entry` here is read via `.lean()`
- * (`repairPendingEntries`'s batch query selects `pendingHistoryEntry`
- * without hydrating a live Mongoose Document), so NO schema casting was
- * ever applied to it — a native-driver-injected non-ObjectId value in
- * `revisionId`, or a non-Number value in `sequence`, survives this read
- * completely unchanged. Passing either straight through (`String(...)`, or
- * as-is) into the operator-facing `OutboxRepairFailure` would report that
- * raw corrupted value verbatim. Only surface a value that actually has the
- * shape it claims; anything else is dropped (`undefined`), never reported
- * as a stand-in raw value.
- */
-function isObjectIdLike(value: unknown): value is Types.ObjectId {
-  return value instanceof Types.ObjectId || (typeof value === 'string' && /^[0-9a-f]{24}$/i.test(value));
-}
-
-/**
  * True-numeric guard shared by every place a `historySequence`/`sequence`
  * value read via `.lean()` (NO schema casting applied) flows toward an
  * operator-facing report field typed `number` (AC-8b) — a native-driver-
@@ -84,6 +69,8 @@ function safeSequenceValue(value: unknown): number | undefined {
 /** Extracts `{revisionId, sequence}` from an outbox entry for {@link OutboxRepairFailure} reporting — `page_event` carries no `revisionId` (only its own `sequence`). */
 function pendingEntryRevisionAndSequence(entry: PendingHistoryEntry | undefined | null): { revisionId?: string; sequence?: number } {
   if (entry == null) return {};
+  // `entry` is read via `.lean()`, so no schema casting was applied: a native-driver-injected non-ObjectId in
+  // `revisionId` survives unchanged and must not be reported verbatim in the operator-facing failure (AC-8b).
   const safeRevisionId = (value: unknown): string | undefined => (isObjectIdLike(value) ? String(value) : undefined);
   switch (entry.type) {
     case 'page_event':

@@ -1,10 +1,12 @@
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
+import { PAGE_WRITE_SITE_PROFILES } from 'src/models/page-write-site-keys';
 import { STATUS_DRAFT, STATUS_PUBLISHED } from 'src/models/page';
 import { crowi, Fixture } from 'src/test/setup';
 import { publishDraftPage } from './commands/publish-draft';
 import { changePageVisibility } from './commands/visibility';
 import * as contentSequenceModule from './content-sequence';
 import * as materializeModule from './materialize';
+import * as pageEventCommandModule from './page-event-command';
 import { runPageEventCommand } from './page-event-command';
 import type { PageCommandPlan } from './page-event-command';
 import { repairPendingEntries, scanUnsequencedRevisions } from './repair';
@@ -85,6 +87,100 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
       };
     };
   }
+
+  describe('the authorization marker excludes the history terminal writes (RFC-0026 phase 1)', () => {
+    const marker = () => ({ operationId: new Types.ObjectId(), kind: 'pointer', fence: 'f'.repeat(64), sourceDigestInputs: {} });
+
+    test('rejects a nonnull access policy transition in both the event terminal CAS and the untracked no event terminal CAS', async () => {
+      // A tracked Page holds the marker: the event-appending CAS is issued for real and matches nothing.
+      const tracked = await Page.createPage('/pec/marker-tracked', 'v1', user, {});
+      expect((await Page.findById(tracked._id)).historyTracking.state).toBe('ready');
+      await Page.collection.updateOne({ _id: tracked._id }, { $set: { accessPolicyTransition: marker(), accessGeneration: 2 } });
+      const trackedBefore = await Page.collection.findOne({ _id: tracked._id });
+      const events = await PageHistoryEvent.countDocuments({ page: tracked._id });
+
+      const trackedOutcome = await runPageEventCommand(crowi, {
+        pageId: tracked._id,
+        actor: user._id,
+        source: 'web',
+        plan: createGrantChangePlan(Page.GRANT_RESTRICTED),
+      });
+      expect(trackedOutcome).toMatchObject({ status: 'contended' });
+      expect(await Page.collection.findOne({ _id: tracked._id })).toEqual(trackedBefore);
+      expect(await PageHistoryEvent.countDocuments({ page: tracked._id })).toBe(events);
+
+      // An untracked Page takes the no-event branch, which pins the same interlock.
+      const untracked = await createUntrackedPage('/pec/marker-untracked');
+      await Page.collection.updateOne({ _id: untracked._id }, { $set: { accessPolicyTransition: marker(), accessGeneration: 2 } });
+      const untrackedBefore = await Page.collection.findOne({ _id: untracked._id });
+      const untrackedOutcome = await runPageEventCommand(crowi, {
+        pageId: untracked._id,
+        actor: user._id,
+        source: 'web',
+        plan: createGrantChangePlan(Page.GRANT_RESTRICTED),
+      });
+      expect(untrackedOutcome).toMatchObject({ status: 'contended' });
+      expect(await Page.collection.findOne({ _id: untracked._id })).toEqual(untrackedBefore);
+
+      // Once the marker is gone the same commands go through.
+      await Page.collection.updateOne({ _id: tracked._id }, { $set: { accessPolicyTransition: null } });
+      await Page.collection.updateOne({ _id: untracked._id }, { $set: { accessPolicyTransition: null } });
+      expect(
+        (await runPageEventCommand(crowi, { pageId: tracked._id, actor: user._id, source: 'web', plan: createGrantChangePlan(Page.GRANT_RESTRICTED) })).status,
+      ).toBe('committed');
+      expect(
+        (await runPageEventCommand(crowi, { pageId: untracked._id, actor: user._id, source: 'web', plan: createGrantChangePlan(Page.GRANT_RESTRICTED) }))
+          .status,
+      ).toBe('committed');
+    });
+
+    test('allows the history owner command exact fields and operators through its existing CAS', async () => {
+      const writes: { filter: Record<string, unknown>; update: Record<string, Record<string, unknown>> }[] = [];
+      const collection = mongoose.model('Page').collection;
+      const original = collection.findOneAndUpdate.bind(collection);
+      jest.spyOn(collection, 'findOneAndUpdate').mockImplementation(((
+        filter: Record<string, unknown>,
+        update: Record<string, Record<string, unknown>>,
+        ...rest: unknown[]
+      ) => {
+        writes.push({ filter, update });
+        return (original as (...args: unknown[]) => unknown)(filter, update, ...rest);
+      }) as never);
+
+      const tracked = await Page.createPage('/pec/owner-profile-tracked', 'v1', user, {});
+      const untracked = await createUntrackedPage('/pec/owner-profile-untracked');
+      writes.length = 0;
+      expect(
+        (await runPageEventCommand(crowi, { pageId: tracked._id, actor: user._id, source: 'web', plan: createGrantChangePlan(Page.GRANT_RESTRICTED) })).status,
+      ).toBe('committed');
+      const eventWrite = writes.find((write) => write.update.$set && 'historySequence' in write.update.$set && 'grant' in write.update.$set);
+      expect(eventWrite).toBeDefined();
+      expect(
+        (await runPageEventCommand(crowi, { pageId: untracked._id, actor: user._id, source: 'web', plan: createGrantChangePlan(Page.GRANT_RESTRICTED) }))
+          .status,
+      ).toBe('committed');
+      const noEventWrite = writes.filter((write) => write.filter._id?.toString() === String(untracked._id)).pop();
+      expect(noEventWrite).toBeDefined();
+      jest.restoreAllMocks();
+
+      // Only $set, only the fields the site's profile lists, and both terminal filters carry the null interlocks.
+      const eventProfile = PAGE_WRITE_SITE_PROFILES['service/page-history/page-event-command.ts#runPageEventCommand:event'];
+      const noEventProfile = PAGE_WRITE_SITE_PROFILES['service/page-history/page-event-command.ts#runPageEventCommand:noEvent'];
+      expect(Object.keys(eventWrite?.update ?? {})).toEqual(['$set']);
+      expect(Object.keys(eventWrite?.update.$set ?? {}).filter((key) => !(eventProfile.$set as readonly string[]).includes(key))).toEqual([]);
+      expect(Object.keys(noEventWrite?.update ?? {})).toEqual(['$set']);
+      expect(Object.keys(noEventWrite?.update.$set ?? {}).filter((key) => !(noEventProfile.$set as readonly string[]).includes(key))).toEqual([]);
+      for (const write of [eventWrite, noEventWrite]) {
+        expect(write?.filter).toMatchObject({ accessPolicyTransition: null });
+      }
+      // The event branch writes the sequence and the outbox; the no-event branch cannot.
+      expect(Object.keys(eventWrite?.update.$set ?? {})).toEqual(expect.arrayContaining(['grant', 'historySequence', 'pendingHistoryEntry']));
+      expect(Object.keys(noEventWrite?.update.$set ?? {})).not.toEqual(expect.arrayContaining(['historySequence']));
+
+      // The marker-pinned predicate is a declared type only: nothing at run time names a fence or a marker-owning command.
+      expect(Object.keys(pageEventCommandModule).sort()).toEqual(['runPageEventCommand', 'toPageHistoryEventSource']);
+    });
+  });
 
   describe('operationId', () => {
     test('persists a caller-supplied operationId on the materialized event', async () => {

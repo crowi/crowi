@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import { type PendingHistoryEntry, STATUS_PUBLISHED } from 'src/models/page';
 import { crowi, Fixture } from 'src/test/setup';
 import { drainPendingHistoryEntry, materializePendingEntry } from './materialize';
+import { PageHistoryOutboxMalformedError } from './pending-entry-shape';
 import { repairPendingEntries, scanUnsequencedRevisions } from './repair';
 
 /**
@@ -395,7 +396,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
       const malformed = { type: 'content_revision', revisionId: new Types.ObjectId(), sequence: 1, occurredAt: new Date() };
       await claimOutbox(page._id, malformed);
 
-      await expect(materializePendingEntry(crowi, page._id)).rejects.toThrow(/missing revisionId\/sequence\/operationId/);
+      await expect(materializePendingEntry(crowi, page._id)).rejects.toThrow(PageHistoryOutboxMalformedError);
 
       const reloaded = await Page.findById(page._id);
       expect(reloaded.pendingHistoryEntry).toBeDefined();
@@ -408,7 +409,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
       const malformed = { type: 'content_revision', revisionId: revision._id, sequence: 1, operationId: 'op-no-occurredat' };
       await claimOutbox(page._id, malformed);
 
-      await expect(materializePendingEntry(crowi, page._id)).rejects.toThrow(/missing revisionId\/sequence\/operationId\/occurredAt/);
+      await expect(materializePendingEntry(crowi, page._id)).rejects.toThrow(PageHistoryOutboxMalformedError);
 
       const untouched = await Revision.findById(revision._id).lean();
       expect(untouched.historySequence).toBeUndefined();
@@ -427,16 +428,13 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
       expect(reloaded.pendingHistoryEntry).toBeDefined();
     });
 
-    test('page_event target _id already holds a DIFFERENT event: the upsert is a no-op (never overwrites) and the outbox still drains — no envelope comparison (spec revision: entryId is the only drain identity)', async () => {
+    test("page_event target _id already holds ANOTHER Page's event: the outbox is not drained and the foreign event is never overwritten (shared identity classifier)", async () => {
       const page = await Page.createPage('/repair/page-event-collision', 'v1', user, {});
       const eventId = new Types.ObjectId();
-      // A PageHistoryEvent already occupies this _id, with a totally
-      // different page/sequence/kind/payload than the pending entry below.
-      // Earlier revisions of this feature verified the FULL envelope
-      // matched before draining and threw on any mismatch; the spec
-      // revision replaced that with "page_event は ... 既に存在すれば何もしない"
-      // (upsert-by-`_id`, no content comparison at all) — `entryId` alone
-      // now decides whether the outbox drains.
+      // A PageHistoryEvent already occupies this _id under a DIFFERENT Page, with a totally different
+      // sequence/kind/payload than the pending entry below. The event id is the idempotency key, so an
+      // id owned by another Page is neither "already materialized here" nor adoptable: the slot is
+      // reported as malformed and left occupied for the operator.
       await PageHistoryEvent.create({
         _id: eventId,
         page: new Types.ObjectId(),
@@ -465,16 +463,14 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
       };
       await claimOutbox(page._id, entry);
 
-      const result = await materializePendingEntry(crowi, page._id);
-      expect(result.drained).toBe(true);
+      await expect(materializePendingEntry(crowi, page._id)).rejects.toThrow(PageHistoryOutboxMalformedError);
 
       const reloaded = await Page.findById(page._id);
-      expect(reloaded.pendingHistoryEntry).toBeUndefined();
-      // The pre-existing (unrelated) event is untouched — `$setOnInsert`
-      // never overwrites an existing document.
+      expect(reloaded.pendingHistoryEntry).toBeDefined();
       const untouched = await PageHistoryEvent.findById(eventId).lean();
       expect(untouched.sequence).toBe(42);
       expect(untouched.operationId).toBe('op-preexisting');
+      await Page.updateOne({ _id: page._id }, { $unset: { pendingHistoryEntry: '' } });
     });
 
     test('page_event entry whose event.page does not match the outbox-owning Page is rejected BEFORE any write (codex review attempt 3)', async () => {
@@ -497,7 +493,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
       };
       await claimOutbox(owningPage._id, entry);
 
-      await expect(materializePendingEntry(crowi, owningPage._id)).rejects.toThrow(/claims page .* but is stored in Page/);
+      await expect(materializePendingEntry(crowi, owningPage._id)).rejects.toThrow(PageHistoryOutboxMalformedError);
 
       // Rejected BEFORE the upsert — nothing was ever written for this _id.
       expect(await PageHistoryEvent.countDocuments({ _id: eventId })).toBe(0);
@@ -642,9 +638,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
       const failure = result.failed.find((f) => f.pageId === String(page._id));
       expect(failure).toBeDefined();
       expect(failure?.reason).not.toContain(secretValue);
-      expect(failure?.reason).toContain('unrecognized pendingHistoryEntry type');
-      expect(failure?.reason).toContain('entryId');
-      expect(failure?.reason).toContain('type');
+      expect(failure?.reason).toBe('page history outbox entry is malformed');
 
       await Page.updateOne({ _id: page._id }, { $unset: { pendingHistoryEntry: '' } });
     });
@@ -770,8 +764,9 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
       const failure = result.failed.find((f) => f.pageId === String(page._id));
       expect(failure).toBeDefined();
       expect(failure?.reason).not.toContain(secretOperationId);
-      expect(failure?.reason).toContain('operationId');
-      expect(failure?.reason).toContain('[redacted]');
+      // The collision is reported as a malformed outbox entry: the driver's message (which embeds the
+      // colliding value) is dropped, not redacted field by field.
+      expect(failure?.reason).toBe('page history outbox entry is malformed');
       // Never materialized under the new _id — the write was rejected.
       expect(await PageHistoryEvent.countDocuments({ _id: newEventId })).toBe(0);
 
@@ -1218,7 +1213,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
       const failure = result.failed.find((f) => f.pageId === String(page._id));
       expect(failure).toBeDefined();
       expect(failure?.revisionId).toBe(String(initialRevision._id));
-      expect(failure?.reason).toMatch(/missing revisionId\/sequence\/operationId\/occurredAt/);
+      expect(failure?.reason).toBe('page history outbox entry is malformed');
       expect(result.repaired.some((r) => r.pageId.equals(page._id))).toBe(false);
       expect(result.blocked.some((b) => b.pageId.equals(page._id))).toBe(false);
 

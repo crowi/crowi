@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import Crowi from 'src/crowi';
 import { type PageDocument, STATUS_RENAMING } from 'src/models/page';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
+import { acquirePageWriteSite } from 'src/models/page-write-site';
 
 import { type PageCommandPlanResult, runPageEventCommand } from './page-event-command';
 
@@ -23,6 +24,8 @@ import { type PageCommandPlanResult, runPageEventCommand } from './page-event-co
  * the command service's job. Keeping that boundary is what lets the runner land
  * before the operation record's design is settled.
  */
+
+const enterWriter = acquirePageWriteSite('service/page-history/transition.ts#enterTransition');
 
 /** How many times to retry step 1 when the Page turns out not to have entered yet (matches the 2c-1 claim budget). */
 const DEFAULT_MAX_ENTER_ATTEMPTS = 3;
@@ -147,14 +150,17 @@ export function classifyResume(page: TransitionPageSnapshot | null | undefined, 
  * while one mid-move is not.
  */
 export async function enterTransition(crowi: Crowi, input: PageTransitionInput): Promise<PageDocument | null> {
-  const Page = crowi.model('Page');
+  // `accessPolicyTransition: null` is the other half of the mutual exclusion: a Page held by an
+  // authorization transition cannot be entered by a history transition, and the reverse holds too.
   const filter: Record<string, unknown> = {
     _id: input.pageId,
     path: input.fromPath,
     historyTransition: null,
+    accessPolicyTransition: null,
     status: input.fromStatusPresent ? input.fromStatus : { $exists: false },
   };
-  return Page.findOneAndUpdate(
+  return enterWriter.findOneAndUpdate(
+    crowi,
     filter,
     {
       $set: { path: input.toPath, status: STATUS_RENAMING, historyTransition: { operationId: input.operationId, kind: input.kind } },
@@ -164,11 +170,12 @@ export async function enterTransition(crowi: Crowi, input: PageTransitionInput):
       // to the old path off the document. Entering a transition moves the path,
       // so it has to advance it too, and in THIS update: a separate write would
       // leave a page whose path moved while its epoch did not if we crashed
-      // between them.
+      // between them. It stays an `$inc`: two transitions racing on one Page must
+      // both count, which a `$set` of base + 1 would lose.
       $inc: { collabLifecycleVersion: 1 },
     },
     { returnDocument: 'after' },
-  ).exec();
+  );
 }
 
 /**

@@ -1,7 +1,10 @@
+import * as fs from 'node:fs';
+import * as nodePath from 'node:path';
 import mongoose, { Types } from 'mongoose';
 import {
   ensurePageIndexes,
   PageContentTypeConflictError,
+  PageWriteTargetMissingError,
   readRawPageRowForAuthorization,
   STATUS_DELETED,
   STATUS_PUBLISHED,
@@ -10,7 +13,10 @@ import {
   isTransitionalPageStatus,
   visiblePageGrantOr,
 } from 'src/models/page';
-import { captureNativeCalls } from 'src/test/authorization-fixtures';
+import { PAGE_CONTENT_COMMAND_PROFILES, PAGE_WRITE_COMMANDS } from 'src/service/page-access/page-write-registry';
+import * as contentSequence from 'src/service/page-history/content-sequence';
+import { PageHistoryOutboxMalformedError } from 'src/service/page-history/pending-entry-shape';
+import { captureNativeCalls, expectRedactedOperationalError, failNativeCalls, newDriverFailure } from 'src/test/authorization-fixtures';
 import { crowi, Fixture } from 'src/test/setup';
 
 describe('Page', () => {
@@ -2483,6 +2489,557 @@ describe('Page', () => {
     });
   });
 
+  describe('Page.pushRevision explicit update (RFC-0026 phase 1)', () => {
+    let Revision;
+    let PageHistoryEvent;
+    let actor;
+
+    beforeAll(() => {
+      Revision = crowi.model('Revision');
+      PageHistoryEvent = crowi.model('PageHistoryEvent');
+      actor = createdUsers[0];
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    const rawCollection = () => mongoose.model('Page').collection;
+    type Recorded = { filter: Record<string, unknown>; update: { $set?: Record<string, unknown> }; result?: { matchedCount: number; modifiedCount: number } };
+
+    /** Record every `updateOne` the Page collection receives, with the driver's result. */
+    function recordUpdates(): Recorded[] {
+      const writes: Recorded[] = [];
+      const collection = rawCollection();
+      const original = collection.updateOne.bind(collection);
+      jest.spyOn(collection, 'updateOne').mockImplementation((async (
+        filter: Record<string, unknown>,
+        update: { $set?: Record<string, unknown> },
+        ...rest: unknown[]
+      ) => {
+        const entry: Recorded = { filter, update };
+        writes.push(entry);
+        const result = await (original as (...args: unknown[]) => Promise<{ matchedCount: number; modifiedCount: number }>)(filter, update, ...rest);
+        entry.result = result;
+        return result;
+      }) as never);
+      return writes;
+    }
+
+    const pointerWrites = (writes: Recorded[]) => writes.filter((write) => write.update.$set && 'revision' in write.update.$set);
+
+    /** A Page row exactly as a pre-RFC-0026 database holds it: only the fields that were ever written. */
+    async function legacyRawPage(path: string, extra: Record<string, unknown> = {}) {
+      const _id = new Types.ObjectId();
+      await rawCollection().insertOne({ _id, path, creator: actor._id, grant: Page.GRANT_PUBLIC, status: 'published', redirectTo: null, ...extra });
+      return _id;
+    }
+
+    const prepare = (page, body: string, options: Record<string, unknown> = {}) =>
+      Revision.prepareRevision(page, body, actor, { format: 'markdown', ...options });
+    const idOf = (revision) => String(revision?._id ?? revision);
+
+    test('captures an explicit pushRevision filter containing only the page id and throws the sanitized target missing error on zero match', async () => {
+      const created = await Page.createPage('/pushrev/filter-only', 'v1', actor, {});
+      const writes = recordUpdates();
+      const doc = await Page.findById(created._id);
+      await Page.pushRevision(doc, await prepare(doc, 'v2'), actor);
+      expect(Object.keys(pointerWrites(writes)[0].filter)).toEqual(['_id']);
+
+      // The Page row disappears after it was loaded: the update matches nothing.
+      const stale = await Page.findById(created._id);
+      await rawCollection().deleteOne({ _id: created._id });
+      const orphan = await prepare(stale, 'v3');
+      const failure = await Page.pushRevision(stale, orphan, actor).catch((err: unknown) => err);
+      expect(failure).toBeInstanceOf(PageWriteTargetMissingError);
+      expect(failure).toMatchObject({ code: 'page-write-target-missing', message: 'page write target missing' });
+      // The Revision that was made durable first is kept: nothing deletes it.
+      expect(await Revision.countDocuments({ _id: orphan._id })).toBe(1);
+    });
+
+    test('accepts matched count one with modified count zero without introducing a conflict status', async () => {
+      const created = await Page.createPage('/pushrev/no-op-match', 'v1', actor, {});
+      const doc = await Page.findById(created._id);
+      const revision = await prepare(doc, 'v2');
+      await Page.pushRevision(doc, revision, actor);
+
+      // The same pointer again: the row matches and nothing needs to change.
+      const writes = recordUpdates();
+      await expect(Page.pushRevision(doc, revision, actor, { preserveTimestamps: true })).resolves.toBe(doc);
+      const write = pointerWrites(writes)[0];
+      expect(write.result).toMatchObject({ matchedCount: 1, modifiedCount: 0 });
+      expect(idOf((await Page.findById(created._id)).revision)).toBe(idOf(revision));
+    });
+
+    test('keeps target missing error properties and serialized logs free of ids filters raw commands and causes while retaining the durable revision', async () => {
+      const created = await Page.createPage('/pushrev/secret-path-name', 'v1', actor, {});
+      const stale = await Page.findById(created._id);
+      await rawCollection().deleteOne({ _id: created._id });
+      const revision = await prepare(stale, 'v2');
+
+      const failure = (await Page.pushRevision(stale, revision, actor).catch((err: unknown) => err)) as PageWriteTargetMissingError & { cause?: unknown };
+      expect(Object.getOwnPropertyNames(failure).sort()).toEqual(['code', 'message', 'name', 'stack']);
+      expect(failure.cause).toBeUndefined();
+      const rendered = `${failure.message} ${failure.name} ${JSON.stringify(failure)} ${String(failure)} ${JSON.stringify(Object.entries(failure))}`;
+      for (const secret of [String(created._id), String(actor._id), String(revision._id), 'secret-path-name', '_id', 'filter', '$set', 'revision']) {
+        expect({ secret, leaked: rendered.includes(secret) }).toEqual({ secret, leaked: false });
+      }
+      expect(await Revision.countDocuments({ _id: revision._id })).toBe(1);
+    });
+
+    test('maps a driver failure of the explicit pointer update to the redacted operational error and keeps the durable Revision', async () => {
+      const created = await Page.createPage('/pushrev/driver-failure', 'v1', actor, {});
+      const doc = await Page.findById(created._id);
+      const revision = await prepare(doc, 'v2');
+      const injected = newDriverFailure();
+      const failing = failNativeCalls('pages', 'updateOne', injected);
+      const failure = await Page.pushRevision(doc, revision, actor).catch((err: unknown) => err);
+      failing.restore();
+
+      expectRedactedOperationalError(failure, injected);
+      // A driver failure is not the target-missing race: the two stay distinguishable.
+      expect(failure).not.toBeInstanceOf(PageWriteTargetMissingError);
+      // The Revision made durable first is kept and the Page still points at the revision it had.
+      expect(await Revision.countDocuments({ _id: revision._id })).toBe(1);
+      expect(idOf((await Page.findById(created._id)).revision)).not.toBe(idOf(revision));
+    });
+
+    test('snapshots page write target missing and proves it differs from both handler not found message literals', () => {
+      const error = new PageWriteTargetMissingError();
+      expect({ name: error.name, code: error.code, message: error.message, own: Object.keys(error).sort() }).toEqual({
+        name: 'PageWriteTargetMissingError',
+        code: 'page-write-target-missing',
+        message: 'page write target missing',
+        own: ['code', 'name'],
+      });
+      // The handlers' 404 branches compare against these two literals; neither may claim this error.
+      const handler = fs.readFileSync(nodePath.resolve(__dirname, '../hono/handlers/page.ts'), 'utf8');
+      for (const literal of ['Page not found', 'Page is not granted for the user']) {
+        expect(handler).toContain(`'${literal}'`);
+        expect(error.message).not.toBe(literal);
+        expect(error.message.includes(literal)).toBe(false);
+        expect(literal.includes(error.message)).toBe(false);
+      }
+    });
+
+    test('keeps grant status commentCount extended and currentRevision absent after a content update on a raw legacy row', async () => {
+      const id = await legacyRawPage('/pushrev/legacy-row');
+      const doc = await Page.findById(id);
+      // The hydrated document has the defaults; the row does not.
+      expect(doc.commentCount).toBe(0);
+      await Page.pushRevision(doc, await prepare(doc, 'v1'), actor, { preserveTimestamps: true });
+
+      const row = await rawCollection().findOne({ _id: id });
+      expect(row).toMatchObject({ grant: Page.GRANT_PUBLIC, status: 'published' });
+      for (const absent of ['commentCount', 'extended', 'currentRevision']) expect(row).not.toHaveProperty(absent);
+      expect(row).toHaveProperty('revision');
+      expect(row).toHaveProperty('contentType', 'markdown');
+    });
+
+    test('keeps same-base two-writer pushRevision last-writer-wins in phase one', async () => {
+      const created = await Page.createPage('/pushrev/two-writers', 'v1', actor, {});
+      const first = await Page.findById(created._id);
+      const second = await Page.findById(created._id);
+      const revisionA = await prepare(first, 'writer A');
+      const revisionB = await prepare(second, 'writer B');
+
+      // Both start from the same base; neither is told it lost, and the later write is what the Page holds.
+      await expect(Page.pushRevision(first, revisionA, actor)).resolves.toBe(first);
+      await expect(Page.pushRevision(second, revisionB, actor)).resolves.toBe(second);
+      expect(idOf((await Page.findById(created._id)).revision)).toBe(idOf(revisionB));
+
+      // Run together they still both succeed, and the Page ends on one of the two.
+      const c = await Page.findById(created._id);
+      const d = await Page.findById(created._id);
+      const [revisionC, revisionD] = [await prepare(c, 'writer C'), await prepare(d, 'writer D')];
+      const settled = await Promise.allSettled([Page.pushRevision(c, revisionC, actor), Page.pushRevision(d, revisionD, actor)]);
+      expect(settled.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled']);
+      expect([idOf(revisionC), idOf(revisionD)]).toContain(idOf((await Page.findById(created._id)).revision));
+      expect(await Revision.countDocuments({ _id: { $in: [revisionC._id, revisionD._id] } })).toBe(2);
+    });
+
+    test('advances only the revision pointer while always co-writing contentType for direct pushRevision and advances both pointers for updatePage', async () => {
+      const created = await Page.createPage('/pushrev/pointers', 'v1', actor, {});
+      const afterCreate = await rawCollection().findOne({ _id: created._id });
+      // The direct push moves `revision` and states the kind alongside; `currentRevision` is not part of it.
+      expect(afterCreate).toHaveProperty('revision');
+      expect(afterCreate).toHaveProperty('contentType', 'markdown');
+      expect(afterCreate.currentRevision ?? null).toBeNull();
+
+      const doc = await Page.findById(created._id);
+      const revision = await prepare(doc, 'direct');
+      await Page.pushRevision(doc, revision, actor);
+      const afterDirect = await rawCollection().findOne({ _id: created._id });
+      expect(String(afterDirect.revision)).toBe(idOf(revision));
+      expect(afterDirect.currentRevision ?? null).toBeNull();
+      expect(afterDirect.contentType).toBe('markdown');
+
+      // updatePage is the lifecycle owner: both pointers, the Yjs reset and the next epoch.
+      const epochBefore = afterDirect.collabLifecycleVersion ?? 0;
+      const updated = await Page.updatePage(await Page.findById(created._id), 'via update', actor, {});
+      const afterUpdate = await rawCollection().findOne({ _id: created._id });
+      expect(String(afterUpdate.revision)).toBe(idOf(updated.revision));
+      expect(String(afterUpdate.currentRevision)).toBe(idOf(updated.revision));
+      expect(afterUpdate.yjsState).toBeNull();
+      expect(afterUpdate.yjsCheckpointAt).toBeNull();
+      expect(afterUpdate.collabLifecycleVersion).toBe(epochBefore + 1);
+      expect(afterUpdate.contentType).toBe('markdown');
+    });
+
+    test('keeps artifact contentType in the database and response and search hints after a pointerless direct push', async () => {
+      const id = await legacyRawPage('/pushrev/artifact-pointerless');
+      const doc = await Page.findById(id);
+      expect(doc.revision).toBeUndefined();
+      const revision = await prepare(doc, '<html><body>hi</body></html>', { contentType: 'artifact' });
+
+      const returned = await Page.pushRevision(doc, revision, actor);
+      // The database, the returned document (the response) and a reloaded, populated one (what the search index reads) agree.
+      expect((await rawCollection().findOne({ _id: id })).contentType).toBe('artifact');
+      expect(returned.contentType).toBe('artifact');
+      const reloaded = await Page.findById(id).populate('revision');
+      expect(reloaded.contentType).toBe('artifact');
+      expect(reloaded.revision.contentType).toBe('artifact');
+    });
+
+    test('supports same contentType and omits timestamp fields for preserveTimestamps', async () => {
+      const created = await Page.createPage('/pushrev/preserve', 'v1', actor, {});
+      const beforeRow = await rawCollection().findOne({ _id: created._id });
+
+      // Same kind: accepted. `preserveTimestamps` leaves both timestamp fields out of the write entirely.
+      const writes = recordUpdates();
+      const doc = await Page.findById(created._id);
+      await Page.pushRevision(doc, await prepare(doc, 'v2', { contentType: 'markdown' }), actor, { preserveTimestamps: true });
+      const preserved = pointerWrites(writes)[0].update.$set as Record<string, unknown>;
+      expect(Object.keys(preserved).sort()).toEqual(['contentType', 'revision']);
+      const afterRow = await rawCollection().findOne({ _id: created._id });
+      expect(afterRow.updatedAt).toEqual(beforeRow.updatedAt);
+      expect(afterRow.lastUpdateUser).toEqual(beforeRow.lastUpdateUser);
+
+      // Without it, both are written together with the pointer.
+      writes.length = 0;
+      const again = await Page.findById(created._id);
+      await Page.pushRevision(again, await prepare(again, 'v3'), actor);
+      expect(Object.keys(pointerWrites(writes)[0].update.$set as Record<string, unknown>).sort()).toEqual([
+        'contentType',
+        'lastUpdateUser',
+        'revision',
+        'updatedAt',
+      ]);
+    });
+
+    test('does not activate base-pinned conflicts in the phase one explicit update path', async () => {
+      const created = await Page.createPage('/pushrev/no-conflicts', 'v1', actor, {});
+      const doc = await Page.findById(created._id);
+      const revision = await prepare(doc, 'v2');
+      // Everything a base-pinned write would compare moves after the document was loaded.
+      const other = new Types.ObjectId();
+      await rawCollection().updateOne(
+        { _id: created._id },
+        {
+          $set: {
+            path: '/pushrev/no-conflicts-moved',
+            revision: other,
+            currentRevision: other,
+            collabLifecycleVersion: 5,
+            grant: Page.GRANT_RESTRICTED,
+            accessGeneration: 9,
+            effectiveAccessPolicyId: new Types.ObjectId(),
+          },
+        },
+      );
+
+      const writes = recordUpdates();
+      await expect(Page.pushRevision(doc, revision, actor)).resolves.toBe(doc);
+      // Last writer wins, by `_id` alone; the fields it does not own are left exactly as the other writer set them.
+      expect(Object.keys(pointerWrites(writes)[0].filter)).toEqual(['_id']);
+      const row = await rawCollection().findOne({ _id: created._id });
+      expect(String(row.revision)).toBe(idOf(revision));
+      expect(row).toMatchObject({ path: '/pushrev/no-conflicts-moved', collabLifecycleVersion: 5, grant: Page.GRANT_RESTRICTED, accessGeneration: 9 });
+      expect(String(row.currentRevision)).toBe(String(other));
+      // Nothing in the model imports the base-pinned gateway.
+      expect(fs.readFileSync(nodePath.resolve(__dirname, 'page.ts'), 'utf8')).not.toMatch(/protected-page-write|ProtectedPageWriteConflictError/);
+    });
+
+    test('carries distinct direct pushRevision and updatePage command profiles to one explicit update site', async () => {
+      const created = await Page.createPage('/pushrev/profiles', 'v1', actor, {});
+      const writes = recordUpdates();
+      const doc = await Page.findById(created._id);
+      await Page.pushRevision(doc, await prepare(doc, 'direct'), actor);
+      await Page.updatePage(await Page.findById(created._id), 'update', actor, {});
+
+      const [direct, update] = pointerWrites(writes);
+      expect(Object.keys(direct.update.$set as object).sort()).toEqual(
+        [...PAGE_CONTENT_COMMAND_PROFILES['push-revision'].always, ...PAGE_CONTENT_COMMAND_PROFILES['push-revision'].timestamped].sort(),
+      );
+      expect(Object.keys(update.update.$set as object).sort()).toEqual(
+        [...PAGE_CONTENT_COMMAND_PROFILES['update-page'].always, ...PAGE_CONTENT_COMMAND_PROFILES['update-page'].timestamped].sort(),
+      );
+      expect(Object.keys(direct.update.$set as object)).not.toContain('currentRevision');
+      // Both are the same update site in the registry, with their own command entries.
+      const commands = PAGE_WRITE_COMMANDS.filter((command) => command.id === 'push-revision' || command.id === 'update-page');
+      expect(commands.map((command) => command.id).sort()).toEqual(['push-revision', 'update-page']);
+      expect(new Set(commands.flatMap((command) => command.sites))).toEqual(new Set(['packages/api/src/models/page.ts#pushRevision:updateOne']));
+    });
+
+    test('preserves the external update stale collab fence by atomically resetting Yjs fields and advancing exactly one epoch', async () => {
+      const created = await Page.createPage('/pushrev/collab-fence', 'v1', actor, {});
+      await rawCollection().updateOne({ _id: created._id }, { $set: { collabLifecycleVersion: 3, yjsState: Buffer.from('doc'), yjsCheckpointAt: new Date() } });
+      const staleEpoch = 3;
+
+      const writes = recordUpdates();
+      await Page.updatePage(await Page.findById(created._id), 'external edit', actor, {});
+      const write = pointerWrites(writes)[0];
+      // One write carries the pointer, the Yjs reset and the next epoch, as a literal $set.
+      expect(Object.keys(write.update)).toEqual(['$set']);
+      expect(write.update.$set).toMatchObject({ yjsState: null, yjsCheckpointAt: null, collabLifecycleVersion: staleEpoch + 1 });
+      const row = await rawCollection().findOne({ _id: created._id });
+      expect(row).toMatchObject({ yjsState: null, yjsCheckpointAt: null, collabLifecycleVersion: staleEpoch + 1 });
+      // A collab writer still holding the old epoch is fenced out: its conditional write matches nothing.
+      const stale = await rawCollection().updateOne({ _id: created._id, collabLifecycleVersion: staleEpoch }, { $set: { yjsState: Buffer.from('stale') } });
+      expect(stale.matchedCount).toBe(0);
+      expect((await rawCollection().findOne({ _id: created._id })).yjsState).toBeNull();
+    });
+
+    test('checks each command variant against its exact generated set keys', async () => {
+      const variants: { command: 'push-revision' | 'update-page'; preserve: boolean }[] = [
+        { command: 'push-revision', preserve: false },
+        { command: 'push-revision', preserve: true },
+        { command: 'update-page', preserve: false },
+        { command: 'update-page', preserve: true },
+      ];
+      for (const { command, preserve } of variants) {
+        const created = await Page.createPage(`/pushrev/variant-${command}-${preserve}`, 'v1', actor, {});
+        const writes = recordUpdates();
+        const doc = await Page.findById(created._id);
+        if (command === 'push-revision') await Page.pushRevision(doc, await prepare(doc, 'next'), actor, { preserveTimestamps: preserve });
+        else await Page.updatePage(doc, 'next', actor, { preserveTimestamps: preserve });
+        const keys = Object.keys(pointerWrites(writes)[0].update.$set as object).sort();
+        const profile = PAGE_CONTENT_COMMAND_PROFILES[command];
+        expect({ command, preserve, keys }).toEqual({ command, preserve, keys: [...profile.always, ...(preserve ? [] : profile.timestamped)].sort() });
+        jest.restoreAllMocks();
+      }
+    });
+
+    test('keeps noncommand defaults absent after a legacy raw-row content update', async () => {
+      for (const command of ['push-revision', 'update-page'] as const) {
+        const id = await legacyRawPage(`/pushrev/absent-defaults-${command}`);
+        const doc = await Page.findById(id);
+        if (command === 'push-revision') await Page.pushRevision(doc, await prepare(doc, 'body'), actor);
+        else await Page.updatePage(doc, 'body', actor, {});
+        const row = await rawCollection().findOne({ _id: id });
+        for (const absent of [
+          'commentCount',
+          'extended',
+          'accessGeneration',
+          'effectiveAccessPolicyId',
+          'authorizationPath',
+          'accessPolicyTransition',
+          'historyTransition',
+        ]) {
+          expect({ command, absent, present: absent in row }).toEqual({ command, absent, present: false });
+        }
+        expect(command === 'update-page' ? 'currentRevision' in row : !('currentRevision' in row)).toBe(true);
+      }
+    });
+
+    test('returns the same updated page document calls the allocator once after match and sends the latest revision to events', async () => {
+      const created = await Page.createPage('/pushrev/same-document', 'v1', actor, {});
+      const doc = await Page.findById(created._id);
+      const allocator = jest.spyOn(contentSequence, 'allocateContentSequence');
+      const writes = recordUpdates();
+      const seen: { page: unknown; revisionId: string }[] = [];
+      const listener = (page) => seen.push({ page, revisionId: idOf(page.revision) });
+      crowi.event('Page').on('update', listener);
+
+      try {
+        const returned = await Page.updatePage(doc, 'latest body', actor, {});
+        expect(returned).toBe(doc);
+        expect(allocator).toHaveBeenCalledTimes(1);
+        // After the Page row matched, not before.
+        const updateSpy = jest.spyOn(rawCollection(), 'updateOne');
+        const pointerCall = updateSpy.mock.invocationCallOrder[writes.indexOf(pointerWrites(writes)[0])];
+        expect(allocator.mock.invocationCallOrder[0]).toBeGreaterThan(pointerCall);
+        expect(pointerWrites(writes)).toHaveLength(1);
+        expect(pointerWrites(writes)[0].result?.matchedCount).toBe(1);
+        // The event receives this same document, already carrying the newest revision.
+        expect(seen).toHaveLength(1);
+        expect(seen[0].page).toBe(doc);
+        expect(seen[0].revisionId).toBe(String((await rawCollection().findOne({ _id: created._id })).revision));
+        expect(idOf(doc.revision)).toBe(seen[0].revisionId);
+      } finally {
+        crowi.event('Page').off('update', listener);
+      }
+    });
+
+    test('does not replay command set modify state pointer or lifecycle paths when the same document is saved after pushRevision and preserves a concurrent database change', async () => {
+      const created = await Page.createPage('/pushrev/no-replay', 'v1', actor, {});
+      const doc = await Page.updatePage(await Page.findById(created._id), 'v2', actor, {});
+      // After the command committed, another writer moves the same paths.
+      const other = new Types.ObjectId();
+      await rawCollection().updateOne(
+        { _id: created._id },
+        { $set: { revision: other, currentRevision: other, collabLifecycleVersion: 99, yjsState: Buffer.from('later'), lastUpdateUser: new Types.ObjectId() } },
+      );
+      const concurrentUser = (await rawCollection().findOne({ _id: created._id })).lastUpdateUser;
+
+      // The same instance is saved with an unrelated change: the command's paths are not written again.
+      doc.commentCount = 7;
+      await doc.save();
+      const row = await rawCollection().findOne({ _id: created._id });
+      expect(row.commentCount).toBe(7);
+      expect(String(row.revision)).toBe(String(other));
+      expect(String(row.currentRevision)).toBe(String(other));
+      expect(row.collabLifecycleVersion).toBe(99);
+      expect(row.yjsState).not.toBeNull();
+      expect(String(row.lastUpdateUser)).toBe(String(concurrentUser));
+    });
+
+    test('keeps raw absent legacy defaults out of the explicit update while documenting their later save flush', async () => {
+      const id = await legacyRawPage('/pushrev/legacy-flush');
+      const doc = await Page.findById(id);
+      await Page.pushRevision(doc, await prepare(doc, 'body'), actor, { preserveTimestamps: true });
+      const afterUpdate = await rawCollection().findOne({ _id: id });
+      // The explicit update wrote only its own paths.
+      expect(afterUpdate).not.toHaveProperty('commentCount');
+      expect(afterUpdate).not.toHaveProperty('extended');
+
+      // A later save() of the same instance flushes the defaults it carries, as it does today; the no-replay guarantee is not extended to them.
+      doc.markModified('path');
+      await doc.save();
+      const afterSave = await rawCollection().findOne({ _id: id });
+      const flushed = ['commentCount', 'extended'].filter((field) => field in afterSave);
+      expect(flushed.length).toBeGreaterThan(0);
+    });
+
+    test('keeps a successful save successful when sequence allocation returns a contended or failed closed outcome', async () => {
+      for (const reason of ['contended', 'not-eligible'] as const) {
+        const created = await Page.createPage(`/pushrev/allocator-${reason}`, 'v1', actor, {});
+        const allocator = jest.spyOn(contentSequence, 'allocateContentSequence').mockResolvedValue({ allocated: false, reason });
+        const seen: unknown[] = [];
+        const listener = (page) => seen.push(page);
+        crowi.event('Page').on('update', listener);
+        try {
+          const doc = await Page.findById(created._id);
+          const returned = await Page.updatePage(doc, `body ${reason}`, actor, {});
+          expect(returned).toBe(doc);
+          expect(allocator).toHaveBeenCalledTimes(1);
+          // The pointer is durable and the events still fire with the latest revision.
+          expect(String((await rawCollection().findOne({ _id: created._id })).revision)).toBe(idOf(doc.revision));
+          expect(seen).toEqual([doc]);
+        } finally {
+          crowi.event('Page').off('update', listener);
+          allocator.mockRestore();
+        }
+      }
+    });
+
+    test('keeps pendingHistoryEntry out of the explicit pointer set and lets the separate allocator write it with its owner predicate', async () => {
+      const id = await legacyRawPage('/pushrev/outbox-owner');
+      const doc = await Page.findById(id);
+      const writes = recordUpdates();
+      const claims: { filter: Record<string, unknown>; update: { $set?: Record<string, unknown> } }[] = [];
+      const collection = rawCollection();
+      const originalClaim = collection.findOneAndUpdate.bind(collection);
+      jest.spyOn(collection, 'findOneAndUpdate').mockImplementation(((
+        filter: Record<string, unknown>,
+        update: { $set?: Record<string, unknown> },
+        ...rest: unknown[]
+      ) => {
+        claims.push({ filter, update });
+        return (originalClaim as (...args: unknown[]) => unknown)(filter, update, ...rest);
+      }) as never);
+
+      await Page.pushRevision(doc, await prepare(doc, 'body'), actor);
+      // The pointer write never names the outbox...
+      expect(Object.keys(pointerWrites(writes)[0].update.$set as object)).not.toContain('pendingHistoryEntry');
+      // ...the allocator claims it in a separate write whose filter requires the slot to be empty.
+      const claim = claims.find((entry) => entry.update.$set && 'pendingHistoryEntry' in entry.update.$set);
+      expect(claim).toBeDefined();
+      expect(claim?.filter).toMatchObject({ _id: id, pendingHistoryEntry: null });
+      expect((claim?.update.$set as Record<string, Record<string, unknown>>).pendingHistoryEntry).toMatchObject({ type: 'content_revision' });
+    });
+
+    test('allows a content save while a well formed content revision pending entry occupies the outbox', async () => {
+      const created = await Page.createPage('/pushrev/outbox-content-entry', 'v1', actor, {});
+      const entry = {
+        entryId: new Types.ObjectId(),
+        type: 'content_revision',
+        revisionId: new Types.ObjectId(),
+        sequence: 9,
+        occurredAt: new Date(),
+        operationId: 'op-occupant',
+      };
+      await rawCollection().updateOne({ _id: created._id }, { $set: { pendingHistoryEntry: entry } });
+
+      const doc = await Page.findById(created._id);
+      const revision = await prepare(doc, 'v2');
+      await expect(Page.pushRevision(doc, revision, actor)).resolves.toBe(doc);
+      // The Revision and the pointer are saved; the occupant is not this write's to touch.
+      expect(await Revision.countDocuments({ _id: revision._id })).toBe(1);
+      expect(String((await rawCollection().findOne({ _id: created._id })).revision)).toBe(idOf(revision));
+      expect(String((await rawCollection().findOne({ _id: created._id })).pendingHistoryEntry.revisionId)).toBe(String(entry.revisionId));
+    });
+
+    const stagePageEvent = async (pageId: Types.ObjectId, path: string, over: Record<string, unknown> = {}, page: Types.ObjectId = pageId) => {
+      const event = {
+        _id: new Types.ObjectId(),
+        page,
+        sequence: 1,
+        kind: 'page_created',
+        actor: actor._id,
+        occurredAt: new Date(),
+        operationId: `op-${new Types.ObjectId().toHexString()}`,
+        source: 'web',
+        payload: { path, grant: Page.GRANT_PUBLIC, status: 'published' },
+        ...over,
+      };
+      await rawCollection().updateOne({ _id: pageId }, { $set: { pendingHistoryEntry: { entryId: new Types.ObjectId(), type: 'page_event', event } } });
+      return event;
+    };
+
+    /** The save is refused before anything is written: no Revision, no pointer move, no allocator call, no event. */
+    async function expectRefusedBeforeAnyWrite(pageId: Types.ObjectId) {
+      const allocator = jest.spyOn(contentSequence, 'allocateContentSequence');
+      const emitted: unknown[] = [];
+      const listener = (page) => emitted.push(page);
+      crowi.event('Page').on('update', listener);
+      try {
+        const before = await rawCollection().findOne({ _id: pageId });
+        const revisions = await Revision.countDocuments({ page: pageId });
+        const doc = await Page.findById(pageId);
+        const revision = await prepare(doc, 'refused');
+        await expect(Page.pushRevision(doc, revision, actor)).rejects.toThrow(PageHistoryOutboxMalformedError);
+        expect(await Revision.countDocuments({ _id: revision._id })).toBe(0);
+        expect(await Revision.countDocuments({ page: pageId })).toBe(revisions);
+        expect(String((await rawCollection().findOne({ _id: pageId })).revision)).toBe(String(before.revision));
+        expect(allocator).not.toHaveBeenCalled();
+        expect(emitted).toEqual([]);
+      } finally {
+        crowi.event('Page').off('update', listener);
+      }
+    }
+
+    test('rejects a well formed entry whose event id is durable under another Page before revision save and writes neither the revision nor the Page pointer', async () => {
+      const owner = await Page.createPage('/pushrev/event-durable-elsewhere', 'v1', actor, {});
+      const other = await Page.createPage('/pushrev/event-durable-elsewhere-other', 'v1', actor, {});
+      const event = await stagePageEvent(owner._id, owner.path);
+      // The same event id is already durable, but under a different Page.
+      await PageHistoryEvent.create({ ...event, page: other._id, operationId: 'op-elsewhere' });
+
+      await expectRefusedBeforeAnyWrite(owner._id);
+      // And the other Page's event was not touched.
+      expect(String((await PageHistoryEvent.findById(event._id).lean()).page)).toBe(String(other._id));
+    });
+
+    test('rejects an unmaterialized page event with a malformed payload before revision save and writes neither the revision nor the page pointer', async () => {
+      const created = await Page.createPage('/pushrev/event-bad-payload', 'v1', actor, {});
+      // Not materialized anywhere, and the payload is one no `page_created` event could carry.
+      await stagePageEvent(created._id, created.path, { payload: { unexpected: 'shape', path: 42 } });
+
+      await expectRefusedBeforeAnyWrite(created._id);
+    });
+  });
+
   describe('Metadata command wiring (RFC-0021 Phase 2c-1, DC-12)', () => {
     let Revision;
     let PageHistoryEvent;
@@ -2520,17 +3077,12 @@ describe('Page', () => {
       }
     };
 
-    // A well-formed-but-permanently-undrainable `page_event` outbox entry:
-    // `event.page` deliberately names a DIFFERENT page than the one it's
-    // staged in, so `materializePendingEntry` throws on it every time
-    // ("outbox entry claims page X but is stored in page Y's slot"),
-    // exhausting the grant command's drain-assist budget. Must stay
-    // schema-VALID (unlike `page-event-command.test.ts`'s simpler
-    // missing-`event` version) because this describe block calls
-    // `Page.updatePage`, whose `pushRevision` step runs a full
-    // `pageData.save()` — which DOES run `pendingHistoryEntrySchema`'s
-    // `pre('validate')` hook, unlike the raw `findOneAndUpdate` the command
-    // layer uses.
+    // A well-formed-but-permanently-undrainable outbox entry: a `content_revision` naming a Revision
+    // that does not exist, so `materializePendingEntry` throws on it every time ("revision not
+    // found"), exhausting the grant command's drain-assist budget. It must stay shape-valid because
+    // this describe block calls `Page.updatePage`, whose `pushRevision` step refuses a malformed
+    // outbox entry before saving a Revision (a `page_event` that names another Page is refused there,
+    // so it cannot serve as the jam any more).
     const stageJammedOutbox = async (pageId) => {
       await Page.updateOne(
         { _id: pageId },
@@ -2538,18 +3090,11 @@ describe('Page', () => {
           $set: {
             pendingHistoryEntry: {
               entryId: new Types.ObjectId(),
-              type: 'page_event',
-              event: {
-                _id: new Types.ObjectId(),
-                page: new Types.ObjectId(),
-                sequence: 1,
-                kind: 'visibility_changed',
-                actor: null,
-                occurredAt: new Date(),
-                operationId: 'stuck-op',
-                source: 'system',
-                payload: { fromGrant: Page.GRANT_PUBLIC, toGrant: Page.GRANT_RESTRICTED },
-              },
+              type: 'content_revision',
+              revisionId: new Types.ObjectId(),
+              sequence: 1,
+              occurredAt: new Date(),
+              operationId: 'stuck-op',
             },
           },
         },

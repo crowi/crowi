@@ -6,6 +6,13 @@ import Crowi from 'src/crowi';
 import { changePageVisibility } from 'src/service/page-history/commands/visibility';
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { deletePageWithMode, PageCleanupIncompleteError, type PageDeletionInput } from 'src/service/page-history/deletion';
+import {
+  classifyPendingEventIdentity,
+  isWellFormedPendingEntry,
+  PageHistoryOutboxMalformedError,
+  validatePendingEntryPayload,
+} from 'src/service/page-history/pending-entry-shape';
+import { PAGE_CONTENT_COMMAND_PROFILES, type PageContentCommandId } from 'src/service/page-access/page-write-registry';
 import { escapeRegExp } from 'src/util/regex';
 import { mapWithConcurrency, RENAME_TREE_CONCURRENCY } from 'src/util/map-with-concurrency';
 import { type PopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
@@ -45,11 +52,12 @@ import {
   visiblePageGrantOr,
   visiblePageStatusOr,
 } from './page-visibility';
+import { PageWriteBoundaryError, registerRawPageModel } from './page-write-site';
 import { RevisionDocument } from './revision';
 import { UserDocument } from './user';
 
 export { GRANT_OWNER, GRANT_PUBLIC, GRANT_RESTRICTED, GRANT_SPECIFIED, GRANTS, PAGE_GRANT_ERROR };
-export { PageCleanupIncompleteError };
+export { PageCleanupIncompleteError, PageHistoryOutboxMalformedError };
 // The legacy visibility vocabulary lives in the dependency-free `page-visibility`
 // leaf (the authorization facade shares it without importing this module); it is
 // re-exported unchanged so every existing `from 'src/models/page'` import keeps working.
@@ -223,6 +231,12 @@ export interface PageDocument extends Document {
 
 /** Options for `Page.pushRevision`. */
 export interface PushRevisionOptions {
+  /**
+   * Which registered content command this write is. Only `Page.updatePage` names one other than
+   * the default: it owns the collab lifecycle (Yjs reset, epoch advance), a bare `pushRevision`
+   * (direct push, draft seed, the create path) does not.
+   */
+  command?: PageContentCommandId;
   /**
    * When true, leave `lastUpdateUser` / `updatedAt` at their current values
    * instead of bumping them to the acting user / now. Used by body-rewrite
@@ -575,15 +589,18 @@ const historyTrackingSchema = new Schema<HistoryTracking>(
 
 /**
  * RFC-0021 §5.5 — the `page_event` outbox variant mirrors the full
- * `PageHistoryEvent` envelope ahead of materialization. `_id` is
- * deliberately left enabled (Mongoose's subdocument default) rather than
- * declared as a separate field: per RFC §5.3, "`_id` is generated before
- * the Page CAS and copied into the outbox" — this subdocument's own `_id`
- * IS that pre-generated id, explicitly assigned by the caller instead of
- * auto-generated, and `service/page-history/materialize.ts` reuses it
- * verbatim as the materialized `PageHistoryEvent._id` (the idempotency key).
+ * `PageHistoryEvent` envelope ahead of materialization. Per RFC §5.3,
+ * "`_id` is generated before the Page CAS and copied into the outbox" — this
+ * subdocument's own `_id` IS that pre-generated id, explicitly assigned by the
+ * caller, and `service/page-history/materialize.ts` reuses it verbatim as the
+ * materialized `PageHistoryEvent._id` (the idempotency key). It is declared
+ * without a default so that a stored value that is not an ObjectId hydrates
+ * as absent instead of being silently replaced by a freshly generated id,
+ * which would let the entry look well formed and materialize under an id
+ * nobody chose.
  */
 const pendingHistoryEventMirrorSchema = new Schema({
+  _id: { type: Schema.Types.ObjectId, required: true },
   page: { type: Schema.Types.ObjectId, ref: 'Page', required: true },
   sequence: { type: Number, required: true },
   kind: { type: String, enum: PAGE_HISTORY_EVENT_KINDS, required: true },
@@ -626,57 +643,40 @@ const pendingHistoryEntrySchema = new Schema(
 );
 
 /**
- * The field set each `PendingHistoryEntry` variant owns, `entryId` aside
- * (every variant owns it) — used only by this schema's own `pre('validate')`
- * hook below to require/forbid the variant-specific fields. NOT exported:
- * earlier revisions of this feature also fed this table into
- * `service/page-history/materialize.ts`'s drain filter (a content-based
- * "does the entry still look the same" check); the spec later replaced that
- * with matching on `entryId` alone (see `PendingHistoryEntry`'s doc comment),
- * so this table's only remaining job is variant shape validation.
- */
-const PENDING_HISTORY_ENTRY_FIELDS_BY_TYPE: Record<PendingHistoryEntry['type'], readonly string[]> = {
-  page_event: ['entryId', 'event'],
-  content_revision: ['entryId', 'revisionId', 'sequence', 'occurredAt', 'operationId'],
-  migration_revision: ['entryId', 'revisionId', 'sequence', 'migrationOwner'],
-};
-const ALL_PENDING_HISTORY_ENTRY_FIELDS = Array.from(new Set(Object.values(PENDING_HISTORY_ENTRY_FIELDS_BY_TYPE).flat()));
-
-/**
  * Per-variant shape validation (RFC §5.5 / codex review attempt 2 — "a
  * single subdocument without per-variant required/forbidden field
  * constraints [...] can pass schema validation, leading to materializer
- * crashes"). Mirrors `pageHistoryEventSchema`'s own `pre('validate')` hook.
+ * crashes"). The rule itself lives in `service/page-history/pending-entry-shape.ts`,
+ * shared with the content writer and the outbox drain.
  *
  * IMPORTANT scope note: this only fires on the `Page.prototype.save()` /
- * `.validate()` path. Every real outbox claim in this codebase (this
- * schema's own consumers in `service/page-history/repair.ts`, and every
- * `claimOutbox`-style test helper) writes `pendingHistoryEntry` via a raw
- * `Page.updateOne(...{ $set: ... })`, which mongoose does not run document
- * middleware against — so this hook is defense-in-depth for a future
- * `.save()`-based writer, NOT the enforcement `materializePendingEntry`
- * depends on. The load-bearing guard for the `updateOne` path is
- * `assertWellFormedPendingEntry` in `service/page-history/materialize.ts`.
+ * `.validate()` path. Every real outbox claim in this codebase writes
+ * `pendingHistoryEntry` via a raw `updateOne`/`findOneAndUpdate`, which mongoose
+ * does not run document middleware against — so this hook is defense-in-depth
+ * for a `.save()`-based writer, NOT the enforcement the drain and
+ * `Page.pushRevision` depend on.
  */
 pendingHistoryEntrySchema.pre('validate', function () {
-  const allowed = PENDING_HISTORY_ENTRY_FIELDS_BY_TYPE[this.type as keyof typeof PENDING_HISTORY_ENTRY_FIELDS_BY_TYPE];
-  if (allowed == null) {
-    // `type`'s own `enum` validator already rejects an unknown type.
-    return;
-  }
-  const self = this as unknown as Record<string, unknown>;
-  for (const field of ALL_PENDING_HISTORY_ENTRY_FIELDS) {
-    const hasValue = self[field] !== undefined && self[field] !== null;
-    if (!allowed.includes(field) && hasValue) {
-      this.invalidate(field, `${field} is not valid for pendingHistoryEntry type "${this.type}"`);
-    }
-  }
-  for (const field of allowed) {
-    if (self[field] === undefined || self[field] === null) {
-      this.invalidate(field, `${field} is required for pendingHistoryEntry type "${this.type}"`);
-    }
+  if (!isWellFormedPendingEntry(this)) {
+    this.invalidate('type', `pendingHistoryEntry is not well formed for type "${this.type}"`);
   }
 });
+
+/**
+ * `Page.pushRevision` found no Page row to update: the Page was deleted between the caller loading
+ * it and this write. A fixed, closed message and code; nothing about the Page, the filter or the
+ * command is carried, so it can reach an HTTP response body or an operator log unchanged. It
+ * deliberately matches neither `'Page not found'` nor `'Page is not granted for the user'`, so the
+ * handlers' 404 branches do not claim it and it falls through to their generic failure mapping.
+ */
+export class PageWriteTargetMissingError extends Error {
+  readonly code = 'page-write-target-missing';
+
+  constructor() {
+    super('page write target missing');
+    this.name = 'PageWriteTargetMissingError';
+  }
+}
 
 // The shared predicate reads the creator's id instead of calling `isCreator`,
 // which throws on a missing creator.
@@ -1989,15 +1989,39 @@ export default (crowi: Crowi) => {
   };
 
   // Instance method でいいのでは
-  pageSchema.statics.pushToGrantedUsers = function (page, userData) {
+  pageSchema.statics.pushToGrantedUsers = function (page: PageDocument, userData) {
     if (!page.grantedUsers || !Array.isArray(page.grantedUsers)) {
       page.grantedUsers = [];
     }
-    page.grantedUsers.addToSet(userData);
+    (page.grantedUsers as unknown as Types.Array<Types.ObjectId>).addToSet(userData);
     return page.save();
   };
 
-  pageSchema.statics.pushRevision = async function (pageData, newRevision, user, options = {}) {
+  /**
+   * Refuse to save a Revision onto a Page whose outbox slot holds an entry that could never be
+   * finished, before anything is written. A well-formed entry of either Revision variant, and a
+   * `page_event` whose event is already durable under this Page, never blocks a content save: the
+   * staged copy no longer matters. Every rejection throws the one sanitized error; nothing about
+   * the entry, its event or its owner leaves this function.
+   */
+  async function assertOutboxAllowsContentSave(pageData: PageDocument): Promise<void> {
+    const entry = pageData.pendingHistoryEntry;
+    if (entry == null) return;
+    if (!isWellFormedPendingEntry(entry)) throw new PageHistoryOutboxMalformedError();
+    if (entry.type !== 'page_event') return;
+
+    const identity = await classifyPendingEventIdentity(crowi, pageData._id, entry);
+    if (identity === 'durable-here') return;
+    if (identity !== 'absent') throw new PageHistoryOutboxMalformedError();
+    if (String(entry.event.page) !== String(pageData._id)) throw new PageHistoryOutboxMalformedError();
+    try {
+      await validatePendingEntryPayload(crowi, entry);
+    } catch {
+      throw new PageHistoryOutboxMalformedError();
+    }
+  }
+
+  pageSchema.statics.pushRevision = async function (pageData, newRevision, user, options: PushRevisionOptions = {}) {
     const isCreate = pageData.revision === undefined;
     if (isCreate) {
       debug('pushRevision on Create');
@@ -2018,25 +2042,42 @@ export default (crowi: Crowi) => {
       }
     }
 
+    await assertOutboxAllowsContentSave(pageData);
+
     await newRevision.save();
 
     debug('Successfully saved new revision', newRevision);
 
+    // The in-memory Page moves to the new pointer first, so the caller's own instance (and the
+    // event it is handed) reads the new state exactly as a `save()` would have left it.
     pageData.revision = newRevision;
-    // RFC-0020 §1 — the list-view hint is co-written in the SAME
-    // `pageData.save()` below as the pointer, never a separate write.
+    // RFC-0020 §1 — the list-view hint is co-written in the SAME update
+    // as the pointer, never a separate write.
     pageData.contentType = newRevision.contentType ?? 'markdown';
     // preserveTimestamps (body-rewrite migrations): keep the page's existing
     // lastUpdateUser / updatedAt so an `apply` neither bumps the page to the
     // top of recently-updated lists nor rewrites "last updated by" to the
-    // migration bot. Skip the assignment entirely — a legacy page whose values
-    // are null/undefined is therefore never overwritten with `undefined`.
+    // migration bot. The pair is left out of the update entirely — a legacy
+    // page whose values are null/undefined is therefore never overwritten.
     if (!options.preserveTimestamps) {
       pageData.lastUpdateUser = user;
-      pageData.updatedAt = Date.now();
+      pageData.updatedAt = new Date();
     }
 
-    const data = await pageData.save();
+    const commandSet = buildPushRevisionCommandSet(pageData, newRevision, user, options);
+    // Only the command's own paths are written, and only by `_id`: the Page row is not re-derived
+    // from the in-memory document, so a default the raw row never had is not written back.
+    // A driver failure surfaces as the redacted operational error, never as the driver's own message: the handlers
+    // put `error.message` into their 400 body.
+    const result = await guarded('page', () => Page.updateOne({ _id: pageData._id }, { $set: commandSet }).exec());
+    if (result.matchedCount === 0) {
+      throw new PageWriteTargetMissingError();
+    }
+    // The paths this update just persisted must not be replayed by a later `save()` of the same
+    // instance over a concurrent change; anything else the caller left dirty stays dirty.
+    for (const key of Object.keys(commandSet)) {
+      pageData.unmarkModified(key);
+    }
 
     if (!isCreate) {
       debug('pushRevision on Update');
@@ -2046,7 +2087,7 @@ export default (crowi: Crowi) => {
     // 1/2/3 of the spec's 5 content writers (create and update alike;
     // `isCreate` never gates this, see §D-9). Runs strictly AFTER the
     // pointer write above commits — sequence assignment is a separate,
-    // resumable step, never folded into this save (§D-1). Never allowed to
+    // resumable step, never folded into this write (§D-1). Never allowed to
     // turn a successful content save into a failed one (§D-6): the outcome
     // is logged at `debug` (pageId/revisionId/reason only, per the spec's
     // operator-output contract) and recovery is left to
@@ -2059,8 +2100,44 @@ export default (crowi: Crowi) => {
       debug('pushRevision: allocateContentSequence did not allocate for page %s revision %s: %s', pageData._id, newRevision._id, outcome.reason);
     }
 
-    return data;
+    return pageData;
   };
+
+  /**
+   * The `$set` a content command writes, built from the command's registered profile and checked
+   * against it key for key before any write. The in-memory Page has already been moved by the
+   * caller; this reads it back.
+   */
+  function buildPushRevisionCommandSet(
+    pageData: PageDocument,
+    newRevision: RevisionDocument,
+    user: unknown,
+    options: PushRevisionOptions,
+  ): Record<string, unknown> {
+    const commandId: PageContentCommandId = options.command ?? 'push-revision';
+    const profile = PAGE_CONTENT_COMMAND_PROFILES[commandId];
+    const commandSet: Record<string, unknown> = {
+      revision: newRevision._id,
+      contentType: pageData.contentType,
+    };
+    if (commandId === 'update-page') {
+      commandSet.currentRevision = newRevision._id;
+      commandSet.yjsState = null;
+      commandSet.yjsCheckpointAt = null;
+      commandSet.collabLifecycleVersion = pageData.collabLifecycleVersion;
+    }
+    if (!options.preserveTimestamps) {
+      commandSet.lastUpdateUser = (user as { _id?: Types.ObjectId } | null | undefined)?._id ?? user ?? null;
+      commandSet.updatedAt = pageData.updatedAt;
+    }
+
+    const expected = [...profile.always, ...(options.preserveTimestamps ? [] : profile.timestamped)].sort();
+    const actual = Object.keys(commandSet).sort();
+    if (expected.length !== actual.length || expected.some((key, i) => key !== actual[i])) {
+      throw new PageWriteBoundaryError('profile-violation');
+    }
+    return commandSet;
+  }
 
   pageSchema.statics.createPage = async function (path: string, body, user, options) {
     const Revision = crowi.model('Revision');
@@ -2155,17 +2232,15 @@ export default (crowi: Crowi) => {
     pageData.currentRevision = newRevision;
     pageData.yjsState = null;
     pageData.yjsCheckpointAt = null;
-    // RFC-0017 Phase 1 §D1 — `pushRevision` persists via `pageData.save()`
-    // (not an atomic `updateOne`), so the epoch advance is folded into the
-    // SAME read-modify-write instead of a separate `$inc`. This has a
-    // theoretical lost-update window (a concurrent save() on the same
-    // in-memory `pageData` could race), but the independent `{ _id,
-    // currentRevision }` CAS in `executeSave` backstops it — this write
-    // already moves `currentRevision`, so a stale collab doc is rejected by
-    // that CAS regardless of whether this particular epoch increment lands.
+    // RFC-0017 Phase 1 §D1 — the epoch advance rides the SAME explicit `$set` as the pointer
+    // (`pushRevision`'s `update-page` command), as base + 1, never a separate write. There is a
+    // theoretical lost-update window (a concurrent writer on the same in-memory `pageData` could
+    // race), but the independent `{ _id, currentRevision }` CAS in `executeSave` backstops it —
+    // this write already moves `currentRevision`, so a stale collab doc is rejected by that CAS
+    // regardless of whether this particular epoch increment lands.
     pageData.collabLifecycleVersion = (pageData.collabLifecycleVersion ?? 0) + 1;
 
-    await Page.pushRevision(pageData, newRevision, user, { preserveTimestamps: options.preserveTimestamps });
+    await Page.pushRevision(pageData, newRevision, user, { preserveTimestamps: options.preserveTimestamps, command: 'update-page' });
 
     // feature-editor-preview-reliability (High, G1) — an external body write
     // abandons the persisted collab lineage (yjsState nulled above). The
@@ -2635,6 +2710,7 @@ export default (crowi: Crowi) => {
   // actually changes via createPage / updatePage. See migrate-backlink task.
 
   const Page = model<PageDocument, PageModel>('Page', pageSchema);
+  registerRawPageModel(crowi, Page);
 
   // 静的プロパティをスキーマではなくモデルに直接割り当て
   Page.GRANT_PUBLIC = GRANT_PUBLIC;
