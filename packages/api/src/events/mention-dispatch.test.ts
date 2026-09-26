@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
 import { faker } from '@faker-js/faker';
 import type { NotifierDriver, NotificationPayload } from '@crowi/plugin-api';
+import { getPageAuthorizationService } from 'src/service/page-authorization';
+import { withRecordingNotifierDriver, sentTo } from 'src/test/recording-notifier-driver';
 import { crowi, Fixture } from 'src/test/setup';
 import { dispatchMentions } from './mention-dispatch';
 
@@ -42,6 +44,10 @@ describe('events/mention-dispatch (RFC-0002 Phase 8)', () => {
   const OWNED_USERNAMES = ['author', 'alice', 'bob', 'carol', 'selfie', 'gone', 'nobody'];
   const PATH_PREFIX = '/mention-dispatch-test/';
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   beforeEach(async () => {
     // Resolve this block's owned users (by the known username set) so the
     // Notification/Activity cleanup can be keyed on their ids — those rows are
@@ -69,9 +75,10 @@ describe('events/mention-dispatch (RFC-0002 Phase 8)', () => {
     path?: string;
     mentions: string[];
     previousMentions?: string[];
+    pageOverrides?: Record<string, unknown>;
   }): Promise<{ page: any; revisionId: mongoose.Types.ObjectId }> {
     const path = args.path ?? `${PATH_PREFIX}${faker.lorem.word()}-${Date.now()}`;
-    const [page] = await Fixture.generate('Page', [{ _id: new ObjectId(), path, grant: 1 /* PUBLIC */, creator: args.authorId }]);
+    const [page] = await Fixture.generate('Page', [{ _id: new ObjectId(), path, grant: 1 /* PUBLIC */, creator: args.authorId, ...args.pageOverrides }]);
     if (args.previousMentions) {
       await Fixture.generate('Revision', [
         {
@@ -296,5 +303,118 @@ describe('events/mention-dispatch (RFC-0002 Phase 8)', () => {
     ]);
 
     await expect(dispatchMentions(crowi, page, { _id: authorId })).resolves.toBeUndefined();
+  });
+
+  describe('recipient authorization', () => {
+    const seedUsers = async () => {
+      const ids = { author: new ObjectId(), alice: new ObjectId(), bob: new ObjectId() };
+      await Fixture.generate('User', [
+        { _id: ids.author, username: 'author', email: faker.internet.email(), status: User.STATUS_ACTIVE },
+        { _id: ids.alice, username: 'alice', email: faker.internet.email(), status: User.STATUS_ACTIVE },
+        { _id: ids.bob, username: 'bob', email: faker.internet.email(), status: User.STATUS_ACTIVE },
+      ]);
+      return ids;
+    };
+
+    it('creates no activity, no notification and no driver send for a mentioned user who cannot read the page', async () => {
+      const ids = await seedUsers();
+      // Only the author and bob may read the page; alice is mentioned but outside the grant.
+      const { page } = await seedPage({
+        authorId: ids.author,
+        mentions: ['alice', 'bob'],
+        pageOverrides: { grant: 3 /* SPECIFIED */, grantedUsers: [ids.author, ids.bob] },
+      });
+
+      await withRecordingNotifierDriver(async (sent) => {
+        await dispatchMentions(crowi, page, { _id: ids.author });
+
+        expect(await Notification.countDocuments({ user: ids.alice })).toBe(0);
+        expect(await Activity.countDocuments({ target: page._id, action: 'MENTION' })).toBe(1);
+        expect(sentTo(sent, ids.alice)).toEqual([]);
+        // Bob's row proves the dispatch ran; the only Activity is the one made for him.
+        expect(await Notification.countDocuments({ user: ids.bob, target: page._id, action: 'MENTION' })).toBe(1);
+        expect(sentTo(sent, ids.bob)).toHaveLength(1);
+      });
+    });
+
+    it('still notifies and forwards for a mentioned user who can read the page', async () => {
+      const ids = await seedUsers();
+      const { page } = await seedPage({ authorId: ids.author, mentions: ['alice'] });
+
+      await withRecordingNotifierDriver(async (sent) => {
+        await dispatchMentions(crowi, page, { _id: ids.author });
+
+        expect(await Activity.countDocuments({ target: page._id, action: 'MENTION' })).toBe(1);
+        expect(await Notification.countDocuments({ user: ids.alice, target: page._id, action: 'MENTION' })).toBe(1);
+        expect(sentTo(sent, ids.alice)).toHaveLength(1);
+        expect(sentTo(sent, ids.alice)[0].event).toBe('notification:MENTION');
+      });
+    });
+
+    it('re-reads the page from the database and authorizes every mentioned user in one call', async () => {
+      const ids = await seedUsers();
+      // Stored: only the author can read. The event-time value handed to the dispatcher still says public.
+      const { page } = await seedPage({
+        authorId: ids.author,
+        mentions: ['alice', 'bob'],
+        pageOverrides: { grant: 4 /* OWNER */, grantedUsers: [ids.author] },
+      });
+      const staleSavedPage = { _id: page._id, path: page.path, revision: page.revision, grant: 1 };
+      const filterRecipients = jest.spyOn(getPageAuthorizationService(crowi), 'filterRecipients');
+
+      await dispatchMentions(crowi, staleSavedPage, { _id: ids.author });
+
+      expect(filterRecipients).toHaveBeenCalledTimes(1);
+      const [judgedPage, judgedIds] = filterRecipients.mock.calls[0];
+      expect(judgedPage).toMatchObject({ _id: page._id, grant: 4 });
+      expect(judgedIds.map(String).sort()).toEqual([String(ids.alice), String(ids.bob)].sort());
+      // The stored grant decided, not the event-time one.
+      expect(await Notification.countDocuments({ target: page._id })).toBe(0);
+      expect(await Activity.countDocuments({ target: page._id })).toBe(0);
+    });
+
+    it('skips every mentioned user when the page no longer exists', async () => {
+      const ids = await seedUsers();
+      const { page } = await seedPage({ authorId: ids.author, mentions: ['alice', 'bob'] });
+      await Page.collection.deleteOne({ _id: page._id });
+
+      await dispatchMentions(crowi, page, { _id: ids.author });
+
+      expect(await Notification.countDocuments({ target: page._id })).toBe(0);
+      expect(await Activity.countDocuments({ target: page._id })).toBe(0);
+    });
+
+    it('creates no activity, notification or driver send for any mentioned user while the page is in an authorization transition', async () => {
+      const ids = await seedUsers();
+      // Everyone could read the page, but it is marked as mid-transition: nobody is notified until it settles.
+      const { page } = await seedPage({ authorId: ids.author, mentions: ['alice', 'bob'] });
+      // Written raw: the marker is set by the transition protocol, and its schema demands a full source digest.
+      await Page.collection.updateOne(
+        { _id: page._id },
+        { $set: { accessPolicyTransition: { operationId: new ObjectId(), kind: 'move', fence: 'f', sourceDigestInputs: {} } } },
+      );
+
+      await withRecordingNotifierDriver(async (sent) => {
+        await dispatchMentions(crowi, page, { _id: ids.author });
+
+        expect(await Notification.countDocuments({ target: page._id })).toBe(0);
+        expect(await Activity.countDocuments({ target: page._id })).toBe(0);
+        expect(sent).toEqual([]);
+      });
+    });
+
+    it('skips every mentioned user with no activity, notification or driver send when recipient authorization throws', async () => {
+      const ids = await seedUsers();
+      const { page } = await seedPage({ authorId: ids.author, mentions: ['alice', 'bob'] });
+      jest.spyOn(getPageAuthorizationService(crowi), 'filterRecipients').mockRejectedValue(new Error('authorization unavailable'));
+
+      await withRecordingNotifierDriver(async (sent) => {
+        await expect(dispatchMentions(crowi, page, { _id: ids.author })).resolves.toBeUndefined();
+
+        expect(await Notification.countDocuments({ target: page._id })).toBe(0);
+        expect(await Activity.countDocuments({ target: page._id })).toBe(0);
+        expect(sent).toEqual([]);
+      });
+    });
   });
 });

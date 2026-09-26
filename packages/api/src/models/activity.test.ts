@@ -1,5 +1,6 @@
 import { faker } from '@faker-js/faker';
 import mongoose from 'mongoose';
+import { getPageAuthorizationService } from 'src/service/page-authorization';
 import { crowi, Fixture } from 'src/test/setup';
 
 describe('Activity', function () {
@@ -186,6 +187,78 @@ describe('Activity', function () {
 
         expect(notificationUsers).toEqual([String(userIds[1])]);
       });
+    });
+  });
+
+  describe('Recipient authorization', () => {
+    const creatorId = new ObjectId();
+    const watcherId = new ObjectId();
+    const actorId = new ObjectId();
+    const PATH_PREFIX = '/activity-recipient-authorization-test/';
+
+    const seedPage = async (overrides: Record<string, unknown> = {}) => {
+      const _id = new ObjectId();
+      await Fixture.generate('Page', [{ _id, path: `${PATH_PREFIX}${_id}`, grant: Page.GRANT_PUBLIC, creator: creatorId, ...overrides }]);
+      return _id as mongoose.Types.ObjectId;
+    };
+    const recipientsOf = async (pageId: mongoose.Types.ObjectId) => {
+      const activity = await Activity.createByParameters({ user: actorId, target: pageId, targetModel: 'Page', action: 'COMMENT' });
+      return (await activity.getNotificationTargetUsers()).map(String);
+    };
+
+    beforeAll(async () => {
+      await User.deleteMany({ _id: { $in: [creatorId, watcherId, actorId] } });
+      await Fixture.generate('User', [
+        { _id: creatorId, email: faker.internet.email(), status: User.STATUS_ACTIVE },
+        { _id: watcherId, email: faker.internet.email(), status: User.STATUS_ACTIVE },
+        { _id: actorId, email: faker.internet.email(), status: User.STATUS_ACTIVE },
+      ]);
+    });
+
+    afterEach(async () => {
+      jest.restoreAllMocks();
+      await Promise.all([
+        Watcher.deleteMany({ user: watcherId }),
+        Activity.deleteMany({ user: actorId }),
+        Page.deleteMany({ path: { $regex: `^${PATH_PREFIX}` } }),
+      ]);
+    });
+
+    afterAll(async () => {
+      await User.deleteMany({ _id: { $in: [creatorId, watcherId, actorId] } });
+    });
+
+    it('drops a watcher who can no longer read the page', async () => {
+      const pageId = await seedPage();
+      await Watcher.watchByPageId(watcherId, pageId, Watcher.STATUS_WATCH);
+      expect(await recipientsOf(pageId)).toEqual([String(watcherId)]);
+
+      // The grant tightens after the watcher started watching; only the creator can read it now.
+      await Page.collection.updateOne({ _id: pageId }, { $set: { grant: Page.GRANT_OWNER, grantedUsers: [creatorId] } });
+
+      expect(await recipientsOf(pageId)).toEqual([]);
+    });
+
+    it('keeps a watcher who can still read the page', async () => {
+      const readable = await seedPage({ grant: Page.GRANT_SPECIFIED, grantedUsers: [creatorId, watcherId] });
+      await Watcher.watchByPageId(watcherId, readable, Watcher.STATUS_WATCH);
+      const stillPublic = await seedPage();
+      await Watcher.watchByPageId(watcherId, stillPublic, Watcher.STATUS_WATCH);
+
+      expect(await recipientsOf(readable)).toEqual([String(watcherId)]);
+      expect(await recipientsOf(stillPublic)).toEqual([String(watcherId)]);
+    });
+
+    it('returns no recipients when the page is gone or the decision throws', async () => {
+      const gone = await seedPage();
+      await Watcher.watchByPageId(watcherId, gone, Watcher.STATUS_WATCH);
+      await Page.collection.deleteOne({ _id: gone });
+      expect(await recipientsOf(gone)).toEqual([]);
+
+      const readable = await seedPage();
+      await Watcher.watchByPageId(watcherId, readable, Watcher.STATUS_WATCH);
+      jest.spyOn(getPageAuthorizationService(crowi), 'filterRecipients').mockRejectedValue(new Error('authorization unavailable'));
+      expect(await recipientsOf(readable)).toEqual([]);
     });
   });
 

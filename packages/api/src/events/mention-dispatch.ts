@@ -5,6 +5,7 @@ import type { ActivityDocument } from 'src/models/activity';
 import type { RevisionDocument, RevisionMention } from 'src/models/revision';
 import type { UserDocument } from 'src/models/user';
 import ActivityDefine from 'src/util/activity-define';
+import { selectReadableRecipients } from 'src/util/notification-recipients';
 
 const debug = Debug('crowi:events:mention-dispatch');
 
@@ -28,10 +29,13 @@ interface UserLike {
  *   2. Loads the previous revision (if any) for diff, so only **newly
  *      added** `@username` tokens trigger a notification — re-saving
  *      a page without changing mentions is a no-op.
- *   3. For each new mention: resolve to a User document, skip
- *      self-mention / inactive user / unknown username, then create
- *      an Activity (action MENTION) and a Notification directly for
- *      the single recipient via `Notification.upsertByActivity`.
+ *   3. Resolve each new mention to a User document, skipping
+ *      self-mention / inactive user / unknown username, then keep only
+ *      the users who can read the page (one authorization call for all
+ *      of them, against the page re-read from the database). For each
+ *      of those, create an Activity (action MENTION) and a Notification
+ *      directly for the single recipient via
+ *      `Notification.upsertByActivity`.
  *
  * The `Activity.post('save')` hook for MENTION is intentionally a no-op
  * (see `models/activity.ts`) — a mention has exactly one recipient and
@@ -135,6 +139,8 @@ export async function dispatchMentions(crowi: Crowi, savedPage: PageLike | undef
 
   const authorId = user._id;
 
+  // Resolve every new username first, so who may read the page is decided for all of them in one call.
+  const candidates: Array<{ username: string; mentionedUser: UserDocument }> = [];
   for (const username of newUsernames) {
     try {
       const mentionedUser = (await User.findOne({ username }).exec()) as UserDocument | null;
@@ -150,7 +156,31 @@ export async function dispatchMentions(crowi: Crowi, savedPage: PageLike | undef
         debug('skip: self-mention by %s', username);
         continue;
       }
+      candidates.push({ username, mentionedUser });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn(`[crowi:mention-dispatch] failed to dispatch mention for '@${username}': ${message}`);
+    }
+  }
+  if (candidates.length === 0) {
+    return;
+  }
 
+  // The Activity itself says "someone mentioned you on this page", so it is not created for a user who cannot
+  // read the page. `savedPage` is the event-time value; the stored page decides, since its grant may have moved.
+  const readableIds = await selectReadableRecipients(
+    crowi,
+    pageId,
+    candidates.map(({ mentionedUser }) => mentionedUser._id),
+  );
+  const readable = new Set(readableIds.map(String));
+
+  for (const { username, mentionedUser } of candidates) {
+    if (!readable.has(String(mentionedUser._id))) {
+      debug('skip: user %s cannot read page %s', username, String(pageId));
+      continue;
+    }
+    try {
       const activity = (await Activity.createByPageMention(savedPage, mentionedUser, { _id: authorId })) as ActivityDocument;
       await Notification.upsertByActivity(mentionedUser._id, activity);
     } catch (err: unknown) {
