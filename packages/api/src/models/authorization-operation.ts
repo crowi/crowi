@@ -1,13 +1,28 @@
+import { randomBytes } from 'node:crypto';
 import type { Model, Types } from 'mongoose';
-import { model, Schema } from 'mongoose';
+import { mongo, model, Schema } from 'mongoose';
 import type Crowi from 'src/crowi';
-import { ensureCollectionAndIndexes } from './authorization-model-support';
+import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
+import {
+  AuthorizationModelOperationalError,
+  AuthorizationModelValidationError,
+  ensureCollectionAndIndexes,
+  guarded,
+  isObjectId,
+} from './authorization-model-support';
 
 /**
- * The durable envelope of a multi-document authorization change. This module owns only the shape and
- * the indexes; the operation protocol — begin, lease, progress, terminal state, resume — lives with the
- * sibling operations spec, which adds its sanctioned persistence functions to this same file so the Model
- * never leaves it.
+ * The durable envelope of a multi-document authorization change: its shape, its indexes and the
+ * sanctioned persistence operations the operation service is built from — begin, lease renew and
+ * reclaim, progress, terminal state, and the read of expired work. The Model, the schema and the
+ * collection never leave this file: every function takes `crowi` first, builds its own `_id` / state /
+ * lease-token / database-clock predicate, and returns a closed result, so the service has no filter or
+ * update shape to get wrong.
+ *
+ * Every time comparison uses the database clock (`$$NOW` inside an aggregation-pipeline update, or
+ * the primary's `hello.localTime`). The application clock only stamps informational `createdAt` /
+ * `updatedAt`, so a process whose clock is seconds off can neither steal a live lease nor refuse to
+ * renew its own.
  */
 
 /** The kinds this code knows how to resume. The database may hold others: they are kept, never coerced. */
@@ -90,4 +105,308 @@ export async function ensureAuthorizationOperationIndexes(crowi: Crowi): Promise
     { key: { actorKey: 1, command: 1, idempotencyKey: 1 }, unique: true },
     { key: { state: 1, 'lease.until': 1, _id: 1 } },
   ]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Envelope limits
+// ---------------------------------------------------------------------------------------------
+
+/** Longest an operation may hold its lease without renewing it. */
+export const AUTHORIZATION_OPERATION_LEASE_MS = 30_000;
+
+const ENVELOPE_MAX_DEPTH = 4;
+const ENVELOPE_MAX_ARRAY = 4096;
+const ENVELOPE_MAX_BYTES = 1024 * 1024;
+const SWEEP_PAGE_MAX = 100;
+
+export type EnvelopeViolation = 'envelope-type' | 'envelope-depth' | 'envelope-array-size' | 'envelope-size' | 'envelope-key' | 'envelope-shape';
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
+
+function measureEnvelope(value: unknown, depth: number): EnvelopeViolation | null {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? null : 'envelope-type';
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? 'envelope-type' : null;
+  if (isObjectId(value)) return null;
+  if (Array.isArray(value)) {
+    if (depth + 1 > ENVELOPE_MAX_DEPTH) return 'envelope-depth';
+    if (value.length > ENVELOPE_MAX_ARRAY) return 'envelope-array-size';
+    for (const item of value) {
+      const inner = measureEnvelope(item, depth + 1);
+      if (inner) return inner;
+    }
+    return null;
+  }
+  if (isPlainObject(value)) {
+    if (depth + 1 > ENVELOPE_MAX_DEPTH) return 'envelope-depth';
+    for (const [key, item] of Object.entries(value)) {
+      // Field names that start with `$` or contain a dot cannot be written or queried safely by path.
+      if (key.length === 0 || key.startsWith('$') || key.includes('.') || key.includes('\u0000')) return 'envelope-key';
+      const inner = measureEnvelope(item, depth + 1);
+      if (inner) return inner;
+    }
+    return null;
+  }
+  return 'envelope-type';
+}
+
+/**
+ * Check one envelope field (`intent`, `progress` or `result`): a plain object of ObjectIds, Dates,
+ * strings, finite numbers, booleans, nulls, arrays and plain objects, at most four levels deep, at most
+ * 4096 items per array and at most 1 MiB of BSON. Returns the violated rule, never the offending value.
+ */
+export function validateEnvelopeField(value: unknown): EnvelopeViolation | null {
+  if (!isPlainObject(value)) return 'envelope-shape';
+  const violation = measureEnvelope(value, 0);
+  if (violation) return violation;
+  return mongo.BSON.calculateObjectSize({ v: value }) > ENVELOPE_MAX_BYTES ? 'envelope-size' : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sanctioned persistence
+// ---------------------------------------------------------------------------------------------
+
+export type LeaseOwnerIdentity = string;
+
+/** What a caller may put in a terminal `result`: a discriminant, and for a failure the sanitized descriptor. */
+export type AuthorizationOperationResult = { kind: string; failure?: { kind: 'invalid-intent' | 'conflict' | 'before-start'; code: string } } & Record<
+  string,
+  unknown
+>;
+
+export type BeginAuthorizationOperationInput = Pick<
+  AuthorizationOperationDocument,
+  'kind' | 'actorKey' | 'command' | 'idempotencyKey' | 'requestFingerprint' | 'intent'
+> & {
+  owner: LeaseOwnerIdentity;
+};
+
+export type BeginAuthorizationOperationRowResult =
+  | { kind: 'created'; id: Types.ObjectId; token: string }
+  | { kind: 'replay'; id: Types.ObjectId; state: 'succeeded' | 'failed'; result: AuthorizationOperationResult }
+  | { kind: 'busy'; id: Types.ObjectId }
+  | { kind: 'idempotency-conflict' };
+
+const newLeaseToken = (): string => randomBytes(16).toString('hex');
+
+const tokenFence = (id: Types.ObjectId, token: string) => ({
+  _id: id,
+  state: 'pending',
+  'lease.token': token,
+  $expr: { $gt: ['$lease.until', '$$NOW'] },
+});
+
+const leaseUntilFromNow = { $add: ['$$NOW', AUTHORIZATION_OPERATION_LEASE_MS] };
+
+/**
+ * Accept an operation. The unique `(actorKey, command, idempotencyKey)` upsert decides who inserts: the
+ * winner stamps its lease from the database clock and is `created`; anyone else reads the winner from the
+ * primary and is a `replay` (terminal), `busy` (pending, same request) or an `idempotency-conflict`
+ * (different request fingerprint). A unique-index race and a matched upsert are the same case. If the
+ * winner cannot be found the upsert is retried once; a second miss is an operational error.
+ */
+export async function beginAuthorizationOperationRow(crowi: Crowi, input: BeginAuthorizationOperationInput): Promise<BeginAuthorizationOperationRowResult> {
+  const violation = validateEnvelopeField(input.intent);
+  if (violation) throw new AuthorizationModelValidationError(MODULE, violation);
+
+  return guarded(MODULE, async () => {
+    const collection = compileAuthorizationOperation(crowi).collection;
+    const identity = { actorKey: input.actorKey, command: input.command, idempotencyKey: input.idempotencyKey };
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const token = newLeaseToken();
+      const now = new Date();
+      let insertedId: Types.ObjectId | null = null;
+      try {
+        const upsert = await collection.updateOne(
+          identity,
+          {
+            $setOnInsert: {
+              kind: input.kind,
+              state: 'pending',
+              ...identity,
+              requestFingerprint: input.requestFingerprint,
+              intent: input.intent,
+              progress: { firstDurableStep: false },
+              result: null,
+              // Expired sentinel: the real expiry is stamped from the database clock right below, so the
+              // application clock never decides when this lease lapses.
+              lease: { owner: input.owner, until: new Date(0), token },
+              createdAt: now,
+              updatedAt: now,
+              finishedAt: null,
+            },
+          },
+          { upsert: true },
+        );
+        if (upsert.upsertedCount === 1) insertedId = upsert.upsertedId as Types.ObjectId;
+      } catch (err) {
+        if (!isDuplicateKeyError(err)) throw err;
+      }
+
+      if (insertedId) {
+        const stamped = await collection.updateOne({ _id: insertedId, state: 'pending', 'lease.token': token }, [
+          { $set: { 'lease.until': leaseUntilFromNow, updatedAt: '$$NOW' } },
+        ]);
+        return stamped.matchedCount === 1 ? { kind: 'created' as const, id: insertedId, token } : { kind: 'busy' as const, id: insertedId };
+      }
+
+      const winner = await collection.findOne(identity, { readPreference: 'primary' });
+      if (winner) {
+        if (winner.requestFingerprint !== input.requestFingerprint) return { kind: 'idempotency-conflict' as const };
+        if (winner.state === 'pending') return { kind: 'busy' as const, id: winner._id as Types.ObjectId };
+        return {
+          kind: 'replay' as const,
+          id: winner._id as Types.ObjectId,
+          state: winner.state as 'succeeded' | 'failed',
+          result: winner.result as AuthorizationOperationResult,
+        };
+      }
+      // The winner is not readable yet (or vanished): try to insert once more, then give up.
+    }
+    throw new AuthorizationModelOperationalError(MODULE);
+  });
+}
+
+/** Extend a live lease from the database clock. Only the current token holder, before expiry, can. */
+export async function renewLease(crowi: Crowi, input: { id: Types.ObjectId; token: string }): Promise<'renewed' | 'lease-lost'> {
+  return guarded(MODULE, async () => {
+    const result = await compileAuthorizationOperation(crowi).collection.updateOne(tokenFence(input.id, input.token), [
+      { $set: { 'lease.until': leaseUntilFromNow, updatedAt: '$$NOW' } },
+    ]);
+    return result.matchedCount === 1 ? 'renewed' : 'lease-lost';
+  });
+}
+
+/**
+ * Take over an expired lease: new owner, a fresh token and a new database-clock expiry in one update.
+ * At the expiry boundary exactly one of `renewLease` and this succeeds.
+ */
+export async function reclaimExpiredLease(
+  crowi: Crowi,
+  input: { id: Types.ObjectId; owner: LeaseOwnerIdentity },
+): Promise<{ kind: 'reclaimed'; token: string; owner: LeaseOwnerIdentity } | { kind: 'busy' }> {
+  return guarded(MODULE, async () => {
+    const token = newLeaseToken();
+    const result = await compileAuthorizationOperation(crowi).collection.updateOne(
+      { _id: input.id, state: 'pending', $expr: { $lte: ['$lease.until', '$$NOW'] } },
+      [{ $set: { lease: { owner: { $literal: input.owner }, token: { $literal: token }, until: leaseUntilFromNow }, updatedAt: '$$NOW' } }],
+    );
+    return result.matchedCount === 1 ? { kind: 'reclaimed' as const, token, owner: input.owner } : { kind: 'busy' as const };
+  });
+}
+
+export async function recordProgress(crowi: Crowi, input: { id: Types.ObjectId; token: string; progress: unknown }): Promise<'recorded' | 'lease-lost'> {
+  const violation = validateEnvelopeField(input.progress);
+  if (violation) throw new AuthorizationModelValidationError(MODULE, violation);
+  return guarded(MODULE, async () => {
+    const result = await compileAuthorizationOperation(crowi).collection.updateOne(tokenFence(input.id, input.token), {
+      $set: { progress: input.progress, updatedAt: new Date() },
+    });
+    return result.matchedCount === 1 ? 'recorded' : 'lease-lost';
+  });
+}
+
+/**
+ * Finish an operation. The result's discriminant picks the state: `kind: 'failed'` is `failed` and must
+ * carry `failure`; anything else is `succeeded` and must not. State, result, `finishedAt` and the cleared
+ * lease are written together, and only by the current, unexpired token holder.
+ */
+export async function terminalize(crowi: Crowi, input: { id: Types.ObjectId; token: string; result: unknown }): Promise<'terminalized' | 'lease-lost'> {
+  const violation = validateEnvelopeField(input.result);
+  if (violation) throw new AuthorizationModelValidationError(MODULE, violation);
+  const result = input.result as Record<string, unknown>;
+  if (typeof result.kind !== 'string' || result.kind.length === 0) throw new AuthorizationModelValidationError(MODULE, 'result-kind');
+  const failed = result.kind === 'failed';
+  if (failed) {
+    const failure = result.failure as Record<string, unknown> | undefined;
+    const kinds = ['invalid-intent', 'conflict', 'before-start'];
+    if (!failure || !kinds.includes(String(failure.kind)) || typeof failure.code !== 'string')
+      throw new AuthorizationModelValidationError(MODULE, 'result-failure');
+  } else if ('failure' in result) {
+    throw new AuthorizationModelValidationError(MODULE, 'result-failure');
+  }
+
+  return guarded(MODULE, async () => {
+    const now = new Date();
+    const write = await compileAuthorizationOperation(crowi).collection.updateOne(tokenFence(input.id, input.token), {
+      $set: { state: failed ? 'failed' : 'succeeded', result, finishedAt: now, lease: null, updatedAt: now },
+    });
+    return write.matchedCount === 1 ? 'terminalized' : 'lease-lost';
+  });
+}
+
+/** Flag an operation whose evidence cannot be judged, keeping it pending; `code` is a closed, sanitized code. */
+export async function markRecoveryRequired(crowi: Crowi, input: { id: Types.ObjectId; token: string; code: string }): Promise<'marked' | 'lease-lost'> {
+  return guarded(MODULE, async () => {
+    const write = await compileAuthorizationOperation(crowi).collection.updateOne(tokenFence(input.id, input.token), [
+      {
+        $set: {
+          progress: { $mergeObjects: [{ $ifNull: ['$progress', {}] }, { recovery: 'required', recoveryCode: { $literal: input.code } }] },
+          updatedAt: '$$NOW',
+        },
+      },
+    ]);
+    return write.matchedCount === 1 ? 'marked' : 'lease-lost';
+  });
+}
+
+/** Terminal failure for an intent that cannot be executed; no domain write was ever issued. */
+export async function failAuthorizationOperationInvalidIntent(
+  crowi: Crowi,
+  input: { id: Types.ObjectId; token: string; code: string },
+): Promise<'failed' | 'lease-lost'> {
+  const outcome = await terminalize(crowi, {
+    id: input.id,
+    token: input.token,
+    result: { kind: 'failed', failure: { kind: 'invalid-intent', code: input.code } },
+  });
+  return outcome === 'terminalized' ? 'failed' : 'lease-lost';
+}
+
+export async function readAuthorizationOperationPrimary(crowi: Crowi, id: Types.ObjectId): Promise<AuthorizationOperationDocument | null> {
+  return guarded(MODULE, async () => {
+    const row = await compileAuthorizationOperation(crowi).collection.findOne({ _id: id }, { readPreference: 'primary' });
+    return (row as AuthorizationOperationDocument | null) ?? null;
+  });
+}
+
+/** The primary's own clock. A failure or an unusable value is an error: the application clock is never a fallback. */
+export async function readPrimaryServerTime(crowi: Crowi): Promise<Date> {
+  return guarded(MODULE, async () => {
+    const db = compileAuthorizationOperation(crowi).db.db;
+    if (!db) throw new AuthorizationModelOperationalError(MODULE);
+    const hello = (await db.command({ hello: 1 }, { readPreference: 'primary' })) as { localTime?: unknown };
+    if (!(hello.localTime instanceof Date) || Number.isNaN(hello.localTime.getTime())) throw new AuthorizationModelOperationalError(MODULE);
+    return hello.localTime;
+  });
+}
+
+export type ExpiredOperationCursor = { until: Date; id: Types.ObjectId };
+
+/**
+ * Pending operations whose lease has expired as of `now`, in `(lease.until, _id)` order, at most `limit`
+ * of them, resuming after `after`. The filter and sort follow the `{ state, lease.until, _id }` index, so
+ * the query is a bounded index scan with no blocking sort.
+ */
+export async function findExpiredPendingOperations(
+  crowi: Crowi,
+  input: { after: ExpiredOperationCursor | null; limit: number; now: Date },
+): Promise<{ items: readonly AuthorizationOperationDocument[]; next: ExpiredOperationCursor | null }> {
+  if (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > SWEEP_PAGE_MAX)
+    throw new AuthorizationModelValidationError(MODULE, 'limit out of range');
+  return guarded(MODULE, async () => {
+    const filter: Record<string, unknown> = { state: 'pending', 'lease.until': { $lte: input.now } };
+    if (input.after) {
+      filter.$or = [{ 'lease.until': { $gt: input.after.until } }, { 'lease.until': input.after.until, _id: { $gt: input.after.id } }];
+    }
+    const rows = (await compileAuthorizationOperation(crowi)
+      .collection.find(filter, { readPreference: 'primary', sort: { 'lease.until': 1, _id: 1 }, limit: input.limit + 1 })
+      .toArray()) as unknown as AuthorizationOperationDocument[];
+    const items = rows.slice(0, input.limit);
+    const last = items[items.length - 1];
+    const next = rows.length > input.limit && last?.lease ? { until: last.lease.until, id: last._id } : null;
+    return { items: Object.freeze(items), next };
+  });
 }

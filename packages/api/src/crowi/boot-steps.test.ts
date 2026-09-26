@@ -3,7 +3,9 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import mongoose from 'mongoose';
 import type Crowi from 'src/crowi';
+import * as fs from 'node:fs';
 import { AuthorizationIndexError } from 'src/models/authorization-model-support';
+import * as operationModel from 'src/models/authorization-operation';
 import * as grantModule from 'src/models/page-access-grant';
 import { readPolicyByScope } from 'src/models/page-access-policy';
 import { RoleHealthError } from 'src/models/role';
@@ -568,5 +570,51 @@ describe('accessPolicyBootstrap boot step (RFC-0026)', () => {
     expect(await collectionOf('roles').countDocuments({})).toBe(0);
     await pages.dropIndex('path_1');
     await pages.createIndex({ path: 1 }, { name: 'path_1', unique: true });
+  });
+});
+
+describe('authorization recovery at boot', () => {
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await clearCollections('authorizationoperations');
+  });
+
+  it('does not run authorization recovery sweep during boot', async () => {
+    // No boot step is a sweep, and none of the boot modules reaches the operation service.
+    expect(ALL_BOOT_STEPS.map((step) => step.name).filter((name) => /sweep|recover|repair|authorization-operation/i.test(name))).toEqual([]);
+    for (const file of ['boot-steps.ts', 'index.ts']) {
+      const source = fs.readFileSync(path.join(__dirname, file), 'utf8');
+      expect({ file, imports: /authorization-operations|sweepAuthorizationOperations|reclaimExpiredLease/.test(source) }).toEqual({ file, imports: false });
+    }
+
+    // Behaviour: a crashed operation sits expired while the boot step that does touch authorization state runs.
+    const expiredAt = new Date(Date.now() - 24 * 3600 * 1000);
+    const inserted = await collectionOf('authorizationoperations').insertOne({
+      kind: 'role-write',
+      state: 'pending',
+      actorKey: 'user:000000000000000000000001',
+      command: 'boot-check',
+      idempotencyKey: 'boot-check-key',
+      requestFingerprint: 'f'.repeat(64),
+      intent: { audit: null, invalidation: { kind: 'actor', userId: '000000000000000000000001' } },
+      progress: { firstDurableStep: false },
+      result: null,
+      lease: { owner: 'dead-worker', until: expiredAt, token: 'dead-token' },
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      finishedAt: null,
+    });
+    const before = await collectionOf('authorizationoperations').findOne({ _id: inserted.insertedId });
+    const scan = jest.spyOn(operationModel, 'findExpiredPendingOperations');
+    const reclaim = jest.spyOn(operationModel, 'reclaimExpiredLease');
+    const marked = jest.spyOn(operationModel, 'markRecoveryRequired');
+
+    await ensureAccessPolicyBootstrap(crowi);
+
+    // Boot neither looked for expired operations nor took one over.
+    expect(scan).not.toHaveBeenCalled();
+    expect(reclaim).not.toHaveBeenCalled();
+    expect(marked).not.toHaveBeenCalled();
+    expect(await collectionOf('authorizationoperations').findOne({ _id: inserted.insertedId })).toEqual(before);
   });
 });

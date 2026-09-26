@@ -1,7 +1,7 @@
 import { type QueryFilter, Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { PageAccessTransition, RawFieldEvidence } from 'src/models/access-components';
-import { AuthorizationModelError, guarded, SnapshotIntegrityError } from 'src/models/authorization-model-support';
+import { AuthorizationModelError, guarded, isObjectId, SnapshotIntegrityError } from 'src/models/authorization-model-support';
 import { type CanonicalPageAccessBinding, objectIdHex as hex, principalKeyOf } from 'src/models/page-access-canonical';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
@@ -62,9 +62,6 @@ export class PageEvidenceMalformedError extends AuthorizationModelError {
     super('malformed-page-evidence', 'page authorization evidence is malformed');
   }
 }
-
-const isObjectId = (value: unknown): value is Types.ObjectId =>
-  typeof value === 'object' && value !== null && (value as { _bsontype?: unknown })._bsontype === 'ObjectId';
 
 /** An ObjectId from a bare id or a populated document; never from `String()`/JSON of an arbitrary value. */
 function extractId(ref: unknown): Types.ObjectId | null {
@@ -169,6 +166,8 @@ export type PageVersionEvidence = DecisionPageEvidence & {
   revision: Types.ObjectId | null;
   currentRevision: Types.ObjectId | null;
   path: string;
+  /** The stable authorization path a pointer/hierarchy operation writes beside the policy pointer; absent and null both read as null. */
+  authorizationPath: string | null;
   historyTransition: PageHistoryTransition | null;
   collabLifecycleVersion: number;
   raw: {
@@ -179,6 +178,7 @@ export type PageVersionEvidence = DecisionPageEvidence & {
     revision: RawFieldEvidence<Types.ObjectId | null>;
     currentRevision: RawFieldEvidence<Types.ObjectId | null>;
     path: RawFieldEvidence<string | null>;
+    authorizationPath: RawFieldEvidence<string | null>;
     historyTransition: RawFieldEvidence<PageHistoryTransition | null>;
     collabLifecycleVersion: RawFieldEvidence<number | null>;
     status: RawFieldEvidence<DecisionPageEvidence['status']>;
@@ -210,6 +210,8 @@ export async function loadRawPageVersionEvidence(crowi: Crowi, pageId: Types.Obj
   };
   const pathValue = record.path;
   if (typeof pathValue !== 'string') throw new PageEvidenceMalformedError();
+  const authorizationPathRaw = record.authorizationPath ?? null;
+  if (authorizationPathRaw !== null && typeof authorizationPathRaw !== 'string') throw new PageEvidenceMalformedError();
   const epochRaw = record.collabLifecycleVersion ?? 0;
   if (typeof epochRaw !== 'number' || !Number.isInteger(epochRaw) || epochRaw < 0) throw new PageEvidenceMalformedError();
   const historyRaw = record.historyTransition ?? null;
@@ -224,6 +226,7 @@ export async function loadRawPageVersionEvidence(crowi: Crowi, pageId: Types.Obj
     revision,
     currentRevision,
     path: pathValue,
+    authorizationPath: authorizationPathRaw,
     historyTransition: historyRaw as PageHistoryTransition | null,
     collabLifecycleVersion: epochRaw,
     raw: {
@@ -234,6 +237,7 @@ export async function loadRawPageVersionEvidence(crowi: Crowi, pageId: Types.Obj
       revision: raw('revision', revision),
       currentRevision: raw('currentRevision', currentRevision),
       path: raw('path', pathValue),
+      authorizationPath: raw('authorizationPath', authorizationPathRaw),
       historyTransition: raw('historyTransition', historyRaw as PageHistoryTransition | null),
       collabLifecycleVersion: raw('collabLifecycleVersion', has('collabLifecycleVersion') && record.collabLifecycleVersion === null ? null : epochRaw),
       status: raw('status', decision.status),

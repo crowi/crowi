@@ -226,9 +226,16 @@ export function resolveLimit(moduleName: string, limit: number | undefined, opti
 
 export const sha256Hex = (input: string | Uint8Array): string => createHash('sha256').update(input).digest('hex');
 
+export const isObjectId = (value: unknown): value is Types.ObjectId =>
+  typeof value === 'object' && value !== null && (value as { _bsontype?: unknown })._bsontype === 'ObjectId';
+
 /** ObjectId equality where an absent id equals only another absent id. */
 export const sameObjectId = (a: Types.ObjectId | null | undefined, b: Types.ObjectId | null | undefined): boolean =>
   a == null || b == null ? a == b : a.equals(b);
+
+/** Equality of two raw field values: ObjectIds by value, anything else strictly. */
+export const sameIdOrValue = (a: unknown, b: unknown): boolean =>
+  isObjectId(a) || isObjectId(b) ? sameObjectId(a as Types.ObjectId | null | undefined, b as Types.ObjectId | null | undefined) : a === b;
 
 /** Element-wise equality of two ordered lists, e.g. the principal keys a head and its manifest each carry. */
 export const sameStringList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((value, i) => value === b[i]);

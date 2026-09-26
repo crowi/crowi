@@ -298,7 +298,22 @@ describe('authorization model boundary', () => {
       'reconcilePageLinkClaimsForUser',
       'removePageLinkClaim',
     ]);
-    expect(exportsOf(operationModule)).toEqual(['ensureAuthorizationOperationIndexes']);
+    // The operation module's sanctioned persistence: the semantic operations only, never a filter or a handle.
+    expect(exportsOf(operationModule)).toEqual([
+      'AUTHORIZATION_OPERATION_LEASE_MS',
+      'beginAuthorizationOperationRow',
+      'ensureAuthorizationOperationIndexes',
+      'failAuthorizationOperationInvalidIntent',
+      'findExpiredPendingOperations',
+      'markRecoveryRequired',
+      'readAuthorizationOperationPrimary',
+      'readPrimaryServerTime',
+      'reclaimExpiredLease',
+      'recordProgress',
+      'renewLease',
+      'terminalize',
+      'validateEnvelopeField',
+    ]);
     // No module exports a Model, a schema, a compile function or a default factory.
     for (const module of [roleModule, membershipModule, policyModule, grantModule, manifestModule, claimModule, stateModule, operationModule]) {
       expect(exportsOf(module).filter((name) => /^(default|compile\w*|\w*Schema|\w*Model)$/.test(name))).toEqual([]);

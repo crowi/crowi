@@ -8,6 +8,9 @@ import { Schema, type Types } from 'mongoose';
  */
 export type RawFieldEvidence<T> = { present: false } | { present: true; value: T };
 
+/** Absent and present-null both read as null; a value is returned as it is. */
+export const nullOrValue = <T>(evidence: RawFieldEvidence<T | null>): T | null => (evidence.present && evidence.value !== null ? evidence.value : null);
+
 /** The deterministic hash that fences a Page-only transition to the state it was started from. */
 export type AccessFence = string;
 
