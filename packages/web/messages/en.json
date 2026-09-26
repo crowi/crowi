@@ -871,6 +871,7 @@
   "notifications.message_one_user": "{user} **{action}** \"**{path}**\"",
   "notifications.message_one_user_update": "{user} **updated** \"**{path}**\"",
   "notifications.processing": "Working...",
+  "notifications.redacted_page": "a page you cannot read",
   "notifications.relative_days": "{count} d ago",
   "notifications.relative_hours": "{count} h ago",
   "notifications.relative_minutes": "{count} min ago",

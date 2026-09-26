@@ -871,6 +871,7 @@
   "notifications.message_one_user": "{user} さんが「**{path}**」に**{action}**しました",
   "notifications.message_one_user_update": "{user} さんが「**{path}**」を**更新**しました",
   "notifications.processing": "処理中...",
+  "notifications.redacted_page": "読めないページ",
   "notifications.relative_days": "{count} 日前",
   "notifications.relative_hours": "{count} 時間前",
   "notifications.relative_minutes": "{count} 分前",
