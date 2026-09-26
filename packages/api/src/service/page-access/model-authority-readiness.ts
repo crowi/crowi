@@ -1,0 +1,150 @@
+import type Crowi from 'src/crowi';
+import { isPageWriteBoundaryViewInstalled } from 'src/models/page-write-boundary';
+import {
+  assertPluginModelAccessReady,
+  type LoadedPluginCapabilityInput,
+  PAGE_WRITE_COMMANDS,
+  PAGE_WRITE_SITES,
+  type PageWriteCommand,
+  type PageWriteSite,
+  REVISION_READ_SITES,
+  type RevisionReadSite,
+} from './page-write-registry';
+
+/**
+ * What must be true before a write-protection arm can be switched on, and the runtime check that the
+ * model authority itself can be. This module owns the arm names, the closed readiness result, the table
+ * of what each arm requires, and `assertModelAuthorityWriteReady`. It does NOT implement
+ * `assertActivationReady`: proving that every replica in the fleet carries the same closure, the arm
+ * state, the two-phase flip and the boot admission are the activation gate's mechanism, and that gate
+ * calls into this module.
+ *
+ * Imports run one way: the registry and the boundary come in here; nothing here is imported by either.
+ */
+
+export type ActivationArm = 'revision-staging' | 'page-marker-producers' | 'model-authority';
+
+export type ActivationReadiness =
+  | Readonly<{ ok: true; arm: ActivationArm; state: 'enabled' }>
+  | Readonly<{
+      ok: false;
+      arm: ActivationArm;
+      reason: 'model-authority-write-not-ready' | 'required-closure-not-ready' | 'fleet-not-homogeneous' | 'activation-conflict';
+    }>;
+
+/** The contract the activation gate leaf implements. Declared here only so callers and the gate agree on the shape. */
+export interface ActivationReadinessGate {
+  assertActivationReady(crowi: Crowi, arm: ActivationArm): Promise<ActivationReadiness>;
+}
+
+export type ActivationClosure =
+  | 'page-write-source-gate'
+  | 'revision-read-source-gate'
+  | 'revision-reader-closure'
+  | 'plugin-inventory'
+  | 'fleet-homogeneity'
+  | 'creation-protocol'
+  | 'recovery-repair-resumer'
+  | 'marker-hidden-read-closure'
+  | 'user-pinned-writers-interlocked'
+  | 'all-page-write-sites-landed'
+  | 'boundary-view-installed';
+
+const REVISION_STAGING_CLOSURES = [
+  'page-write-source-gate',
+  'revision-read-source-gate',
+  'revision-reader-closure',
+  'plugin-inventory',
+  'fleet-homogeneity',
+] as const;
+
+/**
+ * The closures each arm requires. `page-marker-producers` needs everything `revision-staging` does plus
+ * the hierarchy leaf's creation protocol, the admin leaf's `recovery-repair` resumer, the read closure
+ * that hides marker-held Pages, and every user-reachable pinned-field writer landed and interlocked.
+ * `model-authority` needs every site landed, the plugin inventory, the installed boundary view and the
+ * fleet proof; it does not need the boundary to be closed — the closed mode is enforced by the arm's
+ * admission after the flip, not required before it.
+ */
+export const ACTIVATION_REQUIRED_CLOSURES: Readonly<Record<ActivationArm, readonly ActivationClosure[]>> = {
+  'revision-staging': REVISION_STAGING_CLOSURES,
+  'page-marker-producers': [
+    ...REVISION_STAGING_CLOSURES,
+    'creation-protocol',
+    'recovery-repair-resumer',
+    'marker-hidden-read-closure',
+    'user-pinned-writers-interlocked',
+  ],
+  'model-authority': ['all-page-write-sites-landed', 'plugin-inventory', 'boundary-view-installed', 'fleet-homogeneity'],
+};
+
+/** One loaded plugin as the readiness check sees it: its package and the model names it declared. */
+export interface LoadedPluginCapability extends LoadedPluginCapabilityInput {
+  readonly modelAccess: string[];
+}
+
+/**
+ * The loaded-plugin inventory, or null when there is no plugin manager (a Crowi that has not booted
+ * plugins). Only the package name and the sorted `modelAccess` names are read.
+ */
+export function readLoadedPluginCapabilities(crowi: Crowi): LoadedPluginCapability[] | null {
+  if (crowi.pluginManager === null) return null;
+  return crowi.pluginManager.getLoadedPlugins().map((plugin) => ({ packageName: plugin.name, modelAccess: [...(plugin.modelAccess ?? [])].sort() }));
+}
+
+export type ModelAuthorityWriteReadiness =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: 'plugin-inventory-unavailable' }
+  | { readonly ok: false; readonly reason: 'plugin-model-access-not-allowlisted'; readonly message: string }
+  | { readonly ok: false; readonly reason: 'page-write-sites-not-landed'; readonly keys: readonly string[] }
+  | { readonly ok: false; readonly reason: 'page-write-commands-not-landed'; readonly ids: readonly string[] }
+  | { readonly ok: false; readonly reason: 'revision-readers-not-landed'; readonly keys: readonly string[] }
+  | { readonly ok: false; readonly reason: 'boundary-view-not-installed' };
+
+/** Everything the readiness verdict reads, so the verdict can be evaluated without a running Crowi. */
+export interface ModelAuthorityReadinessInputs {
+  readonly plugins: readonly LoadedPluginCapability[] | null;
+  /**
+   * `landed` on an expected-present entry means its final protocol is wired; on an expected-absent entry
+   * (a tombstone) it means the site really is gone. Either way an entry that is not landed blocks readiness.
+   */
+  readonly sites: readonly Pick<PageWriteSite, 'key' | 'landed'>[];
+  readonly commands: readonly Pick<PageWriteCommand, 'id' | 'landed'>[];
+  readonly readers: readonly Pick<RevisionReadSite, 'key' | 'landed'>[];
+  readonly boundaryViewInstalled: boolean;
+}
+
+/** The verdict itself: pure, and closed — an absent plugin inventory is a failure, never an empty one. */
+export function evaluateModelAuthorityWriteReadiness(inputs: ModelAuthorityReadinessInputs): ModelAuthorityWriteReadiness {
+  if (inputs.plugins === null) return { ok: false, reason: 'plugin-inventory-unavailable' };
+  const plugins = assertPluginModelAccessReady(inputs.plugins);
+  if (!plugins.ok) return { ok: false, reason: plugins.reason, message: plugins.message };
+
+  const unlandedSites = inputs.sites.filter((site) => !site.landed).map((site) => site.key);
+  if (unlandedSites.length > 0) return { ok: false, reason: 'page-write-sites-not-landed', keys: unlandedSites };
+
+  const unlandedCommands = inputs.commands.filter((command) => !command.landed).map((command) => command.id);
+  if (unlandedCommands.length > 0) return { ok: false, reason: 'page-write-commands-not-landed', ids: unlandedCommands };
+
+  const unlandedReaders = inputs.readers.filter((site) => !site.landed).map((site) => site.key);
+  if (unlandedReaders.length > 0) return { ok: false, reason: 'revision-readers-not-landed', keys: unlandedReaders };
+
+  if (!inputs.boundaryViewInstalled) return { ok: false, reason: 'boundary-view-not-installed' };
+  return { ok: true };
+}
+
+/**
+ * Whether the model authority can take over Page writes: every registered writer and reader is on its
+ * final protocol, no unknown plugin holds Page or Revision access, and `crowi.model('Page')` is the
+ * installed boundary view. It reads typed registry state and the runtime interposition only — it does
+ * not parse source, and it does not require the boundary to be closed.
+ */
+export function assertModelAuthorityWriteReady(crowi: Crowi): ModelAuthorityWriteReadiness {
+  return evaluateModelAuthorityWriteReadiness({
+    plugins: readLoadedPluginCapabilities(crowi),
+    sites: PAGE_WRITE_SITES,
+    commands: PAGE_WRITE_COMMANDS,
+    readers: REVISION_READ_SITES,
+    boundaryViewInstalled: isPageWriteBoundaryViewInstalled(crowi),
+  });
+}
