@@ -5,7 +5,7 @@ import { objectIdHex } from 'src/models/page-access-canonical';
 import type { PageDocument } from 'src/models/page';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
 import { visiblePageGrantOr } from 'src/models/page-visibility';
-import { createLogger } from 'src/util/logger';
+import { createLogger, type LogData } from 'src/util/logger';
 import {
   AuthorizationUnavailableError,
   buildModelReadPredicate,
@@ -23,7 +23,9 @@ import {
   type ReadViewerOptions,
 } from './page-authorization';
 
-const log = createLogger('crowi:authorization:read');
+// The logger is created per call, not at import: this module is pulled in by request handlers during boot, so a
+// test that replaces `createLogger` after boot must still be the one that receives the warning.
+const log = { warn: (message: string, data?: LogData) => createLogger('crowi:authorization:read').warn(message, data) };
 
 /** Everything an authorization fragment (chunks, transition and lifecycle clauses) may add to a query, in BSON bytes. */
 export const MAX_AUTHORIZATION_QUERY_BSON_BYTES = 8 * 1024 * 1024;

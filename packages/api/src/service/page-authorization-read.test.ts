@@ -36,20 +36,19 @@ import {
   readViewer,
 } from './page-authorization-read';
 
-// The suite runs with the logger floor at `error`, so warnings are captured at the logger factory instead.
+// The suite runs with the logger floor at `error`, so warnings are captured at the logger factory instead. Boot has
+// already loaded `src/util/logger` (and this adapter, through the request handlers) before this file runs, so a
+// `jest.mock` of the module would come too late: the factory is replaced on the loaded module, per test.
 const mockWarnings: { message: string; data?: Record<string, unknown> }[] = [];
-jest.mock('src/util/logger', () => {
-  const actual = jest.requireActual('src/util/logger');
-  return {
-    ...actual,
-    createLogger: (namespace: string) => ({
-      ...actual.createLogger(namespace),
-      warn: (message: string, data?: Record<string, unknown>) => {
-        mockWarnings.push({ message, data });
-      },
-    }),
-  };
-});
+const loadedLogger = jest.requireActual<typeof import('src/util/logger')>('src/util/logger');
+const realCreateLogger = loadedLogger.createLogger;
+const captureWarnings = () =>
+  jest.spyOn(loadedLogger, 'createLogger').mockImplementation((namespace: string) => ({
+    ...realCreateLogger(namespace),
+    warn: (message: string, data?: Record<string, unknown>) => {
+      mockWarnings.push({ message, data });
+    },
+  }));
 
 const everyoneId = async (): Promise<Types.ObjectId> => (await collectionOf('roles').findOne({ normalizedName: 'everyone' }))?._id as Types.ObjectId;
 const rawRow = (id: Types.ObjectId) => collectionOf('pages').findOne({ _id: id }) as unknown as Promise<never>;
@@ -60,6 +59,7 @@ describe('page authorization read adapter', () => {
   let manager: { _id: Types.ObjectId };
 
   beforeEach(async () => {
+    captureWarnings();
     actor = await makeUser(crowi);
     manager = await makeUser(crowi);
   });
