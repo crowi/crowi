@@ -5,6 +5,7 @@ import type { PageAccessTransition } from 'src/models/access-components';
 import { AuthorizationModelError, sha256Hex } from 'src/models/authorization-model-support';
 import { objectIdHex as hex } from 'src/models/page-access-canonical';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
+import { type DecisionPageEvidence, isReadEvidenceValid, normalizeDecisionPageEvidence, normalizeReadPageEvidence } from 'src/models/page-read-evidence';
 import { isLegacyPageGrantedFor } from 'src/models/page-visibility';
 import { mapWithConcurrency } from 'src/util/map-with-concurrency';
 import {
@@ -12,17 +13,17 @@ import {
   decideByModel,
   decisionEvidenceKey,
   describeModelHandle,
+  describeModelPage,
   hasTransitionMarker,
   isHiddenByLifecycle,
   loadRawPageVersionEvidence,
   type ModelAccessHandle,
   modelHandleRestsOnEvidence,
-  normalizeDecisionPageEvidence,
   PageEvidenceMalformedError,
   readActiveUserPrimary,
   readRequestAuthority,
+  readsThroughTransitionalStatus,
   resolveModelAccessContext,
-  describeModelPage,
 } from './page-authorization-evaluator';
 
 export type { RawFieldEvidence } from 'src/models/access-components';
@@ -50,22 +51,18 @@ export type AuthorizationPageSnapshot = {
   grantedUsers?: readonly AuthorizationUserRef[] | null | undefined;
 };
 
-/** Canonical decision evidence: every unset legacy field folded into one representation. */
-export type DecisionPageEvidence = {
-  pageId: Types.ObjectId;
-  redirectTo: string | null;
-  effectiveAccessPolicyId: Types.ObjectId | null;
-  accessGeneration: number;
-  accessPolicyTransition: PageAccessTransition | null;
-  status: 'wip' | 'published' | 'deleted' | 'deprecated' | 'draft' | 'renaming' | null;
-  creator: Types.ObjectId | null;
-  grant: 1 | 2 | 3 | 4 | null;
-  grantedUsers: readonly Types.ObjectId[];
-};
+export type { DecisionPageEvidence } from 'src/models/page-read-evidence';
 
 export type ReadLifecycle = 'live' | 'any' | 'notification';
 export type AuthorizePageReadOptions = { lifecycle?: 'live' | 'any'; reentry?: boolean };
 export type ReadViewerOptions = { lifecycle?: 'live' | 'any' };
+
+/**
+ * The facade's internal options. `readEntry` marks a decision reached through a read-level adapter entry
+ * point: only those apply the read-evidence conditions and the re-entry status exception. The adapters
+ * set it from the resolved level; no public option carries it, and a direct `decide` call never infers it.
+ */
+export type PageDecisionOptions = AuthorizePageReadOptions & { readEntry?: true };
 
 export type Decision = 'allow' | 'deny-hidden' | 'deny-forbidden' | 'pending';
 
@@ -124,12 +121,12 @@ export type CollabAuthorizationProbe = (page: AuthorizationPageSnapshot, actorId
 
 export interface PageAuthorizationService {
   resolveAccessContext(actorId: Types.ObjectId, scope: AccessScope): Promise<ResolveAccessContextResult>;
-  decide(page: AuthorizationPageSnapshot, context: AccessContext, level: PagePermissionLevel, opts?: AuthorizePageReadOptions): Promise<Decision>;
+  decide(page: AuthorizationPageSnapshot, context: AccessContext, level: PagePermissionLevel, opts?: PageDecisionOptions): Promise<Decision>;
   decideMany(
     pages: readonly AuthorizationPageSnapshot[],
     context: AccessContext,
     level: PagePermissionLevel,
-    opts?: AuthorizePageReadOptions,
+    opts?: PageDecisionOptions,
   ): Promise<Map<string, Decision>>;
   filterRecipients(page: AuthorizationPageSnapshot, actorIds: readonly Types.ObjectId[]): Promise<{ allowed: Types.ObjectId[]; dropped: Types.ObjectId[] }>;
   createCollabAuthorizationProbe(): CollabAuthorizationProbe;
@@ -190,31 +187,42 @@ const uniqueIds = (ids: readonly Types.ObjectId[]): Types.ObjectId[] => {
 /**
  * The legacy read rule for one Page as a pure function of its evidence: lifecycle and draft hiding first, then
  * the binary grant rule, then the transition overlay. `none` is not a legacy level and is always refused. Every
- * requested level (`read` .. `manage`) shares the one binary decision until the cutover.
+ * requested level (`read` .. `manage`) shares the one binary decision until the cutover. A read-level entry
+ * additionally hides evidence `isReadEvidenceValid` refuses, before the grant rule can answer forbidden.
  */
 function decideLegacyEvidence(
   evidence: DecisionPageEvidence,
   actorId: Types.ObjectId,
   level: PagePermissionLevel,
-  opts: { lifecycle?: ReadLifecycle; reentry?: boolean },
+  opts: { lifecycle?: ReadLifecycle; reentry?: boolean; readEntry?: true },
+  point = false,
 ): Decision {
   if (level === 'none') return 'deny-forbidden';
-  if (isHiddenByLifecycle(evidence, actorId, opts.lifecycle ?? 'live')) return 'deny-hidden';
+  const statusException = readsThroughTransitionalStatus(evidence.status, opts, point);
+  if (!statusException && isHiddenByLifecycle(evidence, actorId, opts.lifecycle ?? 'live')) return 'deny-hidden';
+  if (opts.readEntry && !isReadEvidenceValid(evidence)) return 'deny-hidden';
   if (!isLegacyPageGrantedFor({ grant: evidence.grant, creator: evidence.creator, grantedUsers: evidence.grantedUsers }, actorId)) return 'deny-forbidden';
   if (hasTransitionMarker(evidence) && !opts.reentry) return 'pending';
   return 'allow';
 }
+
+/**
+ * The evidence a legacy decision reads: a read-level entry uses what was captured from the raw row the
+ * snapshot was hydrated from, every other caller the snapshot as it stands.
+ */
+const legacyEvidenceOf = (page: AuthorizationPageSnapshot, opts: { readEntry?: true }): DecisionPageEvidence | null =>
+  opts.readEntry ? normalizeReadPageEvidence(page) : normalizeDecisionPageEvidence(page);
 
 /** Legacy point decision: the caller's snapshot decides for itself — a redirect stub is judged as the Page it is, and its target is never loaded. */
 export function decideLegacyPoint(
   page: AuthorizationPageSnapshot,
   actorId: Types.ObjectId,
   level: PagePermissionLevel,
-  opts: AuthorizePageReadOptions & { lifecycle?: ReadLifecycle } = {},
+  opts: PageDecisionOptions & { lifecycle?: ReadLifecycle } = {},
 ): Decision {
-  const evidence = normalizeDecisionPageEvidence(page);
+  const evidence = legacyEvidenceOf(page, opts);
   if (!evidence) return 'deny-hidden';
-  return decideLegacyEvidence(evidence, actorId, level, opts);
+  return decideLegacyEvidence(evidence, actorId, level, opts, true);
 }
 
 /** Legacy batch decision: only real Pages are decided; a redirect stub is hidden. */
@@ -222,9 +230,9 @@ export function decideLegacyBatchItem(
   page: AuthorizationPageSnapshot,
   actorId: Types.ObjectId,
   level: PagePermissionLevel,
-  opts: AuthorizePageReadOptions & { lifecycle?: ReadLifecycle } = {},
+  opts: PageDecisionOptions & { lifecycle?: ReadLifecycle } = {},
 ): Decision {
-  const evidence = normalizeDecisionPageEvidence(page);
+  const evidence = legacyEvidenceOf(page, opts);
   if (!evidence || evidence.redirectTo !== null) return 'deny-hidden';
   return decideLegacyEvidence(evidence, actorId, level, opts);
 }
@@ -321,7 +329,7 @@ class Service implements PageAuthorizationService {
     return record;
   }
 
-  async decide(page: AuthorizationPageSnapshot, context: AccessContext, level: PagePermissionLevel, opts: AuthorizePageReadOptions = {}): Promise<Decision> {
+  async decide(page: AuthorizationPageSnapshot, context: AccessContext, level: PagePermissionLevel, opts: PageDecisionOptions = {}): Promise<Decision> {
     const record = this.recordOf(context);
     // Only a page-scoped context can decide a Page, and only the Pages it was resolved for; anything else is
     // hidden without loading a thing.
@@ -335,7 +343,7 @@ class Service implements PageAuthorizationService {
     pages: readonly AuthorizationPageSnapshot[],
     context: AccessContext,
     level: PagePermissionLevel,
-    opts: AuthorizePageReadOptions = {},
+    opts: PageDecisionOptions = {},
   ): Promise<Map<string, Decision>> {
     const record = this.recordOf(context);
     const decisions = new Map<string, Decision>();

@@ -1,16 +1,27 @@
 import { type QueryFilter, Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { PageAccessTransition, RawFieldEvidence } from 'src/models/access-components';
-import { AuthorizationModelError, guarded, isObjectId, SnapshotIntegrityError } from 'src/models/authorization-model-support';
+import { AuthorizationModelError, guarded, SnapshotIntegrityError } from 'src/models/authorization-model-support';
 import { type CanonicalPageAccessBinding, objectIdHex as hex, principalKeyOf } from 'src/models/page-access-canonical';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
 import { compareLevel, maxLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
 import { type PageDocument, type PageHistoryTransition, readRawPageRowForAuthorization } from 'src/models/page';
-import { isDraftStatusHiddenFrom, STATUSES } from 'src/models/page-visibility';
+import {
+  buildReadEvidenceClause,
+  DECISION_PAGE_FIELDS,
+  type DecisionPageEvidence,
+  extractId,
+  hasPersistedReferenceShape,
+  isReadEvidenceValid,
+  normalizeDecisionPageEvidence,
+} from 'src/models/page-read-evidence';
+import { isDraftStatusHiddenFrom, isTransitionalPageStatus } from 'src/models/page-visibility';
 import { readActiveRoles, readEveryoneRole } from 'src/models/role';
 import { readUserAuthorizationState, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
-import type { AccessScope, AuthorizePageReadOptions, Decision, DecisionPageEvidence, ReadLifecycle } from './page-authorization';
+import type { AccessScope, Decision, PageDecisionOptions, ReadLifecycle } from './page-authorization';
+
+export { normalizeDecisionPageEvidence };
 
 /**
  * The model authority's semantics: which Pages an actor may read at a level under the RFC-0026
@@ -61,72 +72,6 @@ export class PageEvidenceMalformedError extends AuthorizationModelError {
   constructor() {
     super('malformed-page-evidence', 'page authorization evidence is malformed');
   }
-}
-
-/** An ObjectId from a bare id or a populated document; never from `String()`/JSON of an arbitrary value. */
-function extractId(ref: unknown): Types.ObjectId | null {
-  if (isObjectId(ref)) return ref;
-  if (typeof ref === 'object' && ref !== null && isObjectId((ref as { _id?: unknown })._id)) return (ref as { _id: Types.ObjectId })._id;
-  return null;
-}
-
-const KNOWN_STATUS = new Set<string>(STATUSES);
-type PageStatus = NonNullable<DecisionPageEvidence['status']>;
-
-/**
- * Turn whatever a caller or the database hands over into canonical decision evidence, or `null` when
- * a value cannot be understood. An absent or `null` grant, status or creator is the legacy "unset"; an
- * unknown status, an out-of-range grant, or a user reference that is not an ObjectId is malformed and
- * must never be treated as access. `revision` / `currentRevision` are deliberately not part of it: a
- * save moves them without changing who may read.
- */
-export function normalizeDecisionPageEvidence(input: Record<string, unknown>): DecisionPageEvidence | null {
-  const pageId = extractId(input._id);
-  if (!pageId) return null;
-
-  const redirectTo = input.redirectTo ?? null;
-  if (redirectTo !== null && typeof redirectTo !== 'string') return null;
-
-  const policyRaw = input.effectiveAccessPolicyId ?? null;
-  const effectiveAccessPolicyId = policyRaw === null ? null : extractId(policyRaw);
-  if (policyRaw !== null && !effectiveAccessPolicyId) return null;
-
-  const generationRaw = input.accessGeneration ?? 0;
-  if (typeof generationRaw !== 'number' || !Number.isInteger(generationRaw) || generationRaw < 0) return null;
-
-  const transitionRaw = input.accessPolicyTransition ?? null;
-  if (transitionRaw !== null && (typeof transitionRaw !== 'object' || Array.isArray(transitionRaw))) return null;
-
-  const statusRaw = input.status ?? null;
-  if (statusRaw !== null && (typeof statusRaw !== 'string' || !KNOWN_STATUS.has(statusRaw))) return null;
-
-  const creatorRaw = input.creator ?? null;
-  const creator = creatorRaw === null ? null : extractId(creatorRaw);
-  if (creatorRaw !== null && !creator) return null;
-
-  const grantRaw = input.grant ?? null;
-  if (grantRaw !== null && grantRaw !== 1 && grantRaw !== 2 && grantRaw !== 3 && grantRaw !== 4) return null;
-
-  const usersRaw = input.grantedUsers ?? [];
-  if (!Array.isArray(usersRaw)) return null;
-  const grantedUsers: Types.ObjectId[] = [];
-  for (const ref of usersRaw) {
-    const id = extractId(ref);
-    if (!id) return null;
-    grantedUsers.push(id);
-  }
-
-  return {
-    pageId,
-    redirectTo,
-    effectiveAccessPolicyId,
-    accessGeneration: generationRaw,
-    accessPolicyTransition: transitionRaw as PageAccessTransition | null,
-    status: statusRaw as PageStatus | null,
-    creator,
-    grant: grantRaw as DecisionPageEvidence['grant'],
-    grantedUsers,
-  };
 }
 
 const LIFECYCLE_STATUSES: Record<ReadLifecycle, readonly (string | null)[]> = {
@@ -257,13 +202,15 @@ export async function readActiveUserPrimary(crowi: Crowi, actorId: Types.ObjectI
   });
 }
 
-type PageEntry = { kind: 'ok'; evidence: DecisionPageEvidence } | { kind: 'malformed' } | { kind: 'missing' };
+/**
+ * `persisted` records whether the row stored every reference as a bare ObjectId: only a read-level entry refuses
+ * a row that does not, every other level keeps deciding on the normalized evidence as before.
+ */
+type PageEntry = { kind: 'ok'; evidence: DecisionPageEvidence; persisted: boolean } | { kind: 'malformed' } | { kind: 'missing' };
 
 type PolicyEntry =
   | { kind: 'ok'; head: PolicySnapshotHead; bindings: readonly CanonicalPageAccessBinding[] }
   | { kind: 'unresolved'; code: string; head: PolicySnapshotHead | null };
-
-const DECISION_FIELDS = '_id path redirectTo effectiveAccessPolicyId accessGeneration accessPolicyTransition status creator grant grantedUsers';
 
 const chunked = <T>(items: readonly T[], size: number): T[][] => {
   const chunks: T[][] = [];
@@ -272,12 +219,12 @@ const chunked = <T>(items: readonly T[], size: number): T[][] => {
 };
 
 async function loadPageRows(crowi: Crowi, filter: Record<string, unknown>): Promise<Record<string, unknown>[]> {
-  return guarded('page', () => crowi.model('Page').find(filter).select(DECISION_FIELDS).read('primary').lean<Record<string, unknown>[]>().exec());
+  return guarded('page', () => crowi.model('Page').find(filter).select(DECISION_PAGE_FIELDS).read('primary').lean<Record<string, unknown>[]>().exec());
 }
 
 const entryFromRow = (row: Record<string, unknown>): PageEntry => {
   const evidence = normalizeDecisionPageEvidence(row);
-  return evidence ? { kind: 'ok', evidence } : { kind: 'malformed' };
+  return evidence ? { kind: 'ok', evidence, persisted: hasPersistedReferenceShape(row) } : { kind: 'malformed' };
 };
 
 async function loadPagesById(crowi: Crowi, ids: readonly Types.ObjectId[]): Promise<Map<string, PageEntry>> {
@@ -355,7 +302,7 @@ const headTuple = (head: PolicySnapshotHead | null) => (head ? [hex(head._id), h
 const evidenceTuple = (entry: PageEntry | undefined) => {
   if (!entry || entry.kind !== 'ok') return entry?.kind ?? 'missing';
   const e = entry.evidence;
-  return [
+  const tuple: unknown[] = [
     hex(e.pageId),
     e.redirectTo,
     e.effectiveAccessPolicyId ? hex(e.effectiveAccessPolicyId) : null,
@@ -366,10 +313,17 @@ const evidenceTuple = (entry: PageEntry | undefined) => {
     e.grant,
     e.grantedUsers.map(hex),
   ];
+  // Only a row that stored a reference in a populated shape gets the extra element, so every other key is unchanged.
+  if (!entry.persisted) tuple.push('stored-reference-shape');
+  return tuple;
 };
 
-/** A canonical key over the decision inputs of one Page: equal keys decide equally. `revision` / `currentRevision` are not among them. */
-export const decisionEvidenceKey = (evidence: DecisionPageEvidence): string => JSON.stringify(evidenceTuple({ kind: 'ok', evidence }));
+/**
+ * A canonical key over the normalized decision inputs of one Page: equal keys decide equally at every level
+ * below the read entry, which additionally refuses a row whose stored references are shaped like populated
+ * ones. `revision` / `currentRevision` are not among them.
+ */
+export const decisionEvidenceKey = (evidence: DecisionPageEvidence): string => JSON.stringify(evidenceTuple({ kind: 'ok', evidence, persisted: true }));
 
 declare const modelAccessHandleBrand: unique symbol;
 /** Opaque handle to one resolved model-authority snapshot; its contents never leave this module. */
@@ -592,16 +546,26 @@ function effectiveLevel(data: HandleData, bindings: readonly CanonicalPageAccess
   return exact ?? max;
 }
 
-export interface ModelDecisionOptions extends Omit<AuthorizePageReadOptions, 'lifecycle'> {
+export interface ModelDecisionOptions extends Omit<PageDecisionOptions, 'lifecycle'> {
   /** Internal lifecycle selector; the public options only allow `live` and `any`. */
   lifecycle?: ReadLifecycle;
   /** `'pair'` applies the redirect stub/target rule of a point read; batch decisions leave it off. */
   redirect?: 'pair';
 }
 
+/**
+ * A read-level point re-entry sees a Page in a transitional status that lifecycle hiding would otherwise
+ * collapse: the command re-entering is the one that put it there. Batches and every other level never do.
+ */
+export function readsThroughTransitionalStatus(status: string | null, opts: { readEntry?: true; reentry?: boolean }, point: boolean): boolean {
+  return point && opts.readEntry === true && opts.reentry === true && isTransitionalPageStatus(status);
+}
+
 /** Decide one Page (already known real, i.e. its own redirect ignored) from a handle's captured evidence. */
 function decideEvidence(data: HandleData, evidence: DecisionPageEvidence, level: PagePermissionLevel, opts: ModelDecisionOptions): Decision {
-  if (isHiddenByLifecycle(evidence, data.actorId, opts.lifecycle ?? 'live')) return 'deny-hidden';
+  const statusException = readsThroughTransitionalStatus(evidence.status, opts, opts.redirect === 'pair');
+  if (!statusException && isHiddenByLifecycle(evidence, data.actorId, opts.lifecycle ?? 'live')) return 'deny-hidden';
+  if (opts.readEntry && !isReadEvidenceValid(evidence)) return 'deny-hidden';
   if (evidence.effectiveAccessPolicyId === null) return 'deny-hidden';
   const policy = data.policies.get(hex(evidence.effectiveAccessPolicyId));
   if (!policy || policy.kind !== 'ok') return 'deny-hidden';
@@ -624,14 +588,14 @@ export function decideByModel(pageId: Types.ObjectId, handle: ModelAccessHandle,
   if (level === 'none' || data.broken) return 'deny-hidden';
   if (data.scope.kind !== 'page' || !data.scope.hexes.has(hex(pageId))) return 'deny-hidden';
   const entry = data.pages.get(hex(pageId));
-  if (!entry || entry.kind !== 'ok') return 'deny-hidden';
+  if (!entry || entry.kind !== 'ok' || (opts.readEntry && !entry.persisted)) return 'deny-hidden';
   const evidence = entry.evidence;
 
   if (evidence.redirectTo === null) return decideEvidence(data, evidence, level, opts);
   if (opts.redirect !== 'pair') return 'deny-hidden';
 
   const target = data.redirectTargets.get(evidence.redirectTo);
-  if (!target || target.kind !== 'ok' || target.evidence.pageId.equals(evidence.pageId)) return 'deny-hidden';
+  if (!target || target.kind !== 'ok' || (opts.readEntry && !target.persisted) || target.evidence.pageId.equals(evidence.pageId)) return 'deny-hidden';
   const stubDecision = decideEvidence(data, evidence, level, opts);
   const targetDecision = decideEvidence(data, target.evidence, level, opts);
   return stubDecision === 'allow' && targetDecision === 'allow' ? 'allow' : 'deny-hidden';
@@ -685,9 +649,14 @@ export function buildModelReadPredicate(handle: ModelAccessHandle, level: PagePe
     });
   }
   if (arms.length === 0) return { _id: { $in: [] } } as QueryFilter<PageDocument>;
-  return {
-    $and: [{ redirectTo: null }, { accessPolicyTransition: null }, buildLifecycleClause(data.actorId, opts.lifecycle ?? 'live'), { $or: arms }],
-  } as unknown as QueryFilter<PageDocument>;
+  const clauses: Record<string, unknown>[] = [
+    { redirectTo: null },
+    { accessPolicyTransition: null },
+    buildLifecycleClause(data.actorId, opts.lifecycle ?? 'live'),
+    { $or: arms },
+  ];
+  if (opts.readEntry) clauses.push(buildReadEvidenceClause());
+  return { $and: clauses } as unknown as QueryFilter<PageDocument>;
 }
 
 export type ModelPageDescription =

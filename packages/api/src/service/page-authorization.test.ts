@@ -707,6 +707,95 @@ describe('PageAuthorizationService', () => {
     });
   });
 
+  describe('read-level entry boundary (P-3 / R-8 / N-7)', () => {
+    const mark = () => ({ operationId: newId(), kind: 'move', fence: 'f', sourceDigestInputs: {} });
+
+    describe('P-3: only a read-level point re-entry sees through a transitional status, in both authorities', () => {
+      it('P-3 のlegacy / model、renamingのみ・markerのみ・両方、draft・grant・actor・integrity拒否維持', async () => {
+        const other = await makeUser(crowi);
+        const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('user', manager._id, 'manage')]);
+        const renaming = await pageUnder(head, { status: 'renaming', creator: actor._id });
+        const renamingMarked = await pageUnder(head, { status: 'renaming', creator: actor._id, accessPolicyTransition: mark() });
+        const markedOnly = await pageUnder(head, { creator: actor._id, accessPolicyTransition: mark() });
+        const renamingCreatorless = await pageUnder(head, { status: 'renaming', grant: 2, grantedUsers: [actor._id] });
+        const unknown = await pageUnder(head, { status: 'archived', creator: actor._id });
+        const renamingForbidden = await pageUnder(null, { status: 'renaming', grant: 2, creator: other._id, grantedUsers: [] });
+        const row = async (id: Types.ObjectId) => (await rawRow(id)) as never;
+        const reentry = { lifecycle: 'any', reentry: true } as const;
+
+        for (const authority of ['legacy', 'model'] as const) {
+          setRequestAuthorityForTests(crowi, authority === 'model' ? { mode: 'model', version: 1 } : null);
+          const point = async (id: Types.ObjectId, opts: { lifecycle: 'any'; reentry?: boolean }, level: 'read' | 'edit' = 'read') =>
+            authorizePageRead(crowi, await row(id), actor._id, level, opts);
+
+          expect({ authority, renaming: await point(renaming, reentry) }).toEqual({ authority, renaming: 'allow' });
+          expect({ authority, both: await point(renamingMarked, reentry) }).toEqual({ authority, both: 'allow' });
+          expect({ authority, marker: await point(markedOnly, reentry) }).toEqual({ authority, marker: 'allow' });
+          // Without re-entry the same Pages stay hidden or pending.
+          expect({ authority, renaming: await point(renaming, { lifecycle: 'any' }) }).toEqual({ authority, renaming: 'deny-hidden' });
+          expect({ authority, marker: await point(markedOnly, { lifecycle: 'any' }) }).toEqual({ authority, marker: 'pending' });
+          // Re-entry never rescues an unknown status or evidence the read level refuses.
+          expect({ authority, unknown: await point(unknown, reentry) }).toEqual({ authority, unknown: 'deny-hidden' });
+          expect({ authority, creatorless: await point(renamingCreatorless, reentry) }).toEqual({ authority, creatorless: 'deny-hidden' });
+          // Another level never sees through the status.
+          expect({ authority, edit: await point(renaming, reentry, 'edit') }).toEqual({ authority, edit: 'deny-hidden' });
+
+          // A batch never applies the status exception, even when the internal flags reach decideMany.
+          const context = await contextFor(actor._id, [renaming]);
+          const many = await service().decideMany([await row(renaming)], context, 'read', { ...reentry, readEntry: true });
+          expect({ authority, batch: many.get(hexOf(renaming)) }).toEqual({ authority, batch: 'deny-hidden' });
+          // A direct decide never infers the read-level entry from level `read`.
+          expect({ authority, direct: await service().decide(await row(renaming), context, 'read', reentry) }).toEqual({ authority, direct: 'deny-hidden' });
+        }
+        setRequestAuthorityForTests(crowi, null);
+        // The grant rule still answers under the legacy authority.
+        expect(await authorizePageRead(crowi, await row(renamingForbidden), actor._id, 'read', reentry)).toBe('deny-forbidden');
+      });
+    });
+
+    describe('R-8: a private creator-less Page listing the actor is hidden only at the read-level adapters; other levels, direct decisions, probes and recipients keep their answers', () => {
+      it('R-8のcreator欠損・granted actorでread-level adapterだけhidden、他level adapter・直接edit decide・probe read/edit・filterRecipientsは現行結果、両authority、captured不正でも非read normalizer不変', async () => {
+        const head = await publishPolicy(crowi, [
+          binding('role', await everyoneId(), 'read'),
+          binding('user', actor._id, 'edit'),
+          binding('user', manager._id, 'manage'),
+        ]);
+        const id = await pageUnder(head, { grant: 2, grantedUsers: [actor._id] });
+        await collectionOf('pages').updateOne({ _id: id }, { $unset: { creator: '' } });
+        const row = (await rawRow(id)) as never;
+
+        for (const authority of ['legacy', 'model'] as const) {
+          setRequestAuthorityForTests(crowi, authority === 'model' ? { mode: 'model', version: 1 } : null);
+          expect({ authority, read: await authorizePageRead(crowi, row, actor._id) }).toEqual({ authority, read: 'deny-hidden' });
+          expect({ authority, batch: (await authorizePagesRead(crowi, [row], actor._id)).get(hexOf(id)) }).toEqual({ authority, batch: 'deny-hidden' });
+          for (const level of ['comment', 'edit'] as const) {
+            expect({ authority, level, point: await authorizePageRead(crowi, row, actor._id, level) }).toEqual({ authority, level, point: 'allow' });
+          }
+          const context = await contextFor(actor._id, [id]);
+          expect({ authority, directRead: await service().decide(row, context, 'read') }).toEqual({ authority, directRead: 'allow' });
+          expect({ authority, directEdit: await service().decide(row, context, 'edit') }).toEqual({ authority, directEdit: 'allow' });
+          expect({ authority, probe: versioned(await probeOf(id, actor._id)).decisions }).toEqual({ authority, probe: { read: 'allow', edit: 'allow' } });
+          const recipients = await service().filterRecipients(row, [actor._id]);
+          expect({ authority, allowed: recipients.allowed.map(hexOf) }).toEqual({ authority, allowed: [hexOf(actor._id)] });
+        }
+      });
+    });
+
+    it('N-7: decides a hydrated document on the evidence of the raw row it came from at the read level only', async () => {
+      const id = await insertRawPage({ status: 'published', grant: '2', creator: actor._id, grantedUsers: [actor._id] });
+      const hydrated = await crowi.model('Page').findById(id).exec();
+      if (!hydrated) throw new Error('fixture missing');
+      // The cast document looks like a valid restricted Page …
+      expect(hydrated.grant).toBe(2);
+      // … but the read level decides on the raw string grant, which is malformed.
+      expect(await authorizePageRead(crowi, hydrated, actor._id)).toBe('deny-hidden');
+      expect((await authorizePagesRead(crowi, [hydrated], actor._id)).get(hexOf(id))).toBe('deny-hidden');
+      // Every other entry point keeps deciding on the document as it stands.
+      expect(await authorizePageRead(crowi, hydrated, actor._id, 'edit')).toBe('allow');
+      expect(await service().decide(hydrated, await contextFor(actor._id, [id]), 'read')).toBe('allow');
+    });
+  });
+
   describe('access vectors', () => {
     const legacyVector = (over: Record<string, unknown> = {}): AccessVector => ({
       authorityMode: 'legacy',

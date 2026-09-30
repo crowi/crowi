@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { Types } from 'mongoose';
+import { mongo, Types } from 'mongoose';
 import {
   binding,
   captureNativeCalls,
@@ -24,6 +24,7 @@ import {
 } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
 import { readPolicyByScope } from 'src/models/page-access-policy';
+import { buildReadEvidenceClause } from 'src/models/page-read-evidence';
 import type { Decision } from './page-authorization';
 import { setRequestAuthorityForTests } from './page-authorization-evaluator';
 import {
@@ -73,34 +74,80 @@ describe('page authorization read adapter', () => {
   });
 
   describe('legacy authority', () => {
-    it('authorizePageRead preserves the locked signature and branches redirect handling between legacy stub-only and model paired decisions', async () => {
-      // Signature: (crowi, page, actorId, level = 'read', opts?) — level and opts are optional.
-      expect(authorizePageRead.length).toBeLessThanOrEqual(3);
-      expect(authorizePagesRead.length).toBeLessThanOrEqual(3);
-      expect(readViewer.length).toBeLessThanOrEqual(2);
+    describe('R-4 のlegacy stub単独・query0、既存model pair・batch stub拒否', () => {
+      describe('authorizePageRead preserves the locked signature and branches redirect handling between legacy stub-only and model paired decisions', () => {
+        it('R-4 のlegacy stub単独・query0、既存model pair・batch stub拒否', async () => {
+          // Signature: (crowi, page, actorId, level = 'read', opts?) — level and opts are optional.
+          expect(authorizePageRead.length).toBeLessThanOrEqual(3);
+          expect(authorizePagesRead.length).toBeLessThanOrEqual(3);
+          expect(readViewer.length).toBeLessThanOrEqual(2);
 
-      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('user', manager._id, 'manage')]);
-      const stubOfHidden = await insertRawPage({ status: 'published', grant: 1, redirectTo: `/nowhere/${hexOf(newId())}` });
-      const targetPath = `/paired/${hexOf(newId())}`;
-      await pageUnder(head, { path: targetPath });
-      const stub = await pageUnder(head, { redirectTo: targetPath });
+          const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('user', manager._id, 'manage')]);
+          const stubOfHidden = await insertRawPage({ status: 'published', grant: 1, redirectTo: `/nowhere/${hexOf(newId())}` });
+          const targetPath = `/paired/${hexOf(newId())}`;
+          await pageUnder(head, { path: targetPath });
+          const stub = await pageUnder(head, { redirectTo: targetPath });
 
-      // Legacy: the stub decides for itself, and its (missing) target never enters into it.
-      expect(await authorizePageRead(crowi, await rawRow(stubOfHidden), actor._id)).toBe('allow');
-      // Model: the stub is revealed only through the pair; a stub with no target row is hidden.
-      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
-      expect(await authorizePageRead(crowi, await rawRow(stubOfHidden), actor._id)).toBe('deny-hidden');
-      expect(await authorizePageRead(crowi, await rawRow(stub), actor._id)).toBe('allow');
-    });
+          // Legacy: the stub decides for itself, and its (missing) target never enters into it.
+          expect(await authorizePageRead(crowi, await rawRow(stubOfHidden), actor._id)).toBe('allow');
+          // Model: the stub is revealed only through the pair; a stub with no target row is hidden.
+          setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+          expect(await authorizePageRead(crowi, await rawRow(stubOfHidden), actor._id)).toBe('deny-hidden');
+          expect(await authorizePageRead(crowi, await rawRow(stub), actor._id)).toBe('allow');
+        });
+      });
 
-    it('returns deny-hidden for authorizePagesRead of a redirect stub while point read keeps the authority-specific stub decision', async () => {
-      const stub = await insertRawPage({ status: 'published', grant: 1, redirectTo: '/somewhere' });
-      const row = await rawRow(stub);
-      expect((await authorizePagesRead(crowi, [row], actor._id)).get(hexOf(stub))).toBe('deny-hidden');
-      expect(await authorizePageRead(crowi, row, actor._id)).toBe('allow');
-      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
-      expect((await authorizePagesRead(crowi, [row], actor._id)).get(hexOf(stub))).toBe('deny-hidden');
-      expect(await authorizePageRead(crowi, row, actor._id)).toBe('deny-hidden');
+      describe('returns deny-hidden for authorizePagesRead of a redirect stub while point read keeps the authority-specific stub decision', () => {
+        it('R-4 のlegacy stub単独・query0、既存model pair・batch stub拒否', async () => {
+          const stub = await insertRawPage({ status: 'published', grant: 1, redirectTo: '/somewhere' });
+          const row = await rawRow(stub);
+          expect((await authorizePagesRead(crowi, [row], actor._id)).get(hexOf(stub))).toBe('deny-hidden');
+          expect(await authorizePageRead(crowi, row, actor._id)).toBe('allow');
+          setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+          expect((await authorizePagesRead(crowi, [row], actor._id)).get(hexOf(stub))).toBe('deny-hidden');
+          expect(await authorizePageRead(crowi, row, actor._id)).toBe('deny-hidden');
+        });
+      });
+
+      describe('performs zero user Page role policy grant and authorization-state queries for legacy readViewer and stub-only point reads', () => {
+        it('R-4 のlegacy stub単独・query0、既存model pair・batch stub拒否', async () => {
+          const stub = await insertRawPage({ status: 'published', grant: 1, redirectTo: '/stub-only' });
+          const row = await rawRow(stub);
+          const queries = captureQueries();
+          const native = captureNativeCalls(['find', 'findOne', 'aggregate', 'countDocuments', 'updateOne']);
+          await readViewer(crowi, actor._id);
+          await readViewer(crowi, actor._id, 'edit', { lifecycle: 'any' });
+          await authorizePageRead(crowi, row, actor._id);
+          queries.restore();
+          native.restore();
+          expect(queries.records).toEqual([]);
+          expect(native.calls).toEqual([]);
+        });
+      });
+
+      describe('keeps legacy redirect reads target-free and zero-query while excluding stubs from every query surface in both authorities', () => {
+        it('R-4 のlegacy stub単独・query0、既存model pair・batch stub拒否', async () => {
+          const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('user', manager._id, 'manage')]);
+          const stub = await pageUnder(head, { redirectTo: '/somewhere' });
+          const real = await pageUnder(head);
+
+          const legacyQueries = captureQueries();
+          const legacyPoint = await authorizePageRead(crowi, await rawRow(stub), actor._id);
+          legacyQueries.restore();
+          expect(legacyQueries.records).toEqual([]);
+          expect(legacyPoint).toBe('allow');
+
+          const Page = crowi.model('Page');
+          const legacyViewer = await readViewer(crowi, actor._id);
+          setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+          const modelViewer = await readViewer(crowi, actor._id);
+          for (const viewer of [legacyViewer, modelViewer]) {
+            const listed = idsOf(await Page.find(viewer.readFilter).select('_id').lean());
+            expect(listed).not.toContain(hexOf(stub));
+          }
+          expect(idsOf(await Page.find(modelViewer.readFilter).select('_id').lean())).toContain(hexOf(real));
+        });
+      });
     });
 
     it('readViewer returns only id and one exact list-count filter', async () => {
@@ -109,7 +156,11 @@ describe('page authorization read adapter', () => {
       expect(viewer.id).toEqual(actor._id);
       const filter = viewer.readFilter as unknown as { $and: unknown[] };
       expect(Object.keys(filter)).toEqual(['$and']);
-      expect(filter.$and).toHaveLength(4);
+      // redirect, marker, grant, lifecycle, then the read-evidence clause a read-level viewer always ends with.
+      expect(filter.$and).toHaveLength(5);
+      expect(filter.$and[4]).toEqual(buildReadEvidenceClause());
+      // Any other level keeps the four-clause filter it had.
+      expect((await readViewer(crowi, actor._id, 'edit')).readFilter).toEqual({ $and: filter.$and.slice(0, 4) });
       const anyViewer = await readViewer(crowi, actor._id, 'read', { lifecycle: 'any' });
       expect(JSON.stringify((anyViewer.readFilter as unknown as { $and: unknown[] }).$and[3])).toContain('deleted');
       expect(JSON.stringify(filter.$and[3])).not.toContain('deleted');
@@ -189,42 +240,6 @@ describe('page authorization read adapter', () => {
         }
         expect({ lifecycle, allowed: allowed.sort() }).toEqual({ lifecycle, allowed: listed });
       }
-    });
-
-    it('performs zero user Page role policy grant and authorization-state queries for legacy readViewer and stub-only point reads', async () => {
-      const stub = await insertRawPage({ status: 'published', grant: 1, redirectTo: '/stub-only' });
-      const row = await rawRow(stub);
-      const queries = captureQueries();
-      const native = captureNativeCalls(['find', 'findOne', 'aggregate', 'countDocuments', 'updateOne']);
-      await readViewer(crowi, actor._id);
-      await readViewer(crowi, actor._id, 'edit', { lifecycle: 'any' });
-      await authorizePageRead(crowi, row, actor._id);
-      queries.restore();
-      native.restore();
-      expect(queries.records).toEqual([]);
-      expect(native.calls).toEqual([]);
-    });
-
-    it('keeps legacy redirect reads target-free and zero-query while excluding stubs from every query surface in both authorities', async () => {
-      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('user', manager._id, 'manage')]);
-      const stub = await pageUnder(head, { redirectTo: '/somewhere' });
-      const real = await pageUnder(head);
-
-      const legacyQueries = captureQueries();
-      const legacyPoint = await authorizePageRead(crowi, await rawRow(stub), actor._id);
-      legacyQueries.restore();
-      expect(legacyQueries.records).toEqual([]);
-      expect(legacyPoint).toBe('allow');
-
-      const Page = crowi.model('Page');
-      const legacyViewer = await readViewer(crowi, actor._id);
-      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
-      const modelViewer = await readViewer(crowi, actor._id);
-      for (const viewer of [legacyViewer, modelViewer]) {
-        const listed = idsOf(await Page.find(viewer.readFilter).select('_id').lean());
-        expect(listed).not.toContain(hexOf(stub));
-      }
-      expect(idsOf(await Page.find(modelViewer.readFilter).select('_id').lean())).toContain(hexOf(real));
     });
   });
 
@@ -313,7 +328,9 @@ describe('page authorization read adapter', () => {
     it('returns a legacy viewer with unavailable model authorization when a User or Page read fails at the driver and a controlled error under model authority', async () => {
       const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('user', manager._id, 'manage')]);
       await claimPageFor(crowi, actor._id, await pageUnder(head));
-      const expectedFilter = (await readViewer(crowi, actor._id)).readFilter;
+      // The search viewer never carries the read-evidence clause of a read-level entry point.
+      const readLevel = (await readViewer(crowi, actor._id)).readFilter as unknown as { $and: unknown[] };
+      const expectedFilter = { $and: readLevel.$and.slice(0, 4) };
       const readsThatFail: [string, (error: Error) => { restore: () => void }][] = [
         ['User', (error) => failQueriesOf('User', error)],
         ['Page', (error) => failQueriesOf('Page', error)],
@@ -434,6 +451,362 @@ describe('page authorization read adapter', () => {
       expect((thrown as Error).message).not.toMatch(/[0-9a-f]{24}/);
       // The fragment itself is untouched: nothing was cut off or replaced.
       expect(JSON.stringify(oversized)).toContain('x'.repeat(1000));
+    });
+  });
+
+  describe('read-level entry and options (R-7 / R-8)', () => {
+    // A private Page naming no creator while listing the actor: the read-level entry hides it, every other level
+    // keeps the legacy grant rule that the listing satisfies.
+    const creatorless = () => insertRawPage({ status: 'published', grant: 2, grantedUsers: [actor._id] });
+
+    describe('R-7の3/4引数live・第5引数any、R-8の既定/明示readだけflagあり・comment/edit/manage/noneはflagなし、readSearchViewer非適用、Mapとbudget/error/fallback', () => {
+      describe('keeps the 3/4-argument batch at live and lets the trailing options widen it to any', () => {
+        it('R-7の3/4引数live・第5引数any、R-8の既定/明示readだけflagあり・comment/edit/manage/noneはflagなし、readSearchViewer非適用、Mapとbudget/error/fallback', async () => {
+          const trash = await rawRow(await insertRawPage({ status: 'deleted', grant: 1 }));
+          const live = await rawRow(await insertRawPage({ status: 'published', grant: 1 }));
+          const three = await authorizePagesRead(crowi, [trash, live], actor._id);
+          const four = await authorizePagesRead(crowi, [trash, live], actor._id, 'read');
+          const five = await authorizePagesRead(crowi, [trash, live], actor._id, 'read', { lifecycle: 'any' });
+          for (const decisions of [three, four]) {
+            expect([...decisions.values()]).toEqual(['deny-hidden', 'allow']);
+          }
+          expect([...five.values()]).toEqual(['allow', 'allow']);
+          // The Map is keyed by lowercase hex in first-occurrence order, duplicates collapsed.
+          const again = await authorizePagesRead(crowi, [live, trash, live], actor._id, 'read', { lifecycle: 'any' });
+          expect([...again.keys()]).toEqual([hexOf((live as { _id: Types.ObjectId })._id), hexOf((trash as { _id: Types.ObjectId })._id)]);
+        });
+      });
+
+      describe('applies the read-evidence conditions to the read level only, by default or explicitly, at point batch and query', () => {
+        it('R-7の3/4引数live・第5引数any、R-8の既定/明示readだけflagあり・comment/edit/manage/noneはflagなし、readSearchViewer非適用、Mapとbudget/error/fallback', async () => {
+          const id = await creatorless();
+          const row = await rawRow(id);
+          const Page = crowi.model('Page');
+          const listedUnder = async (level: 'read' | 'comment' | 'edit' | 'manage' | 'none') =>
+            idsOf(
+              await Page.find((await readViewer(crowi, actor._id, level)).readFilter)
+                .select('_id')
+                .lean(),
+            ).includes(hexOf(id));
+
+          expect(await authorizePageRead(crowi, row, actor._id)).toBe('deny-hidden');
+          expect(await authorizePageRead(crowi, row, actor._id, 'read')).toBe('deny-hidden');
+          expect((await authorizePagesRead(crowi, [row], actor._id)).get(hexOf(id))).toBe('deny-hidden');
+          expect(await listedUnder('read')).toBe(false);
+
+          for (const level of ['comment', 'edit', 'manage'] as const) {
+            expect({ level, point: await authorizePageRead(crowi, row, actor._id, level) }).toEqual({ level, point: 'allow' });
+            expect({ level, batch: (await authorizePagesRead(crowi, [row], actor._id, level)).get(hexOf(id)) }).toEqual({ level, batch: 'allow' });
+            expect({ level, listed: await listedUnder(level) }).toEqual({ level, listed: true });
+          }
+          expect(await authorizePageRead(crowi, row, actor._id, 'none')).toBe('deny-forbidden');
+          expect(await listedUnder('none')).toBe(false);
+
+          // The search viewer keeps its own contract: no read-evidence clause, so the row is still a search candidate.
+          const search = await readSearchViewer(crowi, actor._id);
+          expect(idsOf(await Page.find(search.viewer.readFilter).select('_id').lean())).toContain(hexOf(id));
+        });
+      });
+    });
+
+    describe('shows a Role usage anchored on a private creator-less Page without its path, keeping the policy and anchor', () => {
+      it('D-4(5)のleaf 2 Role usageの4引数read batchで非公開creator欠損・admin granted→deny、consumer契約どおりpolicy/anchorPageIdを保持しpath:null、正常Pageはpath保持', async () => {
+        const { readAdminRoleUsage } = await import('src/service/page-access/admin-role-reads');
+        const role = await makeRole(crowi);
+        const hidden = await insertRawPage({ status: 'published', grant: 2, grantedUsers: [manager._id], path: '/usage/hidden' });
+        const shown = await insertRawPage({ status: 'published', grant: 1, path: '/usage/shown' });
+        const hiddenHead = await publishPolicy(crowi, [binding('role', role, 'read'), binding('user', manager._id, 'manage')], {
+          kind: 'page',
+          anchorPageId: hidden,
+        });
+        const shownHead = await publishPolicy(crowi, [binding('role', role, 'read'), binding('user', manager._id, 'manage')], {
+          kind: 'page',
+          anchorPageId: shown,
+        });
+
+        const usage = await readAdminRoleUsage(crowi, { roleId: role, actorId: manager._id });
+        if (usage.kind !== 'ok') throw new Error(`unexpected usage ${usage.kind}`);
+        const scopeOf = (policyId: Types.ObjectId) => usage.items.find((item) => item.policyId.equals(policyId))?.scope;
+        expect(scopeOf(hiddenHead._id)).toEqual({ anchorPageId: hidden, path: null });
+        expect(scopeOf(shownHead._id)).toEqual({ anchorPageId: shown, path: '/usage/shown' });
+      });
+    });
+  });
+
+  describe('read evidence normalization (N-1 .. N-6)', () => {
+    const { Int32, Double, Long, Decimal128 } = mongo;
+    const UNSET = Symbol('unset');
+    type Fixture = [label: string, fields: Record<string, unknown>, visible: boolean];
+
+    /** Insert each fixture as a raw row under a policy everyone may read, so the same rows serve both authorities. */
+    async function insertFixtures(fixtures: Fixture[]): Promise<Map<string, Types.ObjectId>> {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('user', manager._id, 'manage')]);
+      const ids = new Map<string, Types.ObjectId>();
+      for (const [label, fields] of fixtures) {
+        const doc: Record<string, unknown> = {
+          status: 'published',
+          grant: 1,
+          creator: actor._id,
+          redirectTo: null,
+          effectiveAccessPolicyId: head._id,
+          accessGeneration: 1,
+          ...fields,
+        };
+        for (const key of Object.keys(doc)) if (doc[key] === UNSET) delete doc[key];
+        ids.set(label, await insertRawPage(doc));
+      }
+      return ids;
+    }
+
+    /** Every read-level surface of one authority for every fixture: raw and hydrated point, batch, find, count. */
+    async function expectEverySurface(fixtures: Fixture[], ids: Map<string, Types.ObjectId>, lifecycle: 'live' | 'any'): Promise<void> {
+      const Page = crowi.model('Page');
+      for (const authority of ['legacy', 'model'] as const) {
+        setRequestAuthorityForTests(crowi, authority === 'model' ? { mode: 'model', version: 1 } : null);
+        const viewer = await readViewer(crowi, actor._id, 'read', { lifecycle });
+        const listed = new Set(idsOf(await Page.find(viewer.readFilter).select('_id').lean()));
+        expect({ authority, count: await Page.countDocuments(viewer.readFilter) }).toEqual({ authority, count: listed.size });
+        const raws = await Promise.all([...ids.values()].map((id) => rawRow(id)));
+        const batch = await authorizePagesRead(crowi, raws, actor._id, 'read', { lifecycle });
+        for (const [label, , visible] of fixtures) {
+          const id = ids.get(label) as Types.ObjectId;
+          const raw = await rawRow(id);
+          const hydrated = await Page.findById(id).exec();
+          const answers = {
+            rawPoint: (await authorizePageRead(crowi, raw, actor._id, 'read', { lifecycle })) === 'allow',
+            hydratedPoint: hydrated !== null && (await authorizePageRead(crowi, hydrated, actor._id, 'read', { lifecycle })) === 'allow',
+            batch: batch.get(hexOf(id)) === 'allow',
+            listed: listed.has(hexOf(id)),
+          };
+          expect({ authority, lifecycle, label, ...answers }).toEqual({
+            authority,
+            lifecycle,
+            label,
+            rawPoint: visible,
+            hydratedPoint: visible,
+            batch: visible,
+            listed: visible,
+          });
+        }
+      }
+      setRequestAuthorityForTests(crowi, null);
+    }
+
+    const run = async (fixtures: Fixture[], lifecycle: 'live' | 'any' = 'live') => expectEverySurface(fixtures, await insertFixtures(fixtures), lifecycle);
+
+    describe('N-1: hides a private Page with no creator even when the actor is listed on it, and keeps a public one', () => {
+      it('N-1 のgrant=2/3/4×creator未設定/null/不正×actor登録有無、両authorityのpoint/batch/query拒否・非throw、public nullish creator対照', async () => {
+        const fixtures: Fixture[] = [];
+        for (const grant of [2, 3, 4]) {
+          for (const [creatorLabel, creator] of [
+            ['unset', UNSET],
+            ['null', null],
+            ['malformed', 'not-an-object-id'],
+          ] as const) {
+            fixtures.push([`grant ${grant} creator ${creatorLabel} listed`, { grant, creator, grantedUsers: [actor._id] }, false]);
+            fixtures.push([`grant ${grant} creator ${creatorLabel} not listed`, { grant, creator, grantedUsers: [] }, false]);
+          }
+        }
+        fixtures.push(['public creator unset', { grant: 1, creator: UNSET }, true]);
+        fixtures.push(['public creator null', { grant: 1, creator: null }, true]);
+        fixtures.push(['unset grant creator unset', { grant: UNSET, creator: UNSET }, true]);
+        fixtures.push(['private own', { grant: 2, creator: actor._id, grantedUsers: [] }, true]);
+        await run(fixtures);
+      });
+    });
+
+    describe('N-2: hides an unknown or malformed status in both lifecycles and keeps the known ones', () => {
+      it('N-2 の未知文字列/数値/配列/object、live/any、point/batch/find/count一致、nullishと既知status対照', async () => {
+        const malformed: Fixture[] = [
+          ['unknown string', { status: 'archived' }, false],
+          ['number', { status: 7 }, false],
+          ['array holding published', { status: ['published'] }, false],
+          ['object', { status: { s: 'published' } }, false],
+        ];
+        await run(
+          [
+            ...malformed,
+            ['published', { status: 'published' }, true],
+            ['null', { status: null }, true],
+            ['unset', { status: UNSET }, true],
+            ['deleted', { status: 'deleted' }, false],
+          ],
+          'live',
+        );
+        await clearCollections('pages');
+        await run(
+          [...malformed, ['deleted', { status: 'deleted' }, true], ['wip', { status: 'wip' }, true], ['deprecated', { status: 'deprecated' }, true]],
+          'any',
+        );
+      });
+    });
+
+    describe('N-3: refuses a grant of 0, out of range or of a non-numeric type, even for the creator', () => {
+      it('N-3 の0/範囲外/文字列/boolean/配列/object、creator一致のOR迂回不可、両authorityのpoint/batch/find/count一致', async () => {
+        const fixtures: Fixture[] = [];
+        for (const [label, grant] of [
+          ['zero', 0],
+          ['out of range', 5],
+          ['fraction', new Double(2.5)],
+          ['string', '2'],
+          ['boolean', true],
+          ['array', [2]],
+          ['object', { g: 2 }],
+        ] as const) {
+          fixtures.push([label, { grant }, false]);
+        }
+        await run([...fixtures, ['number 1', { grant: 1 }, true]]);
+      });
+    });
+
+    describe('N-3: accepts a grant of 1-4 stored as Int32, Double or Int64 and refuses the same values stored as Decimal128', () => {
+      it('N-3/N-6のnative BSON fixture: Int32/Double/Int64でgrant=1/2/3/4を各格納、同値のDecimal128も各格納し拒否、他fieldとactor条件を揃えて両authorityのraw/hydrated point・batch・実DB find/countを比較し有効値を失わない', async () => {
+        const fixtures: Fixture[] = [];
+        for (const value of [1, 2, 3, 4]) {
+          fixtures.push([`Int32 ${value}`, { grant: new Int32(value) }, true]);
+          fixtures.push([`Double ${value}`, { grant: new Double(value) }, true]);
+          fixtures.push([`Int64 ${value}`, { grant: Long.fromNumber(value) }, true]);
+          fixtures.push([`Decimal128 ${value}`, { grant: Decimal128.fromString(String(value)) }, false]);
+        }
+        await run(fixtures);
+      });
+    });
+
+    describe('N-4 のnative不正reference、public creator不正、grantedUsers混合配列と非配列、redirect不正、正常populate対照、非throw', () => {
+      describe('N-4: refuses a malformed creator, a mixed or non-array grantedUsers and a non-string redirect, without throwing', () => {
+        it('N-4 のnative不正reference、public creator不正、grantedUsers混合配列と非配列、redirect不正、正常populate対照、非throw', async () => {
+          await run([
+            ['public malformed creator', { grant: 1, creator: 'not-an-object-id' }, false],
+            ['public numeric creator', { grant: 1, creator: 42 }, false],
+            ['grantedUsers mixed', { grant: 2, creator: actor._id, grantedUsers: [actor._id, 'x'] }, false],
+            ['grantedUsers single id', { grant: 1, grantedUsers: actor._id }, false],
+            ['grantedUsers string', { grant: 1, grantedUsers: 'x' }, false],
+            ['redirect number', { redirectTo: 5 }, false],
+            ['grantedUsers null', { grant: 1, grantedUsers: null }, true],
+            ['grantedUsers ids', { grant: 2, creator: actor._id, grantedUsers: [actor._id, manager._id] }, true],
+          ]);
+
+          // A populated creator is the same reference, not a malformed one.
+          const id = await insertRawPage({ status: 'published', grant: 2, creator: actor._id, grantedUsers: [] });
+          const populated = { ...(await rawRow(id)), creator: { _id: actor._id, username: 'x' } } as never;
+          expect(await authorizePageRead(crowi, populated, actor._id)).toBe('allow');
+
+          // A row whose own id is not an ObjectId never enters a read query.
+          await collectionOf('pages').insertOne({ _id: 'not-an-object-id' as never, path: '/n4/bad-id', status: 'published', grant: 1 });
+          const Page = crowi.model('Page');
+          const rows = await Page.find((await readViewer(crowi, actor._id)).readFilter)
+            .select('_id path')
+            .lean();
+          expect(rows.map((r) => r.path)).not.toContain('/n4/bad-id');
+        });
+      });
+
+      describe('N-4: refuses a stored reference shaped like a populated one at every read-level surface, and only there', () => {
+        it('N-4 のnative不正reference、public creator不正、grantedUsers混合配列と非配列、redirect不正、正常populate対照、非throw', async () => {
+          const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('user', manager._id, 'manage')]);
+          const base = {
+            status: 'published',
+            grant: 1,
+            creator: actor._id,
+            grantedUsers: [],
+            redirectTo: null,
+            effectiveAccessPolicyId: head._id,
+            accessGeneration: 1,
+          };
+          const wrapped = new Map<string, Types.ObjectId>([
+            ['creator', await insertRawPage({ ...base, creator: { _id: actor._id } })],
+            ['grantedUsers', await insertRawPage({ ...base, grant: 2, creator: manager._id, grantedUsers: [{ _id: actor._id }] })],
+            ['effectiveAccessPolicyId', await insertRawPage({ ...base, effectiveAccessPolicyId: { _id: head._id } })],
+          ]);
+          const bare = await insertRawPage({ ...base, grant: 2, grantedUsers: [actor._id] });
+          const Page = crowi.model('Page');
+
+          for (const authority of ['legacy', 'model'] as const) {
+            setRequestAuthorityForTests(crowi, authority === 'model' ? { mode: 'model', version: 1 } : null);
+            const viewer = await readViewer(crowi, actor._id);
+            const listed = new Set(idsOf(await Page.find(viewer.readFilter).select('_id').lean()));
+            const hydrated = await Promise.all([...wrapped.values(), bare].map((id) => Page.findById(id).exec()));
+            const batch = await authorizePagesRead(crowi, hydrated as never, actor._id);
+            for (const [label, id] of wrapped) {
+              const doc = hydrated.find((d) => d?._id.equals(id)) as never;
+              expect({
+                authority,
+                label,
+                point: await authorizePageRead(crowi, doc, actor._id),
+                batch: batch.get(hexOf(id)),
+                listed: listed.has(hexOf(id)),
+                count: await Page.countDocuments({ $and: [{ _id: id }, viewer.readFilter] }),
+              }).toEqual({ authority, label, point: 'deny-hidden', batch: 'deny-hidden', listed: false, count: 0 });
+            }
+            expect({ authority, bare: batch.get(hexOf(bare)), listed: listed.has(hexOf(bare)) }).toEqual({ authority, bare: 'allow', listed: true });
+
+            // Below the read level the stored shape is not examined: the decision is the one it always was.
+            const creatorDoc = hydrated.find((d) => d?._id.equals(wrapped.get('creator') as Types.ObjectId)) as never;
+            expect({ authority, edit: await authorizePageRead(crowi, creatorDoc, actor._id, 'edit') }).toEqual({
+              authority,
+              edit: authority === 'legacy' ? 'allow' : 'deny-forbidden',
+            });
+          }
+          setRequestAuthorityForTests(crowi, null);
+
+          // A fetched snapshot whose creator was populated afterwards is still the same reference.
+          const populated = await Page.findById(bare).populate('creator').exec();
+          expect(await authorizePageRead(crowi, populated as never, actor._id)).toBe('allow');
+        });
+      });
+    });
+
+    describe('N-5: refuses a malformed generation, policy reference or marker, and keeps an unset or null generation', () => {
+      it('N-5/N-6 のpolicy reference不正・generation各不正型/負/小数/NaN/Infinity・marker各不正型、両authorityのpoint/batch/find/count一致、型不正query非throw', async () => {
+        const fixtures: Fixture[] = [];
+        fixtures.push(['unset generation', { accessGeneration: UNSET }, true]);
+        fixtures.push(['null generation', { accessGeneration: null }, true]);
+        for (const [label, accessGeneration] of [
+          ['negative', -1],
+          ['fraction', 1.5],
+          ['string', '1'],
+          ['NaN', Number.NaN],
+          ['Infinity', Number.POSITIVE_INFINITY],
+          ['boolean', true],
+        ] as const) {
+          fixtures.push([`generation ${label}`, { accessGeneration }, false]);
+        }
+        fixtures.push(['policy reference string', { effectiveAccessPolicyId: 'not-an-object-id' }, false]);
+        fixtures.push(['marker string', { accessPolicyTransition: 'x' }, false]);
+        fixtures.push(['marker array', { accessPolicyTransition: [] }, false]);
+        await run(fixtures);
+      });
+    });
+
+    describe('N-5: accepts a generation of 0 or 2 stored as Int32, Double or Int64 and refuses the same values stored as Decimal128', () => {
+      it('N-5/N-6のnative BSON fixture: Int32/Double/Int64でaccessGeneration=0/2を各格納、同値のDecimal128も各格納し拒否、modelの正常policy bindingも世代を揃えて両authorityのraw/hydrated point・batch・実DB find/count一致とquery非throwを検証', async () => {
+        const fixtures: Fixture[] = [];
+        for (const value of [0, 2]) {
+          fixtures.push([`Int32 ${value}`, { accessGeneration: new Int32(value) }, true]);
+          fixtures.push([`Double ${value}`, { accessGeneration: new Double(value) }, true]);
+          fixtures.push([`Int64 ${value}`, { accessGeneration: Long.fromNumber(value) }, true]);
+          fixtures.push([`Decimal128 ${value}`, { accessGeneration: Decimal128.fromString(String(value)) }, false]);
+        }
+        await run(fixtures);
+      });
+    });
+
+    describe('N-5: accepts Number.MAX_SAFE_INTEGER stored as Int64', () => {
+      it("N-5/N-6のnative BSON境界fixture: `accessGeneration=NumberLong('9007199254740991')`（`Number.MAX_SAFE_INTEGER`）を受理する。他fieldとactor条件、modelの正常policy bindingの世代を揃え、両authorityのraw/hydrated point・batch・実DB find/count一致を検証", async () => {
+        await run([['max safe', { accessGeneration: Long.fromString('9007199254740991') }, true]]);
+      });
+    });
+
+    describe('N-5: refuses Number.MAX_SAFE_INTEGER + 2, which the driver hands back as a Long', () => {
+      it("N-5/N-6のnative BSON境界fixture: `accessGeneration=NumberLong('9007199254740993')`（`Number.MAX_SAFE_INTEGER + 2`）を拒否する。他fieldとactor条件を有効に保ち、両authorityのraw/hydrated point・batch・実DB find/count一致とquery非throwを検証", async () => {
+        await run([['max safe + 2', { accessGeneration: Long.fromString('9007199254740993') }, false]]);
+      });
+    });
+
+    describe('N-5: refuses Number.MAX_SAFE_INTEGER + 1, which the driver widens to an unsafe number', () => {
+      it("N-5/N-6のnative BSON境界fixture: `accessGeneration=NumberLong('9007199254740992')`（`Number.MAX_SAFE_INTEGER + 1`、driverがJS numberへ展開する値）を拒否する。他fieldとactor条件を有効に保ち、両authorityのraw/hydrated point・batch・実DB find/count一致とquery非throwを検証", async () => {
+        await run([['max safe + 1', { accessGeneration: Long.fromString('9007199254740992') }, false]]);
+      });
     });
   });
 

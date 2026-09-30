@@ -176,6 +176,26 @@ describe('protected Page write gateway', () => {
   const contentSet = (extra: { updatedAt?: Date } = {}) =>
     buildContentCommandSet({ revisionId: newId(), contentType: 'markdown', actorId: actor._id, updatedAt: extra.updatedAt ?? new Date() });
 
+  describe('begins and revalidates an edit on a private creator-less Page listing the actor exactly as the probe decides, in both authorities', () => {
+    it('R-8の同じ正常policy fixtureでbegin / revalidate / probeのedit意味を維持しread追加条件を適用しない', async () => {
+      for (const authority of ['legacy', 'model'] as const) {
+        let pageId: Types.ObjectId;
+        if (authority === 'model') {
+          pageId = (await modelPage([binding('user', actor._id, 'edit')], { grant: 2, grantedUsers: [actor._id] })).id;
+        } else {
+          setRequestAuthorityForTests(crowi, null);
+          pageId = await legacyPage({ grant: 2, grantedUsers: [actor._id] });
+        }
+        await pages().updateOne({ _id: pageId }, { $unset: { creator: '' } });
+
+        const probe = await service().createCollabAuthorizationProbe()((await pages().findOne({ _id: pageId })) as never, actor._id);
+        expect({ authority, probe: probe.kind === 'versioned' ? probe.decisions.edit : probe.kind }).toEqual({ authority, probe: 'allow' });
+        const { begun, validation } = await okValidation(pageId);
+        expect({ authority, begun: begun.kind, validation: validation.kind }).toEqual({ authority, begun: 'ok', validation: 'ok' });
+      }
+    });
+  });
+
   describe('evidence and the fourteen-field predicate', () => {
     it('obtains initial and final evidence only through the exported loader without constructing Page version evidence', async () => {
       const source = readSource('service/page-access/protected-page-write.ts');

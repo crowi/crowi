@@ -4,6 +4,7 @@ import { AuthorizationModelError } from 'src/models/authorization-model-support'
 import { objectIdHex } from 'src/models/page-access-canonical';
 import type { PageDocument } from 'src/models/page';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
+import { buildReadEvidenceClause } from 'src/models/page-read-evidence';
 import { visiblePageGrantOr } from 'src/models/page-visibility';
 import { createLogger, type LogData } from 'src/util/logger';
 import {
@@ -20,6 +21,7 @@ import {
   type AuthorizePageReadOptions,
   type Decision,
   getPageAuthorizationService,
+  type PageDecisionOptions,
   type ReadViewerOptions,
 } from './page-authorization';
 
@@ -63,14 +65,31 @@ export type PageSearchViewer = { viewer: PageViewer; authorization: PageSearchAu
 const MATCH_NOTHING = { _id: { $in: [] } } as unknown as QueryFilter<PageDocument>;
 
 /**
- * The legacy list/count filter: real Pages only (no redirect stub), no Page in an authorization transition,
- * readable under the legacy grant rule, inside the lifecycle whitelist — always one `$and`, in this order.
+ * The read-level entry flag: a decision reached through one of the adapters below at level `read` applies the
+ * read-evidence conditions. Every other level keeps the decision it had.
  */
-function legacyReadFilter(actorId: Types.ObjectId, level: PagePermissionLevel, lifecycle: 'live' | 'any'): QueryFilter<PageDocument> {
+const readEntryFor = (level: PagePermissionLevel): { readEntry?: true } => (level === 'read' ? { readEntry: true } : {});
+
+/**
+ * The legacy list/count filter: real Pages only (no redirect stub), no Page in an authorization transition,
+ * readable under the legacy grant rule, inside the lifecycle whitelist — always one `$and`, in this order. A
+ * read-level viewer ends it with the read-evidence clause.
+ */
+function legacyReadFilter(
+  actorId: Types.ObjectId,
+  level: PagePermissionLevel,
+  lifecycle: 'live' | 'any',
+  opts: { readEntry?: true } = {},
+): QueryFilter<PageDocument> {
   if (level === 'none') return MATCH_NOTHING;
-  return {
-    $and: [{ redirectTo: null }, { accessPolicyTransition: null }, { $or: visiblePageGrantOr(actorId) }, buildLifecycleClause(actorId, lifecycle)],
-  } as unknown as QueryFilter<PageDocument>;
+  const clauses: Record<string, unknown>[] = [
+    { redirectTo: null },
+    { accessPolicyTransition: null },
+    { $or: visiblePageGrantOr(actorId) },
+    buildLifecycleClause(actorId, lifecycle),
+  ];
+  if (opts.readEntry) clauses.push(buildReadEvidenceClause());
+  return { $and: clauses } as unknown as QueryFilter<PageDocument>;
 }
 
 /**
@@ -89,15 +108,20 @@ export async function authorizePageRead(
   const service = getPageAuthorizationService(crowi);
   const resolved = await service.resolveAccessContext(actorId, { kind: 'page', pageIds: [page._id] });
   if (resolved.kind !== 'ok') return 'deny-hidden';
-  return service.decide(page, resolved.context, level, opts);
+  const decisionOpts: PageDecisionOptions = { ...opts, ...readEntryFor(level) };
+  return service.decide(page, resolved.context, level, decisionOpts);
 }
 
-/** Batch read of real Pages; a redirect stub is hidden in both authorities. The Map keeps each Page's first-occurrence order. */
+/**
+ * Batch read of real Pages; a redirect stub is hidden in both authorities. The Map keeps each Page's
+ * first-occurrence order. `opts.lifecycle` defaults to `live`; re-entry is a point-read concept and is not offered.
+ */
 export async function authorizePagesRead(
   crowi: Crowi,
   pages: readonly AuthorizationPageSnapshot[],
   actorId: Types.ObjectId,
   level: PagePermissionLevel = 'read',
+  opts?: ReadViewerOptions,
 ): Promise<Map<string, Decision>> {
   const service = getPageAuthorizationService(crowi);
   const resolved = await service.resolveAccessContext(actorId, { kind: 'page', pageIds: pages.map((p) => p._id) });
@@ -106,16 +130,22 @@ export async function authorizePagesRead(
     for (const page of pages) hidden.set(objectIdHex(page._id), 'deny-hidden');
     return hidden;
   }
-  return service.decideMany(pages, resolved.context, level);
+  return service.decideMany(pages, resolved.context, level, { lifecycle: opts?.lifecycle ?? 'live', ...readEntryFor(level) });
 }
 
-async function modelViewer(crowi: Crowi, actorId: Types.ObjectId, level: PagePermissionLevel, lifecycle: 'live' | 'any'): Promise<PageSearchViewer> {
+async function modelViewer(
+  crowi: Crowi,
+  actorId: Types.ObjectId,
+  level: PagePermissionLevel,
+  lifecycle: 'live' | 'any',
+  opts: { readEntry?: true } = {},
+): Promise<PageSearchViewer> {
   const resolved = await resolveModelAccessContext(crowi, actorId, { kind: 'query' });
   if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
   if (resolved.kind === 'denied') {
     return { viewer: { id: actorId, readFilter: MATCH_NOTHING }, authorization: { allowedPolicyIds: [], allowedClaims: [], modelState: 'ready' } };
   }
-  const readFilter = buildModelReadPredicate(resolved.handle, level, { lifecycle });
+  const readFilter = buildModelReadPredicate(resolved.handle, level, { lifecycle, ...opts });
   assertAuthorizationFragmentWithinBudget(readFilter);
   const sets = collectModelAuthorizationSets(resolved.handle, level);
   return { viewer: { id: actorId, readFilter }, authorization: { ...sets, modelState: 'ready' } };
@@ -124,8 +154,9 @@ async function modelViewer(crowi: Crowi, actorId: Types.ObjectId, level: PagePer
 /** The viewer a list or count query runs under. Legacy builds it from the legacy grant rule without touching the database. */
 export async function readViewer(crowi: Crowi, actorId: Types.ObjectId, level: PagePermissionLevel = 'read', opts?: ReadViewerOptions): Promise<PageViewer> {
   const lifecycle = opts?.lifecycle ?? 'live';
-  if (readRequestAuthority(crowi).mode === 'legacy') return { id: actorId, readFilter: legacyReadFilter(actorId, level, lifecycle) };
-  return (await modelViewer(crowi, actorId, level, lifecycle)).viewer;
+  const entry = readEntryFor(level);
+  if (readRequestAuthority(crowi).mode === 'legacy') return { id: actorId, readFilter: legacyReadFilter(actorId, level, lifecycle, entry) };
+  return (await modelViewer(crowi, actorId, level, lifecycle, entry)).viewer;
 }
 
 /**
