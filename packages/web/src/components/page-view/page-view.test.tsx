@@ -227,26 +227,28 @@ describe('PageView — a path a rename left a redirect behind on', () => {
   const ASKED_PATH = '/notes/old name';
   const MOVED_TO = '/notes/2026/09/11/report';
 
-  it('sends the viewer on, without the arrival ringing the page', () => {
-    usePage.mockReturnValue({
-      page: null,
-      isLoading: false,
-      isError: false,
-      error: null,
-      notFound: false,
-      notGranted: false,
-      redirectTo: MOVED_TO,
-      isDeleted: false,
-      refetch: vi.fn(),
+  describe('sends the viewer on, without the arrival ringing the page', () => {
+    it('P-5 の旧URLのredirectTo遷移を既存テストで維持', () => {
+      usePage.mockReturnValue({
+        page: null,
+        isLoading: false,
+        isError: false,
+        error: null,
+        notFound: false,
+        notGranted: false,
+        redirectTo: MOVED_TO,
+        isDeleted: false,
+        refetch: vi.fn(),
+      });
+
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+      const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+      render(createElement(PageView, { path: ASKED_PATH }), { wrapper });
+
+      expect(routerReplace).toHaveBeenCalledWith(`${MOVED_TO}?redirectFrom=${encodeURIComponent(ASKED_PATH)}`);
+      expect(skipRouteFocusFor).toHaveBeenCalledWith(MOVED_TO);
+      expect(skipRouteFocusFor.mock.invocationCallOrder[0]).toBeLessThan(routerReplace.mock.invocationCallOrder[0]);
     });
-
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
-    render(createElement(PageView, { path: ASKED_PATH }), { wrapper });
-
-    expect(routerReplace).toHaveBeenCalledWith(`${MOVED_TO}?redirectFrom=${encodeURIComponent(ASKED_PATH)}`);
-    expect(skipRouteFocusFor).toHaveBeenCalledWith(MOVED_TO);
-    expect(skipRouteFocusFor.mock.invocationCallOrder[0]).toBeLessThan(routerReplace.mock.invocationCallOrder[0]);
   });
 });
 
