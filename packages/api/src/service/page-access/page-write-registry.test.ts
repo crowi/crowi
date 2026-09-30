@@ -76,6 +76,14 @@ describe('Page write and Revision read registry gate', () => {
     revisionScan = scanRevisionReadSites(program, { repoRoot: REPO_ROOT });
   });
 
+  // The jest worker keeps this file's module scope alive after the file finishes, so the whole-repo
+  // program (~3 GB) would stay resident for every later file on that worker and push it into OOM.
+  afterAll(() => {
+    program = undefined as unknown as ts.Program;
+    pageScan = undefined as unknown as typeof pageScan;
+    revisionScan = undefined as unknown as typeof revisionScan;
+  });
+
   it('builds Page and Revision programs across api collab plugin api and every plugin source root', () => {
     const roots = listSourceRoots(REPO_ROOT);
     expect(roots).toEqual(expect.arrayContaining(['packages/api/src', 'packages/collab/src', 'packages/plugin-api/src']));
@@ -129,28 +137,69 @@ describe('Page write and Revision read registry gate', () => {
     expect(report.mismatches).toEqual([]);
   });
 
-  it('requires exact discovered to registry bijection without reading ignored inventory files', () => {
-    // Scanning and comparing read no file at all, and the program itself holds no ignored inventory note:
-    // the gate's only input is the first-party source.
-    const readSpy = jest.spyOn(fs, 'readFileSync');
-    const rescan = scanPageWriteSites(program, { repoRoot: REPO_ROOT });
-    const readPaths = readSpy.mock.calls.map((call) => String(call[0]));
-    readSpy.mockRestore();
-    expect(readPaths.filter((file) => file.includes('.feature-state'))).toEqual([]);
-    expect(program.getSourceFiles().filter((file) => file.fileName.includes('.feature-state'))).toEqual([]);
+  describe('L-6の新2site・B-1のmodel-accessとfindPage既存pairがexact bijectionを満たしextra / missing / tombstoned / mismatchesが空', () => {
+    describe('requires exact discovered to registry bijection without reading ignored inventory files', () => {
+      it('L-6の新2site・B-1のmodel-accessとfindPage既存pairがexact bijectionを満たしextra / missing / tombstoned / mismatchesが空', () => {
+        // Scanning and comparing read no file at all, and the program itself holds no ignored inventory note:
+        // the gate's only input is the first-party source.
+        const readSpy = jest.spyOn(fs, 'readFileSync');
+        const rescan = scanPageWriteSites(program, { repoRoot: REPO_ROOT });
+        const readPaths = readSpy.mock.calls.map((call) => String(call[0]));
+        readSpy.mockRestore();
+        expect(readPaths.filter((file) => file.includes('.feature-state'))).toEqual([]);
+        expect(program.getSourceFiles().filter((file) => file.fileName.includes('.feature-state'))).toEqual([]);
 
-    const pageReport = assertPageWriteRegistryBijection(rescan, PAGE_WRITE_SITES);
-    expect(pageReport).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
-    expect(pageScan.unresolved).toEqual([]);
+        const pageReport = assertPageWriteRegistryBijection(rescan, PAGE_WRITE_SITES);
+        expect(pageReport).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
+        expect(pageScan.unresolved).toEqual([]);
 
-    const revisionReport = assertRevisionReadRegistryBijection(revisionScan, REVISION_READ_SITES);
-    expect(revisionReport).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
-    expect(revisionScan.unresolved).toEqual([]);
-    // Every reader carries its class and family; nothing is left unclassified.
-    for (const site of REVISION_READ_SITES) {
-      expect(['A', 'B', 'C', 'D']).toContain(site.class);
-      expect(site.family.length).toBeGreaterThan(0);
-    }
+        const revisionReport = assertRevisionReadRegistryBijection(revisionScan, REVISION_READ_SITES);
+        expect(revisionReport).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
+        expect(revisionScan.unresolved).toEqual([]);
+        // Every reader carries its class and family; nothing is left unclassified.
+        for (const site of REVISION_READ_SITES) {
+          expect(['A', 'B', 'C', 'D']).toContain(site.class);
+          expect(site.family.length).toBeGreaterThan(0);
+        }
+      });
+    });
+
+    describe('discovers and registers the portal and backlink readers beside the unchanged findPage pair, owned by the mutation leaf and not landed', () => {
+      it('L-6の新2site・B-1のmodel-accessとfindPage既存pairがexact bijectionを満たしextra / missing / tombstoned / mismatchesが空', () => {
+        const discovered = new Set(revisionScan.discovered.map((site) => site.key));
+        const byKey = new Map(REVISION_READ_SITES.map((site) => [site.key, site]));
+        for (const [key, kind, family] of [
+          ['packages/api/src/models/page.ts#findPage:findById', 'terminal-read', 'explicit-revision-page'],
+          ['packages/api/src/models/page.ts#findPage:model-access', 'model-access', 'explicit-revision-page'],
+          ['packages/api/src/models/page.ts#findPortalPage:findById', 'terminal-read', 'explicit-revision-page'],
+          ['packages/api/src/models/page.ts#findPortalPage:model-access', 'model-access', 'explicit-revision-page'],
+          ['packages/api/src/models/backlink.ts#findByPageId:model-access', 'model-access', 'backlink-source-revision'],
+        ] as const) {
+          const site = byKey.get(key);
+          expect({
+            key,
+            discovered: discovered.has(key),
+            kind: site?.kind,
+            class: site?.class,
+            family: site?.family,
+            ownerLeaf: site?.ownerLeaf,
+            reachability: site?.reachability,
+            landed: site?.landed,
+            expected: site?.expected,
+          }).toEqual({
+            key,
+            discovered: true,
+            kind,
+            class: 'A',
+            family,
+            ownerLeaf: 'feature-rbac-phase3-mutation-levels',
+            reachability: 'user',
+            landed: false,
+            expected: 'expected-present',
+          });
+        }
+      });
+    });
   });
 
   it('fails the source gate for extra missing cast-wrapped tombstoned and unresolved Page writes', () => {
