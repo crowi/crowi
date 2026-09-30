@@ -2713,10 +2713,13 @@ components:
             - contentType
         total:
           type: number
+        portalPathOccupied:
+          type: boolean
       required:
         - pages
         - pager
         - total
+        - portalPathOccupied
     GetPageResponse:
       type: object
       properties:
@@ -20049,10 +20052,13 @@ paths:
                       - contentType
                   total:
                     type: number
+                  portalPathOccupied:
+                    type: boolean
                 required:
                   - pages
                   - pager
                   - total
+                  - portalPathOccupied
         '401':
           description: Authentication required
           content:

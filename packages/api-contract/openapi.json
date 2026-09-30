@@ -4013,12 +4013,16 @@
           },
           "total": {
             "type": "number"
+          },
+          "portalPathOccupied": {
+            "type": "boolean"
           }
         },
         "required": [
           "pages",
           "pager",
-          "total"
+          "total",
+          "portalPathOccupied"
         ]
       },
       "GetPageResponse": {
@@ -30039,12 +30043,16 @@
                     },
                     "total": {
                       "type": "number"
+                    },
+                    "portalPathOccupied": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "pages",
                     "pager",
-                    "total"
+                    "total",
+                    "portalPathOccupied"
                   ]
                 }
               }

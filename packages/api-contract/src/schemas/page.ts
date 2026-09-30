@@ -287,6 +287,13 @@ export const ListPagesResponseSchema = z.object({
   // of `PagerSchema` — mirrors `ListUsersResponseSchema.total`, a sibling
   // top-level field alongside `pager`.
   total: z.number(),
+  // Whether the listed path itself holds a redirect stub the caller may
+  // follow. A stub is never returned as `portalPage` / `contentPage`, so
+  // this is what tells the list view the path is taken and must not offer
+  // to create (or portalize into) it. Always a boolean: false for an absent
+  // Page, a real Page, one the caller cannot read, and for listings that
+  // have no portal (by creator, trash, no path).
+  portalPathOccupied: z.boolean(),
 });
 export type ListPagesResponse = z.infer<typeof ListPagesResponseSchema>;
 

@@ -7771,6 +7771,7 @@ export interface paths {
                                 contentType: "markdown" | "artifact";
                             } | null;
                             total: number;
+                            portalPathOccupied: boolean;
                         };
                     };
                 };
@@ -21432,6 +21433,7 @@ export interface components {
                 contentType: "markdown" | "artifact";
             } | null;
             total: number;
+            portalPathOccupied: boolean;
         };
         GetPageResponse: {
             page: {

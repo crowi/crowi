@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { PageSchema } from './page';
+import { ListPagesResponseSchema, PageSchema } from './page';
 
 const basePage = {
   _id: '000000000000000000000001',
@@ -60,6 +60,29 @@ describe('schemas/page', () => {
       if (result.success) {
         assert.equal('liker' in result.data, false);
       }
+    });
+  });
+
+  describe('D-4(6)のportalPathOccupied必須・true/falseを保持、null/省略/不正型を拒否', () => {
+    const baseList = { pages: [], pager: { prev: null, next: null, offset: 0 }, portalPage: null, total: 0 };
+
+    describe('keeps portalPathOccupied as the boolean the server sent', () => {
+      it('D-4(6)のportalPathOccupied必須・true/falseを保持、null/省略/不正型を拒否', () => {
+        for (const portalPathOccupied of [true, false]) {
+          const result = ListPagesResponseSchema.safeParse({ ...baseList, portalPathOccupied });
+          assert.equal(result.success, true);
+          if (result.success) assert.equal(result.data.portalPathOccupied, portalPathOccupied);
+        }
+      });
+    });
+
+    describe('rejects a listing without portalPathOccupied, or with a null or non-boolean value', () => {
+      it('D-4(6)のportalPathOccupied必須・true/falseを保持、null/省略/不正型を拒否', () => {
+        assert.equal(ListPagesResponseSchema.safeParse(baseList).success, false);
+        for (const portalPathOccupied of [null, 'true', 1, 0]) {
+          assert.equal(ListPagesResponseSchema.safeParse({ ...baseList, portalPathOccupied }).success, false);
+        }
+      });
     });
   });
 });
