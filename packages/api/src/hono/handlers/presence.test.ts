@@ -69,14 +69,30 @@ describe('Routes /api/pages/:id/presence-token (Hono getPresenceToken)', () => {
     expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
   });
 
-  it('returns 404 PAGE_NOT_FOUND when the caller lacks read permission (does not leak existence)', async () => {
-    // grant: 4 = OWNER-only, so otherAccessToken cannot reach it.
-    const pageId = await createPage('private', { grant: 4 });
+  describe('returns 404 PAGE_NOT_FOUND when the caller lacks read permission (does not leak existence)', () => {
+    it('P-1 のpresence token / likers認可', async () => {
+      // grant: 4 = OWNER-only, so otherAccessToken cannot reach it.
+      const pageId = await createPage('private', { grant: 4 });
 
-    const res = await request(app).get(`/api/pages/${pageId}/presence-token`).set(authHeaders(otherAccessToken));
+      const res = await request(app).get(`/api/pages/${pageId}/presence-token`).set(authHeaders(otherAccessToken));
 
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+    });
+  });
+
+  describe('answers the presence token and the liker list for a reader, and hides both from a caller without read permission', () => {
+    it('P-1 のpresence token / likers認可', async () => {
+      const pageId = await createPage('private-likers', { grant: 4 });
+
+      for (const route of ['presence-token', 'likers']) {
+        const hidden = await request(app).get(`/api/pages/${pageId}/${route}`).set(authHeaders(otherAccessToken));
+        expect({ route, status: hidden.status, code: hidden.body.error?.code }).toEqual({ route, status: 404, code: 'PAGE_NOT_FOUND' });
+
+        const granted = await request(app).get(`/api/pages/${pageId}/${route}`).set(authHeaders(accessToken));
+        expect({ route, status: granted.status }).toEqual({ route, status: 200 });
+      }
+    });
   });
 
   it('returns 200 with a presence token, mirroring pageId / selfUserId / ISO expiresAt', async () => {

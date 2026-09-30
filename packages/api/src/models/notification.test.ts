@@ -42,33 +42,37 @@ describe('Notification', function () {
 
     // The caller (activity fan-out / mention dispatcher) selects readable recipients before this runs; judging
     // again here would double the reads on every save of a widely watched page.
-    it('does not re-authorize inside upsertByActivity', async () => {
-      const PATH = '/notification-model-test/upsert-no-reauthorization';
-      const creatorId = new ObjectId();
-      const recipientId = new ObjectId();
-      await crowi.model('Page').deleteMany({ path: PATH });
-      const [page] = await Fixture.generate('Page', [{ _id: new ObjectId(), path: PATH, grant: 4 /* OWNER */, creator: creatorId, grantedUsers: [creatorId] }]);
-
-      const service = getPageAuthorizationService(crowi);
-      const spies = [
-        jest.spyOn(service, 'filterRecipients'),
-        jest.spyOn(service, 'resolveAccessContext'),
-        jest.spyOn(service, 'decide'),
-        jest.spyOn(service, 'decideMany'),
-      ];
-      const pageFind = jest.spyOn(crowi.model('Page'), 'findById');
-      try {
-        const activity = { _id: new ObjectId(), user: creatorId, targetModel: 'Page', target: page._id, action: 'COMMENT' };
-        const notification = await Notification.upsertByActivity(recipientId, activity);
-
-        // The recipient cannot read this page, and the row is still written: that decision is the caller's.
-        expect(notification.user.toString()).toBe(recipientId.toString());
-        for (const spy of spies) expect(spy).not.toHaveBeenCalled();
-        expect(pageFind).not.toHaveBeenCalled();
-      } finally {
-        jest.restoreAllMocks();
+    describe('does not re-authorize inside upsertByActivity', () => {
+      it('R-8の配送先選定がfilterRecipientsを使いread adapterを使わない既存回帰を維持', async () => {
+        const PATH = '/notification-model-test/upsert-no-reauthorization';
+        const creatorId = new ObjectId();
+        const recipientId = new ObjectId();
         await crowi.model('Page').deleteMany({ path: PATH });
-      }
+        const [page] = await Fixture.generate('Page', [
+          { _id: new ObjectId(), path: PATH, grant: 4 /* OWNER */, creator: creatorId, grantedUsers: [creatorId] },
+        ]);
+
+        const service = getPageAuthorizationService(crowi);
+        const spies = [
+          jest.spyOn(service, 'filterRecipients'),
+          jest.spyOn(service, 'resolveAccessContext'),
+          jest.spyOn(service, 'decide'),
+          jest.spyOn(service, 'decideMany'),
+        ];
+        const pageFind = jest.spyOn(crowi.model('Page'), 'findById');
+        try {
+          const activity = { _id: new ObjectId(), user: creatorId, targetModel: 'Page', target: page._id, action: 'COMMENT' };
+          const notification = await Notification.upsertByActivity(recipientId, activity);
+
+          // The recipient cannot read this page, and the row is still written: that decision is the caller's.
+          expect(notification.user.toString()).toBe(recipientId.toString());
+          for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+          expect(pageFind).not.toHaveBeenCalled();
+        } finally {
+          jest.restoreAllMocks();
+          await crowi.model('Page').deleteMany({ path: PATH });
+        }
+      });
     });
 
     describe('invalid parameters', function () {

@@ -316,24 +316,26 @@ describe('events/mention-dispatch (RFC-0002 Phase 8)', () => {
       return ids;
     };
 
-    it('creates no activity, no notification and no driver send for a mentioned user who cannot read the page', async () => {
-      const ids = await seedUsers();
-      // Only the author and bob may read the page; alice is mentioned but outside the grant.
-      const { page } = await seedPage({
-        authorId: ids.author,
-        mentions: ['alice', 'bob'],
-        pageOverrides: { grant: 3 /* SPECIFIED */, grantedUsers: [ids.author, ids.bob] },
-      });
+    describe('creates no activity, no notification and no driver send for a mentioned user who cannot read the page', () => {
+      it('R-8のmention配送先選定でselectReadableRecipients / filterRecipientsの判定と失敗時非配送を維持', async () => {
+        const ids = await seedUsers();
+        // Only the author and bob may read the page; alice is mentioned but outside the grant.
+        const { page } = await seedPage({
+          authorId: ids.author,
+          mentions: ['alice', 'bob'],
+          pageOverrides: { grant: 3 /* SPECIFIED */, grantedUsers: [ids.author, ids.bob] },
+        });
 
-      await withRecordingNotifierDriver(async (sent) => {
-        await dispatchMentions(crowi, page, { _id: ids.author });
+        await withRecordingNotifierDriver(async (sent) => {
+          await dispatchMentions(crowi, page, { _id: ids.author });
 
-        expect(await Notification.countDocuments({ user: ids.alice })).toBe(0);
-        expect(await Activity.countDocuments({ target: page._id, action: 'MENTION' })).toBe(1);
-        expect(sentTo(sent, ids.alice)).toEqual([]);
-        // Bob's row proves the dispatch ran; the only Activity is the one made for him.
-        expect(await Notification.countDocuments({ user: ids.bob, target: page._id, action: 'MENTION' })).toBe(1);
-        expect(sentTo(sent, ids.bob)).toHaveLength(1);
+          expect(await Notification.countDocuments({ user: ids.alice })).toBe(0);
+          expect(await Activity.countDocuments({ target: page._id, action: 'MENTION' })).toBe(1);
+          expect(sentTo(sent, ids.alice)).toEqual([]);
+          // Bob's row proves the dispatch ran; the only Activity is the one made for him.
+          expect(await Notification.countDocuments({ user: ids.bob, target: page._id, action: 'MENTION' })).toBe(1);
+          expect(sentTo(sent, ids.bob)).toHaveLength(1);
+        });
       });
     });
 
@@ -351,26 +353,28 @@ describe('events/mention-dispatch (RFC-0002 Phase 8)', () => {
       });
     });
 
-    it('re-reads the page from the database and authorizes every mentioned user in one call', async () => {
-      const ids = await seedUsers();
-      // Stored: only the author can read. The event-time value handed to the dispatcher still says public.
-      const { page } = await seedPage({
-        authorId: ids.author,
-        mentions: ['alice', 'bob'],
-        pageOverrides: { grant: 4 /* OWNER */, grantedUsers: [ids.author] },
+    describe('re-reads the page from the database and authorizes every mentioned user in one call', () => {
+      it('R-8のmention配送先選定でselectReadableRecipients / filterRecipientsの判定と失敗時非配送を維持', async () => {
+        const ids = await seedUsers();
+        // Stored: only the author can read. The event-time value handed to the dispatcher still says public.
+        const { page } = await seedPage({
+          authorId: ids.author,
+          mentions: ['alice', 'bob'],
+          pageOverrides: { grant: 4 /* OWNER */, grantedUsers: [ids.author] },
+        });
+        const staleSavedPage = { _id: page._id, path: page.path, revision: page.revision, grant: 1 };
+        const filterRecipients = jest.spyOn(getPageAuthorizationService(crowi), 'filterRecipients');
+
+        await dispatchMentions(crowi, staleSavedPage, { _id: ids.author });
+
+        expect(filterRecipients).toHaveBeenCalledTimes(1);
+        const [judgedPage, judgedIds] = filterRecipients.mock.calls[0];
+        expect(judgedPage).toMatchObject({ _id: page._id, grant: 4 });
+        expect(judgedIds.map(String).sort()).toEqual([String(ids.alice), String(ids.bob)].sort());
+        // The stored grant decided, not the event-time one.
+        expect(await Notification.countDocuments({ target: page._id })).toBe(0);
+        expect(await Activity.countDocuments({ target: page._id })).toBe(0);
       });
-      const staleSavedPage = { _id: page._id, path: page.path, revision: page.revision, grant: 1 };
-      const filterRecipients = jest.spyOn(getPageAuthorizationService(crowi), 'filterRecipients');
-
-      await dispatchMentions(crowi, staleSavedPage, { _id: ids.author });
-
-      expect(filterRecipients).toHaveBeenCalledTimes(1);
-      const [judgedPage, judgedIds] = filterRecipients.mock.calls[0];
-      expect(judgedPage).toMatchObject({ _id: page._id, grant: 4 });
-      expect(judgedIds.map(String).sort()).toEqual([String(ids.alice), String(ids.bob)].sort());
-      // The stored grant decided, not the event-time one.
-      expect(await Notification.countDocuments({ target: page._id })).toBe(0);
-      expect(await Activity.countDocuments({ target: page._id })).toBe(0);
     });
 
     it('skips every mentioned user when the page no longer exists', async () => {
@@ -403,17 +407,19 @@ describe('events/mention-dispatch (RFC-0002 Phase 8)', () => {
       });
     });
 
-    it('skips every mentioned user with no activity, notification or driver send when recipient authorization throws', async () => {
-      const ids = await seedUsers();
-      const { page } = await seedPage({ authorId: ids.author, mentions: ['alice', 'bob'] });
-      jest.spyOn(getPageAuthorizationService(crowi), 'filterRecipients').mockRejectedValue(new Error('authorization unavailable'));
+    describe('skips every mentioned user with no activity, notification or driver send when recipient authorization throws', () => {
+      it('R-8のmention配送先選定でselectReadableRecipients / filterRecipientsの判定と失敗時非配送を維持', async () => {
+        const ids = await seedUsers();
+        const { page } = await seedPage({ authorId: ids.author, mentions: ['alice', 'bob'] });
+        jest.spyOn(getPageAuthorizationService(crowi), 'filterRecipients').mockRejectedValue(new Error('authorization unavailable'));
 
-      await withRecordingNotifierDriver(async (sent) => {
-        await expect(dispatchMentions(crowi, page, { _id: ids.author })).resolves.toBeUndefined();
+        await withRecordingNotifierDriver(async (sent) => {
+          await expect(dispatchMentions(crowi, page, { _id: ids.author })).resolves.toBeUndefined();
 
-        expect(await Notification.countDocuments({ target: page._id })).toBe(0);
-        expect(await Activity.countDocuments({ target: page._id })).toBe(0);
-        expect(sent).toEqual([]);
+          expect(await Notification.countDocuments({ target: page._id })).toBe(0);
+          expect(await Activity.countDocuments({ target: page._id })).toBe(0);
+          expect(sent).toEqual([]);
+        });
       });
     });
   });

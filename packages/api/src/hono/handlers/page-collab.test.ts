@@ -101,14 +101,16 @@ describe('Routes /api/pages/:id/yjs-token (Hono getYjsToken)', () => {
     expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
   });
 
-  it('returns 404 PAGE_NOT_FOUND when the caller is not granted access (does not leak existence)', async () => {
-    // grant: 4 = OWNER-only, so otherAccessToken cannot reach it.
-    const pageId = await createPage('private', { grant: 4 });
+  describe('returns 404 PAGE_NOT_FOUND when the caller is not granted access (does not leak existence)', () => {
+    it('P-1 のtoken認可、既存draft / deleted規則維持', async () => {
+      // grant: 4 = OWNER-only, so otherAccessToken cannot reach it.
+      const pageId = await createPage('private', { grant: 4 });
 
-    const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(otherAccessToken));
+      const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(otherAccessToken));
 
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+    });
   });
 
   it('returns 200 with a signed wsToken, mirroring pageId / readonly=false / ISO expiresAt', async () => {
@@ -162,15 +164,17 @@ describe('Routes /api/pages/:id/yjs-token (Hono getYjsToken)', () => {
 
   // RFC-0017 Phase 1 §D5/AC-17 — a soft-deleted page must reject a fresh
   // Yjs token the same not-found-style way a missing/ungranted page does.
-  it('returns 404 PAGE_NOT_FOUND for a soft-deleted page (does not leak existence)', async () => {
-    const pageId = await createPage('deleted');
-    const Page = crowi.model('Page');
-    await Page.updateOne({ _id: pageId }, { $set: { status: 'deleted' } });
+  describe('returns 404 PAGE_NOT_FOUND for a soft-deleted page (does not leak existence)', () => {
+    it('P-1 のtoken認可、既存draft / deleted規則維持', async () => {
+      const pageId = await createPage('deleted');
+      const Page = crowi.model('Page');
+      await Page.updateOne({ _id: pageId }, { $set: { status: 'deleted' } });
 
-    const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(accessToken));
+      const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(accessToken));
 
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+    });
   });
 
   // RFC-0017 Phase 1 §D6/AC-12 — the epoch claim mints the page's CURRENT
@@ -222,23 +226,27 @@ describe('Routes /api/pages/:id/yjs-token (Hono getYjsToken)', () => {
       return pageId;
     };
 
-    it('issues a wsToken to the draft author', async () => {
-      const pageId = await createDraftPage('draft-owner');
+    describe('issues a wsToken to the draft author', () => {
+      it('P-1 のtoken認可、既存draft / deleted規則維持', async () => {
+        const pageId = await createDraftPage('draft-owner');
 
-      const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(accessToken));
+        const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(accessToken));
 
-      expect(res.status).toBe(200);
-      expect(res.body.pageId).toBe(pageId);
-      expect(typeof res.body.wsToken).toBe('string');
+        expect(res.status).toBe(200);
+        expect(res.body.pageId).toBe(pageId);
+        expect(typeof res.body.wsToken).toBe('string');
+      });
     });
 
-    it('returns 404 PAGE_NOT_FOUND for a non-author on a draft page (does not leak existence)', async () => {
-      const pageId = await createDraftPage('draft-foreign');
+    describe('returns 404 PAGE_NOT_FOUND for a non-author on a draft page (does not leak existence)', () => {
+      it('P-1 のtoken認可、既存draft / deleted規則維持', async () => {
+        const pageId = await createDraftPage('draft-foreign');
 
-      const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(otherAccessToken));
+        const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(otherAccessToken));
 
-      expect(res.status).toBe(404);
-      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      });
     });
   });
 

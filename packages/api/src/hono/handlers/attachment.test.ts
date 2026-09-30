@@ -98,11 +98,13 @@ describe('Routes /api attachments (Hono)', () => {
       expect(res.body.error.code).toBe('INVALID_PAGE_ID');
     });
 
-    it('returns 404 when the user has no grant on the page', async () => {
-      const ownerCreate = await createPageViaApi(accessToken, `${PATH_PREFIX}private-list`, '# secret', 4 /* GRANT_OWNER */);
-      const res = await request(app).get(`/api/pages/${ownerCreate._id}/attachments`).set(authHeaders(otherAccessToken));
-      expect(res.status).toBe(404);
-      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+    describe('returns 404 when the user has no grant on the page', () => {
+      it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
+        const ownerCreate = await createPageViaApi(accessToken, `${PATH_PREFIX}private-list`, '# secret', 4 /* GRANT_OWNER */);
+        const res = await request(app).get(`/api/pages/${ownerCreate._id}/attachments`).set(authHeaders(otherAccessToken));
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      });
     });
 
     it('returns an empty list for a public page with no attachments', async () => {
@@ -324,11 +326,13 @@ describe('Routes /api attachments (Hono)', () => {
       expect(res.body.error.code).toBe('INVALID_PAGE_ID');
     });
 
-    it('returns 404 when the user has no grant on the page', async () => {
-      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}usage-private`, '# secret', 4 /* GRANT_OWNER */);
-      const res = await request(app).get(`/api/pages/${page._id}/attachments/usage`).set(authHeaders(otherAccessToken));
-      expect(res.status).toBe(404);
-      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+    describe('returns 404 when the user has no grant on the page', () => {
+      it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}usage-private`, '# secret', 4 /* GRANT_OWNER */);
+        const res = await request(app).get(`/api/pages/${page._id}/attachments/usage`).set(authHeaders(otherAccessToken));
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      });
     });
 
     it('puts an attachment referenced by the latest revision in the latest group', async () => {
@@ -842,46 +846,50 @@ describe('Routes /api attachments (Hono)', () => {
       }
     });
 
-    it('returns 404 (not the placeholder) when the caller lacks grant on the page', async () => {
-      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}grant-fail`, '# secret', 4 /* GRANT_OWNER */);
-      const upload = await request(app)
-        .post(`/api/pages/${page._id}/attachments`)
-        .set(authHeaders(accessToken))
-        .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
-      expect(upload.status).toBe(200);
-      const id = upload.body.attachment._id;
+    describe('returns 404 (not the placeholder) when the caller lacks grant on the page', () => {
+      it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}grant-fail`, '# secret', 4 /* GRANT_OWNER */);
+        const upload = await request(app)
+          .post(`/api/pages/${page._id}/attachments`)
+          .set(authHeaders(accessToken))
+          .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+        expect(upload.status).toBe(200);
+        const id = upload.body.attachment._id;
 
-      const res = await request(app).get(`/api/attachments/${id}`).set(authHeaders(otherAccessToken));
-      expect(res.status).toBe(404);
-      expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
+        const res = await request(app).get(`/api/attachments/${id}`).set(authHeaders(otherAccessToken));
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
+      });
     });
 
-    it('streams the uploaded bytes back', async () => {
-      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}stream`, '# st');
-      const upload = await request(app)
-        .post(`/api/pages/${page._id}/attachments`)
-        .set(authHeaders(accessToken))
-        .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
-      expect(upload.status).toBe(200);
+    describe('streams the uploaded bytes back', () => {
+      it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}stream`, '# st');
+        const upload = await request(app)
+          .post(`/api/pages/${page._id}/attachments`)
+          .set(authHeaders(accessToken))
+          .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+        expect(upload.status).toBe(200);
 
-      const id = upload.body.attachment._id;
-      const res = await request(app)
-        .get(`/api/attachments/${id}`)
-        .set(authHeaders(accessToken))
-        .buffer(true)
-        .parse((response, callback) => {
-          const chunks: Buffer[] = [];
-          response.on('data', (chunk: Buffer) => chunks.push(chunk));
-          response.on('end', () => callback(null, Buffer.concat(chunks)));
-          response.on('error', (err) => callback(err, Buffer.alloc(0)));
-        });
+        const id = upload.body.attachment._id;
+        const res = await request(app)
+          .get(`/api/attachments/${id}`)
+          .set(authHeaders(accessToken))
+          .buffer(true)
+          .parse((response, callback) => {
+            const chunks: Buffer[] = [];
+            response.on('data', (chunk: Buffer) => chunks.push(chunk));
+            response.on('end', () => callback(null, Buffer.concat(chunks)));
+            response.on('error', (err) => callback(err, Buffer.alloc(0)));
+          });
 
-      expect(res.status).toBe(200);
-      expect(res.headers['content-type']).toBe('image/png');
-      // supertest's custom parser returns a Buffer in res.body
-      const received = res.body as Buffer;
-      expect(Buffer.isBuffer(received)).toBe(true);
-      expect(received.equals(pngBuffer)).toBe(true);
+        expect(res.status).toBe(200);
+        expect(res.headers['content-type']).toBe('image/png');
+        // supertest's custom parser returns a Buffer in res.body
+        const received = res.body as Buffer;
+        expect(Buffer.isBuffer(received)).toBe(true);
+        expect(received.equals(pngBuffer)).toBe(true);
+      });
     });
 
     describe('feature-image-derivative-optimization Phase 2 — display-priority delivery', () => {
@@ -1049,18 +1057,20 @@ describe('Routes /api attachments (Hono)', () => {
       expect(received.equals(fileNotFoundImage)).toBe(true);
     });
 
-    it('returns 404 (not the placeholder) when the caller lacks grant on the page', async () => {
-      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}original-grant-fail`, '# secret', 4 /* GRANT_OWNER */);
-      const upload = await request(app)
-        .post(`/api/pages/${page._id}/attachments`)
-        .set(authHeaders(accessToken))
-        .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
-      expect(upload.status).toBe(200);
-      const id = upload.body.attachment._id;
+    describe('returns 404 (not the placeholder) when the caller lacks grant on the page', () => {
+      it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}original-grant-fail`, '# secret', 4 /* GRANT_OWNER */);
+        const upload = await request(app)
+          .post(`/api/pages/${page._id}/attachments`)
+          .set(authHeaders(accessToken))
+          .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+        expect(upload.status).toBe(200);
+        const id = upload.body.attachment._id;
 
-      const res = await request(app).get(`/api/attachments/${id}/original`).set(authHeaders(otherAccessToken));
-      expect(res.status).toBe(404);
-      expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
+        const res = await request(app).get(`/api/attachments/${id}/original`).set(authHeaders(otherAccessToken));
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
+      });
     });
 
     it('serves the placeholder when the backing original file is missing (local ENOENT)', async () => {
@@ -1203,12 +1213,14 @@ describe('Routes /api attachments (Hono)', () => {
       expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
     });
 
-    it('404 ATTACHMENT_NOT_FOUND when the caller lacks grant on the page', async () => {
-      const id = await seedAttachment('download-grant-fail', 'pixel.png', 4 /* GRANT_OWNER */);
+    describe('404 ATTACHMENT_NOT_FOUND when the caller lacks grant on the page', () => {
+      it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
+        const id = await seedAttachment('download-grant-fail', 'pixel.png', 4 /* GRANT_OWNER */);
 
-      const res = await request(app).get(`/api/attachments/${id}/download`).set(authHeaders(otherAccessToken));
-      expect(res.status).toBe(404);
-      expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
+        const res = await request(app).get(`/api/attachments/${id}/download`).set(authHeaders(otherAccessToken));
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
+      });
     });
 
     it('404 FILE_MISSING — not the placeholder — when the record exists but the stored file is gone', async () => {
@@ -1225,17 +1237,19 @@ describe('Routes /api attachments (Hono)', () => {
       expect(res.body.error.code).toBe('FILE_MISSING');
     });
 
-    it('serves the bytes as application/octet-stream with an attachment disposition, even for an image', async () => {
-      const id = await seedAttachment('download-octet-stream');
+    describe('serves the bytes as application/octet-stream with an attachment disposition, even for an image', () => {
+      it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
+        const id = await seedAttachment('download-octet-stream');
 
-      const res = await request(app).get(`/api/attachments/${id}/download`).set(authHeaders(accessToken)).buffer(true).parse(bufferParser);
+        const res = await request(app).get(`/api/attachments/${id}/download`).set(authHeaders(accessToken)).buffer(true).parse(bufferParser);
 
-      expect(res.status).toBe(200);
-      // Never the stored MIME: this route hands over bytes, so it can never
-      // be the one that serves a stored file inline.
-      expect(res.headers['content-type']).toBe('application/octet-stream');
-      expect(res.headers['content-disposition']).toBe(`attachment; filename*=UTF-8''pixel.png`);
-      expect((res.body as Buffer).equals(pngBuffer)).toBe(true);
+        expect(res.status).toBe(200);
+        // Never the stored MIME: this route hands over bytes, so it can never
+        // be the one that serves a stored file inline.
+        expect(res.headers['content-type']).toBe('application/octet-stream');
+        expect(res.headers['content-disposition']).toBe(`attachment; filename*=UTF-8''pixel.png`);
+        expect((res.body as Buffer).equals(pngBuffer)).toBe(true);
+      });
     });
 
     it('declares Content-Length from the recorded fileSize, so a cut-short delivery is detectable', async () => {
@@ -1629,30 +1643,34 @@ describe('Routes /api attachments (Hono)', () => {
       expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
     });
 
-    it('returns 404 (not 403) when the caller lacks grant on the owning page', async () => {
-      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}meta-private`, '# secret', 4 /* GRANT_OWNER */);
-      const id = await uploadTo(page._id);
+    describe('returns 404 (not 403) when the caller lacks grant on the owning page', () => {
+      it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}meta-private`, '# secret', 4 /* GRANT_OWNER */);
+        const id = await uploadTo(page._id);
 
-      const res = await request(app).get(`/api/attachments/${id}/meta`).set(authHeaders(otherAccessToken));
-      expect(res.status).toBe(404);
-      expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
+        const res = await request(app).get(`/api/attachments/${id}/meta`).set(authHeaders(otherAccessToken));
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
+      });
     });
 
-    it('returns the attachment metadata for a viewer with grant', async () => {
-      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}meta-ok`, '# m');
-      const id = await uploadTo(page._id);
+    describe('returns the attachment metadata for a viewer with grant', () => {
+      it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}meta-ok`, '# m');
+        const id = await uploadTo(page._id);
 
-      const res = await request(app).get(`/api/attachments/${id}/meta`).set(authHeaders(accessToken));
-      expect(res.status).toBe(200);
-      expect(res.body._id).toBe(id);
-      expect(res.body.page).toBe(page._id);
-      expect(res.body.fileFormat).toBe('image/png');
-      expect(res.body.originalName).toBe('pixel.png');
-      expect(res.body.creator._id).toBe(userId);
-      expect(res.body.url).toBe(`/api/attachments/${id}`);
-      // `inUse` is a page-scoped flag and is intentionally omitted from the
-      // meta projection (a bare-id lookup has no page context).
-      expect(res.body.inUse).toBeUndefined();
+        const res = await request(app).get(`/api/attachments/${id}/meta`).set(authHeaders(accessToken));
+        expect(res.status).toBe(200);
+        expect(res.body._id).toBe(id);
+        expect(res.body.page).toBe(page._id);
+        expect(res.body.fileFormat).toBe('image/png');
+        expect(res.body.originalName).toBe('pixel.png');
+        expect(res.body.creator._id).toBe(userId);
+        expect(res.body.url).toBe(`/api/attachments/${id}`);
+        // `inUse` is a page-scoped flag and is intentionally omitted from the
+        // meta projection (a bare-id lookup has no page context).
+        expect(res.body.inUse).toBeUndefined();
+      });
     });
   });
 

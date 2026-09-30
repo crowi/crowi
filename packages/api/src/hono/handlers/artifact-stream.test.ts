@@ -432,10 +432,12 @@ describe('artifact-stream (the token-authenticated serve route and the JWT-authe
       expect(res.status).toBe(404);
     });
 
-    test('404 for a page the caller is not granted', async () => {
-      const page = await createPageViaApi(otherAccessToken, `${PATH_PREFIX}dl-private`, '# secret', 4 /* GRANT_OWNER */);
-      const res = await request(app).get(`/api/pages/${page._id}/artifact-download`).set(authHeaders(accessToken));
-      expect(res.status).toBe(404);
+    describe('404 for a page the caller is not granted', () => {
+      test('P-1 のsession downloadと署名token配送の別境界維持', async () => {
+        const page = await createPageViaApi(otherAccessToken, `${PATH_PREFIX}dl-private`, '# secret', 4 /* GRANT_OWNER */);
+        const res = await request(app).get(`/api/pages/${page._id}/artifact-download`).set(authHeaders(accessToken));
+        expect(res.status).toBe(404);
+      });
     });
 
     test('404 for a draft page owned by someone else', async () => {
@@ -567,20 +569,22 @@ describe('artifact-stream (the token-authenticated serve route and the JWT-authe
   });
 
   describe('AC-DL-8 — registration order and independent auth boundaries', () => {
-    test('the download route is behind JWT auth (401 unauthenticated) while the serve route is reachable with no auth at all (200)', async () => {
-      await enableArtifactDelivery();
-      const body = await ingestedBody(VALID_ARTIFACT_HTML);
-      const page = await createArtifactPage(`${PATH_PREFIX}order-proof`, body);
-      const pageId = page._id.toString();
-      const revisionId = page.revision._id.toString();
-      const key = resolveArtifactTokenKey();
-      const token = mintArtifactToken(key, { p: pageId, r: revisionId, u: userId, e: Date.now() + ARTIFACT_TOKEN_TTL_SECONDS * 1000 });
+    describe('the download route is behind JWT auth (401 unauthenticated) while the serve route is reachable with no auth at all (200)', () => {
+      test('P-1 のsession downloadと署名token配送の別境界維持', async () => {
+        await enableArtifactDelivery();
+        const body = await ingestedBody(VALID_ARTIFACT_HTML);
+        const page = await createArtifactPage(`${PATH_PREFIX}order-proof`, body);
+        const pageId = page._id.toString();
+        const revisionId = page.revision._id.toString();
+        const key = resolveArtifactTokenKey();
+        const token = mintArtifactToken(key, { p: pageId, r: revisionId, u: userId, e: Date.now() + ARTIFACT_TOKEN_TTL_SECONDS * 1000 });
 
-      const downloadRes = await request(app).get(`/api/pages/${pageId}/artifact-download`);
-      expect(downloadRes.status).toBe(401);
+        const downloadRes = await request(app).get(`/api/pages/${pageId}/artifact-download`);
+        expect(downloadRes.status).toBe(401);
 
-      const serveRes = await request(app).get(`/api/artifact/${pageId}/${revisionId}?t=${token}`);
-      expect(serveRes.status).toBe(200);
+        const serveRes = await request(app).get(`/api/artifact/${pageId}/${revisionId}?t=${token}`);
+        expect(serveRes.status).toBe(200);
+      });
     });
   });
 });
