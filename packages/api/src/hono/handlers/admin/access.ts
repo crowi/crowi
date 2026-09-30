@@ -1,0 +1,153 @@
+/**
+ * `admin.access` — the root policy, the administrators' audit trail, the recovery listing and the explicit
+ * authorization sweep. The listing only reads; the sweep is the one route here that resumes operations,
+ * and it runs the existing sweep with the admin dispatcher rather than any repair of its own.
+ *
+ * Auth: `createJwtAdminRequired(crowi)` on `/admin/access/*` and the bare `/admin/access` — web-session admins only.
+ */
+import { adminAccessRoutes } from '@crowi/api-contract';
+import type { OpenAPIHono } from '@hono/zod-openapi';
+
+import type Crowi from 'src/crowi';
+import {
+  type AuthorizationAuditEventEntry,
+  decodeAuthorizationAuditCursor,
+  encodeAuthorizationAuditCursor,
+  readAuthorizationAuditEvents,
+} from 'src/models/authorization-audit-event';
+import { AuthorizationModelValidationError, SnapshotIntegrityError } from 'src/models/authorization-model-support';
+import { objectIdHex } from 'src/models/page-access-canonical';
+import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
+import { readPolicyByScope } from 'src/models/page-access-policy';
+import { createAdminAuthorizationDispatcher, runRootPolicyEdit } from 'src/service/page-access/admin-operations';
+import { runAdminAuthorizationSweep } from 'src/service/page-access/admin-sweep';
+import { type AuthorizationOperationDispatcher, AuthorizationSweepCursorError } from 'src/service/page-access/authorization-operations';
+import { buildRecoveryReport } from 'src/service/page-access/recovery-inventory';
+import { createLogger } from 'src/util/logger';
+
+import type { CrowiHonoBindings } from '../../app';
+import { createJwtAdminRequired } from '../../middleware/admin';
+import {
+  adminOperationContext,
+  createAdminGuard,
+  errorBody,
+  invalidFieldNames,
+  isScopeMismatch,
+  readIdempotencyKey,
+  readLimit,
+  readObjectId,
+  reply,
+  respondToOperation,
+  scopeMismatch,
+  validationError,
+} from '../_helpers/admin-authorization';
+
+const logger = () => createLogger('crowi:hono:handlers:admin:access');
+
+const auditToWire = (entry: AuthorizationAuditEventEntry) => ({
+  id: objectIdHex(entry.id),
+  at: entry.at.toISOString(),
+  actorId: objectIdHex(entry.actorId),
+  kind: entry.kind,
+  target: {
+    ...(entry.target.roleId ? { roleId: objectIdHex(entry.target.roleId) } : {}),
+    ...(entry.target.userId ? { userId: objectIdHex(entry.target.userId) } : {}),
+    ...(entry.target.policyId ? { policyId: objectIdHex(entry.target.policyId) } : {}),
+    ...(entry.target.provider !== undefined ? { provider: entry.target.provider } : {}),
+  },
+  operationId: entry.operationId,
+  outcome: entry.outcome,
+  detail: entry.detail,
+});
+
+export const registerAdminAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
+  app: E,
+  crowi: Crowi,
+  dispatcher: AuthorizationOperationDispatcher = createAdminAuthorizationDispatcher(crowi),
+) => {
+  app.use('/admin/access/*', createJwtAdminRequired(crowi));
+  app.use('/admin/access', createJwtAdminRequired(crowi));
+
+  const guard = createAdminGuard(logger, 'admin access request failed');
+
+  return app
+    .openapi(adminAccessRoutes.getRootPolicyRoute, async (c) =>
+      guard(c, async () => {
+        let head: Awaited<ReturnType<typeof readPolicyByScope>>;
+        try {
+          head = await readPolicyByScope(crowi, { kind: 'root' });
+        } catch (err) {
+          if (isScopeMismatch(err)) return scopeMismatch(c, { scope: 'root' });
+          throw err;
+        }
+        if (!head) return reply(c, errorBody('NOT_FOUND'), 404);
+        const base = { policyId: objectIdHex(head._id), authorizationEpoch: head.authorizationEpoch };
+        try {
+          const bindings = await readCurrentPolicyGrants(crowi, head);
+          return reply(c, { health: 'healthy', ...base, headRevision: head.headRevision, bindings: bindings.map((b) => ({ ...b })) }, 200);
+        } catch (err) {
+          if (!(err instanceof SnapshotIntegrityError) || isScopeMismatch(err)) throw err;
+          // The captured head stays addressable: its revision is what a replacement is published over.
+          return reply(c, { health: 'unhealthy', code: err.code, ...base, headRevision: head.headRevision, bindings: null }, 200);
+        }
+      }),
+    )
+    .openapi(adminAccessRoutes.updateRootPolicyRoute, async (c) =>
+      guard(c, async () => {
+        const key = readIdempotencyKey(c);
+        const body = c.req.valid('json');
+        const revisionOk = body.expectedRevision === null || readObjectId(body.expectedRevision) !== null;
+        if (!key || !revisionOk) return validationError(c, [...(key ? [] : ['idempotency-key']), ...(revisionOk ? [] : ['expectedRevision'])]);
+        const outcome = await runRootPolicyEdit(crowi, adminOperationContext(c, dispatcher, key), {
+          expectedRevision: body.expectedRevision,
+          bindings: body.bindings,
+          ...(body.confirmDestructive !== undefined ? { confirmDestructive: body.confirmDestructive } : {}),
+          ...(body.confirmationDigest !== undefined ? { confirmationDigest: body.confirmationDigest } : {}),
+          ...(body.confirmationReason !== undefined ? { confirmationReason: body.confirmationReason } : {}),
+        });
+        if (outcome.kind === 'root-missing') return reply(c, errorBody('NOT_FOUND'), 404);
+        if (outcome.kind === 'scope-mismatch') return scopeMismatch(c, { scope: 'root' });
+        if (outcome.kind === 'invalid-bindings') return validationError(c, ['bindings'], { bindingErrors: outcome.errors });
+        return respondToOperation(c, outcome);
+      }),
+    )
+    .openapi(adminAccessRoutes.listAuthorizationAuditRoute, async (c) =>
+      guard(c, async () => {
+        const query = c.req.valid('query');
+        const limit = readLimit(query.limit);
+        const roleId = query.roleId === undefined ? undefined : readObjectId(query.roleId);
+        if (limit === null || roleId === null) return validationError(c, invalidFieldNames({ limit, roleId }));
+        let after: ReturnType<typeof decodeAuthorizationAuditCursor> | undefined;
+        try {
+          after = query.after === undefined ? undefined : decodeAuthorizationAuditCursor(query.after, roleId ? objectIdHex(roleId) : null);
+        } catch (err) {
+          if (err instanceof AuthorizationModelValidationError) return validationError(c, ['after']);
+          throw err;
+        }
+        const page = await readAuthorizationAuditEvents(crowi, { after, limit, ...(roleId ? { roleId } : {}) });
+        return reply(c, { items: page.items.map(auditToWire), next: page.next ? encodeAuthorizationAuditCursor(page.next) : null }, 200);
+      }),
+    )
+    .openapi(adminAccessRoutes.getRecoveryReportRoute, async (c) =>
+      guard(c, async () => {
+        try {
+          return reply(c, await buildRecoveryReport(crowi), 200);
+        } catch (err) {
+          // A policy row whose scope cannot be captured fails the listing as a whole: no partial categories or totals.
+          if (isScopeMismatch(err)) return scopeMismatch(c, { scope: 'inventory' });
+          throw err;
+        }
+      }),
+    )
+    .openapi(adminAccessRoutes.runAuthorizationSweepRoute, async (c) =>
+      guard(c, async () => {
+        const body = (c.req.valid('json') ?? {}) as { cursor?: unknown; batchSize?: number };
+        try {
+          return reply(c, await runAdminAuthorizationSweep(crowi, dispatcher, { cursor: body.cursor, batchSize: body.batchSize }), 200);
+        } catch (err) {
+          if (err instanceof AuthorizationSweepCursorError) return validationError(c, [body.batchSize !== undefined ? 'batchSize' : 'cursor']);
+          throw err;
+        }
+      }),
+    );
+};

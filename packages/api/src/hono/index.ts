@@ -26,12 +26,15 @@ import { resolveRedisKeyspaceIfEnabled } from '../util/redis-keyspace';
 import { createHonoApp } from './app';
 import { registerAccessTokenRoutes } from './handlers/access-token';
 import { registerActivationRoutes } from './handlers/activation';
+import { createAdminAuthorizationDispatcher } from '../service/page-access/admin-operations';
+import { registerAdminAccessRoutes } from './handlers/admin/access';
 import { registerAdminAppRoutes } from './handlers/admin/app';
 import { registerAdminArtifactRoutes } from './handlers/admin/artifact';
 import { registerAdminAuthRoutes } from './handlers/admin/auth';
 import { registerAdminMailRoutes } from './handlers/admin/mail';
 import { registerPageDeletionRoutes } from './handlers/admin/page-deletion';
 import { registerAdminPluginsRoutes } from './handlers/admin/plugins';
+import { registerAdminRolesRoutes } from './handlers/admin/roles';
 import { registerAdminSearchRoutes } from './handlers/admin/search';
 import { registerAdminSecurityRoutes } from './handlers/admin/security';
 import { registerAdminStorageRoutes } from './handlers/admin/storage';
@@ -314,7 +317,12 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withAdminUsers = registerAdminUsersRoutes(withAdminSearch, crowi);
   const withAdminPlugins = registerAdminPluginsRoutes(withAdminUsers, crowi);
   const withAdminArtifact = registerAdminArtifactRoutes(withAdminPlugins, crowi);
-  const withNotification = registerNotificationRoutes(withAdminArtifact, crowi);
+  // RFC-0026 — Role and access administration. One dispatcher serves both, so a mutation begun on one
+  // and the sweep run from the other resume operations with the same resumers and ports.
+  const adminAuthorizationDispatcher = createAdminAuthorizationDispatcher(crowi);
+  const withAdminRoles = registerAdminRolesRoutes(withAdminArtifact, crowi, adminAuthorizationDispatcher);
+  const withAdminAccess = registerAdminAccessRoutes(withAdminRoles, crowi, adminAuthorizationDispatcher);
+  const withNotification = registerNotificationRoutes(withAdminAccess, crowi);
 
   // RFC-0011 — built-in MCP server. `/mcp` is a normal Hono route (not a
   // WS upgrade), so it is attached here alongside the other handler

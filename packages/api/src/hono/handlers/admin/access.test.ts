@@ -1,0 +1,597 @@
+import { Types } from 'mongoose';
+import request from 'supertest';
+import * as policyModel from 'src/models/page-access-policy';
+import * as roleModel from 'src/models/role';
+import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
+import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
+import * as opsModule from 'src/service/page-access/authorization-operations';
+import { setPageAccessTransition } from 'src/service/page-access/page-transition';
+import {
+  binding,
+  captureNativeCalls,
+  clearCollections,
+  collectionOf,
+  failQueriesOf,
+  hexOf,
+  insertRawPage,
+  joinRole,
+  makeRole,
+  makeUser,
+  newDriverFailure,
+  newId,
+  publishPolicy,
+} from 'src/test/authorization-fixtures';
+import { beginInput, created, expireLease } from 'src/test/authorization-operation-fixtures';
+import { app, crowi } from 'src/test/setup';
+import { authHeaders, createTestUser } from 'src/test/test-helpers';
+import { createJwtUtil } from 'src/util/jwt';
+import { createHonoApp } from '../../app';
+import { registerAdminAccessRoutes } from './access';
+import { registerAdminRolesRoutes } from './roles';
+
+type Call = { status: number; body: Record<string, unknown> & { error?: { code: string; message?: string; details?: Record<string, unknown> } } };
+
+let seq = 0;
+const key = () => `access-test-${Date.now()}-${seq++}`;
+const operations = () => collectionOf('authorizationoperations');
+const audits = () => collectionOf('authorizationauditevents');
+const TARGET = 'a'.repeat(64);
+
+/** The routes with a registered invalidation port. */
+const finishing = () => {
+  const hono = createHonoApp();
+  const dispatcher = createAdminAuthorizationDispatcher(crowi, { invalidationPublisher: async () => undefined });
+  registerAdminRolesRoutes(hono, crowi, dispatcher);
+  registerAdminAccessRoutes(hono, crowi, dispatcher);
+  return hono;
+};
+
+describe('Routes /api/admin/access (Hono)', () => {
+  let adminToken: string;
+  let admin: { _id: Types.ObjectId };
+  let userToken: string;
+  let hono: ReturnType<typeof finishing>;
+
+  const call = async (method: string, path: string, options: { body?: unknown; idempotencyKey?: string | null } = {}): Promise<Call> => {
+    const headers: Record<string, string> = { ...authHeaders(adminToken) };
+    if (options.idempotencyKey !== null && options.idempotencyKey !== undefined) headers['idempotency-key'] = options.idempotencyKey;
+    const res = await hono.request(path, { method, headers, body: options.body === undefined ? undefined : JSON.stringify(options.body) });
+    return { status: res.status, body: (await res.json()) as Call['body'] };
+  };
+  const rootGet = () => call('GET', '/admin/access/root-policy');
+  const rootPut = (body: Record<string, unknown>, idempotencyKey = key()) => call('PUT', '/admin/access/root-policy', { body, idempotencyKey });
+  const recovery = () => call('GET', '/admin/access/recovery');
+  const everyoneHex = async () => hexOf(((await roleModel.readEveryoneRole(crowi)) as { _id: Types.ObjectId })._id);
+  const rootRevision = async () => (await rootGet()).body.headRevision as string;
+
+  beforeAll(async () => {
+    const created = await createTestUser({ name: 'Access Admin', username: 'accessAdmin', email: 'access-admin@example.com', admin: true });
+    adminToken = created.accessToken;
+    admin = created.user as unknown as { _id: Types.ObjectId };
+    userToken = (await createTestUser({ name: 'Access User', username: 'accessUser', email: 'access-user@example.com', admin: false })).accessToken;
+    hono = finishing();
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await clearCollections(
+      'authorizationoperations',
+      'authorizationauditevents',
+      'userauthorizationstates',
+      'rolememberships',
+      'pageaccesspolicies',
+      'pageaccessgrants',
+      'pageaccesssnapshotmanifests',
+    );
+    await collectionOf('roles').deleteMany({ normalizedName: { $ne: 'everyone' } });
+    await collectionOf('pages').deleteMany({ path: /^\/authz-/ });
+    await ensureAccessPolicyBootstrap(crowi);
+  });
+
+  it('access 全経路と sweep の認証 matrix', async () => {
+    const PersonalAccessToken = crowi.model('PersonalAccessToken');
+    const { token: pat, tokenHash } = PersonalAccessToken.generateToken();
+    await PersonalAccessToken.create({ tokenHash, userId: admin._id, name: 'access-admin-pat', scopes: ['read', 'write'] });
+    const oauth = createJwtUtil(crowi).signOauthAccessToken({ user: admin as never, scopes: ['read', 'write'], clientId: 'crowi-cli' });
+    const verbs = request(app) as unknown as Record<string, (path: string) => request.Test>;
+    for (const [method, path] of [
+      ['get', '/api/admin/access/root-policy'],
+      ['put', '/api/admin/access/root-policy'],
+      ['get', '/api/admin/access/audit'],
+      ['get', '/api/admin/access/recovery'],
+      ['post', '/api/admin/access/recovery/sweep'],
+    ]) {
+      expect([method, path, (await verbs[method](path)).status]).toEqual([method, path, 401]);
+      for (const [label, headers] of [
+        ['non-admin', authHeaders(userToken)],
+        ['admin PAT', { Authorization: `Bearer ${pat}` }],
+        ['admin OAuth', { Authorization: `Bearer ${oauth}` }],
+      ] as const) {
+        const res = await verbs[method](path).set(headers);
+        expect([method, path, label, res.status, res.body.error?.code]).toEqual([method, path, label, 403, 'ADMIN_REQUIRED']);
+      }
+    }
+    // The sweep ran for none of them.
+    expect(await operations().countDocuments({})).toBe(0);
+    await PersonalAccessToken.deleteMany({ userId: admin._id });
+  });
+
+  it('D-6 の health / headRevision・null head・scope-mismatch、PUT 確認 / stale / snapshot 拒否、E-1 の各 failed code 保存と同一 key 再送409 code-only・付帯データなし', async () => {
+    const healthy = await rootGet();
+    expect(healthy).toMatchObject({ status: 200, body: { health: 'healthy', headRevision: expect.stringMatching(/^[0-9a-f]{24}$/), authorizationEpoch: 1 } });
+    expect(healthy.body.bindings).toEqual([{ principalType: 'role', principalId: await everyoneHex(), level: 'manage' }]);
+
+    // A replacement that lowers everyone needs a confirmation of exactly this digest and reason.
+    const lowering = [binding('user', admin._id, 'manage')];
+    const confirmKey = key();
+    const asked = await rootPut({ expectedRevision: healthy.body.headRevision, bindings: lowering }, confirmKey);
+    expect(asked).toMatchObject({
+      status: 409,
+      body: { error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', details: { reason: 'root-everyone-lowered', digest: expect.any(String) } } },
+    });
+    // The same key replays the refusal, code only.
+    expect(await rootPut({ expectedRevision: healthy.body.headRevision, bindings: lowering }, confirmKey)).toEqual({
+      status: 409,
+      body: { error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: expect.any(String) } },
+    });
+    const confirmed = await rootPut({
+      expectedRevision: healthy.body.headRevision,
+      bindings: lowering,
+      confirmDestructive: true,
+      confirmationDigest: asked.body.error?.details?.digest,
+      confirmationReason: 'root-everyone-lowered',
+    });
+    expect(confirmed).toMatchObject({ status: 200, body: { outcome: 'applied' } });
+    expect(await rootRevision()).toBe(confirmed.body.policyRevision);
+
+    // A stale expected revision fails, and replays as a code-only 409.
+    const staleKey = key();
+    const staleBody = { expectedRevision: healthy.body.headRevision, bindings: [binding('role', newId(), 'read'), ...lowering] };
+    // (an inactive principal is a validation refusal before anything is begun)
+    expect(await rootPut(staleBody, staleKey)).toMatchObject({
+      status: 400,
+      body: { error: { code: 'VALIDATION_ERROR', details: { bindingErrors: [{ index: 0, code: 'inactive-principal' }] } } },
+    });
+    expect(await operations().countDocuments({ idempotencyKey: staleKey })).toBe(0);
+    const staleKey2 = key();
+    const stale = { expectedRevision: healthy.body.headRevision, bindings: [binding('role', newIdFrom(await everyoneHex()), 'manage'), ...lowering] };
+    expect(await rootPut(stale, staleKey2)).toMatchObject({ status: 409, body: { error: { code: 'POLICY_REVISION_STALE' } } });
+    expect(await rootPut(stale, staleKey2)).toEqual({ status: 409, body: { error: { code: 'POLICY_REVISION_STALE', message: expect.any(String) } } });
+
+    // A snapshot the publication refuses is a stored failure too.
+    jest.spyOn(policyModel, 'swapHead').mockResolvedValueOnce('invalid-snapshot');
+    const invalidKey = key();
+    const invalid = { expectedRevision: await rootRevision(), bindings: [binding('role', newIdFrom(await everyoneHex()), 'manage'), ...lowering] };
+    expect(await rootPut(invalid, invalidKey)).toMatchObject({ status: 409, body: { error: { code: 'POLICY_SNAPSHOT_INVALID' } } });
+    expect(await rootPut(invalid, invalidKey)).toEqual({ status: 409, body: { error: { code: 'POLICY_SNAPSHOT_INVALID', message: expect.any(String) } } });
+    expect(await operations().findOne({ idempotencyKey: invalidKey })).toMatchObject({
+      state: 'failed',
+      result: { failure: { code: 'policy-snapshot-invalid' } },
+    });
+
+    // Health: a null head is unhealthy with its captured (null) revision; a corrupt scope fails the read.
+    const root = (await policyModel.readPolicyByScope(crowi, { kind: 'root' })) as NonNullable<Awaited<ReturnType<typeof policyModel.readPolicyByScope>>>;
+    await collectionOf('pageaccessgrants').deleteMany({ policyId: root._id, policyRevision: root.headRevision });
+    expect(await rootGet()).toMatchObject({
+      status: 200,
+      body: { health: 'unhealthy', code: 'count-mismatch', headRevision: root.headRevision, bindings: null },
+    });
+    await collectionOf('pageaccesspolicies').updateOne({ _id: root._id }, { $set: { headRevision: null } });
+    expect(await rootGet()).toMatchObject({ status: 200, body: { health: 'unhealthy', code: 'null-head', headRevision: null, bindings: null } });
+    await collectionOf('pageaccesspolicies').updateOne({ _id: root._id }, { $set: { anchorPageId: newId() } });
+    expect(await rootGet()).toEqual({
+      status: 409,
+      body: { error: { code: 'POLICY_SCOPE_MISMATCH', message: expect.any(String), details: { integrityCode: 'scope-mismatch', scope: 'root' } } },
+    });
+    // Without a root at all, the read is a 404.
+    await collectionOf('pageaccesspolicies').deleteOne({ _id: root._id });
+    expect((await rootGet()).status).toBe(404);
+  });
+
+  it('F-4 の sweep が再開した domain operation ID ごとの監査、sweep envelope を作らない', async () => {
+    // Three admin changes left pending by the production routes (no invalidation port).
+    const role = await makeRole(crowi);
+    const user = await makeUser(crowi);
+    const pendingIds: string[] = [];
+    for (const [method, path, body] of [
+      ['post', '/api/admin/roles', { displayName: 'Swept By Admin' }],
+      ['put', `/api/admin/roles/${hexOf(role)}`, { description: 'swept' }],
+      ['post', `/api/admin/roles/${hexOf(role)}/members`, { userId: hexOf(user._id) }],
+    ] as const) {
+      const verbs = request(app) as unknown as Record<string, (p: string) => request.Test>;
+      const res = await verbs[method](path)
+        .set({ ...authHeaders(adminToken), 'idempotency-key': key() })
+        .send(body);
+      expect(res.status).toBe(202);
+      pendingIds.push(res.body.operationId);
+      await expireLease(operations(), new Types.ObjectId(res.body.operationId));
+    }
+    const before = await operations().countDocuments({});
+    const swept = await call('POST', '/admin/access/recovery/sweep', { body: {} });
+    expect(swept).toMatchObject({ status: 200, body: { counts: { resumed: 3, completed: 3 }, nextCursor: null } });
+    // The sweep made no operation of its own, and each resumed operation has exactly its one audit row.
+    expect(await operations().countDocuments({})).toBe(before);
+    for (const id of pendingIds) {
+      expect((await operations().findOne({ _id: new Types.ObjectId(id) }))?.state).toBe('succeeded');
+      expect(await audits().countDocuments({ operationId: id })).toBe(1);
+    }
+    expect(await audits().countDocuments({})).toBe(3);
+  });
+
+  it('D-2 / C-2 / E-1 の audit cursor・400 validation・認証・raw error redaction', async () => {
+    const roleIds = [await makeRole(crowi), await makeRole(crowi)];
+    for (const role of roleIds) {
+      for (let i = 0; i < 3; i++) expect((await call('PUT', `/admin/roles/${hexOf(role)}`, { body: { order: i }, idempotencyKey: key() })).status).toBe(200);
+    }
+    // Paging over everything, newest first, with an opaque cursor.
+    const seen: string[] = [];
+    let after: string | null = null;
+    do {
+      const page: Call = await call('GET', `/admin/access/audit?limit=4${after ? `&after=${after}` : ''}`);
+      expect(page.status).toBe(200);
+      seen.push(...(page.body.items as { id: string }[]).map((e) => e.id));
+      after = page.body.next as string | null;
+    } while (after);
+    expect(seen).toHaveLength(6);
+    expect(new Set(seen).size).toBe(6);
+    // A Role filter, and its cursor only fits that filter.
+    const filtered = await call('GET', `/admin/access/audit?limit=2&roleId=${hexOf(roleIds[0])}`);
+    expect((filtered.body.items as { target: { roleId: string } }[]).every((e) => e.target.roleId === hexOf(roleIds[0]))).toBe(true);
+    expect(filtered.body.items).toHaveLength(2);
+    expect(filtered.body.items).toEqual([
+      expect.objectContaining({ kind: 'role.update', outcome: 'succeeded', actorId: hexOf(admin._id), detail: null, at: expect.any(String) }),
+      expect.anything(),
+    ]);
+    const next = filtered.body.next as string;
+    expect((await call('GET', `/admin/access/audit?roleId=${hexOf(roleIds[0])}&after=${next}`)).status).toBe(200);
+    for (const query of [
+      `roleId=${hexOf(roleIds[1])}&after=${next}`,
+      `after=${next}`,
+      'after=not-a-cursor',
+      'limit=0',
+      'limit=201',
+      'limit=abc',
+      'roleId=XYZ',
+    ]) {
+      const res = await call('GET', `/admin/access/audit?${query}`);
+      expect([query, res.status, res.body.error?.code]).toEqual([query, 400, 'VALIDATION_ERROR']);
+    }
+    // A driver failure is a plain 500: nothing of the driver's text reaches the response.
+    const failing = failQueriesOf('AuthorizationAuditEvent', newDriverFailure());
+    const failed = await call('GET', '/admin/access/audit');
+    failing.restore();
+    expect(failed).toEqual({ status: 500, body: { error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } } });
+    expect(JSON.stringify(failed.body)).not.toMatch(/not authorized|crowi_test|0123456789abcdef/);
+  });
+
+  it('D-7 の全カテゴリ・grant / manifest healthIssues と headRevision、scope-mismatch で一覧全体が E-1 の409となり部分結果なし、orphan / unknown / source mismatch / non-page kind の回復待ち、GET write 0回', async () => {
+    const reader = await makeUser(crowi);
+    // dangling-pointer
+    const dangling = newId();
+    const pointerPage = await insertRawPage({ status: 'published', grant: 1, redirectTo: null, effectiveAccessPolicyId: dangling });
+    // head-without-rows (also a count-mismatch health issue) and a manifest-missing health issue
+    const noRows = await publishPolicy(crowi, [binding('user', admin._id, 'manage')]);
+    await collectionOf('pageaccessgrants').deleteMany({ policyId: noRows._id });
+    const noManifest = await publishPolicy(crowi, [binding('user', admin._id, 'manage')]);
+    await collectionOf('pageaccesssnapshotmanifests').deleteMany({ policyId: noManifest._id });
+    // manager-less
+    const emptyRole = await makeRole(crowi);
+    const managerLess = await publishPolicy(crowi, [binding('role', emptyRole, 'manage'), binding('user', reader._id, 'read')]);
+    // stale markers: the operation is gone, is another kind, or is finished
+    const orphanPage = await insertRawPage({ status: 'published', grant: 1, redirectTo: null, accessGeneration: 1 });
+    expect((await setPageAccessTransition(crowi, { operationId: newId(), kind: 'pointer', targetDigest: TARGET, pageId: orphanPage })).kind).toBe('set');
+    const transitionIntent = (pageIds: Types.ObjectId[]) => ({
+      audit: { action: 'page-transition' },
+      invalidation: { kind: 'page-transition-operation', operationId: hexOf(newId()) },
+      transition: { kind: 'pointer', targetDigest: TARGET, region: { kind: 'pages', pageIds: pageIds.map(hexOf) } },
+    });
+    const finishedPage = await insertRawPage({ status: 'published', grant: 1, redirectTo: null, accessGeneration: 1 });
+    const finished = created(
+      await opsModule.beginAuthorizationOperation(crowi, beginInput({ kind: 'page-transition', intent: transitionIntent([finishedPage]) })),
+    );
+    await setPageAccessTransition(crowi, { operationId: finished.operation._id, kind: 'pointer', targetDigest: TARGET, pageId: finishedPage });
+    await operations().updateOne(
+      { _id: finished.operation._id },
+      { $set: { state: 'failed', result: { kind: 'failed', failure: { kind: 'conflict', code: 'x' } }, lease: null } },
+    );
+    // marker-value-diverged, and the recovery-required listing of every kind
+    const divergedPage = await insertRawPage({ status: 'published', grant: 1, redirectTo: null, accessGeneration: 1 });
+    const diverged = created(
+      await opsModule.beginAuthorizationOperation(crowi, beginInput({ kind: 'page-transition', intent: transitionIntent([divergedPage]) })),
+    );
+    await setPageAccessTransition(crowi, { operationId: diverged.operation._id, kind: 'pointer', targetDigest: TARGET, pageId: divergedPage });
+    await operations().updateOne(
+      { _id: diverged.operation._id },
+      { $set: { progress: { firstDurableStep: true, recovery: 'required', recoveryCode: 'marker-value-diverged', recoveryPageId: hexOf(divergedPage) } } },
+    );
+    const sourceMismatch = created(await opsModule.beginAuthorizationOperation(crowi, beginInput({ kind: 'page-transition', intent: transitionIntent([]) })));
+    await operations().updateOne(
+      { _id: sourceMismatch.operation._id },
+      { $set: { progress: { recovery: 'required', recoveryCode: 'marker-source-mismatch' } } },
+    );
+    const membershipOp = created(
+      await opsModule.beginAuthorizationOperation(
+        crowi,
+        beginInput({
+          kind: 'membership-change',
+          intent: {
+            membership: { userId: hexOf(reader._id), roleId: hexOf(emptyRole) },
+            audit: null,
+            invalidation: { kind: 'actor', userId: hexOf(reader._id) },
+          },
+        }),
+      ),
+    );
+    await operations().updateOne(
+      { _id: membershipOp.operation._id },
+      { $set: { progress: { recovery: 'required', recoveryCode: 'actor-generation-advanced' } } },
+    );
+    const unknownId = newId();
+    await operations().insertOne({
+      _id: unknownId,
+      kind: 'a-future-kind',
+      state: 'pending',
+      actorKey: 'a',
+      command: 'c',
+      idempotencyKey: 'future',
+      requestFingerprint: 'f'.repeat(64),
+      intent: { secret: 'must not leak' },
+      progress: { recovery: 'required', recoveryCode: 'Weird Code!' },
+      lease: { owner: 'o', until: new Date(Date.now() - 60_000), token: 't' },
+    });
+    const unknownMarkerPage = await insertRawPage({ status: 'published', grant: 1, redirectTo: null, accessGeneration: 1 });
+    await setPageAccessTransition(crowi, { operationId: unknownId, kind: 'pointer', targetDigest: TARGET, pageId: unknownMarkerPage });
+
+    const writes = captureNativeCalls([
+      'insertOne',
+      'insertMany',
+      'updateOne',
+      'updateMany',
+      'deleteOne',
+      'deleteMany',
+      'replaceOne',
+      'findOneAndUpdate',
+      'bulkWrite',
+    ]);
+    const listed = await recovery();
+    writes.restore();
+    expect(writes.calls).toEqual([]);
+    expect(listed.status).toBe(200);
+    const categories = listed.body.categories as Record<string, { items: Record<string, unknown>[]; total: number; truncated: boolean }>;
+    expect(categories['dangling-pointer'].items).toEqual([expect.objectContaining({ pageId: hexOf(pointerPage), policyId: hexOf(dangling) })]);
+    expect(categories['head-without-rows'].items).toEqual([
+      expect.objectContaining({ policyId: hexOf(noRows._id), headRevision: noRows.headRevision, anchorPageId: hexOf(noRows.anchorPageId as Types.ObjectId) }),
+    ]);
+    expect(categories['manager-less'].items).toEqual([expect.objectContaining({ policyId: hexOf(managerLess._id), headRevision: managerLess.headRevision })]);
+    const staleCodes = Object.fromEntries(categories['stale-marker'].items.map((i) => [i.pageId, i.code]));
+    expect(staleCodes).toEqual({
+      [hexOf(orphanPage)]: 'operation-missing',
+      [hexOf(finishedPage)]: 'terminal-operation',
+      [hexOf(divergedPage)]: 'recovery-required',
+      [hexOf(unknownMarkerPage)]: 'unknown-kind',
+    });
+    expect(categories['expired-operation'].items).toEqual(
+      expect.arrayContaining([expect.objectContaining({ operationId: hexOf(unknownId), kind: 'unknown', code: 'lease-expired' })]),
+    );
+    expect(categories['marker-value-diverged'].items).toEqual([
+      expect.objectContaining({ operationId: hexOf(diverged.operation._id), pageId: hexOf(divergedPage) }),
+    ]);
+    const required = Object.fromEntries(categories['recovery-required-operation'].items.map((i) => [i.operationId, i]));
+    expect(required[hexOf(diverged.operation._id)]).toMatchObject({ kind: 'page-transition', code: 'marker-value-diverged', pageId: hexOf(divergedPage) });
+    expect(required[hexOf(sourceMismatch.operation._id)]).toMatchObject({ kind: 'page-transition', code: 'marker-source-mismatch' });
+    expect(required[hexOf(membershipOp.operation._id)]).toMatchObject({
+      kind: 'membership-change',
+      code: 'actor-generation-advanced',
+      userId: hexOf(reader._id),
+      roleId: hexOf(emptyRole),
+    });
+    expect(required[hexOf(unknownId)]).toEqual(expect.objectContaining({ kind: 'unknown', code: 'unspecified' }));
+    expect(JSON.stringify(listed.body)).not.toContain('must not leak');
+    const health = (listed.body.healthIssues as { items: Record<string, unknown>[] }).items;
+    expect(health).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ policyId: hexOf(noRows._id), headRevision: noRows.headRevision, code: 'count-mismatch' }),
+        expect.objectContaining({ policyId: hexOf(noManifest._id), headRevision: noManifest.headRevision, code: 'manifest-missing' }),
+      ]),
+    );
+
+    // A policy whose scope pair cannot be captured fails the listing as a whole.
+    await collectionOf('pageaccesspolicies').updateOne({ _id: managerLess._id }, { $set: { scopeKey: 'page:broken' } });
+    expect(await recovery()).toEqual({
+      status: 409,
+      body: { error: { code: 'POLICY_SCOPE_MISMATCH', message: expect.any(String), details: { integrityCode: 'scope-mismatch', scope: 'inventory' } } },
+    });
+  });
+
+  it('D-7 の exact-user none / inactive Role / 空 Role、C-6 の200件と total、全行の owner / available', async () => {
+    const member = await makeUser(crowi);
+    // A Role with a member whose exact override is none: no manager through it.
+    const overridden = await makeRole(crowi);
+    await joinRole(crowi, overridden, member._id);
+    const noneOverride = await publishPolicy(crowi, [binding('role', overridden, 'manage'), binding('user', member._id, 'none')]);
+    // An inactive Role (as the publish-after-delete window leaves it) and an empty Role.
+    const inactive = await makeRole(crowi);
+    await joinRole(crowi, inactive, member._id);
+    const inactivePolicy = await publishPolicy(crowi, [binding('role', inactive, 'manage'), binding('user', member._id, 'read')]);
+    await collectionOf('roles').updateOne({ _id: inactive }, { $set: { status: 'inactive', normalizedName: `inactive:${hexOf(inactive)}` } });
+    const empty = await makeRole(crowi);
+    const emptyPolicy = await publishPolicy(crowi, [binding('role', empty, 'manage'), binding('user', member._id, 'read')]);
+    // 205 dangling pointers: 200 listed, all counted.
+    await collectionOf('pages').insertMany(
+      Array.from({ length: 205 }, (_, i) => ({
+        path: `/authz-dangling-${i}`,
+        status: 'published',
+        grant: 1,
+        redirectTo: null,
+        effectiveAccessPolicyId: newId(),
+      })),
+    );
+    const listed = await recovery();
+    const categories = listed.body.categories as Record<string, { items: Record<string, unknown>[]; total: number; truncated: boolean }>;
+    expect(categories['manager-less'].items.map((i) => i.policyId).sort()).toEqual([noneOverride._id, inactivePolicy._id, emptyPolicy._id].map(hexOf).sort());
+    expect(categories['dangling-pointer']).toMatchObject({ total: 205, truncated: true });
+    expect(categories['dangling-pointer'].items).toHaveLength(200);
+    const rows = [...Object.values(categories).flatMap((c) => c.items), ...(listed.body.healthIssues as { items: Record<string, unknown>[] }).items];
+    expect(rows.length).toBeGreaterThan(200);
+    for (const row of rows) expect(row).toMatchObject({ repairOwner: 'feature-rbac-phase5-recovery-repair', repairAvailable: false });
+  });
+
+  it('D-1 / F-4 の sweep 専用経路と400 mapping、一覧に修復 action なし', async () => {
+    expect(await call('POST', '/admin/access/recovery/sweep', { body: {} })).toMatchObject({ status: 200, body: { counts: { resumed: 0 }, nextCursor: null } });
+    const invalid = [
+      { cursor: { version: 2, operations: { done: true }, markers: { done: true }, revisions: { done: true } } },
+      {
+        cursor: {
+          version: 1,
+          operations: { done: false, after: { until: 'yesterday', id: hexOf(newId()) } },
+          markers: { done: true },
+          revisions: { done: true },
+        },
+      },
+      {
+        cursor: {
+          version: 1,
+          operations: { done: true },
+          markers: { done: false, after: { operationId: 'ABC', pageId: hexOf(newId()) } },
+          revisions: { done: true },
+        },
+      },
+      { batchSize: 0 },
+      { batchSize: 101 },
+      { batchSize: 1.5 },
+    ];
+    for (const body of invalid) {
+      const res = await call('POST', '/admin/access/recovery/sweep', { body });
+      expect([JSON.stringify(body), res.status, res.body.error?.code]).toEqual([JSON.stringify(body), 400, 'VALIDATION_ERROR']);
+    }
+    // A continuation cursor round-trips.
+    const cursor = { version: 1, operations: { done: true }, markers: { done: false, after: null }, revisions: { done: true } };
+    expect((await call('POST', '/admin/access/recovery/sweep', { body: { cursor, batchSize: 5 } })).status).toBe(200);
+    // The listing offers no repair: no row is actionable, and no repair route exists.
+    const listed = await recovery();
+    expect(JSON.stringify(listed.body)).not.toMatch(/"repairAvailable":true|repairUrl|action/);
+    const repair = await hono.request('/admin/access/recovery/repair', { method: 'POST', headers: authHeaders(adminToken), body: '{}' });
+    expect(repair.status).toBe(404);
+  });
+
+  it('C-3 / E-1 の root PUT は confirmationDigest の形式不正と Idempotency-Key 欠落を 400 VALIDATION_ERROR とし operation を作らない', async () => {
+    const everyone = await everyoneHex();
+    const bindings = [{ principalType: 'role', principalId: everyone, level: 'read' }];
+    const before = await operations().countDocuments({});
+    for (const confirmationDigest of ['x', 'A'.repeat(64), 'a'.repeat(63)]) {
+      const res = await rootPut({
+        expectedRevision: await rootRevision(),
+        bindings,
+        confirmDestructive: true,
+        confirmationDigest,
+        confirmationReason: 'root-everyone-lowered',
+      });
+      expect([confirmationDigest, res.status, res.body.error?.code]).toEqual([confirmationDigest, 400, 'VALIDATION_ERROR']);
+    }
+    for (const idempotencyKey of [null, '', 'x'.repeat(257)]) {
+      const res = await call('PUT', '/admin/access/root-policy', { body: { expectedRevision: await rootRevision(), bindings }, idempotencyKey });
+      expect(res).toMatchObject({ status: 400, body: { error: { code: 'VALIDATION_ERROR' } } });
+    }
+    expect(await operations().countDocuments({})).toBe(before);
+  });
+
+  it('D-2 / E-1 の root PUT は未登録で202、port 登録後の sweep が既存 pending を完了し二重監査なし', async () => {
+    const res = await request(app)
+      .put('/api/admin/access/root-policy')
+      .set({ ...authHeaders(adminToken), 'idempotency-key': key() })
+      .send({
+        expectedRevision: await rootRevision(),
+        bindings: [binding('role', newIdFrom(await everyoneHex()), 'manage'), binding('user', admin._id, 'manage')],
+      });
+    expect(res.status).toBe(202);
+    expect(res.body).toEqual({ operationId: expect.stringMatching(/^[0-9a-f]{24}$/), outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' });
+    // The head already moved; the operation is not finished.
+    const pending = await operations().findOne({ _id: new Types.ObjectId(res.body.operationId) });
+    expect(pending).toMatchObject({ state: 'pending', progress: { audit: { appended: true } } });
+    expect(await rootRevision()).toBe(pending?.intent.policy.policyRevision);
+    await expireLease(operations(), new Types.ObjectId(res.body.operationId));
+    const swept = await call('POST', '/admin/access/recovery/sweep', { body: {} });
+    expect(swept.body.counts).toMatchObject({ resumed: 1, completed: 1 });
+    expect(await operations().findOne({ _id: new Types.ObjectId(res.body.operationId) })).toMatchObject({ state: 'succeeded', result: { kind: 'applied' } });
+    expect(await audits().countDocuments({ operationId: res.body.operationId })).toBe(1);
+  });
+
+  it('D-2c の root replace の applied / applied-then-superseded で実 terminalize 後の初回・同一 key 成功 replay が同じ status / body、自操作 revision を返し後続 head の値を混ぜない', async () => {
+    const everyone = newIdFrom(await everyoneHex());
+    const withAdmin = [binding('role', everyone, 'manage'), binding('user', admin._id, 'manage')];
+    const appliedKey = key();
+    const appliedBody = { expectedRevision: await rootRevision(), bindings: withAdmin };
+    const applied = await rootPut(appliedBody, appliedKey);
+    expect(applied).toMatchObject({ status: 200, body: { outcome: 'applied', policyRevision: await rootRevision() } });
+    // The same request under the same key replays the stored result, even after the head moved on.
+    expect((await rootPut({ expectedRevision: await rootRevision(), bindings: [binding('role', everyone, 'manage')] })).status).toBe(200);
+    expect(await rootPut(appliedBody, appliedKey)).toEqual(applied);
+
+    // Superseded: published by a pending request, replaced by a later one, then finished.
+    const supersededKey = key();
+    const firstBody = { expectedRevision: await rootRevision(), bindings: withAdmin };
+    const pendingRes = await request(app)
+      .put('/api/admin/access/root-policy')
+      .set({ ...authHeaders(adminToken), 'idempotency-key': supersededKey })
+      .send(firstBody);
+    expect(pendingRes.status).toBe(202);
+    const ownRevision = (await operations().findOne({ _id: new Types.ObjectId(pendingRes.body.operationId) }))?.intent.policy.policyRevision;
+    const later = await rootPut({ expectedRevision: await rootRevision(), bindings: [binding('role', everyone, 'manage')] });
+    expect(later.status).toBe(200);
+    await expireLease(operations(), new Types.ObjectId(pendingRes.body.operationId));
+    const finished = await rootPut(firstBody, supersededKey);
+    expect(finished).toEqual({
+      status: 200,
+      body: { operationId: pendingRes.body.operationId, outcome: 'applied-then-superseded', policyId: applied.body.policyId, policyRevision: ownRevision },
+    });
+    expect(finished.body.policyRevision).not.toBe(later.body.policyRevision);
+    expect(await rootPut(firstBody, supersededKey)).toEqual(finished);
+    // The first request's replay is still its own applied result, not the later head.
+    expect(await rootPut(appliedBody, appliedKey)).toEqual(applied);
+  });
+
+  it('C-4 R-5 の root GET は snapshot 整合性の healthy / 残存 binding を返し、recovery は他の actionable manager 有無に応じ manager-less にだけ現れる。inactive 参照単独を healthIssues として列挙しない', async () => {
+    const everyone = newIdFrom(await everyoneHex());
+    const role = await makeRole(crowi);
+    // The root edit validates the Role while active; the Role is deleted before the edit publishes (no reference in the old head).
+    const realStep = opsModule.runPolicyHeadStep;
+    jest.spyOn(opsModule, 'runPolicyHeadStep').mockImplementationOnce(async (handle, step) => {
+      expect((await call('DELETE', `/admin/roles/${hexOf(role)}`, { idempotencyKey: key() })).status).toBe(200);
+      return realStep(handle, step);
+    });
+    const published = await rootPut({
+      expectedRevision: await rootRevision(),
+      bindings: [binding('role', everyone, 'manage'), binding('role', role, 'manage')],
+    });
+    expect(published.status).toBe(200);
+    jest.restoreAllMocks();
+
+    // The root reads healthy (its snapshot verifies) and still lists the inactive Role's binding.
+    const root = await rootGet();
+    expect(root).toMatchObject({ status: 200, body: { health: 'healthy' } });
+    expect(root.body.bindings).toEqual(expect.arrayContaining([{ principalType: 'role', principalId: hexOf(role), level: 'manage' }]));
+    // Other managers remain on the root, so it is listed nowhere.
+    let listed = await recovery();
+    const listedIds = (body: Call['body']) =>
+      JSON.stringify([
+        ...Object.values(body.categories as Record<string, { items: unknown[] }>).flatMap((c) => c.items),
+        ...(body.healthIssues as { items: unknown[] }).items,
+      ]);
+    expect(listedIds(listed.body)).not.toContain(published.body.policyId as string);
+
+    // A policy whose only manager is the inactive Role appears as manager-less, and not as a health issue.
+    const member = await makeUser(crowi);
+    const other = await makeRole(crowi);
+    await joinRole(crowi, other, member._id);
+    const only = await publishPolicy(crowi, [binding('role', other, 'manage'), binding('user', member._id, 'read')]);
+    await collectionOf('roles').updateOne({ _id: other }, { $set: { status: 'inactive', normalizedName: `inactive:${hexOf(other)}` } });
+    listed = await recovery();
+    const categories = listed.body.categories as Record<string, { items: Record<string, unknown>[] }>;
+    expect(categories['manager-less'].items.map((i) => i.policyId)).toEqual([hexOf(only._id)]);
+    expect((listed.body.healthIssues as { items: unknown[] }).items).toEqual([]);
+  });
+});
+
+function newIdFrom(hex: string): Types.ObjectId {
+  return new Types.ObjectId(hex);
+}
