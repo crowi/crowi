@@ -14,6 +14,13 @@ export interface SearchableDoc {
    * Free-form metadata for driver-specific use. Not searchable through
    * the contract; drivers that want to surface custom fields should
    * declare them in their own configSchema.
+   *
+   * Authorization keys set by core, one snapshot of the page:
+   * - `effective_policy_id`: the page's effective access policy id
+   * - `access_generation`: the page's access generation (a safe integer)
+   * - `access_claim_key`: `"<pageId>:<policyId>"`, the value
+   *   {@link SearchAuthorizationFilter.allowedClaims} pairs are encoded to
+   * All three are omitted when the page has no effective policy.
    */
   meta?: Record<string, unknown>;
 }
@@ -30,16 +37,40 @@ export interface SearchableDoc {
 export type SearchPageType = 'portal' | 'public' | 'user';
 
 /**
- * The viewer running the search. Drivers consult this to apply
- * grant-aware filtering: pages with `GRANT_OWNER` / `GRANT_RESTRICTED`
- * / `GRANT_SPECIFIED` are only visible to listed users; the driver
- * builds the filter so callers can stay grant-agnostic.
+ * The viewer running the search. Drivers consult this to apply the
+ * legacy grant filter: pages with `GRANT_OWNER` / `GRANT_RESTRICTED` /
+ * `GRANT_SPECIFIED` are only visible to their creator or listed users.
+ * There is no administrator exception: an administrator searches under
+ * the same filter as everyone else.
  */
 export interface SearchQueryViewer {
   /** Mongo ObjectId string of the user. */
   id: string;
   username: string;
-  isAdmin?: boolean;
+}
+
+/**
+ * The authorization core has already resolved for the viewer at `level`.
+ * A driver applies exactly one branch, chosen by `authority`:
+ *
+ * - `legacy`: the legacy grant filter built from `viewer` only; the model
+ *   sets below never widen it, whatever `modelState` says.
+ * - `model` + `modelState: 'ready'`: a page matches when its effective
+ *   policy id is in `allowedPolicyIds`, or when its `(pageId, policyId)`
+ *   pair is one of `allowedClaims`. Both empty means match nothing. A
+ *   claim never matches by page id or policy id alone.
+ * - `model` + `modelState: 'unavailable'`: a contract violation; the
+ *   driver throws instead of falling back to the legacy filter.
+ *
+ * Drivers never evaluate Roles, overrides or permission precedence, and
+ * never truncate either set.
+ */
+export interface SearchAuthorizationFilter {
+  level: 'read' | 'comment' | 'edit' | 'manage';
+  authority: 'legacy' | 'model';
+  allowedPolicyIds: string[];
+  allowedClaims: Array<{ pageId: string; policyId: string }>;
+  modelState: 'ready' | 'unavailable';
 }
 
 export interface SearchQueryGrants {
@@ -67,6 +98,12 @@ export interface SearchQuery {
    * return only public pages (anonymous behaviour).
    */
   viewer?: SearchQueryViewer;
+  /**
+   * Resolved authorization for `viewer`. Omitted by direct plugin callers,
+   * in which case the legacy grant filter applies. Never widens the
+   * anonymous (no `viewer`) case beyond public pages.
+   */
+  authorization?: SearchAuthorizationFilter;
   /** Page-type / metadata filters. */
   grants?: SearchQueryGrants;
 }
@@ -85,6 +122,13 @@ export interface SearchHit {
 }
 
 export interface SearchHits {
+  /**
+   * Number of documents matching the query and the authorization filter
+   * in the driver's current index state, before paging and after de-dup.
+   * Never an unfiltered or approximate lower-bound count. A stale index
+   * can make it over- or under-count; the API corrects only for hits it
+   * drops from the returned page.
+   */
   total: number;
   hits: SearchHit[];
   /**
@@ -110,6 +154,24 @@ export interface SearchDriver {
 
   /** Remove a document from the index. Idempotent. */
   remove(id: string): Promise<void>;
+
+  /**
+   * Optional: whether single-document `index` / `remove` can reach a
+   * usable index right now. Omitted means always available. `false`
+   * (no client configured, or no index under the alias name yet) makes
+   * core skip the write as a successful no-op. Throws when the check
+   * itself fails, or with `code: 'SEARCH_INDEX_ALIAS_CONFLICT'` when a
+   * concrete index occupies the alias name. A driver's own mapping
+   * failure surfaces with `code: 'SEARCH_INDEX_MAP_FAILED'`.
+   */
+  isIndexingAvailable?(): Promise<boolean>;
+
+  /**
+   * Must be `true` for core to run searches through this driver: the
+   * driver applies {@link SearchQuery.authorization} to both hits and
+   * `total`. A driver without it is treated as unavailable.
+   */
+  supportsAuthorizationFilter?: boolean;
 
   /** Run a search query and return hits ordered by relevance. */
   query(q: SearchQuery): Promise<SearchHits>;

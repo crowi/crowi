@@ -48,6 +48,7 @@ export type {
   SearchHit,
   SearchHits,
   SearchPageType,
+  SearchAuthorizationFilter,
   SearchQuery,
   SearchQueryGrants,
   SearchQueryViewer,
