@@ -16,19 +16,21 @@
  *     a second `bool` for the same operator type (must / filter /
  *     should / must_not), so the generated body is small and easy to
  *     diff in tests.
- *   - The grant filter mirrors the legacy ES Searcher precisely:
- *     a non-public page (RESTRICTED / SPECIFIED / OWNER) is hidden
- *     unless its `username` field matches the viewer's username.
- *     For SPECIFIED / OWNER / RESTRICTED pages, we additionally allow
- *     the page through if `granted_users` contains the viewer id —
- *     the legacy query only checked `username`, but the new
- *     SearchableDoc lets us index `granted_users` precisely so we
- *     can express "shared with me" as well.
+ *   - Authorization picks exactly one branch from
+ *     `SearchQuery.authorization`, never OR-ing the two:
+ *     legacy — a page is visible when public (a missing `grant` field is
+ *     a legacy public page), when its `username` is the viewer's, or when
+ *     `granted_users` contains the viewer id;
+ *     model — a page is visible when its `effective_policy_id` is allowed
+ *     or its `access_claim_key` is one of the claimed `pageId:policyId`
+ *     pairs. Both are single `terms` clauses, so the clause count does
+ *     not grow with the number of policies or claims.
+ *     There is no administrator exception.
  *   - Type filter (portal / public / user) reproduces the legacy
  *     `path.raw` regex / prefix queries.
  */
 
-import type { SearchPageType, SearchQueryGrants, SearchQueryViewer } from '@crowi/plugin-api';
+import type { SearchAuthorizationFilter, SearchPageType, SearchQueryGrants, SearchQueryViewer } from '@crowi/plugin-api';
 import type { ParsedSearchQuery } from './parse-query';
 
 // Page grant constants — mirror `packages/api/src/models/page.ts`.
@@ -63,6 +65,7 @@ export interface BuildSearchBodyParams {
   parsed: ParsedSearchQuery;
   pathPrefix?: string;
   viewer?: SearchQueryViewer;
+  authorization?: SearchAuthorizationFilter;
   grants?: SearchQueryGrants;
   functionScore?: FunctionScoreParams;
   from: number;
@@ -133,29 +136,44 @@ const appendPathPrefix = (buckets: BoolBuckets, pathPrefix: string): void => {
   });
 };
 
-const appendGrantFilter = (buckets: BoolBuckets, viewer?: SearchQueryViewer): void => {
+/** `"<pageId>:<policyId>"` — the same encoding the indexer writes to `access_claim_key`. */
+export const accessClaimKey = (pageId: string, policyId: string): string => `${pageId}:${policyId}`;
+
+const MATCH_NONE = { bool: { must_not: [{ match_all: {} }] } };
+
+const appendGrantFilter = (buckets: BoolBuckets, viewer?: SearchQueryViewer, authorization?: SearchAuthorizationFilter): void => {
   if (!viewer) {
-    // Anonymous viewer: only public pages.
+    // Anonymous viewer: only public pages, whatever the authorization says.
     buckets.filter.push({ match: { grant: GRANT_PUBLIC } });
     return;
   }
-  if (viewer.isAdmin) {
-    // Admins see everything; no grant filter.
+
+  if (!authorization || authorization.authority === 'legacy') {
+    buckets.filter.push({
+      bool: {
+        should: [
+          { term: { grant: GRANT_PUBLIC } },
+          { bool: { must_not: [{ exists: { field: 'grant' } }] } },
+          { term: { username: viewer.username } },
+          { term: { granted_users: viewer.id } },
+        ],
+        minimum_should_match: 1,
+      },
+    });
     return;
   }
 
-  // Non-admin authenticated viewer: a page is visible iff
-  //   grant === GRANT_PUBLIC, OR
-  //   page.username === viewer.username (legacy semantics — the
-  //     creator can always find their own restricted/owner pages), OR
-  //   page.granted_users contains viewer.id (specified/restricted
-  //     share targets).
-  buckets.filter.push({
-    bool: {
-      should: [{ term: { grant: GRANT_PUBLIC } }, { term: { username: viewer.username } }, { term: { granted_users: viewer.id } }],
-      minimum_should_match: 1,
-    },
-  });
+  if (authorization.modelState !== 'ready') {
+    throw new Error('model authorization is unavailable; refusing to search.');
+  }
+  const should: Record<string, unknown>[] = [];
+  if (authorization.allowedPolicyIds.length > 0) {
+    should.push({ terms: { effective_policy_id: authorization.allowedPolicyIds } });
+  }
+  if (authorization.allowedClaims.length > 0) {
+    should.push({ terms: { access_claim_key: authorization.allowedClaims.map((c) => accessClaimKey(c.pageId, c.policyId)) } });
+  }
+  buckets.filter.push(should.length > 0 ? { bool: { should, minimum_should_match: 1 } } : MATCH_NONE);
 };
 
 /**
@@ -166,11 +184,12 @@ export function buildSearchBody(params: BuildSearchBodyParams): {
   from: number;
   size: number;
   sort: Array<Record<string, unknown>>;
+  track_total_hits: true;
   highlight: Record<string, unknown>;
   query: Record<string, unknown>;
   _source: string[];
 } {
-  const { parsed, pathPrefix, viewer, grants, functionScore, from, size } = params;
+  const { parsed, pathPrefix, viewer, authorization, grants, functionScore, from, size } = params;
   const buckets = emptyBuckets();
 
   appendKeywords(buckets, parsed.keywords.positive, 'and', 'must');
@@ -198,7 +217,7 @@ export function buildSearchBody(params: BuildSearchBodyParams): {
     }
   }
 
-  appendGrantFilter(buckets, viewer);
+  appendGrantFilter(buckets, viewer, authorization);
 
   const baseQuery: Record<string, unknown> = { bool: pruneBool(buckets) };
 
@@ -216,6 +235,8 @@ export function buildSearchBody(params: BuildSearchBodyParams): {
     from,
     size,
     sort: [{ _score: 'desc' }],
+    // An exact count, never the default 10k lower bound.
+    track_total_hits: true,
     highlight: {
       pre_tags: ['<mark>'],
       post_tags: ['</mark>'],
