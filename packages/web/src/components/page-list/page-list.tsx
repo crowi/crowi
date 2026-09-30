@@ -153,6 +153,11 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
     return <ErrorAlert message={m['page_list.failed_to_load']()} />;
   }
 
+  // Whether the listed path is free to create a portal at (or portalize into). A redirect stub the caller may
+  // follow is never handed back as `portalPage`, so only the listing's own answer can say the path is taken;
+  // until a listing answer says it is free, nothing offers to create there.
+  const portalPathFree = data?.portalPathOccupied === false;
+
   // Resolve the portal document to actually render. A draft portal is
   // never rendered as the portal card (it has no committed revision —
   // it showed a perpetual "Rendering…"); trash subtrees never render a
@@ -228,7 +233,7 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
         // as the menu's own Portalize item.
         <div>
           <PortalFallbackHeader path={portalPath} showCreatePortal={false} />
-          {contentPage.contentType !== 'artifact' && (
+          {contentPage.contentType !== 'artifact' && portalPathFree && (
             <div className="mt-6">
               <PortalizeBanner
                 page={contentPage}
@@ -242,7 +247,7 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
         portalPath && (
           <PortalFallbackHeader
             path={portalPath}
-            showCreatePortal={!isTrash && !ownDraftPortalId && !disableCreatePortal}
+            showCreatePortal={portalPathFree && !isTrash && !ownDraftPortalId && !disableCreatePortal}
             draftPortalId={disableCreatePortal ? undefined : ownDraftPortalId}
             // A portal-less folder can still be renamed (moving its whole
             // subtree). Same gating as the create-page button: own, non-root,
