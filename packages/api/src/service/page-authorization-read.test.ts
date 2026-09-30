@@ -454,6 +454,37 @@ describe('page authorization read adapter', () => {
     });
   });
 
+  describe('the search adapter input the search handler forwards', () => {
+    it('D-1の既存legacy fallback・model例外・sanitized driver error・2049 policy回帰をそのまま実行', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('user', manager._id, 'manage')]);
+      await claimPageFor(crowi, actor._id, await pageUnder(head));
+
+      // legacy fallback: a model read that fails at the driver degrades to the legacy viewer and empty unavailable sets.
+      const legacyFailure = failQueriesOf('User', newDriverFailure());
+      const legacy = await readSearchViewer(crowi, actor._id, 'read', { lifecycle: 'any' });
+      legacyFailure.restore();
+      expect(legacy.authorization).toEqual({ allowedPolicyIds: [], allowedClaims: [], modelState: 'unavailable' });
+      expect((legacy.viewer.readFilter as unknown as { $and: unknown[] }).$and).toHaveLength(4);
+
+      // model exception with a sanitized driver error: the same failure under model authority is a redacted error.
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      const injected = newDriverFailure();
+      const modelFailure = failQueriesOf('User', injected);
+      const thrown = await readSearchViewer(crowi, actor._id, 'read', { lifecycle: 'any' }).catch((e: unknown) => e);
+      modelFailure.restore();
+      expectRedactedOperationalError(thrown, injected);
+      setRequestAuthorityForTests(crowi, null);
+
+      // 2049 policies, just below the fragment budget, are materialized in full (the only policies left).
+      await resetNonRootPolicies();
+      await collectionOf('pageaccesspolicies').deleteMany({ scopeKey: 'root' });
+      const ids = await insertBulkPolicies(2049, [binding('role', await everyoneId(), 'read')]);
+      const many = await readSearchViewer(crowi, actor._id, 'read', { lifecycle: 'any' });
+      expect(many.authorization.modelState).toBe('ready');
+      expect(many.authorization.allowedPolicyIds).toEqual(ids.map(hexOf).sort());
+    }, 180000);
+  });
+
   describe('read-level entry and options (R-7 / R-8)', () => {
     // A private Page naming no creator while listing the actor: the read-level entry hides it, every other level
     // keeps the legacy grant rule that the listing satisfies.

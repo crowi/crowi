@@ -294,6 +294,7 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
       const registries = crowi.pluginRegistries;
       if (!registries) throw new Error('plugin registries not initialized');
       const driver: SearchDriver = {
+        supportsAuthorizationFilter: true,
         async index() {},
         async remove() {},
         async query() {

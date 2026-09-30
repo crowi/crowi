@@ -243,6 +243,19 @@ describe('Page write and Revision read registry gate', () => {
     expect(assertPageWriteRegistryBijection(scan, [{ ...registered, fields: ['grant'] }]).mismatches[0]).toContain('fields');
   });
 
+  it('M-1 の既存 exact bijection を実行し Revision read-site の追加・移動がないことを確認', () => {
+    // The search-mongo driver's batched body pass still reads Revisions from exactly one site in `query`,
+    // registered as a class B search-plugin-capture reader, and nothing else in the plugin reads them.
+    const pluginKeys = revisionScan.discovered.map((site) => site.key).filter((key) => key.startsWith('packages/plugin-search-mongo/'));
+    expect(pluginKeys.sort()).toEqual([
+      'packages/plugin-search-mongo/src/driver.ts#createMongoSearchDriver.query:find',
+      'packages/plugin-search-mongo/src/driver.ts#createMongoSearchDriver:model-access',
+    ]);
+    const find = REVISION_READ_SITES.find((site) => site.key === 'packages/plugin-search-mongo/src/driver.ts#createMongoSearchDriver.query:find');
+    expect(find).toMatchObject({ kind: 'terminal-read', class: 'B', family: 'search-plugin-capture' });
+    expect(assertRevisionReadRegistryBijection(revisionScan, REVISION_READ_SITES)).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
+  });
+
   it('discovers Revision model native alias cursor and populate readers including search mongo and fails on unresolved receivers', () => {
     // The real tree: the search-mongo plugin's captured Revision model and Page-revision populates are readers.
     const keys = revisionScan.discovered.map((site) => site.key);

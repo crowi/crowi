@@ -45,9 +45,10 @@ export interface PopulatedRevision {
  * Looser shape than `PageDocument`: covers both Mongoose documents and the
  * plain objects produced by `.toObject()` / `.lean()`. Every field is
  * optional except `_id` + `path` so populated and unpopulated views (e.g.
- * search hit pre-populate) both fit.
+ * search hit pre-populate) both fit. The access fields ride along for the
+ * search indexer; the HTTP serializer does not emit them.
  */
-export interface PageLike {
+export interface PageLike extends Pick<PageDocument, 'effectiveAccessPolicyId' | 'accessGeneration' | 'accessPolicyTransition'> {
   _id: Types.ObjectId | string;
   path: string;
   revision?: PopulatedRevision | Types.ObjectId | null;

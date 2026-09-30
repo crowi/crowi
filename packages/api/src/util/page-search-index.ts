@@ -1,53 +1,182 @@
-import type { SearchableDoc } from '@crowi/plugin-api';
+import type { SearchableDoc, SearchDriver } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
-import { STATUS_DELETED, STATUS_DEPRECATED, STATUS_DRAFT, STATUS_WIP, isTransitionalPageStatus } from 'src/models/page';
+import { STATUS_PUBLISHED } from 'src/models/page';
 import Debug from 'debug';
+import { createLogger } from './logger';
 import { isPopulatedUser, toStringId } from './ts-rest-helpers';
 import { type PageLike, isPopulatedRevision } from './page-response';
 
-const debug = Debug('crowi:util:page-search-index');
+const MODULE = 'crowi:util:page-search-index';
+const debug = Debug(MODULE);
+const log = { warn: (message: string, code: string) => createLogger(MODULE).warn(message, { code, module: MODULE }) };
+
+const ALIAS_CONFLICT = 'SEARCH_INDEX_ALIAS_CONFLICT';
+const MAP_FAILED = 'SEARCH_INDEX_MAP_FAILED';
+
+export type SearchIndexFailureReason =
+  | typeof ALIAS_CONFLICT
+  | 'SEARCH_INDEX_FETCH_FAILED'
+  | typeof MAP_FAILED
+  | 'SEARCH_INDEX_WRITE_FAILED'
+  | 'SEARCH_INDEX_REMOVE_FAILED';
+
+export type SearchIndexSyncResult = { ok: true } | { ok: false; reason: SearchIndexFailureReason };
+
+const OK: SearchIndexSyncResult = { ok: true };
+const fail = (reason: SearchIndexFailureReason): SearchIndexSyncResult => ({ ok: false, reason });
 
 /**
- * Status keep-set for the search index, mirrored against
- * `visiblePageStatusOr`'s list-visibility boundary (null / published /
- * own-draft) minus the always-excluded `draft` (search has no per-viewer
- * draft-author filter, unlike list). `deleted` / `wip` / `deprecated` are
- * all excluded from the index — see the `indexPageInSearch` doc comment.
- *
- * RFC-0021 Phase 2c-2 adds the transitional statuses. A page between the
- * entering and leaving CAS of a path move would otherwise be indexed under a
- * path it may not keep. Because this predicate drives a `remove` rather than a
- * skip, entering the transition drops the page from the index and settling it
- * puts it back — no separate bookkeeping needed.
+ * The fixed reason for a failure at one stage. A driver's alias conflict or
+ * mapping failure keeps its own code whatever stage surfaced it; nothing from
+ * the raw error is carried.
  */
-const isExcludedFromIndexByStatus = (status: string | null | undefined): boolean =>
-  status === STATUS_DELETED || status === STATUS_DRAFT || status === STATUS_WIP || status === STATUS_DEPRECATED || isTransitionalPageStatus(status);
+function reasonFor(err: unknown, stage: SearchIndexFailureReason): SearchIndexFailureReason {
+  const code = err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
+  if (code === ALIAS_CONFLICT) {
+    log.warn('search index alias name is held by a concrete index', ALIAS_CONFLICT);
+    return ALIAS_CONFLICT;
+  }
+  if (code === MAP_FAILED) return MAP_FAILED;
+  return stage;
+}
 
 /**
- * Push a page into the active search driver after a save / rename.
- * Pages that have become redirects or `status='deleted'` are removed
- * from the index instead — mirrors `shouldIndex()` in the ES driver's
- * rebuild path.
+ * Whether the driver can take single-document writes now. `false` (no index
+ * built yet) is a successful no-op for every caller; a failure of the check
+ * itself is a fetch failure, or the alias conflict.
+ */
+async function readiness(searcher: SearchDriver): Promise<boolean | SearchIndexSyncResult> {
+  if (!searcher.isIndexingAvailable) return true;
+  try {
+    return await searcher.isIndexingAvailable();
+  } catch (err) {
+    return fail(reasonFor(err, 'SEARCH_INDEX_FETCH_FAILED'));
+  }
+}
+
+/** `readiness` for the fire-and-forget entries: anything but `true` skips the write. */
+async function readyForEventWrite(searcher: SearchDriver, id: string): Promise<boolean> {
+  const ready = await readiness(searcher);
+  if (ready === true) return true;
+  if (ready !== false) debug('search index not reachable for page %s: %o', id, ready);
+  return false;
+}
+
+/**
+ * Status keep-set for the search index: published or legacy-null only, the
+ * same boundary the search hydration and the rebuild's `shouldIndex` apply.
+ * Drafts (search has no per-viewer draft filter), the trash, `wip` /
+ * `deprecated` and every transitional status are out.
  *
- * RFC-0004: `status='draft'` pages are likewise kept out of the index
- * — a draft is visible only to its author, and search results have no
- * per-viewer draft-author filter. When the author publishes (Phase 3),
- * the resulting `update` event re-runs this helper with
- * `status='published'` and the page is indexed normally.
+ * Because an excluded page is removed rather than skipped, a page entering a
+ * path-move transition drops out of the index and comes back once it settles —
+ * no separate bookkeeping needed.
+ */
+const isExcludedFromIndexByStatus = (status: string | null | undefined): boolean => !(status === null || status === undefined || status === STATUS_PUBLISHED);
+
+/**
+ * A page belongs in the index when it is a real page (no redirect) in an
+ * indexable status whose current revision exists and has a non-empty body. An
+ * access-transition marker is not a reason to leave it out: the search
+ * hydration hides marked pages.
+ */
+const isIndexTarget = (page: PageLike): boolean =>
+  page.redirectTo == null &&
+  !isExcludedFromIndexByStatus(page.status) &&
+  isPopulatedRevision(page.revision) &&
+  typeof page.revision.body === 'string' &&
+  page.revision.body !== '';
+
+/**
+ * The authorization meta keys of one page snapshot. Omitted when the page has
+ * no effective policy; a missing generation is 0.
+ */
+function accessMeta(id: string, page: PageLike): Record<string, unknown> {
+  if (page.effectiveAccessPolicyId == null) return {};
+  const policyId = toStringId(page.effectiveAccessPolicyId);
+  return { effective_policy_id: policyId, access_generation: page.accessGeneration ?? 0, access_claim_key: `${id}:${policyId}` };
+}
+
+function toSearchableDoc(id: string, target: PageLike, likeCount: number): SearchableDoc {
+  if (!isPopulatedRevision(target.revision)) throw new Error('revision is not populated');
+  const creator = isPopulatedUser(target.creator) ? target.creator : null;
+  // RFC-0020 — an artifact page's body is HTML, not prose; indexing it
+  // would make an agent-authored document's raw markup searchable text.
+  // Only `body` is affected: the page is still findable by path.
+  const isArtifact = target.contentType === 'artifact';
+  return {
+    id,
+    path: target.path,
+    body: isArtifact ? '' : target.revision.body,
+    meta: {
+      username: creator?.username,
+      grant: target.grant,
+      granted_users: (target.grantedUsers ?? []).map(toStringId),
+      comment_count: target.commentCount ?? 0,
+      like_count: likeCount,
+      created_at: target.createdAt,
+      updated_at: target.updatedAt,
+      ...accessMeta(id, target),
+    },
+  };
+}
+
+/**
+ * Index `target` when it is an index target, otherwise remove `id` — shared
+ * by the event and strict entries. `target` is `null` when the Page row is
+ * gone. `event` falls back to a zero like count when that count cannot be
+ * read; `strict` reports the fetch failure instead.
+ */
+async function syncPageInSearch(
+  crowi: Crowi,
+  searcher: SearchDriver,
+  id: string,
+  target: PageLike | null,
+  mode: 'event' | 'strict',
+): Promise<SearchIndexSyncResult> {
+  if (!target || !isIndexTarget(target)) {
+    try {
+      await searcher.remove(id);
+      return OK;
+    } catch (err) {
+      return fail(reasonFor(err, 'SEARCH_INDEX_REMOVE_FAILED'));
+    }
+  }
+
+  let likeCount: number;
+  try {
+    likeCount = await crowi.model('Like').countByPageId(new Types.ObjectId(id));
+  } catch (err) {
+    if (mode === 'strict') return fail('SEARCH_INDEX_FETCH_FAILED');
+    debug('like count fetch failed for page %s: %s', id, (err as Error).message);
+    likeCount = 0;
+  }
+
+  let doc: SearchableDoc;
+  try {
+    doc = toSearchableDoc(id, target, likeCount);
+  } catch {
+    return fail(MAP_FAILED);
+  }
+
+  try {
+    await searcher.index(doc);
+    return OK;
+  } catch (err) {
+    return fail(reasonFor(err, 'SEARCH_INDEX_WRITE_FAILED'));
+  }
+}
+
+/**
+ * Push a page into the active search driver after a save / rename, or remove
+ * it when it is no longer an index target (redirect, excluded status, no
+ * revision, empty body). The rename path emits 'update' with `revision` still
+ * an ObjectId ref, so an unpopulated payload is re-read first.
  *
- * Fire-and-forget at the call site: the helper logs and swallows
- * errors so a search-cluster outage never breaks page CRUD.
- *
- * feature-restricted-grant-share-banner §"index 側の status 境界の整合" —
- * `wip` / `deprecated` pages are excluded from the index too (alongside
- * `deleted` / `draft` above), matching `visiblePageStatusOr`'s list-
- * visibility keep set (null / published / own-draft). Without this, the
- * search hydration's status drop (`hono/handlers/search.ts`) would turn
- * every already-indexed `wip` / `deprecated` page into a permanent dead
- * hit: returned by the driver, then always dropped, wasting a result slot
- * every time. This is an intentional, user-visible search-policy change —
- * search now matches list's visibility boundary for these statuses.
+ * Fire-and-forget at the call site: every failure is logged and swallowed so
+ * a search-cluster outage never breaks page CRUD. Nothing is written while the
+ * driver has no usable index yet.
  */
 export async function indexPageInSearch(crowi: Crowi, page: PageLike): Promise<void> {
   const searcher = crowi.getSearcher();
@@ -56,61 +185,12 @@ export async function indexPageInSearch(crowi: Crowi, page: PageLike): Promise<v
   const id = toStringId(page._id);
 
   try {
-    if (page.redirectTo || isExcludedFromIndexByStatus(page.status)) {
-      await searcher.remove(id);
-      return;
-    }
+    if (!(await readyForEventWrite(searcher, id))) return;
 
-    // The rename path emits 'update' with revision still as an
-    // ObjectId ref, so refetch when the payload isn't already
-    // carrying a populated revision body.
-    const target = isPopulatedRevision(page.revision) ? page : await refetchPopulated(crowi, id);
-    if (!target) {
-      await searcher.remove(id);
-      return;
-    }
-    if (target.redirectTo || isExcludedFromIndexByStatus(target.status)) {
-      await searcher.remove(id);
-      return;
-    }
-    if (!isPopulatedRevision(target.revision) || !target.revision.body) {
-      debug('skip: no revision body for page %s', id);
-      return;
-    }
-
-    const creator = isPopulatedUser(target.creator) ? target.creator : null;
-    // C-API/AC-9 — Like collection is the sole `like_count` source now; no
-    // legacy `target.liker` fallback (spec §やらないこと: no compatibility
-    // shim). Best-effort like the rest of this function: a count failure
-    // must not abort indexing the page itself.
-    const Like = crowi.model('Like');
-    const likeCount = await Like.countByPageId(new Types.ObjectId(id)).catch((err) => {
-      debug('like count fetch failed for page %s: %s', id, (err as Error).message);
-      return 0;
-    });
-
-    // RFC-0020 — an artifact page's body is HTML, not prose; indexing it
-    // would make an agent-authored document's raw markup searchable text.
-    // Only `body` is affected: `path` (the searchable title) and `meta` are
-    // unchanged, so the page is still findable by path.
-    const isArtifact = target.contentType === 'artifact';
-
-    const doc: SearchableDoc = {
-      id,
-      path: target.path,
-      body: isArtifact ? '' : target.revision.body,
-      meta: {
-        username: creator?.username,
-        grant: target.grant,
-        granted_users: (target.grantedUsers ?? []).map(toStringId),
-        comment_count: target.commentCount ?? 0,
-        like_count: likeCount,
-        created_at: target.createdAt,
-        updated_at: target.updatedAt,
-      },
-    };
-
-    await searcher.index(doc);
+    const payloadExcluded = page.redirectTo != null || isExcludedFromIndexByStatus(page.status);
+    const target = payloadExcluded || isPopulatedRevision(page.revision) ? page : await refetchPopulated(crowi, id);
+    const result = await syncPageInSearch(crowi, searcher, id, target, 'event');
+    if (!result.ok) debug('search index failed for page %s: %s', id, result.reason);
   } catch (err) {
     debug('search index failed for page %s: %s', id, (err as Error).message);
   }
@@ -122,9 +202,10 @@ export async function removePageFromSearch(crowi: Crowi, page: PageLike): Promis
 
   const id = toStringId(page._id);
   try {
+    if ((await readiness(searcher)) !== true) return;
     await searcher.remove(id);
   } catch (err) {
-    debug('search remove failed for page %s: %s', id, (err as Error).message);
+    debug('search remove failed for page %s: %s', id, reasonFor(err, 'SEARCH_INDEX_REMOVE_FAILED'));
   }
 }
 
@@ -134,44 +215,53 @@ async function refetchPopulated(crowi: Crowi, id: string): Promise<PageLike | nu
 }
 
 /**
- * feature-restricted-grant-share-banner — reindex-by-id, for callers that
- * only have a page `_id` (not an in-hand `PageLike` snapshot) and want the
- * FRESH DB state indexed, not a possibly-already-stale in-memory one.
- * Three call sites share this: the claim handler (grant-on-first-access),
- * `setPageGrant` (grant reset invalidates link-invited co-editors), and
- * `deletePage`'s soft-delete branch (which — unlike hard delete — emits no
- * page event, so nothing else would ever remove the trashed page from the
- * index; see the corrected comment on `events/page.ts`'s `onDelete`).
+ * Reindex-by-id, for callers that only have a page `_id` and want the FRESH
+ * DB state indexed (the claim handler, `setPageGrant`, `deletePage`'s
+ * soft-delete branch, which emits no page event). Same target rules as
+ * `indexPageInSearch`.
  *
- * Re-reads via the same internal `refetchPopulated` that `indexPageInSearch`
- * itself falls back to, then delegates remove-or-index to
- * `indexPageInSearch` — so the same status/redirect exclusions above apply
- * here for free.
- *
- * The whole-body `try`/`catch` below swallows every failure — not just the
- * ones `indexPageInSearch` already swallows internally — into a `debug`
- * call: this function's own refetch and the "document is already gone"
- * remove branch sit OUTSIDE of `indexPageInSearch`'s internal try/catch, so
- * without this one they would be uncontained too. Every production call
- * site hands the returned promise to `crowi.trackSideEffect()`
- * (`crowi/index.ts`), which registers it in a set with a `.finally()` but
- * never handles a rejection itself — an uncaught rejection escaping this
- * fire-and-forget call would terminate the api process on what is
- * otherwise a transient Mongo/ES error.
+ * Every failure is swallowed into a `debug` call: every production call site
+ * hands the promise to `crowi.trackSideEffect()`, which never handles a
+ * rejection itself, so an escaping rejection would terminate the api process
+ * on what is otherwise a transient Mongo / search error.
  */
 export async function indexPageInSearchById(crowi: Crowi, id: string): Promise<void> {
   try {
     const searcher = crowi.getSearcher();
     if (!searcher) return;
 
-    const fresh = await refetchPopulated(crowi, id);
-    if (!fresh) {
-      await searcher.remove(id);
-      return;
-    }
+    if (!(await readyForEventWrite(searcher, id))) return;
 
-    await indexPageInSearch(crowi, fresh);
+    const result = await syncPageInSearch(crowi, searcher, id, await refetchPopulated(crowi, id), 'event');
+    if (!result.ok) debug('reindex-by-id failed for page %s: %s', id, result.reason);
   } catch (err) {
     debug('reindex-by-id failed for page %s: %s', id, (err as Error).message);
   }
+}
+
+/**
+ * Reindex one page from a fresh read and report the outcome — the entry a
+ * pointer-changing operation awaits before it removes its marker. `ok: true`
+ * means the page was indexed or removed, or no index is built yet (nothing to
+ * keep in sync). `ok: false` carries a fixed reason and means "keep the marker
+ * and retry": the alias name is held by a concrete index, or a read, the
+ * mapping / projection, the write or the removal failed. A page that is gone
+ * or not an index target is removed, never reported as a failure. The index
+ * keeps the snapshot read here.
+ */
+export async function indexPageInSearchByIdStrict(crowi: Crowi, id: string): Promise<SearchIndexSyncResult> {
+  const searcher = crowi.getSearcher();
+  if (!searcher) return OK;
+
+  const ready = await readiness(searcher);
+  if (ready === false) return OK;
+  if (ready !== true) return ready;
+
+  let fresh: PageLike | null;
+  try {
+    fresh = await refetchPopulated(crowi, id);
+  } catch (err) {
+    return fail(reasonFor(err, 'SEARCH_INDEX_FETCH_FAILED'));
+  }
+  return syncPageInSearch(crowi, searcher, id, fresh, 'strict');
 }

@@ -1,6 +1,23 @@
 import { ALL_CAPABILITIES, AppInfoResponseSchema, CapabilitySchema } from '@crowi/api-contract';
+import type { SearchDriver } from '@crowi/plugin-api';
 import request from 'supertest';
+import * as readAdapter from 'src/service/page-authorization-read';
 import { app, crowi } from 'src/test/setup';
+import { authHeaders, createTestUser } from 'src/test/test-helpers';
+
+/** Mirrors `search.test.ts`'s local helper — duplicated, not shared. */
+const withMockDriver = async (driver: SearchDriver | null, fn: () => Promise<void>) => {
+  if (!crowi.pluginRegistries) {
+    throw new Error('pluginRegistries not initialized — Crowi.init() must run first');
+  }
+  const original = crowi.pluginRegistries.active.search;
+  crowi.pluginRegistries.active.search = driver;
+  try {
+    await fn();
+  } finally {
+    crowi.pluginRegistries.active.search = original;
+  }
+};
 
 /**
  * RFC-0006 Phase 3 — integration test for the migrated `app` resource.
@@ -231,6 +248,50 @@ describe('GET /api/app/info (Hono)', () => {
   // `link-card` (feature-renderer-plugin-boundary Phase 3) mirrors
   // `canSelfRegister`'s missing/non-boolean/explicit-value coverage
   // pattern for the `security:linkCardEnabled` toggle.
+  describe('search capability', () => {
+    it('D-6 の不在/未設定/false/trueで search capability と search handler gate の一致、probe の adapter/query未呼出、他 capability維持', async () => {
+      const { accessToken } = await createTestUser({ name: 'App Info Search', username: 'appInfoSearch', email: 'app-info-search@example.com' });
+      const resolve = jest.spyOn(readAdapter, 'readSearchViewer');
+      const driverWith = (supportsAuthorizationFilter: boolean | undefined) => {
+        const driver: SearchDriver = {
+          async index() {},
+          async remove() {},
+          query: jest.fn(async () => ({ total: 0, hits: [] })),
+        };
+        if (supportsAuthorizationFilter !== undefined) driver.supportsAuthorizationFilter = supportsAuthorizationFilter;
+        return driver;
+      };
+      const cases: Array<[string, SearchDriver | null, boolean]> = [
+        ['absent', null, false],
+        ['unset', driverWith(undefined), false],
+        ['false', driverWith(false), false],
+        ['true', driverWith(true), true],
+      ];
+      try {
+        for (const [label, driver, searchable] of cases) {
+          await withMockDriver(driver, async () => {
+            const info = await request(app).get('/api/app/info');
+            expect(info.status).toBe(200);
+            // The probe reads the registered driver object only.
+            expect(resolve).not.toHaveBeenCalled();
+            if (driver) expect(driver.query).not.toHaveBeenCalled();
+            expect({ label, search: info.body.capabilities.includes('search') }).toEqual({ label, search: searchable });
+            expect(info.body.capabilities).toEqual(
+              expect.arrayContaining(['oauth', 'pages', 'comments', 'bookmarks', 'attachments', 'notifications', 'collab', 'link-card']),
+            );
+
+            // The search route agrees with the probe.
+            const res = await request(app).get('/api/search').set(authHeaders(accessToken)).query({ q: 'probe' });
+            expect({ label, status: res.status }).toEqual({ label, status: searchable ? 200 : 503 });
+            resolve.mockClear();
+          });
+        }
+      } finally {
+        resolve.mockRestore();
+      }
+    });
+  });
+
   describe('link-card capability', () => {
     it('is present when no security:linkCardEnabled row exists (default-on)', async () => {
       const res = await request(app).get('/api/app/info');
