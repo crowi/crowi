@@ -155,14 +155,23 @@ export async function beginAuthorizationOperation(crowi: Crowi, input: BeginAuth
       return { kind: 'created', operation, token: row.token, freshStartPermit: mintFreshStartPermit() };
     }
     case 'busy': {
+      // A resend of an operation flagged for a person is not a resume: the flag, the token and the lease
+      // stay exactly as they are, and the only ways on are the recovery listing and the explicit reclaim.
+      const before = await readAuthorizationOperationPrimary(crowi, row.id);
+      if (before && before.state !== 'pending') return { kind: 'replay', state: before.state, result: before.result };
+      if (before && readOperationProgress(before).recovery === 'required')
+        return { kind: 'busy', operationId: row.id, retryAt: await busyRetryAt(crowi, before) };
       const reclaimed = await reclaimAuthorizationOperation(crowi, row.id, input.owner);
       if (reclaimed.kind === 'ok') return { kind: 'resume', operation: reclaimed.operation, token: reclaimed.token };
       const current = await readAuthorizationOperationPrimary(crowi, row.id);
       if (current && current.state !== 'pending') return { kind: 'replay', state: current.state, result: current.result };
-      const retryAt = current?.lease?.until ?? new Date((await readPrimaryServerTime(crowi)).getTime() + AUTHORIZATION_OPERATION_LEASE_MS);
-      return { kind: 'busy', operationId: row.id, retryAt };
+      return { kind: 'busy', operationId: row.id, retryAt: await busyRetryAt(crowi, current) };
     }
   }
+}
+
+async function busyRetryAt(crowi: Crowi, operation: AuthorizationOperationDocument | null): Promise<Date> {
+  return operation?.lease?.until ?? new Date((await readPrimaryServerTime(crowi)).getTime() + AUTHORIZATION_OPERATION_LEASE_MS);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -276,6 +285,8 @@ export type InvalidationTarget =
   | { kind: 'page'; pageId: string }
   | { kind: 'actor'; userId: string }
   | { kind: 'policy'; policyId: string }
+  /** Every actor and policy context that refers to the Role. */
+  | { kind: 'role'; roleId: string }
   | { kind: 'page-transition-operation'; operationId: string };
 
 export interface CommonIntent {
@@ -295,6 +306,7 @@ export function parseCommonIntent(intent: unknown): CommonIntentResult {
     ((invalidation.kind === 'page' && isLowercaseObjectIdHex(invalidation.pageId)) ||
       (invalidation.kind === 'actor' && isLowercaseObjectIdHex(invalidation.userId)) ||
       (invalidation.kind === 'policy' && isLowercaseObjectIdHex(invalidation.policyId)) ||
+      (invalidation.kind === 'role' && isLowercaseObjectIdHex(invalidation.roleId)) ||
       (invalidation.kind === 'page-transition-operation' && isLowercaseObjectIdHex(invalidation.operationId)));
   if (!valid) return { ok: false, code: 'invalidation-descriptor-missing' };
   return { ok: true, value: { audit: intent.audit as Record<string, unknown> | null, invalidation: invalidation as unknown as InvalidationTarget } };
@@ -568,9 +580,18 @@ export async function runInvalidationObligation(handle: OperationHandle, context
 export type SettleOptions = {
   /** What a `prepared-only` result means for this kind: a stale failure (a policy snapshot that never became head) or a state to resume (a Page transition with its own markers standing). */
   preparedOnly: 'stale-failure' | 'resume';
-  /** The result stored when the operation applied and stayed current, and when it applied and was later superseded. */
-  results?: { applied: Record<string, unknown>; appliedSuperseded: Record<string, unknown> };
+  /**
+   * The result stored when the operation applied and stayed current, and when it applied and was later superseded.
+   * Either may be deferred: a result that depends on how the operation was judged (a superseded one reporting the
+   * state after it) is built only once the evidence has said which it is, after the obligations are met.
+   */
+  results?: { applied: SettleResult; appliedSuperseded: SettleResult };
 };
+
+export type SettleResult = Record<string, unknown> | (() => Promise<Record<string, unknown>>);
+
+const resolveSettleResult = async (result: SettleResult | undefined, fallback: Record<string, unknown>): Promise<Record<string, unknown>> =>
+  result === undefined ? fallback : typeof result === 'function' ? result() : result;
 
 export type SettleOutcome =
   | { kind: 'succeeded'; superseded: boolean }
@@ -608,8 +629,8 @@ export async function settleOperationFromEvidence(
       if (invalidation === 'port-not-registered') return { kind: 'pending', reason: 'port-not-registered' };
       if (invalidation !== 'done') return { kind: 'pending', reason: 'obligations' };
       const result = superseded
-        ? (options.results?.appliedSuperseded ?? { kind: 'applied-then-superseded' })
-        : (options.results?.applied ?? { kind: 'applied' });
+        ? await resolveSettleResult(options.results?.appliedSuperseded, { kind: 'applied-then-superseded' })
+        : await resolveSettleResult(options.results?.applied, { kind: 'applied' });
       const done = await completeAuthorizationOperation(handle.crowi, handle.id, handle.token, result);
       if (done === 'lease-lost') return { kind: 'lease-lost' };
       return done === 'succeeded' ? { kind: 'succeeded', superseded } : { kind: 'pending', reason: 'obligations' };
@@ -657,8 +678,11 @@ export const inspectPolicyIntentEvidence: DurableIntentEvidenceInspector = async
   const policy = readPolicyEditIntent(operation);
   if (!policy) return { kind: 'indeterminate', code: 'corrupt-evidence' };
 
+  // No manifest of its own means the operation never reached the chain, whatever the chain looks like:
+  // a broken predecessor elsewhere must not turn a never-started edit into one nobody can settle.
   const targetManifest = await readSnapshotManifest(crowi, { policyId: policy.policyId, policyRevision: policy.policyRevision as never });
-  if (targetManifest?.ownerOperationId && !targetManifest.ownerOperationId.equals(operation._id)) return { kind: 'indeterminate', code: 'corrupt-evidence' };
+  if (!targetManifest) return { kind: 'absent' };
+  if (!targetManifest.ownerOperationId?.equals(operation._id)) return { kind: 'indeterminate', code: 'corrupt-evidence' };
 
   const head = await readCurrentPolicy(crowi, policy.policyId);
   if (head?.headRevision === policy.policyRevision) return { kind: 'applied-current' };
@@ -674,7 +698,7 @@ export const inspectPolicyIntentEvidence: DurableIntentEvidenceInspector = async
     cursor = manifest.expectedPredecessorRevision;
     if (cursor === policy.policyRevision) return { kind: 'applied-superseded' };
   }
-  return targetManifest ? { kind: 'prepared-only' } : { kind: 'absent' };
+  return { kind: 'prepared-only' };
 };
 
 export type PolicyHeadStepOutcome =

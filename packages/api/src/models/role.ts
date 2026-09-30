@@ -8,12 +8,15 @@ import {
   assertRuntimeBrand,
   ensureCollectionAndIndexes,
   guarded,
+  isObjectId,
+  isRecord,
   RUNTIME_BRANDS,
   resolveLimit,
 } from './authorization-model-support';
+import { readAuthorizationOperationPrimary } from './authorization-operation';
+import { objectIdHex, principalKeyOf } from './page-access-canonical';
 import { readCurrentPolicyGrants } from './page-access-grant';
 import { readPolicyHeadsByPrincipals } from './page-access-policy';
-import { objectIdHex, principalKeyOf } from './page-access-canonical';
 import type { PagePermissionLevel } from './page-permission-level';
 import { hasRoleMembersPrimary } from './user-authorization-state';
 
@@ -22,6 +25,17 @@ const MODULE = 'role';
 /** Active Roles are capped so the admin list and the evaluator's per-request Role reads stay bounded. */
 const MAX_ACTIVE_ROLES = 1024;
 const ROLE_PAGE_LIMIT = 256;
+
+/**
+ * The administrative write that owns the Role right now. A `reserved` row is held by a pending operation;
+ * `applied` carries that operation's own result, fixed by the same write that changed the Role, so a resumed
+ * operation reports what it did rather than whatever the Role reads like later.
+ */
+interface RoleAdminWrite {
+  operationId: Types.ObjectId;
+  phase: 'reserved' | 'applied';
+  result?: Record<string, unknown>;
+}
 
 interface RoleFields {
   normalizedName: string;
@@ -33,6 +47,8 @@ interface RoleFields {
   protected: boolean;
   status: 'active' | 'inactive';
   createdAt: Date;
+  adminWrite?: RoleAdminWrite | null;
+  deactivatedByOperationId?: Types.ObjectId | null;
 }
 
 type RoleRow = RoleFields & { _id: Types.ObjectId };
@@ -72,8 +88,10 @@ const roleSchema = new Schema<RoleFields>(
     protected: { type: Boolean, required: true, default: false },
     status: { type: String, enum: ['active', 'inactive'], required: true, default: 'active' },
     createdAt: { type: Date, default: Date.now },
+    adminWrite: { type: Schema.Types.Mixed, default: null },
+    deactivatedByOperationId: { type: Schema.Types.ObjectId, default: null },
   },
-  { autoIndex: false, autoCreate: false },
+  { autoIndex: false, autoCreate: false, minimize: false },
 );
 roleSchema.index({ normalizedName: 1 }, { unique: true });
 roleSchema.index({ status: 1, order: 1 });
@@ -327,24 +345,353 @@ export async function preflightRoleDeactivation(crowi: Crowi, roleId: Types.Obje
  * normalized name into the tombstone namespace, so the name is reusable by a new Role
  * with a new id while the row, id and display name survive as an audit reference.
  * Inactive is terminal: there is no reactivation and no physical delete.
+ *
+ * Only the operation holding the Role's administrative reservation can do it, and the
+ * tombstone records that operation, so a resumed delete recognizes its own tombstone and
+ * a losing delete never mistakes another's for its own.
  */
 export async function deactivateRole(
   crowi: Crowi,
-  input: { permit: RoleDeactivationPermit },
-): Promise<{ kind: 'deactivated' | 'already-inactive' | 'protected' | 'missing' }> {
+  input: { permit: RoleDeactivationPermit; operationId: Types.ObjectId },
+): Promise<{ kind: 'deactivated' | 'already-inactive' | 'protected' | 'missing' | 'not-reserved' }> {
   assertRuntimeBrand(MODULE, input?.permit, RUNTIME_BRANDS.roleDeactivationPermit, 'deactivation permit');
+  if (!isObjectId(input.operationId)) throw new AuthorizationModelValidationError(MODULE, 'operationId must be an ObjectId');
   const roleId = input.permit.roleId;
+  const operationId = input.operationId;
   return guarded(MODULE, async () => {
     const Role = compileRole(crowi);
     const result = await Role.updateOne(
-      { _id: roleId, protected: false, status: 'active' },
-      { $set: { status: 'inactive', normalizedName: tombstoneName(roleId) } },
+      { _id: roleId, protected: false, status: 'active', 'adminWrite.operationId': operationId, 'adminWrite.phase': 'reserved' },
+      {
+        $set: {
+          status: 'inactive',
+          normalizedName: tombstoneName(roleId),
+          deactivatedByOperationId: operationId,
+          adminWrite: { operationId, phase: 'applied', result: { roleId: objectIdHex(roleId), status: 'inactive' } },
+        },
+      },
     );
     if (result.matchedCount === 1) return { kind: 'deactivated' as const };
     const row = await Role.findById(roleId).read('primary').lean<RoleRow | null>().exec();
     if (!row) return { kind: 'missing' as const };
     if (row.protected) return { kind: 'protected' as const };
-    return { kind: 'already-inactive' as const };
+    if (row.status !== 'active') return { kind: 'already-inactive' as const };
+    return { kind: 'not-reserved' as const };
+  });
+}
+
+/** A Role as an administrative operation reports it: plain, hex id, only ever `active`. */
+export type AdminRoleResult = {
+  id: string;
+  displayName: string;
+  normalizedName: string;
+  description: string;
+  color: string | null;
+  order: number;
+  membership: 'explicit' | 'implicit-all';
+  protected: boolean;
+  status: 'active';
+};
+
+const toAdminRoleResult = (
+  row: Pick<RoleRow, '_id' | 'displayName' | 'normalizedName' | 'description' | 'color' | 'order' | 'membership' | 'protected'>,
+): AdminRoleResult => ({
+  id: objectIdHex(row._id),
+  displayName: row.displayName,
+  normalizedName: row.normalizedName,
+  description: row.description ?? '',
+  color: row.color ?? null,
+  order: row.order ?? 0,
+  membership: row.membership,
+  protected: row.protected,
+  status: 'active',
+});
+
+const ownsAdminWrite = (adminWrite: RoleAdminWrite | null | undefined, operationId: Types.ObjectId): boolean =>
+  isRecord(adminWrite) && isObjectId(adminWrite.operationId) && adminWrite.operationId.equals(operationId);
+
+/** Whether the operation that holds a reservation has finished, read from the primary. A missing operation is not finished: it can never release, so nobody may take its place. */
+async function holderIsTerminal(crowi: Crowi, adminWrite: RoleAdminWrite): Promise<boolean> {
+  if (!isObjectId(adminWrite.operationId)) return false;
+  const holder = await readAuthorizationOperationPrimary(crowi, adminWrite.operationId);
+  return holder !== null && holder.state !== 'pending';
+}
+
+async function readAdminWriteRow(crowi: Crowi, roleId: Types.ObjectId) {
+  return compileRole(crowi)
+    .findById(roleId)
+    .select('status protected adminWrite deactivatedByOperationId')
+    .read('primary')
+    .lean<Pick<RoleRow, '_id' | 'status' | 'protected' | 'adminWrite' | 'deactivatedByOperationId'> | null>()
+    .exec();
+}
+
+/**
+ * Whether `operationId` could take the Role's administrative reservation now, without writing: its own
+ * reservation, no reservation, or one held by a finished operation are `ready`; a pending holder, or a holder
+ * whose operation no longer exists, is `busy`. A lease expiring never frees a reservation on its own.
+ */
+export async function checkRoleAdminWriteAvailability(crowi: Crowi, input: { roleId: Types.ObjectId; operationId: Types.ObjectId }): Promise<'ready' | 'busy'> {
+  return guarded(MODULE, async () => {
+    const row = await readAdminWriteRow(crowi, input.roleId);
+    const adminWrite = row?.adminWrite ?? null;
+    if (!row || !isRecord(adminWrite)) return 'ready';
+    if (ownsAdminWrite(adminWrite, input.operationId)) return 'ready';
+    return (await holderIsTerminal(crowi, adminWrite)) ? 'ready' : 'busy';
+  });
+}
+
+/**
+ * Take the Role's administrative reservation for `operationId`: a compare-and-set on the active Role and on
+ * the reservation last read, which may replace a previous holder only once that holder is known to be
+ * finished. Resuming an operation that already holds it is `reserved` again.
+ */
+export async function reserveRoleAdminWrite(
+  crowi: Crowi,
+  input: { roleId: Types.ObjectId; operationId: Types.ObjectId },
+): Promise<'reserved' | 'busy' | 'inactive' | 'missing'> {
+  if (!isObjectId(input.operationId)) throw new AuthorizationModelValidationError(MODULE, 'operationId must be an ObjectId');
+  return guarded(MODULE, async () => {
+    const Role = compileRole(crowi);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const row = await readAdminWriteRow(crowi, input.roleId);
+      if (!row) return 'missing';
+      if (row.status !== 'active') return 'inactive';
+      const adminWrite = row.adminWrite ?? null;
+      if (ownsAdminWrite(adminWrite, input.operationId)) return 'reserved';
+      if (isRecord(adminWrite) && !(await holderIsTerminal(crowi, adminWrite))) return 'busy';
+      const previous = isRecord(adminWrite) ? { 'adminWrite.operationId': adminWrite.operationId } : { adminWrite: null };
+      const result = await Role.updateOne(
+        { _id: input.roleId, status: 'active', ...previous },
+        { $set: { adminWrite: { operationId: input.operationId, phase: 'reserved' } } },
+      );
+      if (result.matchedCount === 1) return 'reserved';
+    }
+    return 'busy';
+  });
+}
+
+/** Give back a reservation this operation took but never used: only its own, and only while nothing was applied under it. */
+export async function releaseRoleAdminReservation(
+  crowi: Crowi,
+  input: { roleId: Types.ObjectId; operationId: Types.ObjectId },
+): Promise<'released' | 'not-held'> {
+  return guarded(MODULE, async () => {
+    const result = await compileRole(crowi).updateOne(
+      { _id: input.roleId, 'adminWrite.operationId': input.operationId, 'adminWrite.phase': 'reserved' },
+      { $set: { adminWrite: null } },
+    );
+    return result.matchedCount === 1 ? 'released' : 'not-held';
+  });
+}
+
+export type RoleAdminWriteEvidence =
+  | { kind: 'absent' }
+  | { kind: 'reserved' }
+  | { kind: 'applied'; result: Readonly<Record<string, unknown>> }
+  | { kind: 'foreign' }
+  | { kind: 'corrupt' };
+
+/** This operation's own receipt on the Role, from the primary. Another operation's receipt is `foreign`, never a result of this one. */
+export async function readRoleAdminWriteEvidence(
+  crowi: Crowi,
+  input: { roleId: Types.ObjectId; operationId: Types.ObjectId },
+): Promise<RoleAdminWriteEvidence> {
+  return guarded(MODULE, async () => {
+    const row = await readAdminWriteRow(crowi, input.roleId);
+    const adminWrite = row?.adminWrite ?? null;
+    if (!row || adminWrite === null) return { kind: 'absent' as const };
+    if (!isRecord(adminWrite) || !isObjectId(adminWrite.operationId)) return { kind: 'corrupt' as const };
+    if (!adminWrite.operationId.equals(input.operationId)) return { kind: 'foreign' as const };
+    if (adminWrite.phase === 'reserved') return { kind: 'reserved' as const };
+    if (adminWrite.phase === 'applied' && isRecord(adminWrite.result)) return { kind: 'applied' as const, result: Object.freeze({ ...adminWrite.result }) };
+    return { kind: 'corrupt' as const };
+  });
+}
+
+export type RoleDeactivationState = { kind: 'active' } | { kind: 'missing' } | { kind: 'inactive'; deactivatedByOperationId: Types.ObjectId | null };
+
+/** Whether a Role exists, and for an inactive one which operation made its tombstone (`null` for one no operation owns). */
+export async function readRoleDeactivationState(crowi: Crowi, roleId: Types.ObjectId): Promise<RoleDeactivationState> {
+  return guarded(MODULE, async () => {
+    const row = await readAdminWriteRow(crowi, roleId);
+    if (!row) return { kind: 'missing' as const };
+    if (row.status === 'active') return { kind: 'active' as const };
+    return { kind: 'inactive' as const, deactivatedByOperationId: isObjectId(row.deactivatedByOperationId) ? row.deactivatedByOperationId : null };
+  });
+}
+
+export type RoleWriteValues = { displayName?: string; description?: string; color?: string | null; order?: number };
+
+export type ApplyRoleWriteInput =
+  | { action: 'create'; roleId: Types.ObjectId; values: RoleWriteValues & { displayName: string } }
+  | { action: 'update'; roleId: Types.ObjectId; expectedNormalizedName?: string; values: RoleWriteValues }
+  | { action: 'external-key.set' | 'external-key.unset'; roleId: Types.ObjectId; receipt: Record<string, unknown> };
+
+export type ApplyRoleWriteResult =
+  | { kind: 'applied'; result: Readonly<Record<string, unknown>> }
+  | { kind: 'duplicate-name' | 'limit-exceeded' | 'reserved-name' | 'stale-identity' | 'protected' | 'inactive' | 'missing' | 'not-reserved' };
+
+/**
+ * Apply one administrative Role write for `operationId` and fix its result in the same write. A create is
+ * one insert of the operation's pre-chosen id; an update (rename and presentation together) is one
+ * compare-and-set on the operation's reservation; an external-key action records the pair receipt the key
+ * owner already stored. Running it again after a crash returns the result fixed the first time.
+ */
+export async function applyRoleWrite(crowi: Crowi, input: { operationId: Types.ObjectId; intent: ApplyRoleWriteInput }): Promise<ApplyRoleWriteResult> {
+  const { operationId, intent } = input;
+  if (!isObjectId(operationId) || !isObjectId(intent?.roleId)) throw new AuthorizationModelValidationError(MODULE, 'ids must be ObjectIds');
+  if (intent.action === 'create') return applyRoleCreate(crowi, operationId, intent);
+  if (intent.action === 'update') return applyRoleUpdate(crowi, operationId, intent);
+  return applyRoleExternalKeyReceipt(crowi, operationId, intent);
+}
+
+const appliedReceipt = (row: Pick<RoleRow, 'adminWrite'> | null, operationId: Types.ObjectId): ApplyRoleWriteResult | null => {
+  const adminWrite = row?.adminWrite ?? null;
+  if (ownsAdminWrite(adminWrite, operationId) && adminWrite?.phase === 'applied' && isRecord(adminWrite.result)) {
+    return { kind: 'applied', result: Object.freeze({ ...adminWrite.result }) };
+  }
+  return null;
+};
+
+async function applyRoleCreate(
+  crowi: Crowi,
+  operationId: Types.ObjectId,
+  intent: Extract<ApplyRoleWriteInput, { action: 'create' }>,
+): Promise<ApplyRoleWriteResult> {
+  const values = intent.values;
+  if (typeof values?.displayName !== 'string') throw new AuthorizationModelValidationError(MODULE, 'displayName must be a string');
+  assertPresentation(values);
+  const normalized = normalizeRoleName(values.displayName);
+  if (isReservedNormalizedName(normalized)) return { kind: 'reserved-name' };
+
+  return guarded(MODULE, async () => {
+    const Role = compileRole(crowi);
+    const existing = await Role.findById(intent.roleId).read('primary').lean<RoleRow | null>().exec();
+    if (existing) return appliedReceipt(existing, operationId) ?? { kind: 'not-reserved' as const };
+    if (await Role.exists({ normalizedName: normalized }).read('primary')) return { kind: 'duplicate-name' as const };
+    const active = await Role.countDocuments({ status: 'active' }, { limit: MAX_ACTIVE_ROLES }).read('primary');
+    if (active >= MAX_ACTIVE_ROLES) return { kind: 'limit-exceeded' as const };
+
+    const fields = {
+      normalizedName: normalized,
+      displayName: values.displayName,
+      description: values.description ?? '',
+      color: values.color ?? null,
+      order: values.order ?? 0,
+      membership: 'explicit' as const,
+      protected: false,
+    };
+    const result = toAdminRoleResult({ _id: intent.roleId, ...fields });
+    try {
+      await Role.collection.insertOne({
+        _id: intent.roleId,
+        ...fields,
+        status: 'active',
+        createdAt: new Date(),
+        adminWrite: { operationId, phase: 'applied', result },
+        deactivatedByOperationId: null,
+      });
+      return { kind: 'applied' as const, result: Object.freeze({ ...result }) };
+    } catch (err) {
+      if (!isDuplicateKeyError(err)) throw err;
+      // The same id already inserted by this operation is its own replay; anything else holds the name.
+      const reread = await Role.findById(intent.roleId).read('primary').lean<RoleRow | null>().exec();
+      return appliedReceipt(reread, operationId) ?? { kind: 'duplicate-name' as const };
+    }
+  });
+}
+
+async function applyRoleUpdate(
+  crowi: Crowi,
+  operationId: Types.ObjectId,
+  intent: Extract<ApplyRoleWriteInput, { action: 'update' }>,
+): Promise<ApplyRoleWriteResult> {
+  const values = intent.values ?? {};
+  if (values.displayName !== undefined && typeof values.displayName !== 'string')
+    throw new AuthorizationModelValidationError(MODULE, 'displayName must be a string');
+  assertPresentation(values);
+  const renaming = values.displayName !== undefined;
+  if (renaming && typeof intent.expectedNormalizedName !== 'string')
+    throw new AuthorizationModelValidationError(MODULE, 'a rename needs the expected identity');
+  const normalized = renaming ? normalizeRoleName(values.displayName as string) : null;
+  if (normalized !== null && isReservedNormalizedName(normalized)) return { kind: 'reserved-name' };
+
+  return guarded(MODULE, async () => {
+    const Role = compileRole(crowi);
+    const classify = async (): Promise<ApplyRoleWriteResult> => {
+      const row = await Role.findById(intent.roleId).read('primary').lean<RoleRow | null>().exec();
+      const replay = appliedReceipt(row, operationId);
+      if (replay) return replay;
+      if (!row) return { kind: 'missing' };
+      if (row.status !== 'active') return { kind: 'inactive' };
+      if (renaming && row.protected) return { kind: 'protected' };
+      if (renaming && row.normalizedName !== intent.expectedNormalizedName) return { kind: 'stale-identity' };
+      return { kind: 'not-reserved' };
+    };
+
+    const row = await Role.findById(intent.roleId).read('primary').lean<RoleRow | null>().exec();
+    const replay = appliedReceipt(row, operationId);
+    if (replay) return replay;
+    if (!row) return { kind: 'missing' as const };
+    if (row.status !== 'active') return { kind: 'inactive' as const };
+    if (!ownsAdminWrite(row.adminWrite, operationId) || row.adminWrite?.phase !== 'reserved') return { kind: 'not-reserved' as const };
+    if (renaming && row.protected) return { kind: 'protected' as const };
+    if (renaming && row.normalizedName !== intent.expectedNormalizedName) return { kind: 'stale-identity' as const };
+    if (normalized !== null && (await Role.exists({ normalizedName: normalized, _id: { $ne: intent.roleId } }).read('primary'))) {
+      return { kind: 'duplicate-name' as const };
+    }
+
+    const set: Record<string, unknown> = {};
+    if (renaming) {
+      set.displayName = values.displayName;
+      set.normalizedName = normalized;
+    }
+    if (values.description !== undefined) set.description = values.description;
+    if (values.color !== undefined) set.color = values.color;
+    if (values.order !== undefined) set.order = values.order;
+    const result = toAdminRoleResult({ ...row, ...set } as RoleRow);
+    set.adminWrite = { operationId, phase: 'applied', result };
+
+    try {
+      const written = await Role.updateOne(
+        {
+          _id: intent.roleId,
+          status: 'active',
+          'adminWrite.operationId': operationId,
+          'adminWrite.phase': 'reserved',
+          ...(renaming ? { normalizedName: intent.expectedNormalizedName } : {}),
+        },
+        { $set: set },
+      );
+      if (written.matchedCount === 1) return { kind: 'applied' as const, result: Object.freeze({ ...result }) };
+    } catch (err) {
+      if (isDuplicateKeyError(err)) return { kind: 'duplicate-name' as const };
+      throw err;
+    }
+    return classify();
+  });
+}
+
+async function applyRoleExternalKeyReceipt(
+  crowi: Crowi,
+  operationId: Types.ObjectId,
+  intent: Extract<ApplyRoleWriteInput, { action: 'external-key.set' | 'external-key.unset' }>,
+): Promise<ApplyRoleWriteResult> {
+  if (!isRecord(intent.receipt)) throw new AuthorizationModelValidationError(MODULE, 'receipt must be an object');
+  return guarded(MODULE, async () => {
+    const Role = compileRole(crowi);
+    const written = await Role.updateOne(
+      { _id: intent.roleId, status: 'active', 'adminWrite.operationId': operationId, 'adminWrite.phase': 'reserved' },
+      { $set: { adminWrite: { operationId, phase: 'applied', result: { ...intent.receipt } } } },
+    );
+    if (written.matchedCount === 1) return { kind: 'applied' as const, result: Object.freeze({ ...intent.receipt }) };
+    const row = await Role.findById(intent.roleId).read('primary').lean<RoleRow | null>().exec();
+    const replay = appliedReceipt(row, operationId);
+    if (replay) return replay;
+    if (!row) return { kind: 'missing' as const };
+    if (row.status !== 'active') return { kind: 'inactive' as const };
+    return { kind: 'not-reserved' as const };
   });
 }
 

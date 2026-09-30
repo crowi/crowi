@@ -769,6 +769,28 @@ describe('page transition', () => {
       expect(await pages().countDocuments({ _id: { $in: ids }, accessPolicyTransition: null, accessGeneration: 3 })).toBe(3);
     });
 
+    it('F-0 の既存回帰：pointer-final-unavailable の required 操作が resolver 回復後の直接 reclaim で completed になる', async () => {
+      const fake = fakePointer();
+      const ids = await seedSorted(2);
+      const { input, begun } = await transitionOp('pointer', ids);
+      fake.state.available = false;
+      expect((await resumeWith(fake.ports, begun.operation._id)).outcome).toBe('pending');
+      const flagged = await operations().findOne({ _id: begun.operation._id });
+      expect(flagged).toMatchObject({ state: 'pending', progress: { recovery: 'required', recoveryCode: 'pointer-final-unavailable' } });
+
+      // A resend of the same request is not a resume of a flagged operation: busy, with flag, token and lease untouched.
+      await expireLease(operations(), begun.operation._id);
+      const before = await operations().findOne({ _id: begun.operation._id });
+      expect(await beginAuthorizationOperation(crowi, input)).toMatchObject({ kind: 'busy', operationId: begun.operation._id });
+      expect(await operations().findOne({ _id: begun.operation._id })).toEqual(before);
+
+      // The direct reclaim, once the resolver answers again, completes it.
+      fake.state.available = true;
+      expect((await resumeWith(fake.ports, begun.operation._id)).outcome).toBe('completed');
+      expect(await stateOf(begun.operation._id)).toMatchObject({ state: 'succeeded' });
+      expect(await pages().countDocuments({ _id: { $in: ids }, accessPolicyTransition: null })).toBe(2);
+    });
+
     /** An older operation `older` holding one Page and a newer one that reaches it during marking. */
     async function contendedPair() {
       const [p0, p1] = await seedSorted(2);

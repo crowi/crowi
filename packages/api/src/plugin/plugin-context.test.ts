@@ -103,6 +103,8 @@ describe('createPluginContext — ctx.model() authorization model deny (RFC-0026
     'PageLinkClaim',
     'UserAuthorizationState',
     'AuthorizationOperation',
+    'AuthorizationAuditEvent',
+    'RoleExternalKeyWriteState',
   ];
 
   it('keeps the accidental use denial for every authority model declared in modelAccess without treating it as in process plugin isolation', () => {
@@ -118,6 +120,25 @@ describe('createPluginContext — ctx.model() authorization model deny (RFC-0026
       // The denial comes before the underlying registry is ever consulted.
       expect(modelSpy).not.toHaveBeenCalled();
     }
+  });
+
+  it('D-2 / D-2a の modelAccess 宣言付き private model 取得拒否、registry lookup 0回、RoleExternalKey は取得可', () => {
+    // The audit trail and the external-key write evidence are refused like the authority models, before the registry is consulted.
+    for (const name of ['AuthorizationAuditEvent', 'RoleExternalKeyWriteState']) {
+      const modelSpy = jest.fn(() => ({ find: jest.fn() }));
+      const crowi = makeFakeCrowi();
+      crowi.model = modelSpy;
+      const ctx = createPluginContext(stubPlugin({ name: '@crowi/plugin-private-grab', modelAccess: [name] }), crowi, noopLookup);
+      expect(() => ctx.model(name)).toThrow('authorization models cannot be granted to plugins');
+      expect(modelSpy).not.toHaveBeenCalled();
+    }
+    const RoleExternalKey = { find: jest.fn() };
+    const ctx = createPluginContext(
+      stubPlugin({ name: '@crowi/plugin-mapping', modelAccess: ['RoleExternalKey'] }),
+      makeFakeCrowi({ RoleExternalKey }),
+      noopLookup,
+    );
+    expect(ctx.model('RoleExternalKey')).toBe(RoleExternalKey);
   });
 
   it('keeps ordinary models, including the non-authoritative RoleExternalKey, grantable through modelAccess', () => {

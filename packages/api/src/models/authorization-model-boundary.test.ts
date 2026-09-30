@@ -11,6 +11,9 @@ import * as roleModule from './role';
 import * as membershipModule from './role-membership';
 import * as operationModule from './authorization-operation';
 import * as stateModule from './user-authorization-state';
+import * as auditModule from './authorization-audit-event';
+import * as externalKeyModule from './role-external-key';
+import * as externalKeyWriteModule from './role-external-key-write-state';
 import * as userModule from './user';
 import { AuthorizationModelError, AuthorizationModelOperationalError } from './authorization-model-support';
 
@@ -23,6 +26,8 @@ const authorizationModelNames = [
   'PageLinkClaim',
   'UserAuthorizationState',
   'AuthorizationOperation',
+  'AuthorizationAuditEvent',
+  'RoleExternalKeyWriteState',
 ] as const;
 
 /** Owner module of each authority model: the only file allowed one two-argument compile of it. */
@@ -35,6 +40,8 @@ const OWNERS: Record<(typeof authorizationModelNames)[number], string> = {
   PageLinkClaim: 'packages/api/src/models/page-link-claim.ts',
   UserAuthorizationState: 'packages/api/src/models/user-authorization-state.ts',
   AuthorizationOperation: 'packages/api/src/models/authorization-operation.ts',
+  AuthorizationAuditEvent: 'packages/api/src/models/authorization-audit-event.ts',
+  RoleExternalKeyWriteState: 'packages/api/src/models/role-external-key-write-state.ts',
 };
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
@@ -210,6 +217,8 @@ describe('authorization model boundary', () => {
     expect(exportsOf(roleModule)).toEqual(
       [
         'RoleHealthError',
+        'applyRoleWrite',
+        'checkRoleAdminWriteAvailability',
         'createRole',
         'deactivateRole',
         'ensureEveryoneRoleAtBoot',
@@ -218,7 +227,11 @@ describe('authorization model boundary', () => {
         'preflightRoleDeactivation',
         'readActiveRoles',
         'readEveryoneRole',
+        'readRoleAdminWriteEvidence',
+        'readRoleDeactivationState',
+        'releaseRoleAdminReservation',
         'renameRole',
+        'reserveRoleAdminWrite',
         'updateRolePresentation',
       ].sort(),
     );
@@ -243,6 +256,7 @@ describe('authorization model boundary', () => {
       'readCurrentPolicy',
       'readPolicyByScope',
       'readPolicyHeadsByPrincipals',
+      'scanPolicyHeadsForInventory',
       'swapHead',
     ]);
   });
@@ -274,12 +288,15 @@ describe('authorization model boundary', () => {
         'findActiveEveryoneManageWitness',
         'findActiveRoleManageWitness',
         'hasRoleMembersPrimary',
+        'readRoleIdsCasEvidence',
         'readUserAuthorizationState',
         'reconcileActorRelations',
+        'replayRoleRemoval',
       ].sort(),
     );
     expect(exportsOf(grantModule)).toEqual([
       'SnapshotIntegrityError',
+      'countGrantsForHead',
       'ensurePageAccessGrantIndexes',
       'readCurrentPolicyGrants',
       'readSnapshotGrants',
@@ -306,17 +323,82 @@ describe('authorization model boundary', () => {
       'failAuthorizationOperationInvalidIntent',
       'findExpiredPendingOperations',
       'markRecoveryRequired',
+      'readAuthorizationOperationByIdentity',
       'readAuthorizationOperationPrimary',
       'readPrimaryServerTime',
       'reclaimExpiredLease',
       'recordProgress',
       'renewLease',
+      'scanRecoveryRequiredOperations',
       'terminalize',
       'validateEnvelopeField',
     ]);
     // No module exports a Model, a schema, a compile function or a default factory.
-    for (const module of [roleModule, membershipModule, policyModule, grantModule, manifestModule, claimModule, stateModule, operationModule]) {
+    for (const module of [
+      roleModule,
+      membershipModule,
+      policyModule,
+      grantModule,
+      manifestModule,
+      claimModule,
+      stateModule,
+      operationModule,
+      auditModule,
+      externalKeyWriteModule,
+    ]) {
       expect(exportsOf(module).filter((name) => /^(default|compile\w*|\w*Schema|\w*Model)$/.test(name))).toEqual([]);
+    }
+  });
+
+  it('D-2 / D-2a の非登録・owner/export/source gate と RoleExternalKey の登録維持', () => {
+    // The audit trail and the external-key write evidence stay out of the runtime registry like the authority models,
+    // while the current external-key mapping remains an ordinary registered model.
+    const registered = Object.keys(crowi.models);
+    expect(registered).not.toContain('AuthorizationAuditEvent');
+    expect(registered).not.toContain('RoleExternalKeyWriteState');
+    expect(registered).toContain('RoleExternalKey');
+    expect(mongoose.modelNames()).toEqual(expect.arrayContaining(['AuthorizationAuditEvent', 'RoleExternalKeyWriteState']));
+
+    // Each exports functions only: the facade, the index bootstrap and (for the audit) the cursor codec.
+    expect(exportsOf(auditModule)).toEqual([
+      'appendAuthorizationAuditEvent',
+      'decodeAuthorizationAuditCursor',
+      'encodeAuthorizationAuditCursor',
+      'ensureAuthorizationAuditEventIndexes',
+      'readAuthorizationAuditEvents',
+    ]);
+    expect(exportsOf(externalKeyWriteModule)).toEqual([
+      'applyRoleExternalKeyWrite',
+      'ensureRoleExternalKeyWriteStateIndexes',
+      'readRoleExternalKeyWriteEvidence',
+      'releaseRoleExternalKeyReservation',
+      'reserveRoleExternalKeyWrite',
+    ]);
+    // The mapping module keeps its registered Model and gains only sanctioned reads and the delete cleanup.
+    expect(exportsOf(externalKeyModule)).toEqual([
+      'RoleExternalKey',
+      'cleanupRoleExternalKeys',
+      'ensureRoleExternalKeyIndexes',
+      'findRoleExternalKey',
+      'readRoleExternalKeys',
+    ]);
+
+    // The source gate polices the two new names exactly like the eight: one owner compile, no lookup, no handle import.
+    const stranger = path.join(REPO_ROOT, 'packages/api/src/hono/handlers/x.ts');
+    expect(findBoundaryViolations([{ file: stranger, source: "crowi.getMongo().model('AuthorizationAuditEvent')" }]).join()).toMatch(/one-argument lookup/);
+    expect(findBoundaryViolations([{ file: stranger, source: "mongoose.model('RoleExternalKeyWriteState', schema);" }]).join()).toMatch(
+      /two-argument compile outside/,
+    );
+    expect(findBoundaryViolations([{ file: stranger, source: "import { auditSchema } from 'src/models/authorization-audit-event';" }]).join()).toMatch(
+      /imports a model handle/,
+    );
+    expect(
+      findBoundaryViolations([{ file: stranger, source: "import { readAuthorizationAuditEvents } from 'src/models/authorization-audit-event';" }]),
+    ).toEqual([]);
+    for (const name of ['AuthorizationAuditEvent', 'RoleExternalKeyWriteState'] as const) {
+      const source = stripComments(fs.readFileSync(path.join(REPO_ROOT, OWNERS[name]), 'utf8'));
+      expect(source).toMatch(/let compiled: Model</);
+      expect(source).not.toMatch(/export default/);
     }
   });
 

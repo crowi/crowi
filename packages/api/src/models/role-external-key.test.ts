@@ -1,6 +1,12 @@
 import mongoose from 'mongoose';
 import { AuthorizationIndexError, ensureCollectionAndIndexes } from './authorization-model-support';
-import { ensureRoleExternalKeyIndexes } from './role-external-key';
+import { cleanupRoleExternalKeys, ensureRoleExternalKeyIndexes, findRoleExternalKey, readRoleExternalKeys } from './role-external-key';
+import {
+  applyRoleExternalKeyWrite,
+  readRoleExternalKeyWriteEvidence,
+  releaseRoleExternalKeyReservation,
+  reserveRoleExternalKeyWrite,
+} from './role-external-key-write-state';
 import { ensureRoleIndexes } from './role';
 import { ensureRoleMembershipIndexes } from './role-membership';
 import { ensurePageAccessPolicyIndexes } from './page-access-policy';
@@ -10,6 +16,7 @@ import { ensurePageLinkClaimIndexes } from './page-link-claim';
 import { ensureUserAuthorizationStateIndexes } from './user-authorization-state';
 import { ensureAuthorizationOperationIndexes } from './authorization-operation';
 import { ensurePageIndexes } from './page';
+import { captureQueries, readPreferenceMode } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
 
 const NEW_SCHEMA_MODELS = [
@@ -111,5 +118,134 @@ describe('authorization collection bootstrap', () => {
     await expect(ensureRoleExternalKeyIndexes(crowi)).resolves.toBeUndefined();
     expect((await model.collection.listIndexes().toArray()).some((i) => i.name === 'stray_1')).toBe(true);
     await model.collection.dropIndex('stray_1');
+  });
+});
+
+describe('RoleExternalKey admin reads and the private pair evidence', () => {
+  const keys = () => mongoose.connection.collection('roleexternalkeys');
+  const states = () => mongoose.connection.collection('roleexternalkeywritestates');
+  const pair = (externalId: string) => ({ provider: 'okta', externalId });
+
+  afterEach(async () => {
+    await keys().deleteMany({});
+    await states().deleteMany({});
+  });
+
+  it('D-2b の primary read / compound index / exclusive paging / pair lookup、物理 unset 後の消失、他 Role・inactive の対応先、private receipt の非露出', async () => {
+    const roleId = new mongoose.Types.ObjectId();
+    const otherRole = new mongoose.Types.ObjectId();
+    const indexes = await keys().listIndexes().toArray();
+    expect(indexes.find((i) => JSON.stringify(i.key) === JSON.stringify({ roleId: 1, _id: 1 }))).toBeDefined();
+
+    const ids = Array.from({ length: 5 }, () => new mongoose.Types.ObjectId()).sort((a, b) => (a.toHexString() < b.toHexString() ? -1 : 1));
+    await keys().insertMany(ids.map((_id, i) => ({ _id, provider: 'okta', externalId: `g-${i}`, roleId, createdAt: new Date() })));
+    await keys().insertOne({ provider: 'okta', externalId: 'elsewhere', roleId: otherRole, createdAt: new Date() });
+
+    const recorded = captureQueries();
+    const first = await readRoleExternalKeys(crowi, { roleId, limit: 2 });
+    recorded.restore();
+    for (const record of recorded.records) expect(readPreferenceMode(record)).toBe('primary');
+    expect(first.items.map((e) => e.id.toHexString())).toEqual(ids.slice(0, 2).map((id) => id.toHexString()));
+    expect(first.next?.toHexString()).toBe(ids[1].toHexString());
+    const second = await readRoleExternalKeys(crowi, { roleId, after: first.next as mongoose.Types.ObjectId, limit: 2 });
+    expect(second.items.map((e) => e.externalId)).toEqual(['g-2', 'g-3']);
+    const last = await readRoleExternalKeys(crowi, { roleId, after: second.next as mongoose.Types.ObjectId, limit: 2 });
+    expect(last).toMatchObject({ next: null });
+    expect(last.items.map((e) => e.externalId)).toEqual(['g-4']);
+    await expect(readRoleExternalKeys(crowi, { roleId, limit: 201 })).rejects.toThrow();
+
+    // A pair lookup names whichever Role holds it, whatever that Role's status.
+    expect(await findRoleExternalKey(crowi, pair('elsewhere'))).toMatchObject({ roleId: otherRole });
+    expect(await findRoleExternalKey(crowi, pair('nobody'))).toBeNull();
+
+    // Entries are plain values: no Document methods, nothing of the private evidence.
+    const [entry] = first.items;
+    expect(Object.keys(entry).sort()).toEqual(['createdAt', 'externalId', 'id', 'provider', 'roleId']);
+    expect(Object.isFrozen(entry)).toBe(true);
+
+    // A write through the private owner leaves the evidence out of every read; an unset removes the row itself.
+    const operationId = new mongoose.Types.ObjectId();
+    expect(await reserveRoleExternalKeyWrite(crowi, { operationId, roleId, pair: pair('g-0'), action: 'external-key.unset' })).toBe('reserved');
+    expect(await applyRoleExternalKeyWrite(crowi, { operationId, roleId, pair: pair('g-0'), action: 'external-key.unset' })).toMatchObject({ kind: 'applied' });
+    expect(await findRoleExternalKey(crowi, pair('g-0'))).toBeNull();
+    expect(await keys().countDocuments({ externalId: 'g-0' })).toBe(0);
+    expect(Object.keys((await readRoleExternalKeys(crowi, { roleId })).items[0]).sort()).toEqual(['createdAt', 'externalId', 'id', 'provider', 'roleId']);
+
+    // The cleanup of a deleted Role removes its mappings only.
+    expect(await cleanupRoleExternalKeys(crowi, roleId)).toEqual({ removed: 4 });
+    expect(await findRoleExternalKey(crowi, pair('elsewhere'))).not.toBeNull();
+  });
+
+  it('D-2a の private pair 証拠、物理 unset、同じ ID の replay、foreign な同値 / 不在の拒否、raw writer の削除で証拠が失われないこと、issuing crash は未確定', async () => {
+    const roleId = new mongoose.Types.ObjectId();
+    const otherRole = new mongoose.Types.ObjectId();
+    const setOp = new mongoose.Types.ObjectId();
+
+    // A set inserts its pre-chosen row id into the absent pair, and stores its own receipt.
+    expect(await reserveRoleExternalKeyWrite(crowi, { operationId: setOp, roleId, pair: pair('p'), action: 'external-key.set' })).toBe('reserved');
+    const reserved = await states().findOne({ externalId: 'p' });
+    const set = await applyRoleExternalKeyWrite(crowi, { operationId: setOp, roleId, pair: pair('p'), action: 'external-key.set' });
+    expect(set).toEqual({ kind: 'applied', result: { provider: 'okta', externalId: 'p', roleId: roleId.toHexString(), present: true } });
+    expect((await keys().findOne({ externalId: 'p' }))?._id).toEqual(reserved?.newRowId);
+    // Running it again replays the stored result and issues nothing.
+    expect(await applyRoleExternalKeyWrite(crowi, { operationId: setOp, roleId, pair: pair('p'), action: 'external-key.set' })).toEqual(set);
+    expect(await keys().countDocuments({ externalId: 'p' })).toBe(1);
+    expect(await readRoleExternalKeyWriteEvidence(crowi, { pair: pair('p'), operationId: setOp })).toEqual({
+      kind: 'applied',
+      result: set.kind === 'applied' ? set.result : null,
+    });
+    expect(await readRoleExternalKeyWriteEvidence(crowi, { pair: pair('p'), operationId: new mongoose.Types.ObjectId() })).toEqual({ kind: 'foreign' });
+
+    // A raw writer removing the mapping does not erase the evidence of what this operation did.
+    await keys().deleteOne({ externalId: 'p' });
+    expect(await readRoleExternalKeyWriteEvidence(crowi, { pair: pair('p'), operationId: setOp })).toMatchObject({ kind: 'applied' });
+
+    // While the setter's operation is not known to be finished, nobody else may reserve the pair.
+    const next = new mongoose.Types.ObjectId();
+    expect(await reserveRoleExternalKeyWrite(crowi, { operationId: next, roleId, pair: pair('p'), action: 'external-key.set' })).toBe('busy');
+    await mongoose.connection.collection('authorizationoperations').insertOne({
+      _id: setOp,
+      kind: 'role-write',
+      state: 'succeeded',
+      actorKey: 'a',
+      command: 'c',
+      idempotencyKey: setOp.toHexString(),
+      requestFingerprint: 'f'.repeat(64),
+      intent: {},
+    });
+    expect(await reserveRoleExternalKeyWrite(crowi, { operationId: next, roleId, pair: pair('p'), action: 'external-key.set' })).toBe('reserved');
+
+    // The same mapping already present for this Role is stale, not this operation's success; another Role's is taken.
+    await keys().insertOne({ provider: 'okta', externalId: 'p', roleId, createdAt: new Date() });
+    expect(await applyRoleExternalKeyWrite(crowi, { operationId: next, roleId, pair: pair('p'), action: 'external-key.set' })).toEqual({ kind: 'stale' });
+    expect(await readRoleExternalKeyWriteEvidence(crowi, { pair: pair('p'), operationId: next })).toEqual({ kind: 'not-applied', code: 'external-key-stale' });
+    const taker = new mongoose.Types.ObjectId();
+    await keys().insertOne({ provider: 'okta', externalId: 'q', roleId: otherRole, createdAt: new Date() });
+    expect(await reserveRoleExternalKeyWrite(crowi, { operationId: taker, roleId, pair: pair('q'), action: 'external-key.set' })).toBe('reserved');
+    expect(await applyRoleExternalKeyWrite(crowi, { operationId: taker, roleId, pair: pair('q'), action: 'external-key.set' })).toEqual({ kind: 'taken' });
+    // An unset of a mapping that is already gone is stale too.
+    const unsetOp = new mongoose.Types.ObjectId();
+    expect(await reserveRoleExternalKeyWrite(crowi, { operationId: unsetOp, roleId, pair: pair('gone'), action: 'external-key.unset' })).toBe('reserved');
+    expect(await applyRoleExternalKeyWrite(crowi, { operationId: unsetOp, roleId, pair: pair('gone'), action: 'external-key.unset' })).toEqual({
+      kind: 'stale',
+    });
+
+    // A command fixed as issuing whose outcome was never stored is uncertain: nothing is issued again.
+    const crashed = new mongoose.Types.ObjectId();
+    expect(await reserveRoleExternalKeyWrite(crowi, { operationId: crashed, roleId, pair: pair('crash'), action: 'external-key.set' })).toBe('reserved');
+    await states().updateOne({ externalId: 'crash' }, { $set: { phase: 'issuing' } });
+    const insert = jest.spyOn(crowi.model('RoleExternalKey').collection, 'insertOne');
+    expect(await applyRoleExternalKeyWrite(crowi, { operationId: crashed, roleId, pair: pair('crash'), action: 'external-key.set' })).toEqual({
+      kind: 'uncertain',
+    });
+    expect(await readRoleExternalKeyWriteEvidence(crowi, { pair: pair('crash'), operationId: crashed })).toEqual({ kind: 'issuing' });
+    expect(insert).not.toHaveBeenCalled();
+    insert.mockRestore();
+    // A reservation that never issued is released by its owner only.
+    const unused = new mongoose.Types.ObjectId();
+    expect(await reserveRoleExternalKeyWrite(crowi, { operationId: unused, roleId, pair: pair('unused'), action: 'external-key.set' })).toBe('reserved');
+    expect(await releaseRoleExternalKeyReservation(crowi, { operationId: new mongoose.Types.ObjectId(), pair: pair('unused') })).toBe('not-held');
+    expect(await releaseRoleExternalKeyReservation(crowi, { operationId: unused, pair: pair('unused') })).toBe('released');
+    await mongoose.connection.collection('authorizationoperations').deleteMany({});
   });
 });

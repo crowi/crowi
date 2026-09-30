@@ -14,7 +14,18 @@ import {
 import { swapHead } from 'src/models/page-access-policy';
 import { addRoleMembership, removeRoleMembership } from 'src/models/role-membership';
 import { assessManagerLoss, compareAndSetClaims, compareAndSetRoleIds, readUserAuthorizationState } from 'src/models/user-authorization-state';
-import { binding, clearCollections, collectionOf, hexOf, insertRawPage, makeRole, makeUser, newId, publishPolicy } from 'src/test/authorization-fixtures';
+import {
+  binding,
+  clearCollections,
+  collectionOf,
+  createConfirmedSnapshot,
+  hexOf,
+  insertRawPage,
+  makeRole,
+  makeUser,
+  newId,
+  publishPolicy,
+} from 'src/test/authorization-fixtures';
 import {
   beginInput,
   type Created,
@@ -27,7 +38,7 @@ import {
   intentWith,
 } from 'src/test/authorization-operation-fixtures';
 import { crowi } from 'src/test/setup';
-import { createSnapshot, validatePageAccessBindings } from './policy-bindings';
+import { validatePageAccessBindings } from './policy-bindings';
 import { createPageTransitionResumer } from './page-transition-resumer';
 import { setPageAccessTransition } from './page-transition';
 import {
@@ -83,6 +94,30 @@ describe('authorization operations', () => {
   });
 
   describe('begin, busy, replay and conflict', () => {
+    it('F-0 の expired busy + required は再開しない、flag / token / lease 不変、通常 pending は再開可能', async () => {
+      // A flagged operation whose lease expired: a resend of the same request reports busy and changes nothing.
+      const flaggedInput = beginInput();
+      const flagged = created(await beginAuthorizationOperation(crowi, flaggedInput));
+      expect(await markRecoveryRequired(crowi, { id: flagged.operation._id, token: flagged.token, code: 'corrupt-evidence' })).toBe('marked');
+      await expireLease(operations(), flagged.operation._id);
+      const before = await operations().findOne({ _id: flagged.operation._id });
+      const resend = await beginAuthorizationOperation(crowi, { ...flaggedInput, owner: 'owner-b' });
+      expect(resend).toMatchObject({ kind: 'busy', operationId: flagged.operation._id });
+      expect(await operations().findOne({ _id: flagged.operation._id })).toEqual(before);
+      expect(before?.lease?.token).toBe(flagged.token);
+
+      // The explicit reclaim still takes it over: that is how a person resumes it once the cause is fixed.
+      expect(await reclaimAuthorizationOperation(crowi, flagged.operation._id, 'owner-c')).toMatchObject({ kind: 'ok' });
+
+      // An ordinary pending operation whose lease expired is resumed by the same resend.
+      const plainInput = beginInput();
+      const plain = created(await beginAuthorizationOperation(crowi, plainInput));
+      await expireLease(operations(), plain.operation._id);
+      const resumed = await beginAuthorizationOperation(crowi, { ...plainInput, owner: 'owner-b' });
+      expect(resumed).toMatchObject({ kind: 'resume' });
+      expect((resumed as { token: string }).token).not.toBe(plain.token);
+    });
+
     it('uses the semantic begin and reclaim model results to return busy without a foreign token and resume one caller after expiry', async () => {
       const input = beginInput();
       const first = created(await beginAuthorizationOperation(crowi, input));
@@ -632,14 +667,13 @@ describe('authorization operations', () => {
       membersByRevision.set(policyRevision, memberId);
       const validation = await validatePageAccessBindings(crowi, [binding('user', memberId, 'read')]);
       if (validation.kind !== 'ok') throw new Error('bindings rejected');
-      const snapshot = await createSnapshot(crowi, {
+      const snapshot = await createConfirmedSnapshot(crowi, {
         policyId: head._id,
         policyRevision: policyRevision as never,
         ownerOperationId,
         expectedHeadRevision: expectedHeadRevision as never,
         bindings: validation.bindings,
         scope: head.anchorPageId ? { kind: 'page', anchorPageId: head.anchorPageId } : { kind: 'root' },
-        confirmation: { destructive: true, digest: validation.digest },
       });
       if (snapshot.kind !== 'complete') throw new Error(`snapshot ${snapshot.kind}`);
       return snapshot.ref;
@@ -745,6 +779,42 @@ describe('authorization operations', () => {
       expect(await inspectPolicyIntentEvidence(crowi, broken.begun.operation)).toEqual({ kind: 'indeterminate', code: 'cyclic-predecessor' });
     });
 
+    it('D-6 の自分の manifest 不在・predecessor 欠損は absent、確認不足で終端、既存 manifest の owner / chain 分類は維持', async () => {
+      // A chain with a hole: the current head's predecessor manifest is gone.
+      const broken = await policyOperation();
+      const r1 = hexOf(newId());
+      const ref1 = await prepare(broken.head, r1, newId(), broken.head.headRevision);
+      expect(await swapHead(crowi, broken.head._id, broken.head.headRevision, ref1)).toBe('ok');
+      await collectionOf('pageaccesssnapshotmanifests').deleteOne({ policyId: broken.head._id, policyRevision: broken.head.headRevision });
+      // Without a manifest of its own, the operation never reached the chain: absent, whatever the chain looks like.
+      expect(await inspectPolicyIntentEvidence(crowi, broken.begun.operation)).toEqual({ kind: 'absent' });
+
+      // So a refusal before anything was prepared (a missing confirmation) ends it as a terminal failure.
+      expect(
+        await failAuthorizationOperationAfterConflict(crowi, broken.begun.operation._id, broken.begun.token, inspectPolicyIntentEvidence, {
+          code: 'destructive-confirmation-required',
+        }),
+      ).toBe('failed');
+      expect(await operations().findOne({ _id: broken.begun.operation._id })).toMatchObject({
+        state: 'failed',
+        result: { failure: { kind: 'conflict', code: 'destructive-confirmation-required' } },
+      });
+
+      // With its own manifest, the owner is checked first and the chain classification is unchanged.
+      const owned = await policyOperation();
+      await prepare(owned.head, owned.policyRevision, owned.begun.operation._id, owned.head.headRevision);
+      expect(await inspectPolicyIntentEvidence(crowi, owned.begun.operation)).toEqual({ kind: 'prepared-only' });
+      const foreign = await policyOperation();
+      await prepare(foreign.head, foreign.policyRevision, newId(), foreign.head.headRevision);
+      expect(await inspectPolicyIntentEvidence(crowi, foreign.begun.operation)).toEqual({ kind: 'indeterminate', code: 'corrupt-evidence' });
+      const holed = await policyOperation();
+      await prepare(holed.head, holed.policyRevision, holed.begun.operation._id, holed.head.headRevision);
+      const h1 = hexOf(newId());
+      expect(await swapHead(crowi, holed.head._id, holed.head.headRevision, await prepare(holed.head, h1, newId(), holed.head.headRevision))).toBe('ok');
+      await collectionOf('pageaccesssnapshotmanifests').deleteOne({ policyId: holed.head._id, policyRevision: holed.head.headRevision });
+      expect(await inspectPolicyIntentEvidence(crowi, holed.begun.operation)).toEqual({ kind: 'indeterminate', code: 'missing-predecessor' });
+    });
+
     it('fails A as stale after A prepare and B publish instead of replaying pending forever', async () => {
       const a = await policyOperation();
       const refA = await prepare(a.head, a.policyRevision, a.begun.operation._id, a.head.headRevision);
@@ -828,8 +898,8 @@ describe('authorization operations', () => {
     const stepInput = (userId: Types.ObjectId) =>
       beginInput({ kind: 'membership-change', intent: intentWith({ invalidation: { kind: 'actor', userId: hexOf(userId) } }) });
 
-    const casAdd = (userId: Types.ObjectId, expectedGeneration: number, next: Types.ObjectId[]) => () =>
-      compareAndSetRoleIds(crowi, { kind: 'add-only', userId, expectedGeneration, next });
+    const casAdd = (operationId: Types.ObjectId, userId: Types.ObjectId, expectedGeneration: number, next: Types.ObjectId[]) => () =>
+      compareAndSetRoleIds(crowi, { kind: 'add-only', operationId, userId, expectedGeneration, next });
 
     const absentInspector = async () => ({ kind: 'absent' as const });
 
@@ -838,11 +908,11 @@ describe('authorization operations', () => {
       const [r1, r2, r3] = [await makeRole(crowi), await makeRole(crowi), await makeRole(crowi)];
 
       // Another operation wins first: exactly one generation on, a different set. Not this operation's change.
-      const foreign = await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [r2] });
+      const foreign = await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 0, next: [r2] });
       expect(foreign.kind).toBe('accepted');
       const a = created(await beginAuthorizationOperation(crowi, stepInput(user._id)));
       const handleA = createOperationHandle(crowi, a.operation, a.token);
-      const outcomeA = await runActorStateStep(handleA, { userId: user._id, expectedGeneration: 0, cas: casAdd(user._id, 0, [r1]) });
+      const outcomeA = await runActorStateStep(handleA, { userId: user._id, expectedGeneration: 0, cas: casAdd(a.operation._id, user._id, 0, [r1]) });
       expect(outcomeA).toEqual({ kind: 'foreign-winner', generation: 1 });
       // Nothing of A applied: the failure is allowed, and the terminal conflict replays.
       expect(await failAuthorizationOperationAfterConflict(crowi, a.operation._id, a.token, absentInspector, { code: 'actor-generation-stale' })).toBe(
@@ -855,11 +925,11 @@ describe('authorization operations', () => {
 
       // Two generations on, with no record that this operation applied: it may have been applied and then superseded. Not failed.
       const user2 = await makeUser(crowi);
-      await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user2._id, expectedGeneration: 0, next: [r1] });
-      await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user2._id, expectedGeneration: 1, next: [r1, r2] });
+      await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user2._id, expectedGeneration: 0, next: [r1] });
+      await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user2._id, expectedGeneration: 1, next: [r1, r2] });
       const b = created(await beginAuthorizationOperation(crowi, stepInput(user2._id)));
       const handleB = createOperationHandle(crowi, b.operation, b.token);
-      const outcomeB = await runActorStateStep(handleB, { userId: user2._id, expectedGeneration: 0, cas: casAdd(user2._id, 0, [r3]) });
+      const outcomeB = await runActorStateStep(handleB, { userId: user2._id, expectedGeneration: 0, cas: casAdd(b.operation._id, user2._id, 0, [r3]) });
       expect(outcomeB).toEqual({ kind: 'indeterminate', generation: 2 });
       expect(await operations().findOne({ _id: b.operation._id })).toMatchObject({
         state: 'pending',
@@ -875,7 +945,7 @@ describe('authorization operations', () => {
       const role = await makeRole(crowi);
       const a = created(await beginAuthorizationOperation(crowi, stepInput(user._id)));
       const handle = createOperationHandle(crowi, a.operation, a.token);
-      const step = await runActorStateStep(handle, { userId: user._id, expectedGeneration: 0, cas: casAdd(user._id, 0, [role]) });
+      const step = await runActorStateStep(handle, { userId: user._id, expectedGeneration: 0, cas: casAdd(a.operation._id, user._id, 0, [role]) });
       expect(step.kind).toBe('accepted');
       if (step.kind !== 'accepted') return;
 
@@ -889,6 +959,7 @@ describe('authorization operations', () => {
       const assessment = await assessManagerLoss(crowi, { roleId: role, userId: user._id, expectedGeneration: 1 });
       const removed = await compareAndSetRoleIds(crowi, {
         kind: 'remove',
+        operationId: newId(),
         userId: user._id,
         expectedGeneration: 1,
         roleId: role,
@@ -911,27 +982,28 @@ describe('authorization operations', () => {
         current = [...current];
         const extra = await makeRole(crowi);
         current.push(extra);
-        expect((await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: generation, next: current })).kind).toBe(
-          'accepted',
-        );
+        expect(
+          (await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: generation, next: current })).kind,
+        ).toBe('accepted');
       }
       const a = created(await beginAuthorizationOperation(crowi, stepInput(user._id)));
       const handleA = createOperationHandle(crowi, a.operation, a.token);
       // A applies at generation 6 and records that its CAS completed, then stops before the relation write.
       const nextA = [...current, roles[0]];
-      const applied = await runActorStateStep(handleA, { userId: user._id, expectedGeneration: 5, cas: casAdd(user._id, 5, nextA) });
+      const applied = await runActorStateStep(handleA, { userId: user._id, expectedGeneration: 5, cas: casAdd(a.operation._id, user._id, 5, nextA) });
       expect(applied).toMatchObject({ kind: 'accepted', accepted: { generation: 6 } });
       // B supersedes it at generation 7.
-      expect((await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 6, next: [...nextA, roles[1]] })).kind).toBe(
-        'accepted',
-      );
+      expect(
+        (await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 6, next: [...nextA, roles[1]] }))
+          .kind,
+      ).toBe('accepted');
 
       // A resumes: its replay is stale by two generations, but its CAS completion is recorded, so it is applied (superseded), not failed.
       await expireLease(operations(), a.operation._id);
       const resumed = await reclaimAuthorizationOperation(crowi, a.operation._id, 'owner-b');
       if (resumed.kind !== 'ok') throw new Error('not reclaimable');
       const handleB = createOperationHandle(crowi, resumed.operation, resumed.token);
-      const outcome = await runActorStateStep(handleB, { userId: user._id, expectedGeneration: 5, cas: casAdd(user._id, 5, nextA) });
+      const outcome = await runActorStateStep(handleB, { userId: user._id, expectedGeneration: 5, cas: casAdd(a.operation._id, user._id, 5, nextA) });
       expect(outcome).toEqual({ kind: 'superseded-applied', generation: 7 });
       expect((await operations().findOne({ _id: a.operation._id }))?.state).toBe('pending');
       // The relation rows follow the current snapshot: both A's role and B's are present.
@@ -944,7 +1016,7 @@ describe('authorization operations', () => {
       const role = await makeRole(crowi);
       const a = created(await beginAuthorizationOperation(crowi, stepInput(user._id)));
       const handle = createOperationHandle(crowi, a.operation, a.token);
-      const first = await runActorStateStep(handle, { userId: user._id, expectedGeneration: 0, cas: casAdd(user._id, 0, [role]) });
+      const first = await runActorStateStep(handle, { userId: user._id, expectedGeneration: 0, cas: casAdd(a.operation._id, user._id, 0, [role]) });
       expect(first).toMatchObject({ kind: 'accepted', accepted: { generation: 1 } });
 
       // The same CAS again (a resumed holder) is an exact replay: accepted with the same capability, generation untouched.
@@ -954,7 +1026,7 @@ describe('authorization operations', () => {
       const replay = await runActorStateStep(createOperationHandle(crowi, resumed.operation, resumed.token), {
         userId: user._id,
         expectedGeneration: 0,
-        cas: casAdd(user._id, 0, [role]),
+        cas: casAdd(a.operation._id, user._id, 0, [role]),
       });
       expect(replay).toMatchObject({ kind: 'accepted', accepted: { generation: 1 } });
       expect((await readUserAuthorizationState(crowi, user._id)).generation).toBe(1);
@@ -969,7 +1041,9 @@ describe('authorization operations', () => {
       await expireLease(operations(), a.operation._id);
       const takeover = await reclaimAuthorizationOperation(crowi, a.operation._id, 'owner-b');
       if (takeover.kind !== 'ok') throw new Error('not reclaimable');
-      expect((await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [role] })).kind).toBe('accepted');
+      expect(
+        (await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: a.operation._id, userId: user._id, expectedGeneration: 0, next: [role] })).kind,
+      ).toBe('accepted');
 
       // It then tries to fail the operation on the strength of a stale view: refused, the operation is untouched.
       expect(await failAuthorizationOperationAfterConflict(crowi, a.operation._id, a.token, absentInspector, { code: 'actor-generation-stale' })).toBe(
@@ -978,7 +1052,7 @@ describe('authorization operations', () => {
       expect(await operations().findOne({ _id: a.operation._id })).toMatchObject({ state: 'pending', result: null });
       // The current holder sees the applied change and can finish it.
       const handle = createOperationHandle(crowi, takeover.operation, takeover.token);
-      const replay = await runActorStateStep(handle, { userId: user._id, expectedGeneration: 0, cas: casAdd(user._id, 0, [role]) });
+      const replay = await runActorStateStep(handle, { userId: user._id, expectedGeneration: 0, cas: casAdd(a.operation._id, user._id, 0, [role]) });
       expect(replay.kind).toBe('accepted');
     });
 
@@ -988,7 +1062,7 @@ describe('authorization operations', () => {
       const pageId = await insertRawPage();
       const a = created(await beginAuthorizationOperation(crowi, stepInput(user._id)));
       const handle = createOperationHandle(crowi, a.operation, a.token);
-      const applied = await runActorStateStep(handle, { userId: user._id, expectedGeneration: 0, cas: casAdd(user._id, 0, [role]) });
+      const applied = await runActorStateStep(handle, { userId: user._id, expectedGeneration: 0, cas: casAdd(a.operation._id, user._id, 0, [role]) });
       expect(applied.kind).toBe('accepted');
       // Crash before the relation write. Meanwhile a claim CAS advances the same actor's generation.
       expect((await compareAndSetClaims(crowi, { userId: user._id, expectedGeneration: 1, next: [{ pageId }] })).kind).toBe('accepted');
@@ -1001,7 +1075,7 @@ describe('authorization operations', () => {
       expect(resumedHandle.progress.cas).toMatchObject({ completed: true, generation: 1 });
 
       // Two generations on, so the replay cannot be told apart from a foreign change by the set alone: the recorded CAS completion decides.
-      const outcome = await runActorStateStep(resumedHandle, { userId: user._id, expectedGeneration: 0, cas: casAdd(user._id, 0, [role]) });
+      const outcome = await runActorStateStep(resumedHandle, { userId: user._id, expectedGeneration: 0, cas: casAdd(a.operation._id, user._id, 0, [role]) });
       expect(outcome).toEqual({ kind: 'superseded-applied', generation: 2 });
       // The relation view was reconciled from the current authoritative snapshot, without a capability.
       expect(await collectionOf('rolememberships').findOne({ userId: user._id, roleId: role })).toMatchObject({ present: true, actorGeneration: 2 });
@@ -1577,12 +1651,14 @@ describe('authorization operations', () => {
       const input = stepInput(user._id);
       const begun = created(await beginAuthorizationOperation(crowi, input));
       // Another operation lands first with a different set: exactly one generation on.
-      expect((await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [theirs] })).kind).toBe('accepted');
+      expect(
+        (await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 0, next: [theirs] })).kind,
+      ).toBe('accepted');
       const handle = createOperationHandle(crowi, begun.operation, begun.token);
       const outcome = await runActorStateStep(handle, {
         userId: user._id,
         expectedGeneration: 0,
-        cas: () => compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [mine] }),
+        cas: () => compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: begun.operation._id, userId: user._id, expectedGeneration: 0, next: [mine] }),
       });
       expect(outcome).toEqual({ kind: 'foreign-winner', generation: 1 });
       expect(
@@ -1603,13 +1679,18 @@ describe('authorization operations', () => {
       const [first, second, third] = [await makeRole(crowi), await makeRole(crowi), await makeRole(crowi)];
       const begun = created(await beginAuthorizationOperation(crowi, stepInput(user._id)));
       // The change was applied and superseded, but this operation never recorded its own completion.
-      expect((await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [first] })).kind).toBe('accepted');
-      expect((await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 1, next: [first, second] })).kind).toBe('accepted');
+      expect((await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 0, next: [first] })).kind).toBe(
+        'accepted',
+      );
+      expect(
+        (await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 1, next: [first, second] })).kind,
+      ).toBe('accepted');
       const handle = createOperationHandle(crowi, begun.operation, begun.token);
       const outcome = await runActorStateStep(handle, {
         userId: user._id,
         expectedGeneration: 0,
-        cas: () => compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [first, third] }),
+        cas: () =>
+          compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: begun.operation._id, userId: user._id, expectedGeneration: 0, next: [first, third] }),
       });
       expect(outcome).toEqual({ kind: 'indeterminate', generation: 2 });
       // Not failed, not succeeded: pending and flagged, so a person decides.
@@ -1652,20 +1733,25 @@ describe('authorization operations', () => {
       // 40 concurrent saves under one root policy while the policy head and an actor generation move.
       const saves = created.map(async (page, i) => Page.updatePage(await Page.findById(page._id), `edited ${i}`, author, {}));
       const before = await readUserAuthorizationState(crowi, member._id);
-      const moved = compareAndSetRoleIds(crowi, { kind: 'add-only', userId: member._id, expectedGeneration: before.generation, next: [role] });
+      const moved = compareAndSetRoleIds(crowi, {
+        kind: 'add-only',
+        operationId: newId(),
+        userId: member._id,
+        expectedGeneration: before.generation,
+        next: [role],
+      });
       const headMoves = (async () => {
         if (!head) return 'no-root';
         const validation = await validatePageAccessBindings(crowi, [binding('user', member._id, 'edit')]);
         if (validation.kind !== 'ok') return 'invalid';
         const revision = hexOf(newId());
-        const snapshot = await createSnapshot(crowi, {
+        const snapshot = await createConfirmedSnapshot(crowi, {
           policyId: head._id,
           policyRevision: revision as never,
           ownerOperationId: newId(),
           expectedHeadRevision: head.headRevision,
           bindings: validation.bindings,
           scope: { kind: 'root' },
-          confirmation: { destructive: true, digest: validation.digest },
         });
         return snapshot.kind === 'complete' ? swapHead(crowi, head._id, head.headRevision, snapshot.ref) : snapshot.kind;
       })();

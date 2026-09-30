@@ -9,6 +9,7 @@ import {
   ensureCollectionAndIndexes,
   guarded,
   isObjectId,
+  resolveLimit,
 } from './authorization-model-support';
 
 /**
@@ -372,6 +373,24 @@ export async function readAuthorizationOperationPrimary(crowi: Crowi, id: Types.
   });
 }
 
+/**
+ * The operation an idempotency identity already names, from the primary, or `null`. A caller whose request
+ * must be checked against mutable state first asks this, so a resend reaches its stored operation before any
+ * of that state is judged again.
+ */
+export async function readAuthorizationOperationByIdentity(
+  crowi: Crowi,
+  identity: Pick<AuthorizationOperationDocument, 'actorKey' | 'command' | 'idempotencyKey'>,
+): Promise<AuthorizationOperationDocument | null> {
+  return guarded(MODULE, async () => {
+    const row = await compileAuthorizationOperation(crowi).collection.findOne(
+      { actorKey: identity.actorKey, command: identity.command, idempotencyKey: identity.idempotencyKey },
+      { readPreference: 'primary' },
+    );
+    return (row as AuthorizationOperationDocument | null) ?? null;
+  });
+}
+
 /** The primary's own clock. A failure or an unusable value is an error: the application clock is never a fallback. */
 export async function readPrimaryServerTime(crowi: Crowi): Promise<Date> {
   return guarded(MODULE, async () => {
@@ -407,6 +426,30 @@ export async function findExpiredPendingOperations(
     const items = rows.slice(0, input.limit);
     const last = items[items.length - 1];
     const next = rows.length > input.limit && last?.lease ? { until: last.lease.until, id: last._id } : null;
+    return { items: Object.freeze(items), next };
+  });
+}
+
+const RECOVERY_SCAN_LIMIT = 100;
+const RECOVERY_SCAN_MAX = 200;
+
+/**
+ * Pending operations flagged for recovery, whatever their lease or markers look like, from the primary in
+ * `_id` order with an exclusive cursor. Read-only: nothing here reclaims, clears a flag or resumes.
+ */
+export async function scanRecoveryRequiredOperations(
+  crowi: Crowi,
+  input: { after?: Types.ObjectId; limit?: number } = {},
+): Promise<{ items: readonly AuthorizationOperationDocument[]; next: Types.ObjectId | null }> {
+  const limit = resolveLimit(MODULE, input.limit, { fallback: RECOVERY_SCAN_LIMIT, max: RECOVERY_SCAN_MAX });
+  return guarded(MODULE, async () => {
+    const filter: Record<string, unknown> = { state: 'pending', 'progress.recovery': 'required' };
+    if (input.after) filter._id = { $gt: input.after };
+    const rows = (await compileAuthorizationOperation(crowi)
+      .collection.find(filter, { readPreference: 'primary', sort: { _id: 1 }, limit: limit + 1 })
+      .toArray()) as unknown as AuthorizationOperationDocument[];
+    const items = rows.slice(0, limit);
+    const next = rows.length > limit ? items[items.length - 1]._id : null;
     return { items: Object.freeze(items), next };
   });
 }

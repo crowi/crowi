@@ -106,7 +106,13 @@ describe('PageLinkClaim', () => {
     const pageId = newId();
     const add = await claimCas(user._id, [pageId]);
     const state = await readUserAuthorizationState(crowi, user._id);
-    const roleCas = await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: state.generation, next: [newId()] });
+    const roleCas = await compareAndSetRoleIds(crowi, {
+      kind: 'add-only',
+      operationId: newId(),
+      userId: user._id,
+      expectedGeneration: state.generation,
+      next: [newId()],
+    });
     if (roleCas.kind !== 'accepted') throw new Error('role cas');
 
     expect(await addPageLinkClaim(crowi, { pageId: newId(), accepted: add })).toEqual({ kind: 'rejected', reason: 'capability-mismatch' });
@@ -152,7 +158,7 @@ describe('PageLinkClaim', () => {
     const user = await makeUser(crowi);
     const pageId = newId();
     await claimCas(user._id, [pageId]);
-    const roleAfter = await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 1, next: [newId()] });
+    const roleAfter = await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 1, next: [newId()] });
     expect(roleAfter.kind).toBe('accepted');
     // Replaying the claim change is stale now, and no relation row was written.
     const replay = await compareAndSetClaims(crowi, { userId: user._id, expectedGeneration: 0, next: [{ pageId }] });

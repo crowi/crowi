@@ -14,7 +14,7 @@ const memberships = () => collectionOf('rolememberships');
 
 const roleCas = async (userId: Types.ObjectId, next: Types.ObjectId[]): Promise<AcceptedActorCas> => {
   const state = await readUserAuthorizationState(crowi, userId);
-  const result = await compareAndSetRoleIds(crowi, { kind: 'add-only', userId, expectedGeneration: state.generation, next });
+  const result = await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId, expectedGeneration: state.generation, next });
   if (result.kind !== 'accepted') throw new Error(`cas ${result.kind}`);
   return result.accepted;
 };
@@ -23,7 +23,14 @@ const removeCas = async (userId: Types.ObjectId, roleId: Types.ObjectId): Promis
   const state = await readUserAuthorizationState(crowi, userId);
   const { assessManagerLoss } = await import('./user-authorization-state');
   const assessment = await assessManagerLoss(crowi, { roleId, userId, expectedGeneration: state.generation });
-  const result = await compareAndSetRoleIds(crowi, { kind: 'remove', userId, expectedGeneration: state.generation, roleId, assessment: assessment.assessment });
+  const result = await compareAndSetRoleIds(crowi, {
+    kind: 'remove',
+    operationId: newId(),
+    userId,
+    expectedGeneration: state.generation,
+    roleId,
+    assessment: assessment.assessment,
+  });
   if (result.kind !== 'accepted') throw new Error(`cas ${result.kind}`);
   return result.accepted;
 };

@@ -4,7 +4,7 @@ import * as grantModule from 'src/models/page-access-grant';
 import { SnapshotIntegrityError } from 'src/models/page-access-grant';
 import * as policyModule from 'src/models/page-access-policy';
 import { readPolicyByScope, swapHead } from 'src/models/page-access-policy';
-import { deactivateRole, preflightRoleDeactivation } from 'src/models/role';
+import { deactivateRole, preflightRoleDeactivation, reserveRoleAdminWrite } from 'src/models/role';
 import * as stateModule from 'src/models/user-authorization-state';
 import { compareAndSetClaims, readUserAuthorizationState } from 'src/models/user-authorization-state';
 import {
@@ -910,6 +910,25 @@ describe('model evaluator', () => {
       expect(await point(page, actor, 'read')).toBe('deny-hidden');
     });
 
+    it('C-4 R-5 の inactive Role grant が evaluator の有効 Role 集合から除かれる既存境界', async () => {
+      // The delete's preflight finds no reference; a policy validated while the Role was active is published after it, and
+      // the delete then lands. The current head keeps the grant, and the evaluator's active Role set leaves it out.
+      const role = await makeRole(crowi);
+      const member = await makeUser(crowi);
+      const preflight = await preflightRoleDeactivation(crowi, role);
+      if (preflight.kind !== 'clear') throw new Error(`expected clear, got ${preflight.kind}`);
+      const page = await pageUnder(await publishPolicy(crowi, [binding('role', role, 'edit'), binding('user', manager._id, 'manage')]));
+      await joinRole(crowi, role, member._id);
+      expect(await point(page, member, 'edit')).toBe('allow');
+
+      const operationId = newId();
+      expect(await reserveRoleAdminWrite(crowi, { roleId: role, operationId })).toBe('reserved');
+      expect(await deactivateRole(crowi, { permit: preflight.permit, operationId })).toEqual({ kind: 'deactivated' });
+      expect(await point(page, member, 'read')).toBe('deny-hidden');
+      // The manager who does not depend on the Role is unaffected.
+      expect(await point(page, manager, 'manage')).toBe('allow');
+    });
+
     it('keeps a role binding added after deactivation preflight deny only for dangling role and manager less inventory recovery', async () => {
       const role = await makeRole(crowi);
       const member = await makeUser(crowi);
@@ -924,7 +943,11 @@ describe('model evaluator', () => {
       await joinRole(crowi, role, member._id);
       expect(await point(page, member, 'manage')).toBe('allow');
 
-      expect(await deactivateRole(crowi, { permit: preflight.permit })).toEqual({ kind: 'deactivated' });
+      // The delete operation holds the Role's reservation and its tombstone names that operation.
+      const operationId = newId();
+      expect(await reserveRoleAdminWrite(crowi, { roleId: role, operationId })).toBe('reserved');
+      expect(await deactivateRole(crowi, { permit: preflight.permit, operationId })).toEqual({ kind: 'deactivated' });
+      expect(await collectionOf('roles').findOne({ _id: role })).toMatchObject({ deactivatedByOperationId: operationId });
       // From then on the late references are deny-only; the row and ids stay for inventory and recovery.
       expect(await point(page, member, 'read')).toBe('deny-hidden');
       expect(await collectionOf('roles').findOne({ _id: role })).toMatchObject({ status: 'inactive' });

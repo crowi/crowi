@@ -10,6 +10,8 @@ import { readSnapshotManifest } from './page-access-snapshot-manifest';
 const MODULE = 'page-access-policy';
 
 const POLICY_PAGE_LIMIT = 2048;
+const INVENTORY_PAGE_LIMIT = 100;
+const INVENTORY_PAGE_MAX = 200;
 
 interface PolicyFields {
   scopeKey: string;
@@ -118,6 +120,30 @@ export async function readPolicyHeadsByPrincipals(
     if (input.after) filter._id = { $gt: input.after };
     const rows = await compilePageAccessPolicy(crowi)
       .find(filter)
+      .sort({ _id: 1 })
+      .limit(limit + 1)
+      .read('primary')
+      .lean<PolicyRow[]>()
+      .exec();
+    const page = rows.slice(0, limit);
+    const next = rows.length > limit ? page[page.length - 1]._id : null;
+    return Object.freeze({ items: Object.freeze(page.map(toHead)), next });
+  });
+}
+
+/**
+ * Every policy head, from the primary in `_id` order with an exclusive cursor: the recovery listing's walk.
+ * A row whose scope pair is not canonical stops the walk with a `scope-mismatch` instead of being skipped,
+ * since a listing that silently leaves one out would read as complete.
+ */
+export async function scanPolicyHeadsForInventory(
+  crowi: Crowi,
+  input: { after?: Types.ObjectId; limit?: number } = {},
+): Promise<{ items: readonly PolicySnapshotHead[]; next: Types.ObjectId | null }> {
+  const limit = resolveLimit(MODULE, input.limit, { fallback: INVENTORY_PAGE_LIMIT, max: INVENTORY_PAGE_MAX });
+  return guarded(MODULE, async () => {
+    const rows = await compilePageAccessPolicy(crowi)
+      .find(input.after ? { _id: { $gt: input.after } } : {})
       .sort({ _id: 1 })
       .limit(limit + 1)
       .read('primary')

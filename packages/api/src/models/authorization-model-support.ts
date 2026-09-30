@@ -129,7 +129,7 @@ const sameKey = (actual: Record<string, unknown> | undefined, expected: Record<s
   return a.length === e.length && a.every(([name, direction], i) => e[i][0] === name && Number(direction) === Number(e[i][1]));
 };
 
-const canonicalJson = (value: unknown): string =>
+export const canonicalJson = (value: unknown): string =>
   JSON.stringify(value, (_k, v) =>
     v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v,
   );
@@ -223,6 +223,8 @@ export function resolveLimit(moduleName: string, limit: number | undefined, opti
   }
   return limit;
 }
+
+export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export const sha256Hex = (input: string | Uint8Array): string => createHash('sha256').update(input).digest('hex');
 

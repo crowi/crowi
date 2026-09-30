@@ -174,3 +174,13 @@ export async function readCurrentPolicyGrants(crowi: Crowi, head: PolicySnapshot
     return Object.freeze(bindings.map((b) => Object.freeze(b)));
   });
 }
+
+/**
+ * How many grant rows the captured head's revision has, from the primary; a head without a revision has
+ * none. A count only, for the recovery listing: it verifies nothing about the manifest.
+ */
+export async function countGrantsForHead(crowi: Crowi, head: PolicySnapshotHead): Promise<number> {
+  if (head.headRevision == null) return 0;
+  const revision = head.headRevision;
+  return guarded(MODULE, async () => compilePageAccessGrant(crowi).countDocuments({ policyId: head._id, policyRevision: revision }).read('primary').exec());
+}

@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { clearCollections, collectionOf, newId } from 'src/test/authorization-fixtures';
-import '../test/setup';
+import { crowi } from '../test/setup';
+import { scanRecoveryRequiredOperations } from './authorization-operation';
 
 const operations = () => collectionOf('authorizationoperations');
 
@@ -48,5 +49,32 @@ describe('AuthorizationOperation', () => {
     await expect(Operation.create(envelope({ lease: { owner: 'x' } }))).rejects.toThrow();
     const leased = await Operation.create(envelope({ lease: { owner: 'worker', until: new Date(Date.now() + 1000), token: 'tok' } }));
     expect((await operations().findOne({ _id: leased._id }))?.lease).toMatchObject({ owner: 'worker', token: 'tok' });
+  });
+
+  it('D-7 の marker なし・live lease の回復待ちも scan される', async () => {
+    const live = { owner: 'worker', until: new Date(Date.now() + 60_000), token: 'tok' };
+    const expired = { owner: 'worker', until: new Date(Date.now() - 60_000), token: 'tok' };
+    const rows = [
+      // Flagged, still leased, no Page marker anywhere: listed.
+      { ...envelope(), state: 'pending', progress: { recovery: 'required', recoveryCode: 'actor-generation-advanced' }, lease: live },
+      // Flagged and expired: listed.
+      { ...envelope(), state: 'pending', progress: { recovery: 'required', recoveryCode: 'corrupt-evidence' }, lease: expired },
+      // Not flagged, or finished: not listed.
+      { ...envelope(), state: 'pending', progress: { firstDurableStep: true }, lease: expired },
+      { ...envelope(), state: 'failed', progress: { recovery: 'required' }, lease: null },
+    ];
+    const ids = [];
+    for (const row of rows) ids.push((await operations().insertOne({ ...row, _id: newId() })).insertedId);
+    const listed = await scanRecoveryRequiredOperations(crowi);
+    expect(listed.items.map((op) => op._id.toHexString()).sort()).toEqual([ids[0], ids[1]].map((id) => id.toHexString()).sort());
+    expect(listed.next).toBeNull();
+
+    // An exclusive `_id` cursor pages through the flagged set, and an out-of-range page size is refused before any query.
+    const page = await scanRecoveryRequiredOperations(crowi, { limit: 1 });
+    expect(page.items).toHaveLength(1);
+    const rest = await scanRecoveryRequiredOperations(crowi, { after: page.next as mongoose.Types.ObjectId, limit: 1 });
+    expect(rest.items).toHaveLength(1);
+    expect(rest.next).toBeNull();
+    await expect(scanRecoveryRequiredOperations(crowi, { limit: 201 })).rejects.toThrow();
   });
 });

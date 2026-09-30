@@ -2,7 +2,16 @@ import { type Model, model, Schema, type Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { computeActionableManagers } from 'src/service/page-access/policy-bindings';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
-import { ensureCollectionAndIndexes, guarded, RUNTIME_BRANDS, sameStringList, sha256Hex } from './authorization-model-support';
+import {
+  AuthorizationModelValidationError,
+  ensureCollectionAndIndexes,
+  guarded,
+  isObjectId,
+  isRecord,
+  RUNTIME_BRANDS,
+  sameStringList,
+  sha256Hex,
+} from './authorization-model-support';
 import { objectIdHex as hex, principalKeyOf } from './page-access-canonical';
 import { readCurrentPolicyGrants } from './page-access-grant';
 import { readPolicyHeadsByPrincipals } from './page-access-policy';
@@ -19,11 +28,24 @@ export const MAX_CLAIMS_PER_USER = 512;
 const WITNESS_BATCH_SIZE = 50;
 const WITNESS_MAX_BATCHES = 20;
 
+/**
+ * The operation whose Role-set compare-and-set produced the current Role set, written by that same write.
+ * It is how a resumed operation proves the change is its own: the same next set at the same generation
+ * produced by another operation is not.
+ */
+interface RoleIdsReceipt {
+  operationId: Types.ObjectId;
+  expectedGeneration: number;
+  generation: number;
+  roleIds: Types.ObjectId[];
+}
+
 interface StateFields {
   userId: Types.ObjectId;
   generation: number;
   roleIds: Types.ObjectId[];
   claims: { pageId: Types.ObjectId }[];
+  roleIdsReceipt?: RoleIdsReceipt | null;
   createdAt: Date;
 }
 
@@ -33,6 +55,7 @@ const stateSchema = new Schema<StateFields>(
     generation: { type: Number, required: true },
     roleIds: { type: [Schema.Types.ObjectId], default: [] },
     claims: { type: [new Schema({ pageId: { type: Schema.Types.ObjectId, required: true } }, { _id: false })], default: [] },
+    roleIdsReceipt: { type: Schema.Types.Mixed, default: null },
     createdAt: { type: Date, default: Date.now },
   },
   { autoIndex: false, autoCreate: false },
@@ -106,9 +129,10 @@ export type ManagerLossResult =
     };
 
 export type RoleIdsCasInput =
-  | { kind: 'add-only'; userId: Types.ObjectId; expectedGeneration: number; next: readonly Types.ObjectId[] }
+  | { kind: 'add-only'; operationId: Types.ObjectId; userId: Types.ObjectId; expectedGeneration: number; next: readonly Types.ObjectId[] }
   | {
       kind: 'remove';
+      operationId: Types.ObjectId;
       userId: Types.ObjectId;
       expectedGeneration: number;
       roleId: Types.ObjectId;
@@ -144,7 +168,7 @@ function snapshotFromRow(userId: Types.ObjectId, row: (StateFields & { _id: Type
   });
 }
 
-async function readRow(crowi: Crowi, userId: Types.ObjectId) {
+async function readRow(crowi: Crowi, userId: Types.ObjectId): Promise<(StateFields & { _id: Types.ObjectId }) | null> {
   return compileUserAuthorizationState(crowi).findOne({ userId }).read('primary').lean<(StateFields & { _id: Types.ObjectId }) | null>().exec();
 }
 
@@ -259,6 +283,24 @@ function mintAccepted(userId: Types.ObjectId, generation: number, kind: 'roleIds
 
 type SetKind = 'roleIds' | 'claims';
 
+type StateRow = StateFields & { _id: Types.ObjectId };
+
+/** The row's Role-set receipt when it is well formed; a malformed one reads as no receipt. */
+function receiptOf(row: StateRow | null): RoleIdsReceipt | null {
+  const receipt = row?.roleIdsReceipt;
+  if (!isRecord(receipt) || !isObjectId(receipt.operationId)) return null;
+  if (!Number.isSafeInteger(receipt.expectedGeneration) || !Number.isSafeInteger(receipt.generation)) return null;
+  if (!Array.isArray(receipt.roleIds) || !receipt.roleIds.every(isObjectId)) return null;
+  return receipt as RoleIdsReceipt;
+}
+
+/** Whether `receipt` records exactly `operationId` moving the set from `expectedGeneration` to the next generation. */
+const isOwnReceipt = (receipt: RoleIdsReceipt | null, operationId: Types.ObjectId, expectedGeneration: number): receipt is RoleIdsReceipt =>
+  receipt !== null &&
+  receipt.operationId.equals(operationId) &&
+  receipt.expectedGeneration === expectedGeneration &&
+  receipt.generation === expectedGeneration + 1;
+
 /** The actor-state CAS both set kinds share; `next` is the canonical (unique, sorted) target set. */
 async function casSet(
   crowi: Crowi,
@@ -266,10 +308,13 @@ async function casSet(
   userId: Types.ObjectId,
   expectedGeneration: number,
   next: readonly Types.ObjectId[],
+  operationId: Types.ObjectId | null,
 ): Promise<ActorCasResult> {
   const State = compileUserAuthorizationState(crowi);
   const stored = kind === 'roleIds' ? next : next.map((pageId) => ({ pageId }));
   const nextHex = next.map(hex);
+  const receipt: RoleIdsReceipt | null =
+    kind === 'roleIds' && operationId ? { operationId, expectedGeneration, generation: expectedGeneration + 1, roleIds: [...next] } : null;
 
   const accepted = (generation: number): ActorCasResult => ({
     kind: 'accepted',
@@ -287,10 +332,24 @@ async function casSet(
   const currentSet = (row: StateFields | null): string[] =>
     (row ? (kind === 'roleIds' ? row.roleIds.map(hex) : row.claims.map((c) => hex(c.pageId))) : []).sort();
 
-  // Primary re-read after a lost race: the same next set at exactly the next generation is a replay
-  // of this very change; anything else is a stale caller.
+  // Primary re-read after a lost race. A Role set is this very change only when the row is exactly one
+  // generation on and its receipt names this operation for this step with this set; the same set produced by
+  // another operation is a stale caller, and a row that moved further on is for the caller to classify.
+  // Claims carry no receipt, so their replay is the same set at exactly the next generation.
   const classifyAfterMiss = async (expectedNext: number): Promise<ActorCasResult> => {
     const row = await readRow(crowi, userId);
+    if (kind === 'roleIds') {
+      const own = operationId ? receiptOf(row) : null;
+      if (
+        operationId &&
+        row?.generation === expectedNext &&
+        isOwnReceipt(own, operationId, expectedGeneration) &&
+        sameStringList(sortedUnique(own.roleIds).map(hex), nextHex)
+      ) {
+        return accepted(expectedNext);
+      }
+      return { kind: 'stale', generation: row?.generation ?? 0 };
+    }
     if (row && row.generation === expectedNext && sameStringList(currentSet(row), nextHex)) return accepted(expectedNext);
     return { kind: 'stale', generation: row?.generation ?? 0 };
   };
@@ -302,6 +361,7 @@ async function casSet(
         generation: 1,
         roleIds: kind === 'roleIds' ? stored : [],
         claims: kind === 'claims' ? stored : [],
+        roleIdsReceipt: receipt,
         createdAt: new Date(),
       });
       return accepted(1);
@@ -311,9 +371,69 @@ async function casSet(
     }
   }
 
-  const result = await State.updateOne({ userId, generation: expectedGeneration }, { $set: { [kind]: stored, generation: expectedGeneration + 1 } });
+  // A claims write leaves the Role-set receipt untouched: it still records who produced the current Role set.
+  const set: Record<string, unknown> = { [kind]: stored, generation: expectedGeneration + 1 };
+  if (kind === 'roleIds') set.roleIdsReceipt = receipt;
+  const result = await State.updateOne({ userId, generation: expectedGeneration }, { $set: set });
   if (result.matchedCount === 1) return accepted(expectedGeneration + 1);
   return classifyAfterMiss(expectedGeneration + 1);
+}
+
+export type RoleIdsCasEvidence =
+  | { kind: 'own'; generation: number; roleIds: readonly Types.ObjectId[]; currentGeneration: number }
+  | { kind: 'absent' }
+  | { kind: 'foreign'; generation: number }
+  | { kind: 'indeterminate' };
+
+/**
+ * What the actor row, read from the primary, says about one operation's Role-set compare-and-set. `own`
+ * is its receipt for exactly the step from `expectedGeneration`; `absent` is the row still at that
+ * generation; `foreign` is a row that moved on without this operation's receipt; a receipt of this
+ * operation for another step, or a row behind the expected generation, cannot be judged.
+ */
+export async function readRoleIdsCasEvidence(
+  crowi: Crowi,
+  input: { userId: Types.ObjectId; operationId: Types.ObjectId; expectedGeneration: number },
+): Promise<RoleIdsCasEvidence> {
+  return guarded(MODULE, async () => {
+    const row = await readRow(crowi, input.userId);
+    const current = row?.generation ?? 0;
+    const receipt = receiptOf(row);
+    if (receipt?.operationId.equals(input.operationId)) {
+      if (!isOwnReceipt(receipt, input.operationId, input.expectedGeneration)) return { kind: 'indeterminate' as const };
+      return {
+        kind: 'own' as const,
+        generation: receipt.generation,
+        roleIds: Object.freeze(sortedUnique(receipt.roleIds)),
+        currentGeneration: current,
+      };
+    }
+    if (current === input.expectedGeneration) return { kind: 'absent' as const };
+    if (current > input.expectedGeneration) return { kind: 'foreign' as const, generation: current };
+    return { kind: 'indeterminate' as const };
+  });
+}
+
+/**
+ * The capability for a removal this operation already applied, from its own receipt alone: the row exactly
+ * one generation on from `expectedGeneration`, the receipt naming this operation for that step, with
+ * `roleId` gone from the recorded set. It writes nothing, and it never needs the assessment or the
+ * confirmation, because a proven replay is not a new removal. A row that moved further on is not a replay
+ * here: the change was superseded, and the caller reconciles instead.
+ */
+export async function replayRoleRemoval(
+  crowi: Crowi,
+  input: { operationId: Types.ObjectId; userId: Types.ObjectId; roleId: Types.ObjectId; expectedGeneration: number },
+): Promise<{ kind: 'accepted'; accepted: AcceptedActorCas } | { kind: 'not-replay' }> {
+  return guarded(MODULE, async () => {
+    const row = await readRow(crowi, input.userId);
+    const receipt = receiptOf(row);
+    if (row?.generation !== input.expectedGeneration + 1 || !isOwnReceipt(receipt, input.operationId, input.expectedGeneration)) {
+      return { kind: 'not-replay' as const };
+    }
+    if (receipt.roleIds.some((id) => id.equals(input.roleId))) return { kind: 'not-replay' as const };
+    return { kind: 'accepted' as const, accepted: mintAccepted(input.userId, receipt.generation, 'roleIds', sortedUnique(receipt.roleIds)) };
+  });
 }
 
 /**
@@ -324,6 +444,7 @@ async function casSet(
  * capability.
  */
 export async function compareAndSetRoleIds(crowi: Crowi, input: RoleIdsCasInput): Promise<ActorCasResult> {
+  if (!isObjectId(input?.operationId)) throw new AuthorizationModelValidationError(MODULE, 'operationId must be an ObjectId');
   return guarded(MODULE, async () => {
     if (input.kind === 'add-only') {
       const next = sortedUnique(input.next);
@@ -333,7 +454,7 @@ export async function compareAndSetRoleIds(crowi: Crowi, input: RoleIdsCasInput)
         const nextHex = new Set(next.map(hex));
         if (!current.roleIds.every((id) => nextHex.has(hex(id)))) return { kind: 'rejected', reason: 'not-a-superset' };
       }
-      return casSet(crowi, 'roleIds', input.userId, input.expectedGeneration, next);
+      return casSet(crowi, 'roleIds', input.userId, input.expectedGeneration, next, input.operationId);
     }
 
     const assessment = assessments.get(input.assessment);
@@ -351,16 +472,21 @@ export async function compareAndSetRoleIds(crowi: Crowi, input: RoleIdsCasInput)
 
     const current = await readRow(crowi, input.userId);
     if ((current?.generation ?? 0) !== input.expectedGeneration) {
-      // The removal's own replay: exactly one generation on, with the Role gone. A removal has no fixed
-      // target set to compare (it is derived from the row it read), so this is the strongest check there is.
-      if (current && current.generation === input.expectedGeneration + 1 && !current.roleIds.some((id) => id.equals(input.roleId))) {
-        return { kind: 'accepted', accepted: mintAccepted(input.userId, current.generation, 'roleIds', sortedUnique(current.roleIds)) };
+      // Only this operation's own receipt for this step makes a moved row its replay; the same result
+      // produced by another removal is a stale caller.
+      const receipt = receiptOf(current);
+      if (
+        current?.generation === input.expectedGeneration + 1 &&
+        isOwnReceipt(receipt, input.operationId, input.expectedGeneration) &&
+        !receipt.roleIds.some((id) => id.equals(input.roleId))
+      ) {
+        return { kind: 'accepted', accepted: mintAccepted(input.userId, receipt.generation, 'roleIds', sortedUnique(receipt.roleIds)) };
       }
       return { kind: 'stale', generation: current?.generation ?? 0 };
     }
     if (!current || !current.roleIds.some((id) => id.equals(input.roleId))) return { kind: 'rejected', reason: 'not-a-member' };
     const next = sortedUnique(current.roleIds.filter((id) => !id.equals(input.roleId)));
-    return casSet(crowi, 'roleIds', input.userId, input.expectedGeneration, next);
+    return casSet(crowi, 'roleIds', input.userId, input.expectedGeneration, next, input.operationId);
   });
 }
 
@@ -372,7 +498,7 @@ export async function compareAndSetClaims(
   return guarded(MODULE, async () => {
     const next = sortedUnique(input.next.map((claim) => claim.pageId));
     if (next.length > MAX_CLAIMS_PER_USER) return { kind: 'rejected', reason: 'claim-limit-exceeded' };
-    return casSet(crowi, 'claims', input.userId, input.expectedGeneration, next);
+    return casSet(crowi, 'claims', input.userId, input.expectedGeneration, next, null);
   });
 }
 

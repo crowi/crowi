@@ -56,7 +56,6 @@ export interface PageWriteSite {
 }
 
 const PHASE1_OPS: PageWriteOwnerLeaf = 'feature-rbac-phase1-authorization-operations';
-const ADMIN: PageWriteOwnerLeaf = 'feature-rbac-phase1-admin-and-recovery';
 const PHASE3: PageWriteOwnerLeaf = 'feature-rbac-phase3-mutation-levels';
 const PHASE4: PageWriteOwnerLeaf = 'feature-rbac-phase4-hierarchy-operations';
 const PHASE5: PageWriteOwnerLeaf = 'feature-rbac-phase5-realtime-revocation';
@@ -340,7 +339,7 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     closure: 'hard delete with redirect-stub cleanup; redirectTo pinned and both transition fields null in the interlock',
   }),
 
-  // ---- admin and recovery ----
+  // ---- page-history repair ----
   terminal({
     key: 'packages/api/src/service/page-history/repair.ts#claimAndAssignSequence:updateOne',
     file: 'packages/api/src/service/page-history/repair.ts',
@@ -351,7 +350,8 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     fields: ['historySequence', 'pendingHistoryEntry'],
     writesPinnedFields: false,
     reachability: 'maintenance',
-    ownerLeaf: ADMIN,
+    // Revision staging and reachability land together under one activation arm, so the repair scan moves with them.
+    ownerLeaf: PHASE3,
     closure: 'reachable-revision scan with a canonical-pointer CAS',
   }),
 

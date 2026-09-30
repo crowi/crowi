@@ -31,7 +31,13 @@ const makeRole = async (): Promise<Types.ObjectId> => {
 
 const join = async (roleId: Types.ObjectId, userId: Types.ObjectId) => {
   const state = await readUserAuthorizationState(crowi, userId);
-  const result = await compareAndSetRoleIds(crowi, { kind: 'add-only', userId, expectedGeneration: state.generation, next: [...state.roleIds, roleId] });
+  const result = await compareAndSetRoleIds(crowi, {
+    kind: 'add-only',
+    operationId: newId(),
+    userId,
+    expectedGeneration: state.generation,
+    next: [...state.roleIds, roleId],
+  });
   if (result.kind !== 'accepted') throw new Error('join');
 };
 
@@ -52,7 +58,7 @@ const snapshotInput = async (bindings: ReturnType<typeof binding>[], over: Recor
       expectedHeadRevision: null as LowercaseObjectIdHex | null,
       bindings: result.bindings,
       scope: { kind: 'page' as const, anchorPageId: newId() } as { kind: 'root' } | { kind: 'page'; anchorPageId: Types.ObjectId },
-      confirmation: { destructive: false } as { destructive: false } | { destructive: true; digest: never },
+      confirmation: { destructive: false } as { destructive: false } | { destructive: true; digest: never; reason: never },
       ...over,
     },
   };
@@ -283,7 +289,10 @@ describe('policy bindings', () => {
     it('rejects a mismatched destructive digest before manifest claim', async () => {
       const role = await makeRole();
       const { result, input } = await snapshotInput([binding('role', role, 'manage')]);
-      const outcome = await createSnapshot(crowi, { ...input, confirmation: { destructive: true, digest: 'e'.repeat(64) as never } });
+      const outcome = await createSnapshot(crowi, {
+        ...input,
+        confirmation: { destructive: true, digest: 'e'.repeat(64) as never, reason: 'no-actionable-manager' },
+      });
       expect(outcome).toEqual({ kind: 'destructive-confirmation-required', digest: result.digest, reason: 'no-actionable-manager' });
       expect(await collectionOf('pageaccesssnapshotmanifests').countDocuments({ policyId: input.policyId })).toBe(0);
     });
@@ -291,7 +300,10 @@ describe('policy bindings', () => {
     it('publishes a zero-manager snapshot only with destructive confirmation and the matching canonical digest', async () => {
       const role = await makeRole();
       const { result, input } = await snapshotInput([binding('role', role, 'manage')]);
-      const outcome = await createSnapshot(crowi, { ...input, confirmation: { destructive: true, digest: result.digest as never } });
+      const outcome = await createSnapshot(crowi, {
+        ...input,
+        confirmation: { destructive: true, digest: result.digest as never, reason: 'no-actionable-manager' },
+      });
       expect(outcome).toMatchObject({ kind: 'complete', ref: { policyId: input.policyId, digest: result.digest, bindingCount: 1 } });
       expect(await collectionOf('pageaccesssnapshotmanifests').countDocuments({ policyId: input.policyId })).toBe(1);
     });
@@ -376,9 +388,66 @@ describe('policy bindings', () => {
         ...input,
         policyId: (rootBefore as { _id: Types.ObjectId })._id,
         expectedHeadRevision: (rootBefore as { headRevision: LowercaseObjectIdHex }).headRevision,
-        confirmation: { destructive: true, digest: result.digest as never },
+        confirmation: { destructive: true, digest: result.digest as never, reason: 'root-everyone-lowered' },
       });
       expect(confirmed.kind).toBe('complete');
+    });
+
+    it('D-6 の同じ digest で root-everyone-lowered 確認後に no-actionable-manager へ変化すると拒否、正しい理由で成功', async () => {
+      // The root's predecessor grants `everyone: manage`; replacing it with one exact manager lowers everyone.
+      const manager = await makeUser(crowi);
+      const rootBefore = (await readPolicyByScope(crowi, { kind: 'root' })) as { _id: Types.ObjectId; headRevision: LowercaseObjectIdHex };
+      const { result, input } = await snapshotInput([binding('user', manager._id, 'manage')], {
+        scope: { kind: 'root' },
+        policyId: rootBefore._id,
+        expectedHeadRevision: rootBefore.headRevision,
+      });
+      expect(await createSnapshot(crowi, { ...input, confirmation: { destructive: false } })).toEqual({
+        kind: 'destructive-confirmation-required',
+        digest: result.digest,
+        reason: 'root-everyone-lowered',
+      });
+
+      // Between the confirmation and the submit the only manager stops being active: the same bindings now leave nobody able to manage.
+      await collectionOf('users').updateOne({ _id: manager._id }, { $set: { status: 3 } });
+      const shown = { destructive: true as const, digest: result.digest as never, reason: 'root-everyone-lowered' as const };
+      expect(await createSnapshot(crowi, { ...input, confirmation: shown })).toEqual({
+        kind: 'destructive-confirmation-required',
+        digest: result.digest,
+        reason: 'no-actionable-manager',
+      });
+      // Nothing was claimed for the confirmation given for the other reason.
+      expect(await collectionOf('pageaccesssnapshotmanifests').countDocuments({ policyId: rootBefore._id, policyRevision: input.policyRevision })).toBe(0);
+
+      // Confirming the reason that now applies, with the same digest, succeeds.
+      const confirmed = await createSnapshot(crowi, { ...input, confirmation: { ...shown, reason: 'no-actionable-manager' } });
+      expect(confirmed.kind).toBe('complete');
+    });
+
+    it('D-6 の確認理由の優先順と snapshot 再開', async () => {
+      // A root replacement that both leaves nobody able to manage and lowers everyone reports the first reason only.
+      await collectionOf('users').deleteMany({});
+      const role = await makeRole();
+      const rootBefore = (await readPolicyByScope(crowi, { kind: 'root' })) as { _id: Types.ObjectId; headRevision: LowercaseObjectIdHex };
+      const { result, input } = await snapshotInput([binding('role', role, 'manage')], {
+        scope: { kind: 'root' },
+        policyId: rootBefore._id,
+        expectedHeadRevision: rootBefore.headRevision,
+      });
+      expect(await createSnapshot(crowi, { ...input, confirmation: { destructive: false } })).toEqual({
+        kind: 'destructive-confirmation-required',
+        digest: result.digest,
+        reason: 'no-actionable-manager',
+      });
+      // The lower-priority reason does not cover it.
+      expect(
+        (await createSnapshot(crowi, { ...input, confirmation: { destructive: true, digest: result.digest as never, reason: 'root-everyone-lowered' } })).kind,
+      ).toBe('destructive-confirmation-required');
+      // The confirmed snapshot completes, and the same owner resumes it to the same ref.
+      const confirmation = { destructive: true as const, digest: result.digest as never, reason: 'no-actionable-manager' as const };
+      const first = await createSnapshot(crowi, { ...input, confirmation });
+      if (first.kind !== 'complete') throw new Error('expected complete');
+      expect(await createSnapshot(crowi, { ...input, confirmation })).toEqual({ kind: 'complete', ref: first.ref });
     });
 
     it('judges the root by its stored identity so a page scope declared for the root policy id cannot skip the confirmation', async () => {
@@ -397,7 +466,10 @@ describe('policy bindings', () => {
       });
       expect(await collectionOf('pageaccesssnapshotmanifests').countDocuments({ policyId: rootBefore._id, policyRevision: input.policyRevision })).toBe(0);
 
-      const confirmed = await createSnapshot(crowi, { ...input, confirmation: { destructive: true, digest: result.digest as never } });
+      const confirmed = await createSnapshot(crowi, {
+        ...input,
+        confirmation: { destructive: true, digest: result.digest as never, reason: 'root-everyone-lowered' },
+      });
       expect(confirmed.kind).toBe('complete');
     });
 

@@ -304,6 +304,8 @@ describe('accessPolicyBootstrap boot step (RFC-0026)', () => {
       'pagelinkclaims',
       'userauthorizationstates',
       'authorizationoperations',
+      'authorizationauditevents',
+      'roleexternalkeywritestates',
       'pages',
     ]);
     // Model compile alone never builds anything: every schema has both automatic behaviors off.

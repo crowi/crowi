@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { AuthorizationModelError } from 'src/models/authorization-model-support';
+import { ensureAuthorizationAuditEventIndexes } from 'src/models/authorization-audit-event';
 import { ensureAuthorizationOperationIndexes } from 'src/models/authorization-operation';
 import { type LowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
 import { ensurePageAccessGrantIndexes, readCurrentPolicyGrants, SnapshotIntegrityError } from 'src/models/page-access-grant';
@@ -10,6 +11,7 @@ import { ensurePageIndexes } from 'src/models/page';
 import { ensurePageLinkClaimIndexes } from 'src/models/page-link-claim';
 import { ensureEveryoneRoleAtBoot, ensureRoleIndexes, readEveryoneRole, RoleHealthError } from 'src/models/role';
 import { ensureRoleExternalKeyIndexes } from 'src/models/role-external-key';
+import { ensureRoleExternalKeyWriteStateIndexes } from 'src/models/role-external-key-write-state';
 import { ensureRoleMembershipIndexes } from 'src/models/role-membership';
 import { ensureUserAuthorizationStateIndexes } from 'src/models/user-authorization-state';
 import { createLogger } from 'src/util/logger';
@@ -44,7 +46,8 @@ function acceptRootBootstrapBindings(input: {
   if (validation.bindings.length !== 1) return null;
   const [only] = validation.bindings;
   if (only.principalType !== 'role' || only.principalId !== input.everyoneHex || only.level !== 'manage') return null;
-  return { destructive: true, digest: validation.digest };
+  // The only reason a fresh-install root can need confirming: nobody is able to manage it yet.
+  return { destructive: true, digest: validation.digest, reason: 'no-actionable-manager' };
 }
 
 /**
@@ -82,6 +85,8 @@ export async function ensureAccessPolicyBootstrap(crowi: Crowi): Promise<AccessP
   await ensurePageLinkClaimIndexes(crowi);
   await ensureUserAuthorizationStateIndexes(crowi);
   await ensureAuthorizationOperationIndexes(crowi);
+  await ensureAuthorizationAuditEventIndexes(crowi);
+  await ensureRoleExternalKeyWriteStateIndexes(crowi);
   await ensurePageIndexes(crowi);
 
   const ensured = await ensureEveryoneRoleAtBoot(crowi);

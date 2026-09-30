@@ -101,21 +101,24 @@ export async function reconcileRoleMembershipsForUser(crowi: Crowi, snapshot: Au
 export async function readRoleMemberships(
   crowi: Crowi,
   input: { roleId: Types.ObjectId; after?: Types.ObjectId; limit?: number },
-): Promise<{ items: readonly Readonly<{ userId: Types.ObjectId }>[]; next: Types.ObjectId | null }> {
+): Promise<{ items: readonly Readonly<{ userId: Types.ObjectId; actorGeneration: number }>[]; next: Types.ObjectId | null }> {
   const limit = resolveLimit(MODULE, input.limit, { fallback: MEMBERSHIP_PAGE_LIMIT, max: MEMBERSHIP_PAGE_MAX });
   return guarded(MODULE, async () => {
     const filter: Record<string, unknown> = { roleId: input.roleId, present: true };
     if (input.after) filter.userId = { $gt: input.after };
     const rows = await compileRoleMembership(crowi)
       .find(filter)
-      .select('userId')
+      .select('userId actorGeneration')
       .sort({ userId: 1 })
       .limit(limit + 1)
-      .lean<{ userId: Types.ObjectId }[]>()
+      .lean<{ userId: Types.ObjectId; actorGeneration: number }[]>()
       .exec();
     const page = rows.slice(0, limit);
     const next = rows.length > limit ? page[page.length - 1].userId : null;
-    return Object.freeze({ items: Object.freeze(page.map((row) => Object.freeze({ userId: row.userId }))), next });
+    return Object.freeze({
+      items: Object.freeze(page.map((row) => Object.freeze({ userId: row.userId, actorGeneration: row.actorGeneration }))),
+      next,
+    });
   });
 }
 

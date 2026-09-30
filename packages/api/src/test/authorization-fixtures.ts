@@ -8,7 +8,7 @@ import type Crowi from 'src/crowi';
 import { AuthorizationModelOperationalError } from 'src/models/authorization-model-support';
 import type { PolicySnapshotHead, PolicyScopeInput } from 'src/models/page-access-policy';
 import { insertHeadedPolicy } from 'src/models/page-access-policy';
-import type { LowercaseObjectIdHex } from 'src/models/page-access-canonical';
+import { canonicalizeBindings, type LowercaseObjectIdHex } from 'src/models/page-access-canonical';
 import { createSnapshot, validatePageAccessBindings, type UnvalidatedBinding } from 'src/service/page-access/policy-bindings';
 import { Fixture } from './setup';
 
@@ -31,7 +31,9 @@ export const collectionOf = (
     | 'pagelinkclaims'
     | 'userauthorizationstates'
     | 'authorizationoperations'
+    | 'authorizationauditevents'
     | 'roleexternalkeys'
+    | 'roleexternalkeywritestates'
     | 'pages'
     | 'users',
 ) => mongoose.connection.collection(name);
@@ -56,6 +58,22 @@ export async function clearCollections(...names: Parameters<typeof collectionOf>
   for (const name of names) await collectionOf(name).deleteMany({});
 }
 
+/**
+ * `createSnapshot` for a fixture that publishes whatever it is given: when the snapshot needs confirming, it
+ * confirms exactly the reason the snapshot asked for. Production code never confirms on anyone's behalf.
+ */
+export async function createConfirmedSnapshot(
+  crowi: Crowi,
+  input: Omit<Parameters<typeof createSnapshot>[1], 'confirmation'>,
+): ReturnType<typeof createSnapshot> {
+  // A page policy can only ever need confirming for `no-actionable-manager`, so one call covers it; a root
+  // policy that needs another reason is told so and confirmed with exactly that reason.
+  const digest = canonicalizeBindings(input.bindings).digest;
+  const first = await createSnapshot(crowi, { ...input, confirmation: { destructive: true, digest, reason: 'no-actionable-manager' } });
+  if (first.kind !== 'destructive-confirmation-required') return first;
+  return createSnapshot(crowi, { ...input, confirmation: { destructive: true, digest: first.digest, reason: first.reason } });
+}
+
 /** Publish a fully-headed policy for `scope` (a fresh anchor page by default) and return its head. */
 export async function publishPolicy(crowi: Crowi, bindings: readonly UnvalidatedBinding[], scope?: PolicyScopeInput): Promise<PolicySnapshotHead> {
   const validation = await validatePageAccessBindings(crowi, bindings);
@@ -63,15 +81,15 @@ export async function publishPolicy(crowi: Crowi, bindings: readonly Unvalidated
   const policyId = newId();
   const policyRevision = hexOf(newId()) as LowercaseObjectIdHex;
   const useScope: PolicyScopeInput = scope ?? { kind: 'page', anchorPageId: newId() };
-  const snapshot = await createSnapshot(crowi, {
+  const input = {
     policyId,
     policyRevision,
     ownerOperationId: newId(),
     expectedHeadRevision: null,
     bindings: validation.bindings,
     scope: useScope,
-    confirmation: { destructive: true, digest: validation.digest },
-  });
+  };
+  const snapshot = await createConfirmedSnapshot(crowi, input);
   if (snapshot.kind !== 'complete') throw new Error(`fixture snapshot not complete: ${snapshot.kind}`);
   const inserted = await insertHeadedPolicy(crowi, { policyId, scope: useScope, snapshotRef: snapshot.ref });
   if (inserted.kind !== 'inserted') throw new Error(`fixture policy not inserted: ${inserted.kind}`);
@@ -201,7 +219,13 @@ export async function joinRole(crowi: Crowi, roleId: Types.ObjectId, userId: Typ
   const { compareAndSetRoleIds, readUserAuthorizationState } = await import('src/models/user-authorization-state');
   for (let attempt = 0; attempt < 5; attempt++) {
     const state = await readUserAuthorizationState(crowi, userId);
-    const result = await compareAndSetRoleIds(crowi, { kind: 'add-only', userId, expectedGeneration: state.generation, next: [...state.roleIds, roleId] });
+    const result = await compareAndSetRoleIds(crowi, {
+      kind: 'add-only',
+      operationId: newId(),
+      userId,
+      expectedGeneration: state.generation,
+      next: [...state.roleIds, roleId],
+    });
     if (result.kind === 'accepted') return;
   }
   throw new Error('joinRole: could not win the actor CAS');
@@ -282,4 +306,17 @@ export async function insertBulkPolicies(
   await insertChunked('pageaccesssnapshotmanifests', manifests);
   await insertChunked('pageaccessgrants', grantRows);
   return ids;
+}
+
+/**
+ * Deactivate an ordinary Role the way the delete operation does: preflight, take the Role's
+ * administrative reservation for `operationId`, then write the tombstone that names it.
+ */
+export async function deactivateRoleAs(crowi: Crowi, roleId: Types.ObjectId, operationId: Types.ObjectId = newId()): Promise<string> {
+  const { preflightRoleDeactivation, reserveRoleAdminWrite, deactivateRole } = await import('src/models/role');
+  const preflight = await preflightRoleDeactivation(crowi, roleId);
+  if (preflight.kind !== 'clear') return preflight.kind;
+  const reserved = await reserveRoleAdminWrite(crowi, { roleId, operationId });
+  if (reserved !== 'reserved') return reserved;
+  return (await deactivateRole(crowi, { permit: preflight.permit, operationId })).kind;
 }

@@ -636,6 +636,24 @@ describe('Page write and Revision read registry gate', () => {
     }
   });
 
+  it('C-4 の ownerLeaf PHASE3 / landed false と Page writer 非追加', () => {
+    // The page-history repair site moved with Revision staging and reachability to the mutation-levels leaf, still not landed.
+    const repair = PAGE_WRITE_SITES.find((site) => site.key === 'packages/api/src/service/page-history/repair.ts#claimAndAssignSequence:updateOne');
+    expect(repair).toMatchObject({ ownerLeaf: 'feature-rbac-phase3-mutation-levels', landed: false, reachability: 'maintenance' });
+    // The admin leaf owns no Page write site, and none of its modules is a discovered Page writer.
+    expect(PAGE_WRITE_SITES.filter((site) => site.ownerLeaf === 'feature-rbac-phase1-admin-and-recovery')).toEqual([]);
+    const adminModules = [
+      'packages/api/src/service/page-access/admin-operations.ts',
+      'packages/api/src/service/page-access/admin-role-reads.ts',
+      'packages/api/src/service/page-access/recovery-inventory.ts',
+      'packages/api/src/service/page-access/admin-sweep.ts',
+      'packages/api/src/hono/handlers/admin/roles.ts',
+      'packages/api/src/hono/handlers/admin/access.ts',
+    ];
+    expect(pageScan.discovered.filter((found) => adminModules.includes(found.file)).map((found) => found.key)).toEqual([]);
+    expect(PAGE_WRITE_SITES.filter((site) => adminModules.includes(site.file))).toEqual([]);
+  });
+
   it('requires every user-reachable pinned-field site to be landed and interlocked while excluding maintenance-only sites from the marker-producer interlock condition', () => {
     const interlock = markerProducerInterlockSites();
     expect(interlock.length).toBeGreaterThan(5);

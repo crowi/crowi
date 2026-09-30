@@ -12,6 +12,7 @@ import {
   binding,
   clearCollections,
   collectionOf,
+  createConfirmedSnapshot,
   hexOf,
   insertRawPage,
   joinRole,
@@ -56,7 +57,7 @@ import {
   runLineageCleanup,
 } from './protected-page-write';
 import { PageWriteTargetMissingError } from 'src/models/page';
-import { createSnapshot, validatePageAccessBindings, type UnvalidatedBinding } from './policy-bindings';
+import { validatePageAccessBindings, type UnvalidatedBinding } from './policy-bindings';
 
 const pages = () => collectionOf('pages');
 const SRC = path.resolve(__dirname, '../..');
@@ -128,14 +129,13 @@ describe('protected Page write gateway', () => {
   async function replaceBindings(head: policyModel.PolicySnapshotHead, bindings: readonly UnvalidatedBinding[]) {
     const validation = await validatePageAccessBindings(crowi, bindings);
     if (validation.kind !== 'ok') throw new Error('bindings rejected');
-    const snapshot = await createSnapshot(crowi, {
+    const snapshot = await createConfirmedSnapshot(crowi, {
       policyId: head._id,
       policyRevision: hexOf(newId()) as LowercaseObjectIdHex,
       ownerOperationId: newId(),
       expectedHeadRevision: head.headRevision,
       bindings: validation.bindings,
       scope: head.anchorPageId ? { kind: 'page', anchorPageId: head.anchorPageId } : { kind: 'root' },
-      confirmation: { destructive: true, digest: validation.digest },
     });
     if (snapshot.kind !== 'complete') throw new Error(`snapshot ${snapshot.kind}`);
     expect(await policyModel.swapHead(crowi, head._id, head.headRevision, snapshot.ref)).toBe('ok');
@@ -540,6 +540,7 @@ describe('protected Page write gateway', () => {
       // While the saves are in flight the actor generation and the policy head both advance, without waiting for any of them.
       const actorMove = actorStateModel.compareAndSetRoleIds(crowi, {
         kind: 'add-only',
+        operationId: newId(),
         userId: actor._id,
         expectedGeneration: before.generation,
         next: [other],

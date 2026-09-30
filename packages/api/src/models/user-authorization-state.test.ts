@@ -33,7 +33,15 @@ const makeRole = async (name: string): Promise<Types.ObjectId> => {
 
 const addMember = async (roleId: Types.ObjectId, userId: Types.ObjectId): Promise<void> => {
   const state = await readUserAuthorizationState(crowi, userId);
-  accepted(await compareAndSetRoleIds(crowi, { kind: 'add-only', userId, expectedGeneration: state.generation, next: [...state.roleIds, roleId] }));
+  accepted(
+    await compareAndSetRoleIds(crowi, {
+      kind: 'add-only',
+      operationId: newId(),
+      userId,
+      expectedGeneration: state.generation,
+      next: [...state.roleIds, roleId],
+    }),
+  );
 };
 
 describe('UserAuthorizationState', () => {
@@ -83,21 +91,27 @@ describe('UserAuthorizationState', () => {
       const roleA = await makeRole('a');
       const roleB = await makeRole('b');
 
-      const first = await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [roleA] });
+      const operationId = newId();
+      const first = await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId, userId: user._id, expectedGeneration: 0, next: [roleA] });
       expect(first).toMatchObject({ kind: 'accepted', accepted: { userId: user._id, generation: 1, kind: 'roleIds' } });
       expect(accepted(first).target.map((t) => hexOf(t as Types.ObjectId))).toEqual([hexOf(roleA)]);
 
-      // Replay of the same generation-zero change: accepted again, with the same capability shape.
-      const replay = await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [roleA] });
+      // Replay of the same generation-zero change by the same operation: accepted again, with the same capability shape.
+      const replay = await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId, userId: user._id, expectedGeneration: 0, next: [roleA] });
       expect(replay).toMatchObject({ kind: 'accepted', accepted: { generation: 1, kind: 'roleIds' } });
+      // The same change from another operation is not a replay of this one.
+      expect(await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 0, next: [roleA] })).toEqual({
+        kind: 'stale',
+        generation: 1,
+      });
 
       // A different change from the stale generation is stale and carries no capability.
-      const stale = await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [roleB] });
+      const stale = await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 0, next: [roleB] });
       expect(stale).toEqual({ kind: 'stale', generation: 1 });
       expect('accepted' in stale).toBe(false);
 
       // A rejected result has no capability either.
-      const rejected = await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 1, next: [roleB] });
+      const rejected = await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 1, next: [roleB] });
       expect(rejected).toEqual({ kind: 'rejected', reason: 'not-a-superset' });
       expect('accepted' in rejected).toBe(false);
 
@@ -113,10 +127,12 @@ describe('UserAuthorizationState', () => {
       const roleA = await makeRole('a');
       const roleB = await makeRole('b');
 
+      // The two identical calls are one operation resent; the third is another operation.
+      const operationId = newId();
       const results = await Promise.all([
-        compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [roleA] }),
-        compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [roleA] }),
-        compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [roleB] }),
+        compareAndSetRoleIds(crowi, { kind: 'add-only', operationId, userId: user._id, expectedGeneration: 0, next: [roleA] }),
+        compareAndSetRoleIds(crowi, { kind: 'add-only', operationId, userId: user._id, expectedGeneration: 0, next: [roleA] }),
+        compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 0, next: [roleB] }),
       ]);
       expect(await states().countDocuments({ userId: user._id })).toBe(1);
       const row = await states().findOne({ userId: user._id });
@@ -137,13 +153,14 @@ describe('UserAuthorizationState', () => {
       const roleA = await makeRole('a');
       const roleB = await makeRole('b');
       const roleC = await makeRole('c');
-      accepted(await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [roleA] }));
+      accepted(await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 0, next: [roleA] }));
 
-      const applied = await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 1, next: [roleA, roleB] });
+      const operationId = newId();
+      const applied = await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId, userId: user._id, expectedGeneration: 1, next: [roleA, roleB] });
       expect(accepted(applied).generation).toBe(2);
 
-      // The same call again matches nothing (the row is at generation 2) and re-reads generation 2 with the same set.
-      const replay = await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 1, next: [roleA, roleB] });
+      // The same call again matches nothing (the row is at generation 2) and re-reads generation 2 with its own receipt.
+      const replay = await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId, userId: user._id, expectedGeneration: 1, next: [roleA, roleB] });
       expect(accepted(replay).generation).toBe(2);
       expect(
         accepted(replay)
@@ -152,12 +169,16 @@ describe('UserAuthorizationState', () => {
       ).toEqual([hexOf(roleA), hexOf(roleB)].sort());
 
       // A different set from the stale generation is stale, reporting the current generation.
-      expect(await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 1, next: [roleA, roleC] })).toEqual({
+      expect(
+        await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 1, next: [roleA, roleC] }),
+      ).toEqual({
         kind: 'stale',
         generation: 2,
       });
       // A generation that never existed is stale too.
-      expect(await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 9, next: [roleA, roleB] })).toEqual({
+      expect(
+        await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 9, next: [roleA, roleB] }),
+      ).toEqual({
         kind: 'stale',
         generation: 2,
       });
@@ -190,16 +211,18 @@ describe('UserAuthorizationState', () => {
     it('rejects the 65th role and 513th claim through sanctioned CAS and every public model bypass', async () => {
       const user = await makeUser(crowi);
       const roleIds = Array.from({ length: 65 }, () => newId());
-      expect(await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: roleIds })).toEqual({
+      expect(await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 0, next: roleIds })).toEqual({
         kind: 'rejected',
         reason: 'role-limit-exceeded',
       });
       expect(await states().countDocuments({ userId: user._id })).toBe(0);
 
       expect(
-        accepted(await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: roleIds.slice(0, 64) })).generation,
+        accepted(
+          await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 0, next: roleIds.slice(0, 64) }),
+        ).generation,
       ).toBe(1);
-      expect(await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 1, next: roleIds })).toEqual({
+      expect(await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 1, next: roleIds })).toEqual({
         kind: 'rejected',
         reason: 'role-limit-exceeded',
       });
@@ -217,6 +240,89 @@ describe('UserAuthorizationState', () => {
       const row = await states().findOne({ userId: user._id });
       expect(row?.roleIds).toHaveLength(64);
       expect(row?.claims).toHaveLength(512);
+    });
+  });
+
+  describe('operation receipts', () => {
+    it('D-3 の add / remove の自操作 replay、foreign winner、初回 insert race、assessment / confirmation 検証', async () => {
+      const user = await makeUser(crowi);
+      const [roleA, roleB] = [await makeRole('receipt-a'), await makeRole('receipt-b')];
+      const [mine, theirs] = [newId(), newId()];
+
+      // First insert race at generation 0: two operations submit the same set, exactly one wins.
+      const race = await Promise.all([
+        compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: mine, userId: user._id, expectedGeneration: 0, next: [roleA] }),
+        compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: theirs, userId: user._id, expectedGeneration: 0, next: [roleA] }),
+      ]);
+      expect(race.map((r) => r.kind).sort()).toEqual(['accepted', 'stale']);
+      const winner = race[0].kind === 'accepted' ? mine : theirs;
+      const loser = winner === mine ? theirs : mine;
+      // The receipt is the winner's: its resend is a replay, the loser's is not, although both asked for the same set.
+      expect(
+        accepted(await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: winner, userId: user._id, expectedGeneration: 0, next: [roleA] }))
+          .generation,
+      ).toBe(1);
+      expect(await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: loser, userId: user._id, expectedGeneration: 0, next: [roleA] })).toEqual({
+        kind: 'stale',
+        generation: 1,
+      });
+      expect(await stateModule.readRoleIdsCasEvidence(crowi, { userId: user._id, operationId: winner, expectedGeneration: 0 })).toMatchObject({
+        kind: 'own',
+        generation: 1,
+        currentGeneration: 1,
+      });
+      expect(await stateModule.readRoleIdsCasEvidence(crowi, { userId: user._id, operationId: loser, expectedGeneration: 0 })).toEqual({
+        kind: 'foreign',
+        generation: 1,
+      });
+      // The receipt is internal: the authoritative snapshot does not carry it.
+      expect(Object.keys(await readUserAuthorizationState(crowi, user._id)).sort()).toEqual(['claims', 'generation', 'roleIds', 'userId']);
+
+      // A removal that loses a manager needs the confirmation of exactly what it loses.
+      const other = await makeUser(crowi);
+      await publishPolicy(crowi, [binding('role', roleA, 'manage'), binding('user', other._id, 'read')]);
+      const assessed = await assessManagerLoss(crowi, { roleId: roleA, userId: user._id, expectedGeneration: 1 });
+      if (assessed.kind !== 'loss') throw new Error('expected loss');
+      const removal = (operationId: Types.ObjectId, confirm: boolean) =>
+        compareAndSetRoleIds(crowi, {
+          kind: 'remove',
+          operationId,
+          userId: user._id,
+          expectedGeneration: 1,
+          roleId: roleA,
+          assessment: assessed.assessment,
+          ...(confirm ? { confirmation: { destructive: true, digest: assessed.digest } } : {}),
+        });
+      const [remover, rival] = [newId(), newId()];
+      expect((await removal(remover, false)).kind).toBe('destructive-confirmation-required');
+      expect(accepted(await removal(remover, true)).generation).toBe(2);
+      // The rival from the same generation: without its own confirmation it is still asked to confirm, and with it it is
+      // stale — the remover's success is never its replay, and never a confirmation on its behalf.
+      expect((await removal(rival, false)).kind).toBe('destructive-confirmation-required');
+      expect(await removal(rival, true)).toEqual({ kind: 'stale', generation: 2 });
+      expect(await stateModule.replayRoleRemoval(crowi, { operationId: rival, userId: user._id, roleId: roleA, expectedGeneration: 1 })).toEqual({
+        kind: 'not-replay',
+      });
+      // The remover's own replay needs no assessment and yields the capability for the recorded set.
+      const replayed = await stateModule.replayRoleRemoval(crowi, { operationId: remover, userId: user._id, roleId: roleA, expectedGeneration: 1 });
+      expect(replayed).toMatchObject({ kind: 'accepted', accepted: { generation: 2, kind: 'roleIds' } });
+
+      // A claim write moves the generation on but keeps the receipt: still this operation's, now superseded.
+      accepted(await compareAndSetClaims(crowi, { userId: user._id, expectedGeneration: 2, next: [{ pageId: newId() }] }));
+      expect(await stateModule.readRoleIdsCasEvidence(crowi, { userId: user._id, operationId: remover, expectedGeneration: 1 })).toMatchObject({
+        kind: 'own',
+        generation: 2,
+        currentGeneration: 3,
+      });
+      expect(await stateModule.replayRoleRemoval(crowi, { operationId: remover, userId: user._id, roleId: roleA, expectedGeneration: 1 })).toEqual({
+        kind: 'not-replay',
+      });
+      // Another Role-set write replaces the receipt: from then on the remover has no evidence of its own.
+      accepted(await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 3, next: [roleB] }));
+      expect(await stateModule.readRoleIdsCasEvidence(crowi, { userId: user._id, operationId: remover, expectedGeneration: 1 })).toEqual({
+        kind: 'foreign',
+        generation: 4,
+      });
     });
   });
 
@@ -279,6 +385,7 @@ describe('UserAuthorizationState', () => {
 
       const noConfirmation = await compareAndSetRoleIds(crowi, {
         kind: 'remove',
+        operationId: newId(),
         userId: u1._id,
         expectedGeneration: state.generation,
         roleId,
@@ -287,6 +394,7 @@ describe('UserAuthorizationState', () => {
       expect(noConfirmation).toEqual({ kind: 'destructive-confirmation-required', digest: assessed.digest, reason: 'no-actionable-manager' });
       const declined = await compareAndSetRoleIds(crowi, {
         kind: 'remove',
+        operationId: newId(),
         userId: u1._id,
         expectedGeneration: state.generation,
         roleId,
@@ -296,6 +404,7 @@ describe('UserAuthorizationState', () => {
       expect(declined.kind).toBe('destructive-confirmation-required');
       const wrongDigest = await compareAndSetRoleIds(crowi, {
         kind: 'remove',
+        operationId: newId(),
         userId: u1._id,
         expectedGeneration: state.generation,
         roleId,
@@ -307,6 +416,7 @@ describe('UserAuthorizationState', () => {
 
       const confirmed = await compareAndSetRoleIds(crowi, {
         kind: 'remove',
+        operationId: newId(),
         userId: u1._id,
         expectedGeneration: state.generation,
         roleId,
@@ -325,7 +435,14 @@ describe('UserAuthorizationState', () => {
       await publishPolicy(crowi, [binding('role', roleId, 'manage')]);
       const state = await readUserAuthorizationState(crowi, u1._id);
       const assessed = await assessManagerLoss(crowi, { roleId, userId: u1._id, expectedGeneration: state.generation });
-      const removal = { kind: 'remove' as const, userId: u1._id, expectedGeneration: state.generation, roleId, assessment: assessed.assessment };
+      const removal = {
+        kind: 'remove' as const,
+        operationId: newId(),
+        userId: u1._id,
+        expectedGeneration: state.generation,
+        roleId,
+        assessment: assessed.assessment,
+      };
 
       const first = accepted(await compareAndSetRoleIds(crowi, removal));
       expect(first.generation).toBe(state.generation + 1);
@@ -339,8 +456,18 @@ describe('UserAuthorizationState', () => {
       const { roleId: role2, u1: v1 } = await setup();
       const before = await readUserAuthorizationState(crowi, v1._id);
       const assessment = (await assessManagerLoss(crowi, { roleId: role2, userId: v1._id, expectedGeneration: before.generation })).assessment;
+      const pairOperation = newId();
       const pair = await Promise.all(
-        [0, 1].map(() => compareAndSetRoleIds(crowi, { kind: 'remove', userId: v1._id, expectedGeneration: before.generation, roleId: role2, assessment })),
+        [0, 1].map(() =>
+          compareAndSetRoleIds(crowi, {
+            kind: 'remove',
+            operationId: pairOperation,
+            userId: v1._id,
+            expectedGeneration: before.generation,
+            roleId: role2,
+            assessment,
+          }),
+        ),
       );
       expect(pair.map((r) => accepted(r).generation)).toEqual([before.generation + 1, before.generation + 1]);
 
@@ -358,6 +485,7 @@ describe('UserAuthorizationState', () => {
       expect(assessed.kind).toBe('none');
       const removed = await compareAndSetRoleIds(crowi, {
         kind: 'remove',
+        operationId: newId(),
         userId: u1._id,
         expectedGeneration: state.generation,
         roleId,
@@ -369,7 +497,9 @@ describe('UserAuthorizationState', () => {
       const other = await makeRole('extra');
       const after = await readUserAuthorizationState(crowi, u1._id);
       expect(
-        accepted(await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: u1._id, expectedGeneration: after.generation, next: [other] })).generation,
+        accepted(
+          await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: u1._id, expectedGeneration: after.generation, next: [other] }),
+        ).generation,
       ).toBe(after.generation + 1);
     });
 
@@ -393,7 +523,13 @@ describe('UserAuthorizationState', () => {
       const otherRole = await makeRole('other');
       await addMember(otherRole, u1._id);
       const fresh = await readUserAuthorizationState(crowi, u1._id);
-      const base = { kind: 'remove' as const, roleId, assessment: assessed.assessment, confirmation: { destructive: true, digest: assessed.digest } };
+      const base = {
+        kind: 'remove' as const,
+        operationId: newId(),
+        roleId,
+        assessment: assessed.assessment,
+        confirmation: { destructive: true, digest: assessed.digest },
+      };
       expect(await compareAndSetRoleIds(crowi, { ...base, userId: u2._id, expectedGeneration: state.generation })).toEqual({
         kind: 'rejected',
         reason: 'assessment-mismatch',
@@ -434,10 +570,11 @@ describe('UserAuthorizationState', () => {
       const roleId = await makeRole('crash');
       const page = newId();
       // The role CAS is accepted, then the process "crashes" before the relation write.
-      accepted(await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [roleId] }));
+      const operationId = newId();
+      accepted(await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId, userId: user._id, expectedGeneration: 0, next: [roleId] }));
       // Meanwhile a claim CAS moves the generation on, so replaying the role change is now stale.
       accepted(await compareAndSetClaims(crowi, { userId: user._id, expectedGeneration: 1, next: [{ pageId: page }] }));
-      expect(await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [roleId] })).toEqual({
+      expect(await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId, userId: user._id, expectedGeneration: 0, next: [roleId] })).toEqual({
         kind: 'stale',
         generation: 2,
       });
@@ -457,7 +594,7 @@ describe('UserAuthorizationState', () => {
       const kept = await makeRole('kept');
       const stale = await makeRole('stale');
       const newer = await makeRole('newer');
-      accepted(await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [kept] }));
+      accepted(await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 0, next: [kept] }));
 
       // A row for a Role the snapshot lacks, older than the snapshot: it becomes a tombstone.
       await memberships().insertOne({ roleId: stale, userId: user._id, present: true, actorGeneration: 0, createdAt: new Date() });
@@ -475,7 +612,9 @@ describe('UserAuthorizationState', () => {
       const user = await makeUser(crowi);
       const roleId = await makeRole('capable');
       const page = newId();
-      const roleCas = accepted(await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: user._id, expectedGeneration: 0, next: [roleId] }));
+      const roleCas = accepted(
+        await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: user._id, expectedGeneration: 0, next: [roleId] }),
+      );
       const claimCas = accepted(await compareAndSetClaims(crowi, { userId: user._id, expectedGeneration: 1, next: [{ pageId: page }] }));
       expect(await addRoleMembership(crowi, { roleId, accepted: roleCas })).toEqual({ kind: 'applied' });
       expect(await addPageLinkClaim(crowi, { pageId: page, accepted: claimCas })).toEqual({ kind: 'applied' });

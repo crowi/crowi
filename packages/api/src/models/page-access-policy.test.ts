@@ -7,6 +7,7 @@ import {
   captureQueries,
   clearCollections,
   collectionOf,
+  createConfirmedSnapshot,
   hexOf,
   makeUser,
   newId,
@@ -33,14 +34,13 @@ const snapshotFor = async (
 ): Promise<CompletePolicySnapshotRef> => {
   const validation = await validatePageAccessBindings(crowi, bindings);
   if (validation.kind !== 'ok') throw new Error('bindings');
-  const result = await createSnapshot(crowi, {
+  const result = await createConfirmedSnapshot(crowi, {
     policyId,
     policyRevision: hexOf(newId()) as LowercaseObjectIdHex,
     ownerOperationId: newId(),
     expectedHeadRevision: options.predecessor ?? null,
     bindings: validation.bindings,
     scope: options.scope ?? { kind: 'page', anchorPageId: newId() },
-    confirmation: { destructive: true, digest: validation.digest },
   });
   if (result.kind !== 'complete') throw new Error(`snapshot ${result.kind}`);
   return result.ref;
@@ -290,7 +290,10 @@ describe('PageAccessPolicy', () => {
         expect(required).toEqual({ kind: 'destructive-confirmation-required', digest: validation.digest, reason: 'predecessor-unreadable' });
         expect(await manifests().countDocuments({ policyId: head._id, policyRevision })).toBe(0);
 
-        const confirmed = await createSnapshot(crowi, { ...attempt, confirmation: { destructive: true, digest: validation.digest } });
+        const confirmed = await createSnapshot(crowi, {
+          ...attempt,
+          confirmation: { destructive: true, digest: validation.digest, reason: 'predecessor-unreadable' },
+        });
         if (confirmed.kind !== 'complete') throw new Error('confirmed snapshot');
         expect(await swapHead(crowi, head._id, expectedHeadRevision, confirmed.ref)).toBe('ok');
         const repaired = await readCurrentPolicy(crowi, head._id);
@@ -312,14 +315,13 @@ describe('PageAccessPolicy', () => {
     /** A complete, unowned, unpublished root snapshot: exactly what a boot that crashed after `complete` leaves behind. */
     const orphanRootSnapshot = async () => {
       const validation = await rootBindings();
-      const result = await createSnapshot(crowi, {
+      const result = await createConfirmedSnapshot(crowi, {
         policyId: newId(),
         policyRevision: hexOf(newId()) as LowercaseObjectIdHex,
         ownerOperationId: null,
         expectedHeadRevision: null,
         bindings: validation.bindings,
         scope: { kind: 'root' },
-        confirmation: { destructive: true, digest: validation.digest },
       });
       if (result.kind !== 'complete') throw new Error(`orphan snapshot ${result.kind}`);
       return result.ref;
@@ -370,14 +372,13 @@ describe('PageAccessPolicy', () => {
 
       // Replaying the orphan's identity is refused: an unowned snapshot is never resumed.
       const validation = await rootBindings();
-      const replay = await createSnapshot(crowi, {
+      const replay = await createConfirmedSnapshot(crowi, {
         policyId: orphan?.policyId,
         policyRevision: orphan?.policyRevision,
         ownerOperationId: null,
         expectedHeadRevision: null,
         bindings: validation.bindings,
         scope: { kind: 'root' },
-        confirmation: { destructive: true, digest: validation.digest },
       });
       expect(replay).toEqual({ kind: 'conflict', reason: 'null-owner-no-resume' });
     });

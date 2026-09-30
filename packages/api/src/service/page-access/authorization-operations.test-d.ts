@@ -89,3 +89,9 @@ export type FreshStartPermitTypeAssertions = [
   DefaultMapIsTheMappedType,
   KindListCoversTheUnion,
 ];
+
+// Case: D-2a の external-key-write-uncertain を返す DurableIntentEvidenceInspector が型適合、未知 code は拒否
+// An inspector may report an external-key command whose outcome was never recorded; any other code is outside the closed set.
+export const uncertainInspector: DurableIntentEvidenceInspector = async () => ({ kind: 'indeterminate', code: 'external-key-write-uncertain' });
+// @ts-expect-error an unknown indeterminate code is refused
+export const unknownCodeInspector: DurableIntentEvidenceInspector = async () => ({ kind: 'indeterminate', code: 'external-key-maybe' });

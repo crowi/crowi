@@ -4,6 +4,7 @@ import {
   captureQueries,
   clearCollections,
   collectionOf,
+  deactivateRoleAs,
   hexOf,
   makeUser,
   newId,
@@ -13,6 +14,8 @@ import {
 } from 'src/test/authorization-fixtures';
 import * as roleModule from './role';
 import {
+  applyRoleWrite,
+  checkRoleAdminWriteAvailability,
   createRole,
   deactivateRole,
   ensureEveryoneRoleAtBoot,
@@ -20,7 +23,12 @@ import {
   preflightRoleDeactivation,
   readActiveRoles,
   readEveryoneRole,
+  readRoleAdminWriteEvidence,
+  readRoleDeactivationState,
+  releaseRoleAdminReservation,
   renameRole,
+  reserveRoleAdminWrite,
+  type RoleDeactivationPermit,
   RoleHealthError,
   updateRolePresentation,
 } from './role';
@@ -41,6 +49,12 @@ const seedRoles = async (count: number, prefix = 'seed') => {
     createdAt: new Date(),
   }));
   if (docs.length > 0) await roles().insertMany(docs);
+};
+
+/** Deactivate the way the delete operation does: take the Role's reservation for one operation, then tombstone under it. */
+const deactivateReserved = async (permit: RoleDeactivationPermit, operationId: Types.ObjectId = newId()) => {
+  await reserveRoleAdminWrite(crowi, { roleId: permit.roleId, operationId });
+  return deactivateRole(crowi, { permit, operationId });
 };
 
 /** Drop every ordinary Role but keep the protected `everyone` the boot created. */
@@ -91,7 +105,7 @@ describe('Role', () => {
       const preflight = await preflightRoleDeactivation(crowi, (created as { role: { _id: Types.ObjectId } }).role._id);
       expect(preflight.kind).toBe('clear');
       if (preflight.kind !== 'clear') throw new Error('unreachable');
-      expect((await deactivateRole(crowi, { permit: preflight.permit })).kind).toBe('deactivated');
+      expect((await deactivateReserved(preflight.permit)).kind).toBe('deactivated');
       expect((await createRole(crowi, { displayName: 'Fits Again' })).kind).toBe('created');
 
       // The generated tombstone name is in a namespace the normalizer refuses, so it can never collide with a real name.
@@ -120,7 +134,7 @@ describe('Role', () => {
       const extra = listed.find((r) => r.normalizedName.startsWith('racer'));
       const preflight = await preflightRoleDeactivation(crowi, extra?._id as Types.ObjectId);
       if (preflight.kind !== 'clear') throw new Error('expected a clear preflight');
-      expect((await deactivateRole(crowi, { permit: preflight.permit })).kind).toBe('deactivated');
+      expect((await deactivateReserved(preflight.permit)).kind).toBe('deactivated');
     });
 
     it('returns a retryable duplicate during create deactivate contention without creating two active names', async () => {
@@ -129,10 +143,7 @@ describe('Role', () => {
       const preflight = await preflightRoleDeactivation(crowi, first.role._id);
       if (preflight.kind !== 'clear') throw new Error('expected a clear preflight');
 
-      const [recreated, deactivated] = await Promise.all([
-        createRole(crowi, { displayName: 'Contended' }),
-        deactivateRole(crowi, { permit: preflight.permit }),
-      ]);
+      const [recreated, deactivated] = await Promise.all([createRole(crowi, { displayName: 'Contended' }), deactivateReserved(preflight.permit)]);
       expect(deactivated.kind).toBe('deactivated');
       expect(['created', 'duplicate-name']).toContain(recreated.kind);
 
@@ -149,11 +160,11 @@ describe('Role', () => {
       if (editors.kind !== 'created') throw new Error('expected created');
       const preflight = await preflightRoleDeactivation(crowi, editors.role._id);
       if (preflight.kind !== 'clear') throw new Error('expected a clear preflight');
-      expect(await deactivateRole(crowi, { permit: preflight.permit })).toEqual({ kind: 'deactivated' });
+      expect(await deactivateReserved(preflight.permit)).toEqual({ kind: 'deactivated' });
 
       const row = await roles().findOne({ _id: editors.role._id });
       expect(row).toMatchObject({ displayName: 'Editors', status: 'inactive', normalizedName: `inactive:${hexOf(editors.role._id)}` });
-      expect(await deactivateRole(crowi, { permit: preflight.permit })).toEqual({ kind: 'already-inactive' });
+      expect(await deactivateReserved(preflight.permit)).toEqual({ kind: 'already-inactive' });
 
       const recreated = await createRole(crowi, { displayName: 'Editors' });
       if (recreated.kind !== 'created') throw new Error('expected created');
@@ -175,7 +186,7 @@ describe('Role', () => {
       if (ordinary.kind !== 'created') throw new Error('expected created');
       const preflight = await preflightRoleDeactivation(crowi, ordinary.role._id);
       if (preflight.kind !== 'clear') throw new Error('expected a clear preflight');
-      await deactivateRole(crowi, { permit: preflight.permit });
+      await deactivateReserved(preflight.permit);
       expect(await preflightRoleDeactivation(crowi, ordinary.role._id)).toEqual({ kind: 'already-inactive' });
       expect(
         await renameRole(crowi, { roleId: ordinary.role._id, expectedNormalizedName: `inactive:${hexOf(ordinary.role._id)}`, displayName: 'Back' }),
@@ -218,7 +229,7 @@ describe('Role', () => {
         m.assessManagerLoss(crowi, { roleId, userId: member._id, expectedGeneration: state.generation }),
       );
       expect(assessed.kind).toBe('none');
-      const cas = await compareAndSetRoleIds(crowi, { kind: 'add-only', userId: member._id, expectedGeneration: 0, next: [roleId] });
+      const cas = await compareAndSetRoleIds(crowi, { kind: 'add-only', operationId: newId(), userId: member._id, expectedGeneration: 0, next: [roleId] });
       expect(cas.kind).toBe('accepted');
       expect(await preflightRoleDeactivation(crowi, roleId)).toMatchObject({ kind: 'in-use', members: true, policies: [] });
     });
@@ -226,7 +237,7 @@ describe('Role', () => {
     it('keeps a permit from being forged out of a role id', async () => {
       const created = await createRole(crowi, { displayName: 'Forgery' });
       if (created.kind !== 'created') throw new Error('expected created');
-      await expect(deactivateRole(crowi, { permit: { roleId: created.role._id } as never })).rejects.toThrow(/permit/);
+      await expect(deactivateRole(crowi, { permit: { roleId: created.role._id } as never, operationId: newId() })).rejects.toThrow(/permit/);
       expect((await roles().findOne({ _id: created.role._id }))?.status).toBe('active');
     });
   });
@@ -378,6 +389,161 @@ describe('Role', () => {
       }
       recorded.restore();
       expect(recorded.records).toHaveLength(0);
+    });
+  });
+
+  describe('administrative writes', () => {
+    const operations = () => collectionOf('authorizationoperations');
+    /** An operation row as another admin request left it: still running, or finished. */
+    const operationIn = async (state: 'pending' | 'succeeded' | 'failed'): Promise<Types.ObjectId> => {
+      const _id = newId();
+      await operations().insertOne({
+        _id,
+        kind: 'role-write',
+        state,
+        actorKey: 'a',
+        command: 'c',
+        idempotencyKey: hexOf(_id),
+        requestFingerprint: 'f'.repeat(64),
+        intent: {},
+      });
+      return _id;
+    };
+    afterEach(async () => {
+      await clearCollections('authorizationoperations');
+    });
+
+    it('D-2a の create 固定 ID、update 単一 CAS、予約 owner の交代拒否と terminal 後交代', async () => {
+      // A create inserts the operation's pre-chosen id with its receipt in the same write; running it again is its replay.
+      const creator = await operationIn('pending');
+      const roleId = newId();
+      const create = { action: 'create' as const, roleId, values: { displayName: 'Fixed Id', description: 'd' } };
+      const created = await applyRoleWrite(crowi, { operationId: creator, intent: create });
+      expect(created).toMatchObject({ kind: 'applied', result: { id: hexOf(roleId), normalizedName: 'fixed id', description: 'd', status: 'active' } });
+      expect(await roles().findOne({ _id: roleId })).toMatchObject({ adminWrite: { operationId: creator, phase: 'applied' } });
+      expect(await applyRoleWrite(crowi, { operationId: creator, intent: create })).toEqual(created);
+      // The same name from another operation, with another id, is a duplicate, not this create's replay.
+      expect(await applyRoleWrite(crowi, { operationId: newId(), intent: { ...create, roleId: newId() } })).toEqual({ kind: 'duplicate-name' });
+      expect(await readRoleAdminWriteEvidence(crowi, { roleId, operationId: creator })).toMatchObject({ kind: 'applied' });
+      expect(await readRoleAdminWriteEvidence(crowi, { roleId, operationId: newId() })).toEqual({ kind: 'foreign' });
+
+      // While the creator is pending, nobody else may take the Role — not even after a lease would have expired.
+      const updater = await operationIn('pending');
+      expect(await checkRoleAdminWriteAvailability(crowi, { roleId, operationId: updater })).toBe('busy');
+      expect(await reserveRoleAdminWrite(crowi, { roleId, operationId: updater })).toBe('busy');
+      // A holder whose operation vanished is never replaced either.
+      await operations().deleteOne({ _id: creator });
+      expect(await reserveRoleAdminWrite(crowi, { roleId, operationId: updater })).toBe('busy');
+      // Once the holder is known to be finished, the next operation takes its place.
+      await operations().insertOne({
+        _id: creator,
+        kind: 'role-write',
+        state: 'succeeded',
+        actorKey: 'a',
+        command: 'c',
+        idempotencyKey: 'k',
+        requestFingerprint: 'f'.repeat(64),
+        intent: {},
+      });
+      expect(await checkRoleAdminWriteAvailability(crowi, { roleId, operationId: updater })).toBe('ready');
+      expect(await reserveRoleAdminWrite(crowi, { roleId, operationId: updater })).toBe('reserved');
+      expect(await reserveRoleAdminWrite(crowi, { roleId, operationId: updater })).toBe('reserved');
+      expect(await readRoleAdminWriteEvidence(crowi, { roleId, operationId: updater })).toEqual({ kind: 'reserved' });
+
+      // The update — rename and presentation together — is one compare-and-set on the reservation and the identity read.
+      const recorded = captureQueries();
+      const updated = await applyRoleWrite(crowi, {
+        operationId: updater,
+        intent: { action: 'update', roleId, expectedNormalizedName: 'fixed id', values: { displayName: 'Renamed', order: 7 } },
+      });
+      recorded.restore();
+      expect(updated).toMatchObject({ kind: 'applied', result: { displayName: 'Renamed', normalizedName: 'renamed', order: 7, description: 'd' } });
+      expect(recorded.records.filter((r) => r.op === 'updateOne')).toHaveLength(1);
+      expect(await roles().findOne({ _id: roleId })).toMatchObject({
+        displayName: 'Renamed',
+        order: 7,
+        adminWrite: { operationId: updater, phase: 'applied' },
+      });
+      // A rename against an identity that is no longer current is stale.
+      const stale = await operationIn('pending');
+      await operations().updateOne({ _id: updater }, { $set: { state: 'succeeded' } });
+      expect(await reserveRoleAdminWrite(crowi, { roleId, operationId: stale })).toBe('reserved');
+      expect(
+        await applyRoleWrite(crowi, {
+          operationId: stale,
+          intent: { action: 'update', roleId, expectedNormalizedName: 'fixed id', values: { displayName: 'Again' } },
+        }),
+      ).toEqual({ kind: 'stale-identity' });
+      // An unused reservation is given back only by its owner.
+      expect(await releaseRoleAdminReservation(crowi, { roleId, operationId: newId() })).toBe('not-held');
+      expect(await releaseRoleAdminReservation(crowi, { roleId, operationId: stale })).toBe('released');
+      expect(await readRoleAdminWriteEvidence(crowi, { roleId, operationId: stale })).toEqual({ kind: 'absent' });
+    });
+
+    it('D-4 の2削除が preflight を通っても owner 一致の操作だけ成功、旧 tombstone の owner 不在', async () => {
+      const created = await createRole(crowi, { displayName: 'Twice Deleted' });
+      if (created.kind !== 'created') throw new Error('expected created');
+      const roleId = created.role._id;
+      const [first, second] = [await operationIn('pending'), await operationIn('pending')];
+      // Both deletes pass the preflight; only one can hold the reservation, and only its tombstone is written.
+      const [p1, p2] = [await preflightRoleDeactivation(crowi, roleId), await preflightRoleDeactivation(crowi, roleId)];
+      if (p1.kind !== 'clear' || p2.kind !== 'clear') throw new Error('expected clear preflights');
+      expect(await reserveRoleAdminWrite(crowi, { roleId, operationId: first })).toBe('reserved');
+      expect(await reserveRoleAdminWrite(crowi, { roleId, operationId: second })).toBe('busy');
+      expect(await deactivateRole(crowi, { permit: p2.permit, operationId: second })).toEqual({ kind: 'not-reserved' });
+      expect(await deactivateRole(crowi, { permit: p1.permit, operationId: first })).toEqual({ kind: 'deactivated' });
+      expect(await readRoleDeactivationState(crowi, roleId)).toEqual({ kind: 'inactive', deactivatedByOperationId: first });
+      // The loser, even after the winner finished, finds an inactive Role that is not its own.
+      await operations().updateOne({ _id: first }, { $set: { state: 'succeeded' } });
+      expect(await reserveRoleAdminWrite(crowi, { roleId, operationId: second })).toBe('inactive');
+      expect(await deactivateRole(crowi, { permit: p2.permit, operationId: second })).toEqual({ kind: 'already-inactive' });
+
+      // A tombstone written before operations owned deletion names no operation.
+      const legacy = await createRole(crowi, { displayName: 'Legacy Tombstone' });
+      if (legacy.kind !== 'created') throw new Error('expected created');
+      await roles().updateOne(
+        { _id: legacy.role._id },
+        { $set: { status: 'inactive', normalizedName: `inactive:${hexOf(legacy.role._id)}` }, $unset: { deactivatedByOperationId: '' } },
+      );
+      expect(await readRoleDeactivationState(crowi, legacy.role._id)).toEqual({ kind: 'inactive', deactivatedByOperationId: null });
+      expect(await readRoleDeactivationState(crowi, newId())).toEqual({ kind: 'missing' });
+    });
+
+    it('C-4 R-1 の少数同時 create による超過、続く create の cap 拒否と無効化による復帰', async () => {
+      await seedRoles(1020);
+      const racers = Array.from({ length: 8 }, (_, i) => ({ operationId: newId(), roleId: newId(), name: `Admin Racer ${i}` }));
+      const results = await Promise.all(
+        racers.map((r) =>
+          applyRoleWrite(crowi, { operationId: r.operationId, intent: { action: 'create', roleId: r.roleId, values: { displayName: r.name } } }),
+        ),
+      );
+      const applied = results.filter((r) => r.kind === 'applied').length;
+      // Racers that each saw the count below the cap may overshoot it, but never by more than their number.
+      expect(applied).toBeGreaterThanOrEqual(3);
+      const active = await roles().countDocuments({ status: 'active' });
+      expect(active).toBeLessThanOrEqual(1024 + 8);
+      // Past the cap, an ordinary create is refused.
+      const after = { operationId: newId(), roleId: newId() };
+      if (active >= 1024) {
+        expect(
+          await applyRoleWrite(crowi, {
+            operationId: after.operationId,
+            intent: { action: 'create', roleId: after.roleId, values: { displayName: 'Too Many' } },
+          }),
+        ).toEqual({
+          kind: 'limit-exceeded',
+        });
+      }
+      // Deactivating Roles brings the count back under the cap, and the next create succeeds.
+      const overshoot = active - 1023;
+      const victims = await roles()
+        .find({ status: 'active', normalizedName: /^seed-/ })
+        .limit(Math.max(overshoot, 1))
+        .toArray();
+      for (const victim of victims) expect(await deactivateRoleAs(crowi, victim._id as Types.ObjectId)).toBe('deactivated');
+      expect(
+        (await applyRoleWrite(crowi, { operationId: newId(), intent: { action: 'create', roleId: newId(), values: { displayName: 'Fits Again' } } })).kind,
+      ).toBe('applied');
     });
   });
 

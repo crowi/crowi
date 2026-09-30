@@ -27,7 +27,11 @@ export type DurableIntentEvidence =
   | { kind: 'applied-superseded' }
   | { kind: 'prepared-only' }
   | { kind: 'absent' }
-  | { kind: 'indeterminate'; code: 'missing-predecessor' | 'cyclic-predecessor' | 'corrupt-evidence' };
+  | {
+      kind: 'indeterminate';
+      /** `external-key-write-uncertain`: an external-key command was issued and its outcome was never recorded. */
+      code: 'missing-predecessor' | 'cyclic-predecessor' | 'corrupt-evidence' | 'external-key-write-uncertain';
+    };
 
 export type DurableIntentEvidenceInspector = (crowi: Crowi, operation: AuthorizationOperationDocument) => Promise<DurableIntentEvidence>;
 

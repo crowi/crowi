@@ -35,7 +35,12 @@ export type BindingValidationErrorCode =
   | 'inactive-principal'
   | 'everyone-invalid';
 
-export type SnapshotConfirmation = { destructive: false } | { destructive: true; digest: CanonicalBindingDigest };
+/**
+ * A destructive confirmation is bound to both the exact bindings (their canonical digest) and the reason
+ * the caller was shown: a confirmation given for one reason never covers a different one, even for the
+ * same bindings.
+ */
+export type SnapshotConfirmation = { destructive: false } | { destructive: true; digest: CanonicalBindingDigest; reason: DestructiveReason };
 
 export type ValidateBindingsResult =
   | {
@@ -250,7 +255,10 @@ export async function createSnapshot(crowi: Crowi, input: CreateSnapshotInput): 
   const canonical = canonicalizeBindings(input.bindings);
 
   const reason = await destructiveReason(crowi, input, canonical.sorted);
-  if (reason !== null && !(input.confirmation?.destructive === true && input.confirmation.digest === canonical.digest)) {
+  if (
+    reason !== null &&
+    !(input.confirmation?.destructive === true && input.confirmation.digest === canonical.digest && input.confirmation.reason === reason)
+  ) {
     return { kind: 'destructive-confirmation-required', digest: canonical.digest, reason };
   }
 
