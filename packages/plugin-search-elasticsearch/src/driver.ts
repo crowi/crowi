@@ -13,7 +13,7 @@ import { Client } from '@elastic/elasticsearch';
 type ClientOptions = NonNullable<ConstructorParameters<typeof Client>[0]>;
 import type { SearchDriver, SearchHits, SearchQuery, SearchableDoc, PluginLogger, StateCell } from '@crowi/plugin-api';
 import { parseQuery } from './parse-query';
-import { buildSearchBody, type FunctionScoreParams } from './query-builder';
+import { accessClaimKey, buildSearchBody, type FunctionScoreParams } from './query-builder';
 import defaultMapping from './mappings/default.json';
 import kuromojiOverlay from './mappings/kuromoji.json';
 import sudachiOverlay from './mappings/sudachi.json';
@@ -76,6 +76,11 @@ export interface PageStreamDoc {
   updatedAt?: Date;
   /** RFC-0020 — denormalized kind hint; `'artifact'` empties `body` (see `pageStreamDocToEsSource`). */
   contentType?: string;
+  /** The Page's effective access policy; its string form is indexed. */
+  effectiveAccessPolicyId?: { toString(): string } | string | null;
+  accessGeneration?: number | null;
+  /** Carried by the stream; never a reason to skip a page (the API hides marked pages). */
+  accessPolicyTransition?: unknown;
 }
 
 export interface ElasticsearchDriver extends SearchDriver {
@@ -193,21 +198,37 @@ export function createElasticsearchDriver(cell: StateCell<ESDriverState>, deps: 
       return requireClient(cell.get().client);
     },
 
+    supportsAuthorizationFilter: true,
+
+    async isIndexingAvailable(): Promise<boolean> {
+      return cell.withValue((state) => checkUsableIndex(state.client, state.aliasName, log));
+    },
+
     async index(doc: SearchableDoc): Promise<void> {
       return cell.withValue(async (state) => {
-        const { client, aliasName } = snapshot(state);
+        const { client, aliasName } = state;
+        if (!client || !(await checkUsableIndex(client, aliasName, log))) return;
         const source = docToEsSource(doc);
-        await client.index({
-          index: aliasName,
-          id: doc.id,
-          document: source as unknown as Record<string, unknown>,
-        });
+        if (!(await ensureAuthorizationMapping(client, aliasName, log))) return;
+        try {
+          await client.index({
+            index: aliasName,
+            id: doc.id,
+            document: source as unknown as Record<string, unknown>,
+            // Never let a write auto-create a concrete index under the alias name.
+            require_alias: true,
+          });
+        } catch (err) {
+          if (isNotFoundError(err) && !(await checkUsableIndex(client, aliasName, log))) return;
+          throw err;
+        }
       });
     },
 
     async remove(id: string): Promise<void> {
       return cell.withValue(async (state) => {
-        const { client, aliasName } = snapshot(state);
+        const { client, aliasName } = state;
+        if (!client || !(await checkUsableIndex(client, aliasName, log))) return;
         try {
           await client.delete({ index: aliasName, id });
         } catch (err) {
@@ -241,6 +262,7 @@ export function createElasticsearchDriver(cell: StateCell<ESDriverState>, deps: 
           parsed: parseQuery(q.q),
           pathPrefix: q.pathPrefix,
           viewer: q.viewer,
+          authorization: q.authorization,
           grants: q.grants,
           functionScore,
           from,
@@ -255,8 +277,7 @@ export function createElasticsearchDriver(cell: StateCell<ESDriverState>, deps: 
           ...body,
         } as unknown as Parameters<Client['search']>[0]);
 
-        const totalRaw = response.hits?.total;
-        const total = typeof totalRaw === 'number' ? totalRaw : (totalRaw?.value ?? 0);
+        const total = readExactTotal(response as unknown as SearchResponseEnvelope);
 
         const rawHits = (response.hits?.hits ?? []) as unknown as EsHit[];
         const hits = rawHits.map((h) => {
@@ -352,6 +373,100 @@ function snapshot(state: ESDriverState): { client: Client; aliasName: string; ba
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+const MODULE = '@crowi/plugin-search-elasticsearch';
+
+type SearchIndexErrorCode = 'SEARCH_INDEX_ALIAS_CONFLICT' | 'SEARCH_INDEX_MAP_FAILED';
+
+/** A driver failure core maps to a fixed reason by `code`. Carries no config or raw cluster error. */
+class SearchIndexError extends Error {
+  constructor(readonly code: SearchIndexErrorCode) {
+    super(`${MODULE}: ${code}`);
+    this.name = 'SearchIndexError';
+  }
+}
+
+/**
+ * Whether single-document writes can reach an index under the alias.
+ * `false` — no client, or neither the alias nor anything else holds that name —
+ * means "not built yet" and is not a failure. A concrete index holding the alias
+ * name is not usable either, but it is a failure (`SEARCH_INDEX_ALIAS_CONFLICT`):
+ * writing there would bypass the rebuild's alias switch. A failing existence
+ * check is rethrown, never read as "absent".
+ */
+async function hasUsableIndex(client: Client | null, aliasName: string): Promise<boolean> {
+  if (!client) return false;
+  if (await client.indices.existsAlias({ name: aliasName })) return true;
+  if (await client.indices.exists({ index: aliasName })) throw new SearchIndexError('SEARCH_INDEX_ALIAS_CONFLICT');
+  return false;
+}
+
+async function checkUsableIndex(client: Client | null, aliasName: string, log: PluginLogger | undefined): Promise<boolean> {
+  try {
+    return await hasUsableIndex(client, aliasName);
+  } catch (err) {
+    if (err instanceof SearchIndexError) log?.warn('search index alias name is held by a concrete index', { code: err.code, module: MODULE });
+    throw err;
+  }
+}
+
+/** The authorization fields of the default mapping, applied to an existing index before the first write. */
+const AUTHORIZATION_MAPPING_PROPERTIES = (() => {
+  const properties = (defaultMapping as { mappings: { properties: Record<string, unknown> } }).mappings.properties;
+  return {
+    effective_policy_id: properties.effective_policy_id,
+    access_generation: properties.access_generation,
+    access_claim_key: properties.access_claim_key,
+  };
+})();
+
+/** Clients (per alias) whose index already carries the authorization mapping. A new client re-applies it. */
+const mappedAliases = new WeakMap<Client, Set<string>>();
+
+/**
+ * Put the authorization fields' mapping on the index behind `aliasName` so
+ * the first write of those fields cannot create an incompatible dynamic
+ * mapping. `true` once applied (remembered per client and alias), `false`
+ * when the index turns out not to exist yet (not remembered). Any other
+ * failure throws `SEARCH_INDEX_MAP_FAILED`, or the alias conflict.
+ */
+async function ensureAuthorizationMapping(client: Client, aliasName: string, log?: PluginLogger): Promise<boolean> {
+  if (mappedAliases.get(client)?.has(aliasName)) return true;
+  try {
+    await client.indices.putMapping({ index: aliasName, properties: AUTHORIZATION_MAPPING_PROPERTIES } as unknown as Parameters<
+      Client['indices']['putMapping']
+    >[0]);
+  } catch (err) {
+    if (isNotFoundError(err) && !(await checkUsableIndex(client, aliasName, log))) return false;
+    if (err instanceof SearchIndexError) throw err;
+    throw new SearchIndexError('SEARCH_INDEX_MAP_FAILED');
+  }
+  const aliases = mappedAliases.get(client) ?? new Set<string>();
+  aliases.add(aliasName);
+  mappedAliases.set(client, aliases);
+  return true;
+}
+
+interface SearchResponseEnvelope {
+  timed_out?: boolean;
+  _shards?: { failed?: number };
+  hits?: { total?: number | { value?: number; relation?: string } };
+}
+
+/**
+ * The exact authorized total. A timed-out or partially failed search, a
+ * lower-bound (`gte`) total or a missing total is a failed query, never a
+ * count to report.
+ */
+function readExactTotal(response: SearchResponseEnvelope): number {
+  if (response.timed_out === true || (response._shards?.failed ?? 0) > 0) {
+    throw new Error(`${MODULE}: search did not complete on every shard`);
+  }
+  const raw = response.hits?.total;
+  if (typeof raw === 'number') return raw;
+  if (raw && typeof raw.value === 'number' && (raw.relation === undefined || raw.relation === 'eq')) return raw.value;
+  throw new Error(`${MODULE}: search did not return an exact total`);
+}
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
@@ -496,7 +611,8 @@ async function indexAllPages(ctx: PageRebuildContext): Promise<void> {
   };
 
   await ctx.iteratePages(async (doc: PageStreamDoc) => {
-    if (!doc.creator || !doc.revision || !shouldIndex(doc)) {
+    // A missing creator does not exclude a page (its username is omitted).
+    if (!shouldIndex(doc) || !hasSearchableBody(doc)) {
       skipped++;
       return;
     }
@@ -512,21 +628,22 @@ async function indexAllPages(ctx: PageRebuildContext): Promise<void> {
   ctx.log?.info('rebuild: indexed total=%d skipped=%d (allPageCount=%d)', total, skipped, allPageCount);
 }
 
+/**
+ * The indexed set, shared with the API's event and strict reindex paths: a
+ * real page (not a redirect) in published or legacy-null status. Drafts, the
+ * trash, wip / deprecated and transitional statuses are all excluded — the
+ * search route has no per-viewer draft filter, and the API's hydration would
+ * drop the others anyway. An access-transition marker is NOT a reason to
+ * exclude; the API hides marked pages at hydration.
+ */
 export function shouldIndex(doc: PageStreamDoc): boolean {
   if (doc.redirectTo !== null && doc.redirectTo !== undefined) return false;
-  if (doc.status === 'deleted') return false;
-  // Drafts must never be indexed: the search route has no per-viewer
-  // draft-author filter, so an indexed draft would leak its path/existence
-  // to other users. Pages are (re)indexed on the update event at publish.
-  if (doc.status === 'draft') return false;
-  // feature-restricted-grant-share-banner — wip / deprecated are excluded
-  // from the index too, matching list's visibility boundary
-  // (`visiblePageStatusOr` in `@crowi/api`). Without this, these pages
-  // would sit in the index as permanent dead hits once the search
-  // hydration's status drop lands (they're always returned by the driver,
-  // then always dropped, wasting a result slot every time).
-  if (doc.status === 'wip' || doc.status === 'deprecated') return false;
-  return true;
+  return doc.status === null || doc.status === undefined || doc.status === 'published';
+}
+
+/** The page's current revision exists and has a non-empty body (checked before an artifact's body is emptied). */
+function hasSearchableBody(doc: PageStreamDoc): boolean {
+  return typeof doc.revision?.body === 'string' && doc.revision.body !== '';
 }
 
 async function switchAlias(client: Client, aliasName: string, newIndex: string): Promise<void> {
@@ -593,6 +710,9 @@ export const ES_FIELDS = {
   likeCount: 'like_count',
   createdAt: 'created_at',
   updatedAt: 'updated_at',
+  effectivePolicyId: 'effective_policy_id',
+  accessGeneration: 'access_generation',
+  accessClaimKey: 'access_claim_key',
 } as const;
 
 interface EsPageSource {
@@ -606,6 +726,9 @@ interface EsPageSource {
   like_count?: number;
   created_at?: Date | string;
   updated_at?: Date | string;
+  effective_policy_id?: string;
+  access_generation?: number;
+  access_claim_key?: string;
 }
 
 /**
@@ -636,7 +759,24 @@ export function docToEsSource(doc: SearchableDoc): EsPageSource {
   if (createdAt !== undefined) source.created_at = createdAt;
   const updatedAt = readDateLike(meta.updated_at ?? meta.updatedAt);
   if (updatedAt !== undefined) source.updated_at = updatedAt;
+  const effectivePolicyId = readString(meta.effective_policy_id);
+  if (effectivePolicyId !== undefined) source.effective_policy_id = effectivePolicyId;
+  const accessGeneration = readSafeInteger(meta.access_generation);
+  if (accessGeneration !== undefined) source.access_generation = accessGeneration;
+  const claimKey = readString(meta.access_claim_key);
+  if (claimKey !== undefined) source.access_claim_key = claimKey;
   return source;
+}
+
+/**
+ * The authorization meta keys of one page snapshot: its effective policy id,
+ * access generation (a missing generation is 0) and the `"<pageId>:<policyId>"`
+ * claim key. None of them when the page has no effective policy.
+ */
+export function accessMetaOf(pageId: string, policy: PageStreamDoc['effectiveAccessPolicyId'], generation: number | null | undefined): Record<string, unknown> {
+  if (policy === null || policy === undefined) return {};
+  const policyId = typeof policy === 'string' ? policy : policy.toString();
+  return { effective_policy_id: policyId, access_generation: generation ?? 0, access_claim_key: accessClaimKey(pageId, policyId) };
 }
 
 /**
@@ -653,8 +793,9 @@ function pageStreamDocToEsSource(doc: PageStreamDoc, bookmarkCount: number, like
   // rebuild must apply the same exclusion `indexPageInSearch` applies on
   // the event path, or the two would disagree after a rebuild.
   const isArtifact = doc.contentType === 'artifact';
+  const id = typeof doc._id === 'string' ? doc._id : doc._id.toString();
   const searchable: SearchableDoc = {
-    id: typeof doc._id === 'string' ? doc._id : doc._id.toString(),
+    id,
     path: doc.path,
     body: isArtifact ? '' : (doc.revision?.body ?? ''),
     meta: {
@@ -666,6 +807,7 @@ function pageStreamDocToEsSource(doc: PageStreamDoc, bookmarkCount: number, like
       like_count: likeCount,
       created_at: doc.createdAt,
       updated_at: doc.updatedAt,
+      ...accessMetaOf(id, doc.effectiveAccessPolicyId, doc.accessGeneration),
     },
   };
   return docToEsSource(searchable);
@@ -697,6 +839,10 @@ function readString(value: unknown): string | undefined {
 function readNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   return undefined;
+}
+
+function readSafeInteger(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
 }
 
 function readStringArray(value: unknown): string[] | undefined {

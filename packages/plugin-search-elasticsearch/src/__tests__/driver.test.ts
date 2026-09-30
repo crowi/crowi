@@ -1,6 +1,6 @@
 import { Client } from '@elastic/elasticsearch';
-import { applyConfig, createElasticsearchDriver, docToEsSource, parseUri, shouldIndex } from '../driver';
-import type { ElasticsearchDriverConfig, ESDriverState, PageStreamDoc } from '../driver';
+import { accessMetaOf, applyConfig, createElasticsearchDriver, docToEsSource, parseUri, shouldIndex } from '../driver';
+import type { ElasticsearchDriverConfig, ElasticsearchDriverDeps, ESDriverState, PageStreamDoc } from '../driver';
 import type { SearchableDoc, StateCell } from '@crowi/plugin-api';
 import { classifyElasticsearchError, type ElasticsearchConfig, probeElasticsearchCluster, resolveVerificationRequestTimeout } from '../index';
 
@@ -214,6 +214,7 @@ describe('createElasticsearchDriver query()', () => {
 describe('createElasticsearchDriver index/remove()', () => {
   it('index() sends a single ES9 index request (no _type, no bulk overhead)', async () => {
     const driver = createElasticsearchDriver(createTestStateCell(applyConfig(CONFIG)));
+    installFakes(driver.client);
     const fakeIndex = jest.fn().mockResolvedValue({ result: 'created' });
     (driver.client as unknown as { index: typeof fakeIndex }).index = fakeIndex;
 
@@ -230,12 +231,14 @@ describe('createElasticsearchDriver index/remove()', () => {
       index: 'crowi-current',
       id: 'p1',
       document: { path: '/p', body: 'b', username: 'alice', grant: 1 },
+      require_alias: true,
     });
     expect(JSON.stringify(call)).not.toContain('"_type"');
   });
 
   it('remove() sends a single ES9 delete request', async () => {
     const driver = createElasticsearchDriver(createTestStateCell(applyConfig(CONFIG)));
+    installFakes(driver.client);
     const fakeDelete = jest.fn().mockResolvedValue({ result: 'deleted' });
     (driver.client as unknown as { delete: typeof fakeDelete }).delete = fakeDelete;
 
@@ -248,6 +251,7 @@ describe('createElasticsearchDriver index/remove()', () => {
   it('remove() swallows 404 (idempotent)', async () => {
     const driver = createElasticsearchDriver(createTestStateCell(applyConfig(CONFIG)));
     const notFound = Object.assign(new Error('not found'), { statusCode: 404 });
+    installFakes(driver.client);
     const fakeDelete = jest.fn().mockRejectedValue(notFound);
     (driver.client as unknown as { delete: typeof fakeDelete }).delete = fakeDelete;
 
@@ -257,6 +261,7 @@ describe('createElasticsearchDriver index/remove()', () => {
   it('remove() rethrows non-404 errors', async () => {
     const driver = createElasticsearchDriver(createTestStateCell(applyConfig(CONFIG)));
     const serverErr = Object.assign(new Error('boom'), { statusCode: 500 });
+    installFakes(driver.client);
     const fakeDelete = jest.fn().mockRejectedValue(serverErr);
     (driver.client as unknown as { delete: typeof fakeDelete }).delete = fakeDelete;
 
@@ -517,14 +522,15 @@ describe('reconfigure: driver bound to a StateCell', () => {
     expect(dispose).toHaveBeenCalledTimes(1);
   });
 
-  it('throws "Search not configured" once url is reconfigured to empty', async () => {
+  it('throws "Search not configured" from query / rebuild once url is reconfigured to empty', async () => {
     const cell = createTestStateCell(applyConfig(CONFIG));
     const driver = createElasticsearchDriver(cell);
     cell.set(applyConfig({ ...CONFIG, url: '' }));
 
     await expect(driver.query({ q: 'x' })).rejects.toThrow(/Search not configured/);
-    await expect(driver.index({ id: 'p', path: '/p', body: 'b' })).rejects.toThrow(/Search not configured/);
-    await expect(driver.remove('p')).rejects.toThrow(/Search not configured/);
+    // Single-document writes without a client are a successful no-op (not built yet).
+    await expect(driver.index({ id: 'p', path: '/p', body: 'b' })).resolves.toBeUndefined();
+    await expect(driver.remove('p')).resolves.toBeUndefined();
     expect(driver.rebuild).toBeDefined();
     await expect(driver.rebuild?.()).rejects.toThrow(/Search not configured/);
   });
@@ -820,5 +826,349 @@ describe('classifyElasticsearchError (feature-plugin-config-live-verification AC
     expect(classifyElasticsearchError(new Error('mystery'))).toBe('unknown');
     expect(classifyElasticsearchError(Object.assign(new Error('x'), { statusCode: 500 }))).toBe('unknown');
     expect(classifyElasticsearchError({ name: 'SomeOtherError' })).toBe('unknown');
+  });
+});
+
+const ok = <T>(value: T): T => value;
+const MODULE = '@crowi/plugin-search-elasticsearch';
+const makeDriver = (deps: ElasticsearchDriverDeps = {}, config: ElasticsearchDriverConfig = CONFIG) => {
+  const cell = createTestStateCell(applyConfig(config));
+  const driver = createElasticsearchDriver(cell, deps);
+  return { driver, reconfigure: (next: ElasticsearchDriverConfig) => cell.set(applyConfig(next)) };
+};
+const indexDocOf = (call: unknown) => (call as { document: unknown }).document;
+const bulkOpsOf = (call: unknown) => (call as { operations: unknown[] }).operations;
+const searchBodyOf = (call: unknown) => call as { track_total_hits?: boolean; query?: unknown };
+const createdMappingOf = (call: unknown) => call as { mappings: { properties: Record<string, unknown> } };
+
+// ---------------------------------------------------------------------------
+// RFC-0026 search contract: authorization source keys, the indexed set,
+// exact totals, single-document readiness and the authorization mapping.
+// ---------------------------------------------------------------------------
+
+type FakeClient = {
+  indices: Record<string, jest.Mock>;
+  cat: Record<string, jest.Mock>;
+  index: jest.Mock;
+  delete: jest.Mock;
+  bulk: jest.Mock;
+  search: jest.Mock;
+};
+
+const notFound = () => Object.assign(new Error('not found'), { statusCode: 404 });
+
+/** Install fakes for every client call the driver can make; the alias is ready by default. */
+const installFakes = (client: unknown): FakeClient => {
+  const fake = client as FakeClient;
+  fake.indices.existsAlias = jest.fn().mockResolvedValue(ok(true));
+  fake.indices.exists = jest.fn().mockResolvedValue(ok(false));
+  fake.indices.putMapping = jest.fn().mockResolvedValue(ok({ acknowledged: true }));
+  fake.indices.create = jest.fn().mockResolvedValue(ok({ acknowledged: true }));
+  fake.indices.updateAliases = jest.fn().mockResolvedValue(ok({ acknowledged: true }));
+  fake.indices.delete = jest.fn().mockResolvedValue(ok({ acknowledged: true }));
+  fake.cat.aliases = jest.fn().mockResolvedValue(ok([]));
+  fake.cat.indices = jest.fn().mockResolvedValue(ok([]));
+  fake.index = jest.fn().mockResolvedValue(ok({ result: 'created' }));
+  fake.delete = jest.fn().mockResolvedValue(ok({ result: 'deleted' }));
+  fake.bulk = jest.fn().mockResolvedValue(ok({ errors: false, took: 1, items: [] }));
+  fake.search = jest.fn().mockResolvedValue(ok({ hits: { total: 0, hits: [] } }));
+  return fake;
+};
+
+const makeLog = () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() });
+
+const POLICY = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+const objectIdLike = (hex: string) => ({ toString: () => hex });
+
+const streamDoc = (id: string, overrides: Partial<PageStreamDoc> = {}): PageStreamDoc => ({
+  _id: objectIdLike(id),
+  path: `/${id}`,
+  redirectTo: null,
+  status: 'published',
+  grant: 1,
+  creator: { username: 'alice' },
+  revision: { body: `body of ${id}` },
+  ...overrides,
+});
+
+const rebuildWith = async (docs: PageStreamDoc[], log = makeLog()) => {
+  const { driver } = makeDriver({
+    log,
+    iteratePages: async (handler) => {
+      for (const doc of docs) await handler(doc);
+    },
+    countAllPages: async () => docs.length,
+    getBookmarkCountsBulk: async () => new Map(),
+    getLikeCountsBulk: async (pageIds) => new Map(pageIds.map((id) => [id, 0])),
+  });
+  const client = installFakes(driver.client);
+  client.indices.existsAlias.mockResolvedValue(ok(false));
+  await driver.rebuild?.();
+  const ops = client.bulk.mock.calls.flatMap((call) => bulkOpsOf(call[0]));
+  const sources = new Map<string, Record<string, unknown>>();
+  for (let i = 0; i < ops.length; i += 2) sources.set((ops[i] as { index: { _id: string } }).index._id, ops[i + 1] as Record<string, unknown>);
+  return { driver, client, sources };
+};
+
+describe('D-2 authorization source keys', () => {
+  it('D-2 の3キーの docToEsSource / rebuild bulk payload、claim key の page:policy 正規化と nullish policy 時の省略、mapping keyword/long/keyword', async () => {
+    const pageId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+    // ObjectId-shaped and string policy refs give the same canonical keys.
+    expect(accessMetaOf(pageId, objectIdLike(POLICY), 3)).toEqual({
+      effective_policy_id: POLICY,
+      access_generation: 3,
+      access_claim_key: `${pageId}:${POLICY}`,
+    });
+    expect(accessMetaOf(pageId, POLICY, 3)).toEqual(accessMetaOf(pageId, objectIdLike(POLICY), 3));
+    // A nullish generation is 0; a value past 32 bits is kept as is.
+    expect(accessMetaOf(pageId, POLICY, null).access_generation).toBe(0);
+    expect(accessMetaOf(pageId, POLICY, undefined).access_generation).toBe(0);
+    expect(accessMetaOf(pageId, POLICY, 2 ** 40).access_generation).toBe(2 ** 40);
+    // No effective policy: none of the three keys.
+    expect(accessMetaOf(pageId, null, 5)).toEqual({});
+    expect(accessMetaOf(pageId, undefined, 5)).toEqual({});
+
+    // docToEsSource copies the three keys through explicitly.
+    const source = docToEsSource({ id: pageId, path: '/p', body: 'b', meta: { grant: 1, ...accessMetaOf(pageId, POLICY, 2 ** 40) } });
+    expect(source).toEqual({
+      path: '/p',
+      body: 'b',
+      grant: 1,
+      effective_policy_id: POLICY,
+      access_generation: 2 ** 40,
+      access_claim_key: `${pageId}:${POLICY}`,
+    });
+    expect(docToEsSource({ id: pageId, path: '/p', body: 'b', meta: { access_generation: 1.5 } }).access_generation).toBeUndefined();
+
+    // The rebuild stream projects the same keys from the same row.
+    const { client, sources } = await rebuildWith([
+      streamDoc(pageId, { effectiveAccessPolicyId: objectIdLike(POLICY), accessGeneration: 2 ** 40 }),
+      streamDoc('cccccccccccccccccccccccc', { effectiveAccessPolicyId: POLICY, accessGeneration: null }),
+      streamDoc('dddddddddddddddddddddddd', { effectiveAccessPolicyId: null, accessGeneration: 9 }),
+    ]);
+    expect(sources.get(pageId)).toMatchObject({ effective_policy_id: POLICY, access_generation: 2 ** 40, access_claim_key: `${pageId}:${POLICY}` });
+    expect(sources.get('cccccccccccccccccccccccc')).toMatchObject({ access_generation: 0, access_claim_key: `cccccccccccccccccccccccc:${POLICY}` });
+    const noPolicy = sources.get('dddddddddddddddddddddddd') ?? {};
+    expect('effective_policy_id' in noPolicy || 'access_generation' in noPolicy || 'access_claim_key' in noPolicy).toBe(false);
+
+    // The new index's mapping declares keyword / long / keyword.
+    const properties = createdMappingOf(client.indices.create.mock.calls[0][0]).mappings.properties;
+    expect(properties.effective_policy_id).toEqual({ type: 'keyword' });
+    expect(properties.access_generation).toEqual({ type: 'long' });
+    expect(properties.access_claim_key).toEqual({ type: 'keyword' });
+  });
+});
+
+describe('S-1 / S-2 indexed set in the rebuild', () => {
+  it('S-1 / S-2 の同じ fixture matrix を rebuild bulk と比較し、creator 欠損の公開 Page、marker 付き Page の source を確認', async () => {
+    const included = {
+      published: streamDoc('published'),
+      legacyNullStatus: streamDoc('legacy-null', { status: null as unknown as string }),
+      creatorless: streamDoc('creatorless', { creator: undefined }),
+      marked: streamDoc('marked', { effectiveAccessPolicyId: POLICY, accessGeneration: 2, accessPolicyTransition: { operationId: 'op' } }),
+      artifact: streamDoc('artifact', { contentType: 'artifact', revision: { body: '<html></html>' } }),
+    };
+    const excluded = {
+      draft: streamDoc('draft', { status: 'draft' }),
+      deleted: streamDoc('deleted', { status: 'deleted' }),
+      wip: streamDoc('wip', { status: 'wip' }),
+      deprecated: streamDoc('deprecated', { status: 'deprecated' }),
+      transitional: streamDoc('renaming', { status: 'renaming' }),
+      redirect: streamDoc('redirect', { redirectTo: '/elsewhere' }),
+      emptyRedirect: streamDoc('empty-redirect', { redirectTo: '' }),
+      noRevision: streamDoc('no-revision', { revision: undefined }),
+      nullBody: streamDoc('null-body', { revision: { body: null as unknown as string } }),
+      emptyBody: streamDoc('empty-body', { revision: { body: '' } }),
+      emptyArtifact: streamDoc('empty-artifact', { contentType: 'artifact', revision: { body: '' } }),
+    };
+    const { sources } = await rebuildWith([...Object.values(included), ...Object.values(excluded)]);
+    expect([...sources.keys()].sort()).toEqual(['artifact', 'creatorless', 'legacy-null', 'marked', 'published']);
+    expect(sources.get('creatorless')?.username).toBeUndefined();
+    expect(sources.get('creatorless')?.path).toBe('/creatorless');
+    expect(sources.get('marked')).toMatchObject({ effective_policy_id: POLICY, access_generation: 2, access_claim_key: `marked:${POLICY}` });
+    expect(sources.get('artifact')).toMatchObject({ path: '/artifact', body: '' });
+    // shouldIndex is the same set the event path uses
+    for (const doc of Object.values(included)) expect(shouldIndex(doc)).toBe(true);
+    for (const key of ['draft', 'deleted', 'wip', 'deprecated', 'transitional', 'redirect', 'emptyRedirect'] as const)
+      expect(shouldIndex(excluded[key])).toBe(false);
+  });
+});
+
+describe('D-6 capability and D-3 exact totals', () => {
+  it('D-6のcapability=trueとquery failure', async () => {
+    const { driver } = makeDriver();
+    expect(driver.supportsAuthorizationFilter).toBe(true);
+    const client = installFakes(driver.client);
+    client.search.mockRejectedValue(Object.assign(new Error('cluster down'), { statusCode: 503 }));
+    await expect(driver.query({ q: 'x', viewer: { id: 'u', username: 'alice' } })).rejects.toThrow('cluster down');
+  });
+
+  it('D-3のtrack_total_hits転送、numeric/object total、gte/timeout/partial failure拒否', async () => {
+    const { driver } = makeDriver();
+    const client = installFakes(driver.client);
+    const authorization = { level: 'read' as const, authority: 'model' as const, allowedPolicyIds: ['p1'], allowedClaims: [], modelState: 'ready' as const };
+    const answer = async (response: unknown) => {
+      client.search.mockResolvedValueOnce(ok(response));
+      return driver.query({ q: 'x', viewer: { id: 'u', username: 'alice' }, authorization });
+    };
+
+    expect((await answer({ hits: { total: 7, hits: [] } })).total).toBe(7);
+    const request = searchBodyOf(client.search.mock.calls[0][0]);
+    expect(request.track_total_hits).toBe(true);
+    expect(JSON.stringify(request.query)).toContain('effective_policy_id');
+
+    expect((await answer({ hits: { total: { value: 5, relation: 'eq' }, hits: [] } })).total).toBe(5);
+    expect((await answer({ hits: { total: { value: 4 }, hits: [] } })).total).toBe(4);
+    await expect(answer({ hits: { total: { value: 10000, relation: 'gte' }, hits: [] } })).rejects.toThrow(/exact total/);
+    await expect(answer({ timed_out: true, hits: { total: { value: 3, relation: 'eq' }, hits: [] } })).rejects.toThrow(/every shard/);
+    await expect(answer({ _shards: { total: 2, failed: 1 }, hits: { total: { value: 3, relation: 'eq' }, hits: [] } })).rejects.toThrow(/every shard/);
+    await expect(answer({ hits: { hits: [] } })).rejects.toThrow(/exact total/);
+  });
+});
+
+describe('N-1 single-document readiness and M-2 authorization mapping', () => {
+  it('N-1 の client未設定/alias名が空いている状態で index/remove/mapping/create 未呼出、index の require_alias、alias確認rejectを失敗とする。M-2 の mapping→index・失敗→再試行・StateCell差替後の別client、mapping時のN-1再確認がfalseなら正常終了し成功をmemoizeしない', async () => {
+    // No client configured: a successful no-op, nothing to call.
+    const unset = makeDriver({}, { ...CONFIG, url: '' }).driver;
+    await expect(unset.isIndexingAvailable?.()).resolves.toBe(false);
+    await expect(unset.index({ id: 'p', path: '/p', body: 'b' })).resolves.toBeUndefined();
+    await expect(unset.remove('p')).resolves.toBeUndefined();
+
+    // The alias name is free: a no-op without mapping / write / create.
+    const { driver, reconfigure } = makeDriver();
+    let client = installFakes(driver.client);
+    client.indices.existsAlias.mockResolvedValue(ok(false));
+    await expect(driver.isIndexingAvailable?.()).resolves.toBe(false);
+    await expect(driver.index({ id: 'p', path: '/p', body: 'b' })).resolves.toBeUndefined();
+    await expect(driver.remove('p')).resolves.toBeUndefined();
+    expect(client.indices.putMapping).not.toHaveBeenCalled();
+    expect(client.index).not.toHaveBeenCalled();
+    expect(client.delete).not.toHaveBeenCalled();
+    expect(client.indices.create).not.toHaveBeenCalled();
+
+    // A failing alias check is a failure, never "absent".
+    client.indices.existsAlias.mockRejectedValue(new Error('connect ECONNREFUSED'));
+    await expect(driver.isIndexingAvailable?.()).rejects.toThrow('ECONNREFUSED');
+    await expect(driver.index({ id: 'p', path: '/p', body: 'b' })).rejects.toThrow('ECONNREFUSED');
+    await expect(driver.remove('p')).rejects.toThrow('ECONNREFUSED');
+    expect(client.index).not.toHaveBeenCalled();
+
+    // Ready: mapping first, then the write with require_alias; the mapping is remembered.
+    client.indices.existsAlias.mockResolvedValue(ok(true));
+    await driver.index({ id: 'p', path: '/p', body: 'b' });
+    await driver.index({ id: 'q', path: '/q', body: 'b' });
+    expect(client.indices.putMapping).toHaveBeenCalledTimes(1);
+    expect(client.indices.putMapping.mock.invocationCallOrder[0]).toBeLessThan(client.index.mock.invocationCallOrder[0]);
+    expect(client.index.mock.calls[0][0]).toMatchObject({ index: 'crowi-current', id: 'p', require_alias: true });
+    expect(indexDocOf(client.index.mock.calls[0][0])).toEqual({ path: '/p', body: 'b' });
+
+    // A different connection re-applies the mapping.
+    reconfigure({ ...CONFIG, url: 'http://search:9200/wiki', indexName: 'wiki' });
+    client = installFakes(driver.client);
+    await driver.index({ id: 'p', path: '/p', body: 'b' });
+    expect(client.indices.putMapping).toHaveBeenCalledTimes(1);
+    expect(client.index.mock.calls[0][0]).toMatchObject({ index: 'wiki-current' });
+
+    // A mapping failure is a fixed error, no write; the next call retries.
+    reconfigure({ ...CONFIG, url: 'http://search:9200/retry', indexName: 'retry' });
+    client = installFakes(driver.client);
+    client.indices.putMapping.mockRejectedValueOnce(Object.assign(new Error('mapper_parsing_exception'), { statusCode: 400 }));
+    await expect(driver.index({ id: 'p', path: '/p', body: 'b' })).rejects.toMatchObject({ code: 'SEARCH_INDEX_MAP_FAILED' });
+    expect(client.index).not.toHaveBeenCalled();
+    await driver.index({ id: 'p', path: '/p', body: 'b' });
+    expect(client.indices.putMapping).toHaveBeenCalledTimes(2);
+    expect(client.index).toHaveBeenCalledTimes(1);
+
+    // Mapping not-found and the re-check says not ready: a normal no-op, not remembered.
+    reconfigure({ ...CONFIG, url: 'http://search:9200/gone', indexName: 'gone' });
+    client = installFakes(driver.client);
+    client.indices.putMapping.mockRejectedValueOnce(notFound());
+    client.indices.existsAlias.mockResolvedValueOnce(ok(true)).mockResolvedValueOnce(ok(false));
+    await expect(driver.index({ id: 'p', path: '/p', body: 'b' })).resolves.toBeUndefined();
+    expect(client.index).not.toHaveBeenCalled();
+    await driver.index({ id: 'p', path: '/p', body: 'b' });
+    expect(client.indices.putMapping).toHaveBeenCalledTimes(2);
+
+    // Index not-found (the alias vanished after the check): re-checked, a no-op when not ready.
+    client.index.mockRejectedValueOnce(notFound());
+    client.indices.existsAlias.mockResolvedValueOnce(ok(true)).mockResolvedValueOnce(ok(false));
+    await expect(driver.index({ id: 'r', path: '/r', body: 'b' })).resolves.toBeUndefined();
+    // ...and a failure when the index is still there.
+    client.index.mockRejectedValueOnce(notFound());
+    await expect(driver.index({ id: 's', path: '/s', body: 'b' })).rejects.toThrow('not found');
+  });
+
+  it('N-1 alias-name-conflict: existsAlias=false / exists=true で isIndexingAvailable・index・remove が固定エラーと warning を出し mapping/write/create 未呼出。not-found後の再確認で占有を検出した場合もno-opにしない。exists確認rejectを不在に丸めず、concrete index削除後は未準備、rebuild後は利用可能へ再判定', async () => {
+    const log = makeLog();
+    const { driver } = makeDriver({ log });
+    const client = installFakes(driver.client);
+    client.indices.existsAlias.mockResolvedValue(ok(false));
+    client.indices.exists.mockResolvedValue(ok(true));
+
+    await expect(driver.isIndexingAvailable?.()).rejects.toMatchObject({ code: 'SEARCH_INDEX_ALIAS_CONFLICT' });
+    await expect(driver.index({ id: 'p', path: '/p', body: 'b' })).rejects.toMatchObject({ code: 'SEARCH_INDEX_ALIAS_CONFLICT' });
+    await expect(driver.remove('p')).rejects.toMatchObject({ code: 'SEARCH_INDEX_ALIAS_CONFLICT' });
+    expect(client.indices.putMapping).not.toHaveBeenCalled();
+    expect(client.index).not.toHaveBeenCalled();
+    expect(client.delete).not.toHaveBeenCalled();
+    expect(client.indices.create).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledTimes(3);
+    for (const call of log.warn.mock.calls) {
+      expect(call[1]).toEqual({ code: 'SEARCH_INDEX_ALIAS_CONFLICT', module: MODULE });
+      expect(JSON.stringify(call)).not.toContain('localhost');
+    }
+
+    // Detected on the re-check after a not-found: still the conflict, never a no-op.
+    client.indices.existsAlias.mockReset().mockResolvedValueOnce(ok(true)).mockResolvedValue(ok(false));
+    client.index.mockRejectedValueOnce(notFound());
+    await expect(driver.index({ id: 'p', path: '/p', body: 'b' })).rejects.toMatchObject({ code: 'SEARCH_INDEX_ALIAS_CONFLICT' });
+
+    // A failing concrete-index check is not "absent".
+    client.indices.exists.mockRejectedValueOnce(new Error('security_exception'));
+    await expect(driver.isIndexingAvailable?.()).rejects.toThrow('security_exception');
+
+    // The concrete index deleted: not ready; after a rebuild created the alias: usable.
+    client.indices.exists.mockResolvedValue(ok(false));
+    await expect(driver.isIndexingAvailable?.()).resolves.toBe(false);
+    client.indices.existsAlias.mockResolvedValue(ok(true));
+    await expect(driver.isIndexingAvailable?.()).resolves.toBe(true);
+  });
+
+  it('N-1: alias名が空いている状態での単一文書操作→初回rebuildがlive PageとD-2のmappingから作成→通常index可能。未準備中の古いpayloadを再送せず現在の3キーとS-1対象集合が入る', async () => {
+    const live = [streamDoc('live', { effectiveAccessPolicyId: POLICY, accessGeneration: 4 }), streamDoc('live-draft', { status: 'draft' })];
+    const { driver } = makeDriver({
+      iteratePages: async (handler) => {
+        for (const doc of live) await handler(doc);
+      },
+      countAllPages: async () => live.length,
+      getBookmarkCountsBulk: async () => new Map(),
+      getLikeCountsBulk: async (pageIds) => new Map(pageIds.map((id) => [id, 0])),
+    });
+    const client = installFakes(driver.client);
+    client.indices.existsAlias.mockResolvedValue(ok(false));
+
+    // Before the first rebuild: a stale single-document write is a no-op and is not replayed.
+    await driver.index({ id: 'live', path: '/stale-path', body: 'stale body', meta: { effective_policy_id: 'old-policy' } });
+    expect(client.index).not.toHaveBeenCalled();
+
+    await driver.rebuild?.();
+    const properties = createdMappingOf(client.indices.create.mock.calls[0][0]).mappings.properties;
+    expect(properties.access_claim_key).toEqual({ type: 'keyword' });
+    const ops = client.bulk.mock.calls.flatMap((call) => bulkOpsOf(call[0]));
+    expect(ops).toHaveLength(2);
+    expect(ops[1]).toMatchObject({
+      path: '/live',
+      body: 'body of live',
+      effective_policy_id: POLICY,
+      access_generation: 4,
+      access_claim_key: `live:${POLICY}`,
+    });
+    expect(JSON.stringify(ops)).not.toContain('stale');
+
+    // Once the alias exists, single-document writes go through.
+    client.indices.existsAlias.mockResolvedValue(ok(true));
+    await driver.index({ id: 'live', path: '/live', body: 'edited' });
+    expect(client.index).toHaveBeenCalledTimes(1);
+    expect(client.index.mock.calls[0][0]).toMatchObject({ require_alias: true });
   });
 });
