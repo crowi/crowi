@@ -1,0 +1,7 @@
+---
+"@crowi/api-contract": minor
+"@crowi/api": minor
+"@crowi/web": minor
+---
+
+Every place that shows a page now decides who may read it the same way, so the single page view, page lists and their counts, the sidebar tree, path autocomplete, backlinks, bookmarks, recently viewed pages, page history and revisions, attachments and HTML artifacts, presence and search results agree for the same user. This only ever hides more: a page that is being moved or whose access is being changed is treated as not found everywhere (including shared links and the trash list), recently viewed pages drop pages the user can no longer read, redirect pages left behind by a rename no longer appear in page lists, history, backlinks or bookmarks, someone else's draft never appears among bookmarks or in the list of people viewing a page, and a restricted page that has no recorded creator, or whose stored access fields are malformed, is hidden from everyone rather than shown to people listed on it. Backlinks now page through readable entries only, so a page of backlinks is no longer cut short by entries the user cannot see. The page list response gains `portalPathOccupied`, which is true when a redirect page the user can follow sits at the listed path; the web app no longer offers "Create Portal" or "portalize" at such a path, and creating a page at a path held by a page the user cannot see is refused as "page exists".
