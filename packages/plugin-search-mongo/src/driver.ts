@@ -10,20 +10,17 @@
  *   - `rebuild()` is omitted (there is no index to rebuild).
  *   - `query()` runs the actual search.
  *
- * Body-fetch strategy (spec open question 2):
- *   A two-pass approach keyed off the path/title pass, chosen over a single
- *   `$lookup` aggregation for readability on the slim / small-deployment
- *   target this driver serves:
- *     1. PATH pass — pages whose `path` matches the keyword. These are the
- *        strongest hits (the page title is its path) and are returned first.
- *     2. BODY pass — among the viewer-visible candidate pages (capped at
- *        CANDIDATE_CAP to bound the non-anchored `$regex` collection scan),
- *        look up their current revisions whose `body` matches the keyword in
- *        one bulk `Revision.find({ revision: { $in }, body: regex })`, then
- *        map the matched revisions back to their pages.
- *   The two result sets are merged (path hits first, body-only hits after),
- *   de-duplicated by page id, then paged with skip/limit. `total` is the
- *   size of the merged set (capped by CANDIDATE_CAP on the body side).
+ * Query strategy: two passes over the authorized candidate pages, each read
+ * to the end in `_id`-ordered keyset batches of SEARCH_BATCH_SIZE so that
+ * `total` is the exact number of matching pages, never a capped count:
+ *   1. PATH pass — pages whose `path` matches the keyword. These are the
+ *      strongest hits (the page title is its path) and come first.
+ *   2. BODY pass — the remaining pages (path does not match, not an
+ *      artifact), whose current revisions are matched against the keyword in
+ *      one bulk `Revision.find` per batch.
+ * Only the counts and the requested window of hits are kept, so memory is
+ * bounded by one batch plus the window regardless of the result size. A page
+ * appears in at most one pass, so the two counts add up without de-dup.
  *
  * Ranking / score (spec open questions 3 & 4): a simple 2-value score —
  * path/title hits score 2, body-only hits score 1 — expressed by ordering
@@ -40,13 +37,10 @@ import type { PluginContext, SearchableDoc, SearchDriver, SearchHit, SearchHits,
 import { buildPageFilter, clampLimit, keywordRegex, pageToSkip } from './query-builder';
 
 /**
- * Upper bound on candidate pages scanned by the body pass. A non-anchored
- * `$regex` cannot use an index, so we bound the scan: beyond this many
- * visible candidates the body pass is truncated and path/title hits are
- * preferred. Generous for the small / mid deployments this driver targets;
- * larger installs should run the Elasticsearch driver.
+ * Pages read per keyset batch. Bounds the Page / Revision documents held at
+ * once; it is not a limit on how many pages are searched or counted.
  */
-export const CANDIDATE_CAP = 5000;
+export const SEARCH_BATCH_SIZE = 5000;
 
 /** Characters of context to include on each side of a snippet match. */
 const SNIPPET_RADIUS = 60;
@@ -63,9 +57,11 @@ interface PageDoc {
  */
 interface PageModelLike {
   find(filter: Record<string, unknown>): {
-    select(projection: string): {
-      limit(n: number): {
-        lean(): { exec(): Promise<PageDoc[]> };
+    sort(spec: Record<string, 1 | -1>): {
+      select(projection: string): {
+        limit(n: number): {
+          lean(): { exec(): Promise<PageDoc[]> };
+        };
       };
     };
   };
@@ -102,6 +98,8 @@ export function createMongoSearchDriver(ctx: PluginContext): SearchDriver {
   const Revision = ctx.model('Revision') as RevisionModelLike;
 
   return {
+    supportsAuthorizationFilter: true,
+
     // Live-regex driver: nothing to index. Kept as resolved no-ops so the
     // page-saved hook can call them unconditionally without error.
     async index(_doc: SearchableDoc): Promise<void> {
@@ -117,84 +115,69 @@ export function createMongoSearchDriver(ctx: PluginContext): SearchDriver {
       const limit = clampLimit(q.limit);
       const skip = pageToSkip(q.page, limit);
 
+      const type = q.grants?.types && q.grants.types.length > 0 ? q.grants.types[0] : undefined;
+      const scope = { keyword, viewer: q.viewer, authorization: q.authorization, type, pathPrefix: q.pathPrefix } as const;
+      // Built before the empty-query shortcut so an unusable authorization
+      // input is rejected the same way whatever the keyword.
+      const pathFilter = buildPageFilter({ ...scope, matchPath: true });
+      const bodyFilter = buildPageFilter({ ...scope, matchPath: false });
+
       // Empty / whitespace-only query: no hits (avoid a full scan).
       if (!keyword) {
         return { total: 0, hits: [], took: Date.now() - startedAt };
       }
 
-      const type = q.grants?.types && q.grants.types.length > 0 ? q.grants.types[0] : undefined;
-      const scope = { keyword, viewer: q.viewer, type, pathPrefix: q.pathPrefix } as const;
-      const revIdOf = (page: PageDoc): string | null => (page.revision ? page.revision.toString() : null);
-
-      // PATH pass (pages whose path matches the keyword) and BODY candidate
-      // pass (viewer-visible pages whose revision we will match) are
-      // independent Mongo reads — run them together.
-      //
-      // RFC-0020 (AC-CH-9) — the BODY pass excludes artifact pages (an
-      // artifact's body is HTML, not prose) IN the candidate query itself,
-      // before `.limit(CANDIDATE_CAP)` truncates it: filtering the result
-      // afterward would let artifact pages consume candidate slots and push
-      // out genuine Markdown body hits on a deployment with many artifacts.
-      // `$ne` also matches pages with no `contentType` field at all (pre-
-      // RFC-0020 rows), which is the desired "Markdown" default. The PATH
-      // pass and `buildPageFilter` are untouched — a path/title hit is
-      // still a hit regardless of kind.
-      const [pathPages, candidatePages] = await Promise.all([
-        Page.find(buildPageFilter({ ...scope, matchPath: true }))
+      const window: Array<{ page: PageDoc; score: number; body?: string }> = [];
+      const readBatch = (filter: Record<string, unknown>, afterId: PageDoc['_id'] | null): Promise<PageDoc[]> =>
+        Page.find(afterId ? { $and: [filter, { _id: { $gt: afterId } }] } : filter)
+          .sort({ _id: 1 })
           .select('_id path revision')
-          .limit(CANDIDATE_CAP)
-          .lean()
-          .exec(),
-        Page.find({ ...buildPageFilter({ ...scope, matchPath: false }), contentType: { $ne: 'artifact' } })
-          .select('_id path revision')
-          .limit(CANDIDATE_CAP)
-          .lean()
-          .exec(),
-      ]);
-
-      const pathHitIds = new Set(pathPages.map((p) => p._id.toString()));
-
-      // Map currentRevision -> page, skipping pages already matched by path
-      // (those are stronger hits) and pages with no revision pointer.
-      const revisionToPage = new Map<string, PageDoc>();
-      for (const page of candidatePages) {
-        if (pathHitIds.has(page._id.toString())) continue;
-        const revId = revIdOf(page);
-        if (revId) revisionToPage.set(revId, page);
-      }
-
-      // Bulk body match. Keep the matched bodies so the snippet pass can use
-      // them directly instead of re-fetching the same revisions.
-      const bodyHits: PageDoc[] = [];
-      const bodyById = new Map<string, string>();
-      if (revisionToPage.size > 0) {
-        const revisions = await Revision.find({ _id: { $in: Array.from(revisionToPage.keys()) }, body: { $regex: keyword } })
-          .select('_id body')
+          .limit(SEARCH_BATCH_SIZE)
           .lean()
           .exec();
-        for (const rev of revisions) {
-          const page = revisionToPage.get(rev._id.toString());
-          if (page) {
-            bodyHits.push(page);
-            bodyById.set(rev._id.toString(), rev.body);
-          }
+
+      // PATH pass.
+      let pathTotal = 0;
+      for (let afterId: PageDoc['_id'] | null = null; ; ) {
+        const batch = await readBatch(pathFilter, afterId);
+        for (const page of batch) {
+          if (pathTotal >= skip && window.length < limit) window.push({ page, score: 2 });
+          pathTotal++;
         }
+        if (batch.length < SEARCH_BATCH_SIZE) break;
+        afterId = batch[batch.length - 1]._id;
       }
 
-      // Merge: path hits (score 2) first, body-only hits (score 1) after.
-      const merged: Array<{ page: PageDoc; score: number }> = [
-        ...pathPages.map((page) => ({ page, score: 2 })),
-        ...bodyHits.map((page) => ({ page, score: 1 })),
-      ];
+      // BODY pass. Path matches are excluded in the query itself so they are
+      // never counted twice, and so are artifact pages (an artifact's body is
+      // HTML, not prose); `$ne` also admits rows without `contentType`.
+      // The Revision read stays directly in this loop: the revision-read
+      // registry keys this site by its lexical position in `query`.
+      const bodyCandidates = { $and: [bodyFilter, { path: { $not: keyword } }, { contentType: { $ne: 'artifact' } }] };
+      const bodySkip = Math.max(0, skip - pathTotal);
+      let bodyTotal = 0;
+      for (let afterId: PageDoc['_id'] | null = null; ; ) {
+        const batch = await readBatch(bodyCandidates, afterId);
+        const revisionIds = batch.flatMap((page) => (page.revision ? [page.revision.toString()] : []));
+        const matched = new Map<string, string>();
+        if (revisionIds.length > 0) {
+          const revisions = await Revision.find({ _id: { $in: revisionIds }, body: { $regex: keyword } })
+            .select('_id body')
+            .lean()
+            .exec();
+          for (const rev of revisions) matched.set(rev._id.toString(), rev.body);
+        }
+        for (const page of batch) {
+          const body = page.revision ? matched.get(page.revision.toString()) : undefined;
+          if (body === undefined) continue;
+          if (bodyTotal >= bodySkip && window.length < limit) window.push({ page, score: 1, body });
+          bodyTotal++;
+        }
+        if (batch.length < SEARCH_BATCH_SIZE) break;
+        afterId = batch[batch.length - 1]._id;
+      }
 
-      const total = merged.length;
-      const windowed = merged.slice(skip, skip + limit);
-
-      const hits: SearchHit[] = windowed.map(({ page, score }) => {
-        const revId = revIdOf(page);
-        // Path hits always snippet off the path (the match is in the title);
-        // body-only hits read from the body captured by the body pass.
-        const body = revId ? bodyById.get(revId) : undefined;
+      const hits: SearchHit[] = window.map(({ page, score, body }) => {
         // Prefer a path snippet (the match is in the title); fall back to
         // the body for body-only hits.
         const snippet = buildSnippet(page.path, keyword) ?? (body ? buildSnippet(body, keyword) : undefined);
@@ -206,7 +189,7 @@ export function createMongoSearchDriver(ctx: PluginContext): SearchDriver {
         };
       });
 
-      return { total, hits, took: Date.now() - startedAt };
+      return { total: pathTotal + bodyTotal, hits, took: Date.now() - startedAt };
     },
 
     // rebuild intentionally omitted — there is no persistent index.

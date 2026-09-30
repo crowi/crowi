@@ -1,8 +1,8 @@
 import mongoose, { Schema, Types } from 'mongoose';
 
-import type { PluginContext, SearchQuery } from '@crowi/plugin-api';
+import type { PluginContext, SearchAuthorizationFilter, SearchQuery } from '@crowi/plugin-api';
 
-import { CANDIDATE_CAP, buildSnippet, createMongoSearchDriver } from '../driver';
+import { SEARCH_BATCH_SIZE, buildSnippet, createMongoSearchDriver } from '../driver';
 import { keywordRegex } from '../query-builder';
 import { startTestMongo, type TestMongo } from './setup';
 
@@ -11,12 +11,15 @@ import { startTestMongo, type TestMongo } from './setup';
 interface TestPage {
   path: string;
   revision?: Types.ObjectId;
-  redirectTo?: string;
+  redirectTo?: string | null;
   status: string;
   grant: number;
   grantedUsers: Types.ObjectId[];
   creator?: Types.ObjectId;
   contentType?: string;
+  effectiveAccessPolicyId?: Types.ObjectId;
+  accessGeneration?: number;
+  accessPolicyTransition?: Record<string, unknown>;
 }
 interface TestRevision {
   path?: string;
@@ -33,6 +36,9 @@ const PageSchema = new Schema<TestPage>(
     grantedUsers: [{ type: Schema.Types.ObjectId }],
     creator: { type: Schema.Types.ObjectId },
     contentType: { type: String },
+    effectiveAccessPolicyId: { type: Schema.Types.ObjectId },
+    accessGeneration: { type: Number },
+    accessPolicyTransition: { type: Schema.Types.Mixed },
   },
   { timestamps: true },
 );
@@ -61,13 +67,15 @@ async function seedPage(opts: {
   body?: string;
   grant?: number;
   status?: string;
-  redirectTo?: string;
+  redirectTo?: string | null;
   creator?: Types.ObjectId;
   grantedUsers?: Types.ObjectId[];
   contentType?: string;
-}): Promise<void> {
+  effectiveAccessPolicyId?: Types.ObjectId;
+  accessPolicyTransition?: Record<string, unknown>;
+}): Promise<Types.ObjectId> {
   const revision = await Revision.create({ path: opts.path, body: opts.body ?? '' });
-  await Page.create({
+  const page = await Page.create({
     path: opts.path,
     revision: revision._id,
     status: opts.status ?? 'published',
@@ -76,8 +84,51 @@ async function seedPage(opts: {
     creator: opts.creator,
     grantedUsers: opts.grantedUsers ?? [],
     contentType: opts.contentType,
+    effectiveAccessPolicyId: opts.effectiveAccessPolicyId,
+    accessPolicyTransition: opts.accessPolicyTransition,
   });
+  return page._id;
 }
+
+/**
+ * Insert many published pages with their revisions in two round trips. Page
+ * ids are generated in input order, so the result is in `_id` order.
+ */
+async function seedBulk<T extends { path: string; body: string; grant?: number; effectiveAccessPolicyId?: Types.ObjectId }>(
+  specs: T[],
+): Promise<Array<T & { id: Types.ObjectId }>> {
+  const revisions = specs.map((spec) => ({ _id: new Types.ObjectId(), path: spec.path, body: spec.body }));
+  await Revision.insertMany(revisions);
+  const pages = specs.map((spec, i) => ({
+    _id: new Types.ObjectId(),
+    path: spec.path,
+    revision: revisions[i]._id,
+    status: 'published',
+    grant: spec.grant ?? 1,
+    grantedUsers: [],
+    effectiveAccessPolicyId: spec.effectiveAccessPolicyId,
+  }));
+  await Page.insertMany(pages);
+  return specs.map((spec, i) => ({ ...spec, id: pages[i]._id }));
+}
+
+const legacyAuthorization = (overrides: Partial<SearchAuthorizationFilter> = {}): SearchAuthorizationFilter => ({
+  level: 'read',
+  authority: 'legacy',
+  allowedPolicyIds: [],
+  allowedClaims: [],
+  modelState: 'unavailable',
+  ...overrides,
+});
+
+const modelAuthorization = (overrides: Partial<SearchAuthorizationFilter> = {}): SearchAuthorizationFilter => ({
+  level: 'read',
+  authority: 'model',
+  allowedPolicyIds: [],
+  allowedClaims: [],
+  modelState: 'ready',
+  ...overrides,
+});
 
 beforeAll(async () => {
   testMongo = await startTestMongo();
@@ -113,6 +164,10 @@ describe('mongo search driver — query()', () => {
     const driver = createMongoSearchDriver(makeCtx());
     await expect(driver.index({ id: 'x', path: '/x', body: 'b' })).resolves.toBeUndefined();
     await expect(driver.remove('x')).resolves.toBeUndefined();
+  });
+
+  it('D-6のcapability=true', () => {
+    expect(createMongoSearchDriver(makeCtx()).supportsAuthorizationFilter).toBe(true);
   });
 
   it('does not expose a rebuild method', () => {
@@ -181,15 +236,10 @@ describe('mongo search driver — query()', () => {
       expect(bodyRes.hits).toEqual([]);
     });
 
-    it('does not let a surplus of artifact pages push a Markdown body hit out of the candidate cap', async () => {
-      // Consume the whole candidate cap with artifact pages first — none of
-      // them carry a Revision (irrelevant to this exclusion; they only need
-      // to occupy candidate slots). Inserted before the Markdown page below
-      // so a fresh collection's natural (insertion) order puts them ahead of
-      // it — exactly the ordering that would truncate the Markdown page out
-      // of `.limit(CANDIDATE_CAP)` if the exclusion were applied AFTER the
-      // limit instead of as part of the query itself.
-      const artifactFlood = Array.from({ length: CANDIDATE_CAP + 1 }, (_, i) => ({
+    it('does not let a surplus of artifact pages push a Markdown body hit out of a batch', async () => {
+      // More artifact pages than one batch, inserted ahead of the Markdown
+      // page so they come first in `_id` order.
+      const artifactFlood = Array.from({ length: SEARCH_BATCH_SIZE + 1 }, (_, i) => ({
         path: `/artifact-flood-${i}`,
         status: 'published',
         grant: 1,
@@ -237,11 +287,12 @@ describe('mongo search driver — query()', () => {
       expect(res.hits.map((h) => h.path).sort()).toEqual(['/owner-secret', '/public-secret', '/shared-secret']);
     });
 
-    it('admin sees everything', async () => {
+    it('an administrator gets no exception: a stranger sees public pages only', async () => {
       const driver = createMongoSearchDriver(makeCtx());
-      const q: SearchQuery = { q: 'secret', viewer: { id: new Types.ObjectId().toString(), username: 'root', isAdmin: true } };
+      const q: SearchQuery = { q: 'secret', viewer: { id: new Types.ObjectId().toString(), username: 'root' }, authorization: legacyAuthorization() };
       const res = await driver.query(q);
-      expect(res.total).toBe(3);
+      expect(res.hits.map((h) => h.path)).toEqual(['/public-secret']);
+      expect(res.total).toBe(1);
     });
   });
 
@@ -298,6 +349,243 @@ describe('mongo search driver — query()', () => {
       // request must not throw and returns all of them.
       expect(res.total).toBe(5);
       expect(res.hits).toHaveLength(5);
+    });
+  });
+
+  describe('D-4 authority matrix against a real database', () => {
+    it('D-4の実DB authority matrix、legacy deny/model allowとその逆で単一枝のみ、空集合、旧Page、S-2 の marker/status と redirect null・不在の包含、空文字・非空の除外を path/body の hits / total で検証', async () => {
+      const viewer = new Types.ObjectId();
+      const other = new Types.ObjectId();
+      const allowed = new Types.ObjectId();
+      const denied = new Types.ObjectId();
+      // legacy deny / model allow
+      await seedPage({ path: '/mx-private-allowed', body: 'mxkw', grant: 4, creator: other, grantedUsers: [other], effectiveAccessPolicyId: allowed });
+      // legacy allow / model deny
+      await seedPage({ path: '/mx-public-denied', body: 'mxkw', grant: 1, effectiveAccessPolicyId: denied });
+      // pre-model Page: no effective policy
+      await seedPage({ path: '/mx-old', body: 'mxkw', grant: 1 });
+      // S-2: marker and non-published status are excluded under both authorities
+      await seedPage({ path: '/mx-marked', body: 'mxkw', effectiveAccessPolicyId: allowed, accessPolicyTransition: { operationId: new Types.ObjectId() } });
+      await seedPage({ path: '/mx-wip', body: 'mxkw', status: 'wip', effectiveAccessPolicyId: allowed });
+      // S-2: redirect null and missing are kept, '' and non-empty excluded
+      await seedPage({ path: '/mx-redirect-null', body: 'mxkw', redirectTo: null, effectiveAccessPolicyId: allowed });
+      await seedPage({ path: '/mx-redirect-empty', body: 'mxkw', redirectTo: '', effectiveAccessPolicyId: allowed });
+      await seedPage({ path: '/mx-redirect-set', body: 'mxkw', redirectTo: '/elsewhere', effectiveAccessPolicyId: allowed });
+      await Page.collection.updateOne({ path: '/mx-redirect-null' }, { $set: { redirectTo: null } });
+
+      const driver = createMongoSearchDriver(makeCtx());
+      const run = async (q: string, authorization: SearchAuthorizationFilter) => {
+        const res = await driver.query({ q, viewer: { id: viewer.toString(), username: 'viewer' }, authorization });
+        return { paths: res.hits.map((h) => h.path).sort(), total: res.total };
+      };
+
+      // body pass
+      const legacy = await run('mxkw', legacyAuthorization({ allowedPolicyIds: [allowed.toString()], modelState: 'ready' }));
+      // '/mx-old' and '/mx-public-denied' have no redirectTo field at all; '/mx-redirect-null' stores null.
+      expect(legacy).toEqual({ paths: ['/mx-old', '/mx-public-denied', '/mx-redirect-null'], total: 3 });
+      const model = await run('mxkw', modelAuthorization({ allowedPolicyIds: [allowed.toString()] }));
+      expect(model).toEqual({ paths: ['/mx-private-allowed', '/mx-redirect-null'], total: 2 });
+      expect(await run('mxkw', modelAuthorization())).toEqual({ paths: [], total: 0 });
+
+      // path pass: same answer
+      expect(await run('/mx-', legacyAuthorization())).toEqual({ paths: ['/mx-old', '/mx-public-denied', '/mx-redirect-null'], total: 3 });
+      expect(await run('/mx-', modelAuthorization({ allowedPolicyIds: [allowed.toString()] }))).toEqual({
+        paths: ['/mx-private-allowed', '/mx-redirect-null'],
+        total: 2,
+      });
+
+      await expect(
+        driver.query({ q: 'mxkw', viewer: { id: viewer.toString(), username: 'viewer' }, authorization: modelAuthorization({ modelState: 'unavailable' }) }),
+      ).rejects.toThrow(/unavailable/);
+    });
+  });
+
+  describe('C-1 claim pairs against a real database', () => {
+    it('C-1 の claim pair、page pointer変更、同policy sibling、直接policy許可との対照、2049 claim を切らずに全組の一致・交差組の不一致を実DBで確認', async () => {
+      const viewer = { id: new Types.ObjectId().toString(), username: 'viewer' };
+      const p1 = new Types.ObjectId();
+      const p2 = new Types.ObjectId();
+      const a = await seedPage({ path: '/claim-a', body: 'claimkw', grant: 4, effectiveAccessPolicyId: p1 });
+      await seedPage({ path: '/claim-sibling', body: 'claimkw', grant: 4, effectiveAccessPolicyId: p1 });
+      const c = await seedPage({ path: '/claim-c', body: 'claimkw', grant: 4, effectiveAccessPolicyId: p2 });
+      const driver = createMongoSearchDriver(makeCtx());
+      const paths = async (authorization: SearchAuthorizationFilter) => {
+        const res = await driver.query({ q: 'claimkw', viewer, authorization });
+        expect(res.total).toBe(res.hits.length);
+        return res.hits.map((h) => h.path).sort();
+      };
+
+      // The pair admits its page only, never a sibling under the same policy.
+      expect(await paths(modelAuthorization({ allowedClaims: [{ pageId: a.toString(), policyId: p1.toString() }] }))).toEqual(['/claim-a']);
+      // Direct policy permission admits every page under it.
+      expect(await paths(modelAuthorization({ allowedPolicyIds: [p1.toString()] }))).toEqual(['/claim-a', '/claim-sibling']);
+
+      // The page moves to another policy: the old pair no longer matches it.
+      await Page.updateOne({ _id: a }, { $set: { effectiveAccessPolicyId: p2 } });
+      expect(await paths(modelAuthorization({ allowedClaims: [{ pageId: a.toString(), policyId: p1.toString() }] }))).toEqual([]);
+
+      // Crossed pairs: (a, p1) and (c, p2) do not admit (a, p2).
+      const crossed = [
+        { pageId: a.toString(), policyId: p1.toString() },
+        { pageId: c.toString(), policyId: p2.toString() },
+      ];
+      expect(await paths(modelAuthorization({ allowedClaims: crossed }))).toEqual(['/claim-c']);
+
+      // 2049 claims, every one naming a real page, are all used: paging
+      // through the result returns each claimed page. The pages share two
+      // policies, so every claimed page id and every claimed policy id
+      // appears in some claim; a page moved to the other policy is then a
+      // crossed pair and must drop out, as must an unclaimed sibling.
+      await Page.deleteMany({});
+      await Revision.deleteMany({});
+      const q1 = new Types.ObjectId();
+      const q2 = new Types.ObjectId();
+      const claimed = await seedBulk(
+        Array.from({ length: 2049 }, (_, i) => ({
+          path: `/many-claim-${String(i).padStart(4, '0')}`,
+          body: 'manykw',
+          grant: 4,
+          effectiveAccessPolicyId: i % 2 === 0 ? q1 : q2,
+        })),
+      );
+      await seedPage({ path: '/many-claim-sibling', body: 'manykw', grant: 4, effectiveAccessPolicyId: q1 });
+      const manyClaims = claimed.map(({ id, effectiveAccessPolicyId }) => ({ pageId: id.toString(), policyId: effectiveAccessPolicyId.toString() }));
+      expect(manyClaims).toHaveLength(2049);
+
+      const collect = async () => {
+        const seen: string[] = [];
+        let total = -1;
+        for (let page = 1; ; page++) {
+          const res = await driver.query({ q: 'manykw', viewer, authorization: modelAuthorization({ allowedClaims: manyClaims }), page, limit: 200 });
+          total = res.total;
+          seen.push(...res.hits.map((h) => h.path));
+          if (res.hits.length < 200) break;
+        }
+        return { total, paths: seen.sort() };
+      };
+
+      const everyPair = await collect();
+      expect(everyPair.total).toBe(2049);
+      expect(everyPair.paths).toEqual(claimed.map(({ path }) => path).sort());
+
+      // Crossed pairs: page 0 moves to q2 and page 1 to q1. Both page ids and
+      // both policy ids are still claimed, but not as those pairs.
+      await Page.updateOne({ _id: claimed[0].id }, { $set: { effectiveAccessPolicyId: q2 } });
+      await Page.updateOne({ _id: claimed[1].id }, { $set: { effectiveAccessPolicyId: q1 } });
+      const afterCross = await collect();
+      expect(afterCross.total).toBe(2047);
+      expect(afterCross.paths).toEqual(
+        claimed
+          .slice(2)
+          .map(({ path }) => path)
+          .sort(),
+      );
+    }, 60_000);
+  });
+
+  describe('D-3 exact totals past one batch', () => {
+    it('D-3の5001件以上のpath/body検索、境界page、認可条件に一致しない文書をcountしない、path/body重複を1件としてcount。T-5のcreator欠損・legacy grantを持つdirect DB edit/import相当の行はcountに残る', async () => {
+      const viewer = new Types.ObjectId();
+      const stranger = new Types.ObjectId();
+      const pathPages = Array.from({ length: SEARCH_BATCH_SIZE + 1 }, (_, i) => ({
+        path: `/bigkw-path-${String(i).padStart(5, '0')}`,
+        status: 'published',
+        grant: 1,
+        grantedUsers: [],
+      }));
+      await Page.insertMany(pathPages);
+      // Matches both path and body: counted once, as a path hit.
+      await seedPage({ path: '/bigkw-both', body: 'bigkw in the body too' });
+      // Direct DB edit / import: restricted, no creator, the viewer listed in grantedUsers.
+      await seedPage({ path: '/bigkw-creatorless', body: 'x', grant: 3, grantedUsers: [viewer] });
+      await Page.collection.updateOne({ path: '/bigkw-creatorless' }, { $unset: { creator: '' } });
+      // Not authorized for the viewer: never counted.
+      await seedPage({ path: '/bigkw-private', body: 'bigkw', grant: 4, creator: stranger, grantedUsers: [stranger] });
+      await seedPage({ path: '/private-body', body: 'bigkw', grant: 4, creator: stranger, grantedUsers: [stranger] });
+      // Body-only candidates spanning more than one batch: every tenth one
+      // does not match, so body matches and body candidates cross the batch
+      // boundary at different positions.
+      const bodyCandidateCount = SEARCH_BATCH_SIZE + 600;
+      const bodyCandidates = await seedBulk(
+        Array.from({ length: bodyCandidateCount }, (_, i) => ({
+          path: `/body-only-${String(i).padStart(5, '0')}`,
+          body: i % 10 === 9 ? 'unrelated text' : `mentions bigkw (${i})`,
+        })),
+      );
+      const bodyIds = bodyCandidates.filter((_, i) => i % 10 !== 9).map(({ id }) => id.toString());
+      expect(bodyIds.length).toBeGreaterThan(SEARCH_BATCH_SIZE);
+
+      const driver = createMongoSearchDriver(makeCtx());
+      const q = { q: 'bigkw', viewer: { id: viewer.toString(), username: 'viewer' }, authorization: legacyAuthorization() };
+      const pathTotal = SEARCH_BATCH_SIZE + 1 + 2;
+      const total = pathTotal + bodyIds.length;
+      const first = await driver.query({ ...q, page: 1, limit: 10 });
+      expect(first.total).toBe(total);
+
+      // The page straddling the path/body boundary: the last path hits, then the first body hits.
+      const pathBoundary = await driver.query({ ...q, page: Math.floor(pathTotal / 200) + 1, limit: 200 });
+      expect(pathBoundary.total).toBe(total);
+      const offset = pathTotal % 200;
+      expect(pathBoundary.hits).toHaveLength(200);
+      expect(pathBoundary.hits.slice(0, offset).every((h) => h.score === 2)).toBe(true);
+      expect(pathBoundary.hits.slice(offset).map((h) => h.id)).toEqual(bodyIds.slice(0, 200 - offset));
+      expect(pathBoundary.hits.slice(offset).every((h) => h.score === 1)).toBe(true);
+
+      // The page straddling the body pass's candidate batch boundary.
+      const bodyBoundaryIndex = bodyCandidates.slice(0, SEARCH_BATCH_SIZE).filter((_, i) => i % 10 !== 9).length;
+      const bodyBoundaryPage = Math.floor((pathTotal + bodyBoundaryIndex) / 200) + 1;
+      const bodyBoundary = await driver.query({ ...q, page: bodyBoundaryPage, limit: 200 });
+      expect(bodyBoundary.total).toBe(total);
+      const bodyStart = (bodyBoundaryPage - 1) * 200 - pathTotal;
+      expect(bodyBoundary.hits.map((h) => h.id)).toEqual(bodyIds.slice(bodyStart, bodyStart + 200));
+      expect(bodyStart).toBeLessThan(bodyBoundaryIndex);
+      expect(bodyStart + 200).toBeGreaterThan(bodyBoundaryIndex);
+
+      // The last page holds the remainder of the body hits.
+      const lastPage = Math.ceil(total / 200);
+      const last = await driver.query({ ...q, page: lastPage, limit: 200 });
+      expect(last.hits.map((h) => h.id)).toEqual(bodyIds.slice((lastPage - 1) * 200 - pathTotal));
+
+      const all = new Set<string>();
+      for (let page = 1; page <= lastPage; page++) {
+        for (const hit of (await driver.query({ ...q, page, limit: 200 })).hits) all.add(hit.path);
+      }
+      expect(all.size).toBe(total);
+      expect(all.has('/bigkw-creatorless')).toBe(true);
+      expect(all.has('/bigkw-private')).toBe(false);
+      expect(all.has('/private-body')).toBe(false);
+      expect(all.has('/body-only-00009')).toBe(false);
+    }, 120_000);
+  });
+
+  describe('legacy product regression', () => {
+    it('AC-9のlegacy正常fixture、S-2の除外条件、paging、artifact、snippet回帰', async () => {
+      const viewer = new Types.ObjectId();
+      await seedPage({ path: '/reg/plan-a', body: 'nothing' });
+      await seedPage({ path: '/reg/other', body: `${'x'.repeat(80)} the plan is here ${'y'.repeat(80)}` });
+      await seedPage({ path: '/reg/shared', body: 'plan shared', grant: 3, grantedUsers: [viewer] });
+      await seedPage({ path: '/reg/artifact', body: 'plan in html', contentType: 'artifact' });
+      await seedPage({ path: '/reg/draft', body: 'plan', status: 'draft' });
+      await seedPage({ path: '/reg/marked', body: 'plan', accessPolicyTransition: { operationId: new Types.ObjectId() } });
+      await seedPage({ path: '/reg/redirect', body: 'plan', redirectTo: '' });
+
+      const driver = createMongoSearchDriver(makeCtx());
+      const q = { q: 'plan', viewer: { id: viewer.toString(), username: 'viewer' } };
+      const res = await driver.query(q);
+      expect(res.total).toBe(3);
+      expect(res.hits[0]).toMatchObject({ path: '/reg/plan-a', score: 2, snippet: '/reg/<mark>plan</mark>-a' });
+      const bodyHits = res.hits.slice(1);
+      expect(bodyHits.map((h) => h.path).sort()).toEqual(['/reg/other', '/reg/shared']);
+      const long = bodyHits.find((h) => h.path === '/reg/other');
+      expect(long?.snippet).toContain('<mark>plan</mark>');
+      expect(long?.snippet?.startsWith('…')).toBe(true);
+
+      const page2 = await driver.query({ ...q, page: 2, limit: 2 });
+      expect(page2.total).toBe(3);
+      expect(page2.hits).toHaveLength(1);
+
+      // The artifact is still found by its path.
+      expect((await driver.query({ ...q, q: 'artifact' })).hits.map((h) => h.path)).toEqual(['/reg/artifact']);
     });
   });
 });
