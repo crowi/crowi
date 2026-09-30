@@ -17,6 +17,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/use-admin-plugins', () => ({ useAdminPlugins }));
 vi.mock('@/lib/use-admin-users', () => ({ useAdminPendingUsersCount }));
 
+import { m } from '@paraglide/messages.js';
 import { AdminSidebar } from './admin-sidebar';
 
 const pluginInfo = (name: string, section: string, label: string) => ({
@@ -72,5 +73,18 @@ describe('AdminSidebar plugin placement', () => {
     render(<AdminSidebar />);
 
     expect(screen.queryByRole('link', { name: 'No Config' })).not.toBeInTheDocument();
+  });
+});
+
+describe('AdminSidebar authorization entries', () => {
+  it('nav の2項目と href', () => {
+    useAdminPlugins.mockReturnValue({ data: { plugins: [] } });
+    render(<AdminSidebar />);
+
+    // Roles sit with the users, access with the settings.
+    expect(itemsUnder(m['admin.section_users']())).toContain(m['admin.nav_roles']());
+    expect(itemsUnder(m['admin.section_settings']())).toContain(m['admin.nav_access']());
+    expect(screen.getByRole('link', { name: m['admin.nav_roles']() })).toHaveAttribute('href', '/admin/roles');
+    expect(screen.getByRole('link', { name: m['admin.nav_access']() })).toHaveAttribute('href', '/admin/access');
   });
 });

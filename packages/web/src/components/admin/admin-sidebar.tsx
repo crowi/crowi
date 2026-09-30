@@ -11,6 +11,7 @@ import {
   Key,
   KeyRound,
   LayoutFreeform,
+  LockKeyhole,
   Mail,
   Plug,
   Search,
@@ -19,6 +20,7 @@ import {
   Share2,
   ShieldCheck,
   UserCheck,
+  UserCog,
   Users,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -97,6 +99,12 @@ const STATIC_GROUPS: AdminNavGroup[] = [
         description: () => m['admin.nav_security_summary'](),
       },
       {
+        href: '/admin/access',
+        label: () => m['admin.nav_access'](),
+        icon: LockKeyhole,
+        description: () => m['admin.nav_access_summary'](),
+      },
+      {
         href: '/admin/artifact',
         label: () => m['admin.nav_artifact'](),
         icon: LayoutFreeform,
@@ -125,6 +133,12 @@ const STATIC_GROUPS: AdminNavGroup[] = [
         label: () => m['admin.nav_users'](),
         icon: Users,
         description: () => m['admin.users.lead'](),
+      },
+      {
+        href: '/admin/roles',
+        label: () => m['admin.nav_roles'](),
+        icon: UserCog,
+        description: () => m['admin.nav_roles_summary'](),
       },
     ],
   },
