@@ -35,6 +35,7 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import jsYaml from 'js-yaml';
 
 import {
+  adminAccessRoutes,
   adminAppRoutes,
   adminArtifactRoutes,
   adminAuthRoutes,
@@ -42,6 +43,7 @@ import {
   adminMailRoutes,
   adminPageDeletionRoutes,
   adminPluginsRoutes,
+  adminRolesRoutes,
   adminSearchRoutes,
   adminSecurityRoutes,
   adminStorageRoutes,
@@ -73,8 +75,25 @@ import {
   searchRoutes,
   tokenAuthRoutes,
   userRoutes,
+  AdminAuthorizationPendingSchema,
+  AdminExternalKeyResultSchema,
+  AdminMembershipResultSchema,
   AdminPagerSchema,
   AdminRequiredErrorSchema,
+  AdminRoleDeleteResultSchema,
+  AdminRoleErrorSchema,
+  AdminRoleWriteResultSchema,
+  AdminRootPolicyResultSchema,
+  AuthorizationAuditEventSchema,
+  AuthorizationSweepCursorSchema,
+  AuthorizationSweepWireSchema,
+  RecoveryReportSchema,
+  RoleExternalKeySchema,
+  RoleMemberSchema,
+  RoleSchema,
+  RoleUsageSchema,
+  RootPolicySchema,
+  SweepRequestSchema,
   AdminUserIdParamSchema,
   AdminUserMutationResponseSchema,
   ApiErrorSchema,
@@ -309,6 +328,25 @@ const schemas = [
   ['UpdatePluginConfigResponse', UpdatePluginConfigResponseSchema],
   ['PluginNotFoundError', PluginNotFoundErrorSchema],
   ['PluginConfigValidationError', PluginConfigValidationErrorSchema],
+
+  // admin: page authorization (RFC-0026)
+  ['Role', RoleSchema],
+  ['RoleMember', RoleMemberSchema],
+  ['RoleUsage', RoleUsageSchema],
+  ['RoleExternalKey', RoleExternalKeySchema],
+  ['AdminRoleError', AdminRoleErrorSchema],
+  ['AdminAuthorizationPending', AdminAuthorizationPendingSchema],
+  ['AdminRoleWriteResult', AdminRoleWriteResultSchema],
+  ['AdminExternalKeyResult', AdminExternalKeyResultSchema],
+  ['AdminRoleDeleteResult', AdminRoleDeleteResultSchema],
+  ['AdminMembershipResult', AdminMembershipResultSchema],
+  ['RootPolicy', RootPolicySchema],
+  ['AdminRootPolicyResult', AdminRootPolicyResultSchema],
+  ['AuthorizationAuditEvent', AuthorizationAuditEventSchema],
+  ['RecoveryReport', RecoveryReportSchema],
+  ['SweepRequest', SweepRequestSchema],
+  ['AuthorizationSweepCursor', AuthorizationSweepCursorSchema],
+  ['AuthorizationSweep', AuthorizationSweepWireSchema],
 ] as const;
 
 for (const [name, schema] of schemas) {
@@ -400,6 +438,10 @@ const routeGroups = [
   // (registerAdminArtifactRoutes runs right after registerAdminPluginsRoutes,
   // before notification).
   adminArtifactRoutes,
+  // Page authorization administration (RFC-0026), registered right after admin.artifact and before
+  // notification to mirror the buildHonoApp chain.
+  adminRolesRoutes,
+  adminAccessRoutes,
   notificationRoutes,
 ];
 for (const group of routeGroups) {

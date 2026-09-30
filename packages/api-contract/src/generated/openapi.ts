@@ -16461,6 +16461,3580 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List active Roles with a display-only member count */
+        get: {
+            parameters: {
+                query?: {
+                    after?: string;
+                    limit?: number | null;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of active Roles */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                id: string;
+                                displayName: string;
+                                normalizedName: string;
+                                description: string;
+                                color: string | null;
+                                order: number;
+                                /** @enum {string} */
+                                membership: "explicit" | "implicit-all";
+                                protected: boolean;
+                                /** @enum {string} */
+                                status: "active";
+                                memberCount: number;
+                            }[];
+                            next: string | null;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a Role */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "idempotency-key": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        displayName: string;
+                        description?: string;
+                        color?: string | null;
+                        order?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "applied";
+                            role: {
+                                id: string;
+                                displayName: string;
+                                normalizedName: string;
+                                description: string;
+                                color: string | null;
+                                order: number;
+                                /** @enum {string} */
+                                membership: "explicit" | "implicit-all";
+                                protected: boolean;
+                                /** @enum {string} */
+                                status: "active";
+                            };
+                        };
+                    };
+                };
+                /** @description Applied and audited; the invalidation is not accepted yet (AUTHORIZATION_INVALIDATION_PENDING) */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "pending";
+                            /** @enum {string} */
+                            code: "AUTHORIZATION_INVALIDATION_PENDING";
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Refused; a replayed refusal carries its code only */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/roles/external-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which Role an external identity pair maps to right now */
+        get: {
+            parameters: {
+                query: {
+                    provider: string;
+                    externalId: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The current mapping, or null */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            item: {
+                                id: string;
+                                provider: string;
+                                externalId: string;
+                                roleId: string;
+                                createdAt: string;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR (field names only) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/roles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Rename a Role and / or change its description, color and order */
+        put: {
+            parameters: {
+                query?: never;
+                header: {
+                    "idempotency-key": string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        displayName?: string;
+                        expectedNormalizedName?: string;
+                        description?: string;
+                        color?: string | null;
+                        order?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Updated */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "applied";
+                            role: {
+                                id: string;
+                                displayName: string;
+                                normalizedName: string;
+                                description: string;
+                                color: string | null;
+                                order: number;
+                                /** @enum {string} */
+                                membership: "explicit" | "implicit-all";
+                                protected: boolean;
+                                /** @enum {string} */
+                                status: "active";
+                            };
+                        };
+                    };
+                };
+                /** @description Applied and audited; the invalidation is not accepted yet (AUTHORIZATION_INVALIDATION_PENDING) */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "pending";
+                            /** @enum {string} */
+                            code: "AUTHORIZATION_INVALIDATION_PENDING";
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Refused; a replayed refusal carries its code only */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Deactivate a Role (an operation-owned tombstone; no physical delete) */
+        delete: {
+            parameters: {
+                query?: never;
+                header: {
+                    "idempotency-key": string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deactivated */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "applied";
+                            roleId: string;
+                            /** @enum {string} */
+                            status: "inactive";
+                        };
+                    };
+                };
+                /** @description Applied and audited; the invalidation is not accepted yet (AUTHORIZATION_INVALIDATION_PENDING) */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "pending";
+                            /** @enum {string} */
+                            code: "AUTHORIZATION_INVALIDATION_PENDING";
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Refused; a replayed refusal carries its code only */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/roles/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Members of a Role (active or inactive), with a null user for a deleted User */
+        get: {
+            parameters: {
+                query?: {
+                    after?: string;
+                    limit?: number | null;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of members */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                userId: string;
+                                actorGeneration: number;
+                                user: {
+                                    _id: string;
+                                    username: string;
+                                    name: string;
+                                    status: number;
+                                } | null;
+                            }[];
+                            next: string | null;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description ROLE_INACTIVE / POLICY_SCOPE_MISMATCH */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Add one user to an explicit Role */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "idempotency-key": string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        userId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Added */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "applied" | "applied-then-superseded";
+                            roleIds: string[];
+                            generation: number;
+                        };
+                    };
+                };
+                /** @description Applied and audited; the invalidation is not accepted yet (AUTHORIZATION_INVALIDATION_PENDING) */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "pending";
+                            /** @enum {string} */
+                            code: "AUTHORIZATION_INVALIDATION_PENDING";
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Refused; a replayed refusal carries its code only */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/roles/{id}/members/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove one user from a Role (a deleted User or an inactive Role included) */
+        delete: {
+            parameters: {
+                query?: never;
+                header: {
+                    "idempotency-key": string;
+                };
+                path: {
+                    id: string;
+                    userId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        confirmDestructive?: boolean;
+                        confirmationDigest?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Removed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "applied" | "applied-then-superseded";
+                            roleIds: string[];
+                            generation: number;
+                        };
+                    };
+                };
+                /** @description Applied and audited; the invalidation is not accepted yet (AUTHORIZATION_INVALIDATION_PENDING) */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "pending";
+                            /** @enum {string} */
+                            code: "AUTHORIZATION_INVALIDATION_PENDING";
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Refused; a replayed refusal carries its code only */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/roles/{id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The current policies that name an active Role, with their health */
+        get: {
+            parameters: {
+                query?: {
+                    after?: string;
+                    limit?: number | null;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of policies */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: ({
+                                /** @enum {string} */
+                                health: "healthy";
+                                policyId: string;
+                                headRevision: string;
+                                /** @enum {string} */
+                                level: "none" | "read" | "comment" | "edit" | "manage";
+                                scope: "root" | {
+                                    anchorPageId: string;
+                                    path: string | null;
+                                };
+                            } | {
+                                /** @enum {string} */
+                                health: "unhealthy";
+                                policyId: string;
+                                headRevision: string | null;
+                                code: string;
+                                level: null;
+                                scope: "root" | {
+                                    anchorPageId: string;
+                                    path: string | null;
+                                };
+                            })[];
+                            next: string | null;
+                            members: boolean;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description ROLE_INACTIVE / POLICY_SCOPE_MISMATCH */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/roles/{id}/external-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The external identity pairs currently mapped to a Role (any status) */
+        get: {
+            parameters: {
+                query?: {
+                    after?: string;
+                    limit?: number | null;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of mappings */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                id: string;
+                                provider: string;
+                                externalId: string;
+                                roleId: string;
+                                createdAt: string;
+                            }[];
+                            next: string | null;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description ROLE_INACTIVE / POLICY_SCOPE_MISMATCH */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/roles/{id}/external-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Map an external identity pair to this Role */
+        put: {
+            parameters: {
+                query?: never;
+                header: {
+                    "idempotency-key": string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        provider: string;
+                        externalId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Mapped */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "applied";
+                            externalKey: {
+                                provider: string;
+                                externalId: string;
+                                roleId: string;
+                                present: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Applied and audited; the invalidation is not accepted yet (AUTHORIZATION_INVALIDATION_PENDING) */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "pending";
+                            /** @enum {string} */
+                            code: "AUTHORIZATION_INVALIDATION_PENDING";
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Refused; a replayed refusal carries its code only */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        /** Remove exactly this pair from this Role */
+        delete: {
+            parameters: {
+                query?: never;
+                header: {
+                    "idempotency-key": string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        provider: string;
+                        externalId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Unmapped */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "applied";
+                            externalKey: {
+                                provider: string;
+                                externalId: string;
+                                roleId: string;
+                                present: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Applied and audited; the invalidation is not accepted yet (AUTHORIZATION_INVALIDATION_PENDING) */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "pending";
+                            /** @enum {string} */
+                            code: "AUTHORIZATION_INVALIDATION_PENDING";
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Refused; a replayed refusal carries its code only */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/access/root-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The root policy head, healthy or unhealthy, with the captured revision */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The root policy head */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            health: "healthy";
+                            policyId: string;
+                            headRevision: string;
+                            authorizationEpoch: number;
+                            bindings: {
+                                /** @enum {string} */
+                                principalType: "role" | "user" | "linkClaimant";
+                                principalId: string;
+                                /** @enum {string} */
+                                level: "none" | "read" | "comment" | "edit" | "manage";
+                            }[];
+                        } | {
+                            /** @enum {string} */
+                            health: "unhealthy";
+                            code: string;
+                            policyId: string;
+                            headRevision: string | null;
+                            authorizationEpoch: number;
+                            bindings: null;
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description POLICY_SCOPE_MISMATCH */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        /** Replace the root policy bindings over the revision the caller read */
+        put: {
+            parameters: {
+                query?: never;
+                header: {
+                    "idempotency-key": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        expectedRevision: string | null;
+                        bindings: {
+                            principalType: string;
+                            principalId: string;
+                            level: string;
+                        }[];
+                        confirmDestructive?: boolean;
+                        confirmationDigest?: string;
+                        /** @enum {string} */
+                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered";
+                    };
+                };
+            };
+            responses: {
+                /** @description Published */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "applied" | "applied-then-superseded";
+                            policyId: string;
+                            policyRevision: string;
+                        };
+                    };
+                };
+                /** @description Published and audited; the invalidation is not accepted yet */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "pending";
+                            /** @enum {string} */
+                            code: "AUTHORIZATION_INVALIDATION_PENDING";
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR (binding index / code) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Refused; a replayed refusal carries its code only */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/access/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The authorization audit trail, newest first, optionally for one Role */
+        get: {
+            parameters: {
+                query?: {
+                    after?: string;
+                    limit?: number | null;
+                    roleId?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of audit rows */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: {
+                                id: string;
+                                at: string;
+                                actorId: string;
+                                /** @enum {string} */
+                                kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace";
+                                target: {
+                                    roleId?: string;
+                                    userId?: string;
+                                    policyId?: string;
+                                    provider?: string;
+                                };
+                                operationId: string;
+                                /** @enum {string} */
+                                outcome: "succeeded" | "failed" | "refused";
+                                detail: string | null;
+                            }[];
+                            next: string | null;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/access/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What is broken or stuck, by identifier, and who owns repairing it (read-only) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The recovery listing */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            categories: {
+                                "dangling-pointer": {
+                                    items: {
+                                        pageId: string;
+                                        policyId: string;
+                                        /** @enum {string} */
+                                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                                        /** @enum {boolean} */
+                                        repairAvailable: false;
+                                    }[];
+                                    total: number;
+                                    truncated: boolean;
+                                };
+                                "head-without-rows": {
+                                    items: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        headRevision: string;
+                                        /** @enum {string} */
+                                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                                        /** @enum {boolean} */
+                                        repairAvailable: false;
+                                    }[];
+                                    total: number;
+                                    truncated: boolean;
+                                };
+                                "manager-less": {
+                                    items: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        headRevision: string;
+                                        /** @enum {string} */
+                                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                                        /** @enum {boolean} */
+                                        repairAvailable: false;
+                                    }[];
+                                    total: number;
+                                    truncated: boolean;
+                                };
+                                "stale-marker": {
+                                    items: {
+                                        pageId: string;
+                                        operationId: string;
+                                        code: string;
+                                        /** @enum {string} */
+                                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                                        /** @enum {boolean} */
+                                        repairAvailable: false;
+                                    }[];
+                                    total: number;
+                                    truncated: boolean;
+                                };
+                                "expired-operation": {
+                                    items: {
+                                        operationId: string;
+                                        /** @enum {string} */
+                                        kind: "role-write" | "role-delete" | "membership-change" | "claim-change" | "policy-edit" | "page-transition" | "recovery-repair" | "unknown";
+                                        code: string;
+                                        /** @enum {string} */
+                                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                                        /** @enum {boolean} */
+                                        repairAvailable: false;
+                                    }[];
+                                    total: number;
+                                    truncated: boolean;
+                                };
+                                "marker-value-diverged": {
+                                    items: {
+                                        operationId: string;
+                                        pageId: string;
+                                        /** @enum {string} */
+                                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                                        /** @enum {boolean} */
+                                        repairAvailable: false;
+                                    }[];
+                                    total: number;
+                                    truncated: boolean;
+                                };
+                                "recovery-required-operation": {
+                                    items: {
+                                        operationId: string;
+                                        /** @enum {string} */
+                                        kind: "role-write" | "role-delete" | "membership-change" | "claim-change" | "policy-edit" | "page-transition" | "recovery-repair" | "unknown";
+                                        code: string;
+                                        pageId?: string;
+                                        policyId?: string;
+                                        userId?: string;
+                                        roleId?: string;
+                                        /** @enum {string} */
+                                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                                        /** @enum {boolean} */
+                                        repairAvailable: false;
+                                    }[];
+                                    total: number;
+                                    truncated: boolean;
+                                };
+                            };
+                            healthIssues: {
+                                items: {
+                                    policyId: string;
+                                    headRevision: string | null;
+                                    code: string;
+                                    /** @enum {string} */
+                                    repairOwner: "feature-rbac-phase5-recovery-repair";
+                                    /** @enum {boolean} */
+                                    repairAvailable: false;
+                                }[];
+                                total: number;
+                                truncated: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description POLICY_SCOPE_MISMATCH */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/access/recovery/sweep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run the existing authorization sweep once */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        cursor?: {
+                            /** @enum {number} */
+                            version: 1;
+                            operations: {
+                                /** @enum {boolean} */
+                                done: true;
+                            } | {
+                                /** @enum {boolean} */
+                                done: false;
+                                after: {
+                                    until: string;
+                                    id: string;
+                                } | null;
+                            };
+                            markers: {
+                                /** @enum {boolean} */
+                                done: true;
+                            } | {
+                                /** @enum {boolean} */
+                                done: false;
+                                after: {
+                                    operationId: string;
+                                    pageId: string;
+                                } | null;
+                            };
+                            revisions: {
+                                /** @enum {boolean} */
+                                done: true;
+                            } | {
+                                /** @enum {boolean} */
+                                done: false;
+                                after: {
+                                    pageId: string;
+                                    revisionId: string;
+                                } | null;
+                            };
+                        };
+                        batchSize?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description The sweep report */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            counts: {
+                                resumed: number;
+                                completed: number;
+                                pending: number;
+                                publishedRevisions: number;
+                                issues: number;
+                            };
+                            issues: {
+                                code: string;
+                                operationId?: string;
+                                pageId?: string;
+                                revisionId?: string;
+                            }[];
+                            /** @enum {string} */
+                            issue?: "sweep-not-quiescent";
+                            nextCursor: {
+                                /** @enum {number} */
+                                version: 1;
+                                operations: {
+                                    /** @enum {boolean} */
+                                    done: true;
+                                } | {
+                                    /** @enum {boolean} */
+                                    done: false;
+                                    after: {
+                                        until: string;
+                                        id: string;
+                                    } | null;
+                                };
+                                markers: {
+                                    /** @enum {boolean} */
+                                    done: true;
+                                } | {
+                                    /** @enum {boolean} */
+                                    done: false;
+                                    after: {
+                                        operationId: string;
+                                        pageId: string;
+                                    } | null;
+                                };
+                                revisions: {
+                                    /** @enum {boolean} */
+                                    done: true;
+                                } | {
+                                    /** @enum {boolean} */
+                                    done: false;
+                                    after: {
+                                        pageId: string;
+                                        revisionId: string;
+                                    } | null;
+                                };
+                            } | null;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR (cursor / batch size) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notifications": {
         parameters: {
             query?: never;
@@ -16932,7 +20506,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
+        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
         ApplicationNotInstalledError: {
             error: {
                 /** @enum {string} */
@@ -18763,6 +22337,431 @@ export interface components {
                     message: string;
                 }[];
             };
+        };
+        Role: {
+            id: string;
+            displayName: string;
+            normalizedName: string;
+            description: string;
+            color: string | null;
+            order: number;
+            /** @enum {string} */
+            membership: "explicit" | "implicit-all";
+            protected: boolean;
+            /** @enum {string} */
+            status: "active";
+            memberCount: number;
+        };
+        RoleMember: {
+            userId: string;
+            actorGeneration: number;
+            user: {
+                _id: string;
+                username: string;
+                name: string;
+                status: number;
+            } | null;
+        };
+        RoleUsage: {
+            /** @enum {string} */
+            health: "healthy";
+            policyId: string;
+            headRevision: string;
+            /** @enum {string} */
+            level: "none" | "read" | "comment" | "edit" | "manage";
+            scope: "root" | {
+                anchorPageId: string;
+                path: string | null;
+            };
+        } | {
+            /** @enum {string} */
+            health: "unhealthy";
+            policyId: string;
+            headRevision: string | null;
+            code: string;
+            level: null;
+            scope: "root" | {
+                anchorPageId: string;
+                path: string | null;
+            };
+        };
+        RoleExternalKey: {
+            id: string;
+            provider: string;
+            externalId: string;
+            roleId: string;
+            createdAt: string;
+        };
+        AdminRoleError: {
+            error: {
+                /** @enum {string} */
+                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                message: string;
+                operationId?: string;
+                retryAt?: string;
+                details?: {
+                    policies?: {
+                        policyId: string;
+                        anchorPageId: string | null;
+                        level?: string;
+                    }[];
+                    members?: boolean;
+                    digest?: string;
+                    reason?: string;
+                    integrityCode?: string;
+                    roleId?: string;
+                    userId?: string;
+                    scope?: string;
+                    bindingErrors?: {
+                        index: number;
+                        code: string;
+                    }[];
+                    fieldErrors?: {
+                        [key: string]: string[];
+                    };
+                    formErrors?: string[];
+                };
+            };
+        };
+        AdminAuthorizationPending: {
+            operationId: string;
+            /** @enum {string} */
+            outcome: "pending";
+            /** @enum {string} */
+            code: "AUTHORIZATION_INVALIDATION_PENDING";
+        };
+        AdminRoleWriteResult: {
+            operationId: string;
+            /** @enum {string} */
+            outcome: "applied";
+            role: {
+                id: string;
+                displayName: string;
+                normalizedName: string;
+                description: string;
+                color: string | null;
+                order: number;
+                /** @enum {string} */
+                membership: "explicit" | "implicit-all";
+                protected: boolean;
+                /** @enum {string} */
+                status: "active";
+            };
+        };
+        AdminExternalKeyResult: {
+            operationId: string;
+            /** @enum {string} */
+            outcome: "applied";
+            externalKey: {
+                provider: string;
+                externalId: string;
+                roleId: string;
+                present: boolean;
+            };
+        };
+        AdminRoleDeleteResult: {
+            operationId: string;
+            /** @enum {string} */
+            outcome: "applied";
+            roleId: string;
+            /** @enum {string} */
+            status: "inactive";
+        };
+        AdminMembershipResult: {
+            operationId: string;
+            /** @enum {string} */
+            outcome: "applied" | "applied-then-superseded";
+            roleIds: string[];
+            generation: number;
+        };
+        RootPolicy: {
+            /** @enum {string} */
+            health: "healthy";
+            policyId: string;
+            headRevision: string;
+            authorizationEpoch: number;
+            bindings: {
+                /** @enum {string} */
+                principalType: "role" | "user" | "linkClaimant";
+                principalId: string;
+                /** @enum {string} */
+                level: "none" | "read" | "comment" | "edit" | "manage";
+            }[];
+        } | {
+            /** @enum {string} */
+            health: "unhealthy";
+            code: string;
+            policyId: string;
+            headRevision: string | null;
+            authorizationEpoch: number;
+            bindings: null;
+        };
+        AdminRootPolicyResult: {
+            operationId: string;
+            /** @enum {string} */
+            outcome: "applied" | "applied-then-superseded";
+            policyId: string;
+            policyRevision: string;
+        };
+        AuthorizationAuditEvent: {
+            id: string;
+            at: string;
+            actorId: string;
+            /** @enum {string} */
+            kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace";
+            target: {
+                roleId?: string;
+                userId?: string;
+                policyId?: string;
+                provider?: string;
+            };
+            operationId: string;
+            /** @enum {string} */
+            outcome: "succeeded" | "failed" | "refused";
+            detail: string | null;
+        };
+        RecoveryReport: {
+            categories: {
+                "dangling-pointer": {
+                    items: {
+                        pageId: string;
+                        policyId: string;
+                        /** @enum {string} */
+                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                        /** @enum {boolean} */
+                        repairAvailable: false;
+                    }[];
+                    total: number;
+                    truncated: boolean;
+                };
+                "head-without-rows": {
+                    items: {
+                        policyId: string;
+                        anchorPageId: string | null;
+                        headRevision: string;
+                        /** @enum {string} */
+                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                        /** @enum {boolean} */
+                        repairAvailable: false;
+                    }[];
+                    total: number;
+                    truncated: boolean;
+                };
+                "manager-less": {
+                    items: {
+                        policyId: string;
+                        anchorPageId: string | null;
+                        headRevision: string;
+                        /** @enum {string} */
+                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                        /** @enum {boolean} */
+                        repairAvailable: false;
+                    }[];
+                    total: number;
+                    truncated: boolean;
+                };
+                "stale-marker": {
+                    items: {
+                        pageId: string;
+                        operationId: string;
+                        code: string;
+                        /** @enum {string} */
+                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                        /** @enum {boolean} */
+                        repairAvailable: false;
+                    }[];
+                    total: number;
+                    truncated: boolean;
+                };
+                "expired-operation": {
+                    items: {
+                        operationId: string;
+                        /** @enum {string} */
+                        kind: "role-write" | "role-delete" | "membership-change" | "claim-change" | "policy-edit" | "page-transition" | "recovery-repair" | "unknown";
+                        code: string;
+                        /** @enum {string} */
+                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                        /** @enum {boolean} */
+                        repairAvailable: false;
+                    }[];
+                    total: number;
+                    truncated: boolean;
+                };
+                "marker-value-diverged": {
+                    items: {
+                        operationId: string;
+                        pageId: string;
+                        /** @enum {string} */
+                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                        /** @enum {boolean} */
+                        repairAvailable: false;
+                    }[];
+                    total: number;
+                    truncated: boolean;
+                };
+                "recovery-required-operation": {
+                    items: {
+                        operationId: string;
+                        /** @enum {string} */
+                        kind: "role-write" | "role-delete" | "membership-change" | "claim-change" | "policy-edit" | "page-transition" | "recovery-repair" | "unknown";
+                        code: string;
+                        pageId?: string;
+                        policyId?: string;
+                        userId?: string;
+                        roleId?: string;
+                        /** @enum {string} */
+                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                        /** @enum {boolean} */
+                        repairAvailable: false;
+                    }[];
+                    total: number;
+                    truncated: boolean;
+                };
+            };
+            healthIssues: {
+                items: {
+                    policyId: string;
+                    headRevision: string | null;
+                    code: string;
+                    /** @enum {string} */
+                    repairOwner: "feature-rbac-phase5-recovery-repair";
+                    /** @enum {boolean} */
+                    repairAvailable: false;
+                }[];
+                total: number;
+                truncated: boolean;
+            };
+        };
+        SweepRequest: {
+            cursor?: {
+                /** @enum {number} */
+                version: 1;
+                operations: {
+                    /** @enum {boolean} */
+                    done: true;
+                } | {
+                    /** @enum {boolean} */
+                    done: false;
+                    after: {
+                        until: string;
+                        id: string;
+                    } | null;
+                };
+                markers: {
+                    /** @enum {boolean} */
+                    done: true;
+                } | {
+                    /** @enum {boolean} */
+                    done: false;
+                    after: {
+                        operationId: string;
+                        pageId: string;
+                    } | null;
+                };
+                revisions: {
+                    /** @enum {boolean} */
+                    done: true;
+                } | {
+                    /** @enum {boolean} */
+                    done: false;
+                    after: {
+                        pageId: string;
+                        revisionId: string;
+                    } | null;
+                };
+            };
+            batchSize?: number;
+        };
+        AuthorizationSweepCursor: {
+            /** @enum {number} */
+            version: 1;
+            operations: {
+                /** @enum {boolean} */
+                done: true;
+            } | {
+                /** @enum {boolean} */
+                done: false;
+                after: {
+                    until: string;
+                    id: string;
+                } | null;
+            };
+            markers: {
+                /** @enum {boolean} */
+                done: true;
+            } | {
+                /** @enum {boolean} */
+                done: false;
+                after: {
+                    operationId: string;
+                    pageId: string;
+                } | null;
+            };
+            revisions: {
+                /** @enum {boolean} */
+                done: true;
+            } | {
+                /** @enum {boolean} */
+                done: false;
+                after: {
+                    pageId: string;
+                    revisionId: string;
+                } | null;
+            };
+        };
+        AuthorizationSweep: {
+            counts: {
+                resumed: number;
+                completed: number;
+                pending: number;
+                publishedRevisions: number;
+                issues: number;
+            };
+            issues: {
+                code: string;
+                operationId?: string;
+                pageId?: string;
+                revisionId?: string;
+            }[];
+            /** @enum {string} */
+            issue?: "sweep-not-quiescent";
+            nextCursor: {
+                /** @enum {number} */
+                version: 1;
+                operations: {
+                    /** @enum {boolean} */
+                    done: true;
+                } | {
+                    /** @enum {boolean} */
+                    done: false;
+                    after: {
+                        until: string;
+                        id: string;
+                    } | null;
+                };
+                markers: {
+                    /** @enum {boolean} */
+                    done: true;
+                } | {
+                    /** @enum {boolean} */
+                    done: false;
+                    after: {
+                        operationId: string;
+                        pageId: string;
+                    } | null;
+                };
+                revisions: {
+                    /** @enum {boolean} */
+                    done: true;
+                } | {
+                    /** @enum {boolean} */
+                    done: false;
+                    after: {
+                        pageId: string;
+                        revisionId: string;
+                    } | null;
+                };
+            } | null;
         };
         /** @enum {string} */
         Capability: "oauth" | "oauth:auth-code" | "oauth:device" | "oauth:pkce" | "pat" | "pages" | "comments" | "bookmarks" | "attachments" | "notifications" | "search" | "collab" | "collab:redis" | "link-card";

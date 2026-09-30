@@ -76,12 +76,14 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { hc } from 'hono/client';
 import type { z } from 'zod';
 
+import { adminAccessRoutes } from './contracts/admin/access';
 import { adminAppRoutes } from './contracts/admin/app';
 import { adminArtifactRoutes } from './contracts/admin/artifact';
 import { adminAuthRoutes } from './contracts/admin/auth';
 import { adminMailRoutes } from './contracts/admin/mail';
 import { adminPageDeletionRoutes } from './contracts/admin/page-deletion';
 import { adminPluginsRoutes } from './contracts/admin/plugins';
+import { adminRolesRoutes } from './contracts/admin/roles';
 import { adminSearchRoutes } from './contracts/admin/search';
 import { adminSecurityRoutes } from './contracts/admin/security';
 import { adminStorageRoutes } from './contracts/admin/storage';
@@ -881,6 +883,64 @@ const adminUsersPluginsContractApp = new OpenAPIHono()
   .openapi(adminPluginsRoutes.clearRenderCacheAllRoute, (c) => c.json(stubClearRenderCache, 200))
   .openapi(adminPluginsRoutes.clearRenderCachePluginRoute, (c) => c.json(stubClearRenderCache, 200));
 
+/**
+ * Page authorization administration (RFC-0026): Roles, members, external keys, the root policy, the audit
+ * trail, the recovery listing and the sweep — 17 routes on their own chain (TS2589 mitigation, see the
+ * file header). `/admin/roles/external-key` registers before the `/admin/roles/{id}` routes.
+ */
+const stubAdminRole = {
+  id: '',
+  displayName: '',
+  normalizedName: '',
+  description: '',
+  color: null,
+  order: 0,
+  membership: 'explicit' as const,
+  protected: false,
+  status: 'active' as const,
+};
+const stubAdminExternalKey = { operationId: '', outcome: 'applied' as const, externalKey: { provider: '', externalId: '', roleId: '', present: true } };
+const stubMembershipResult = { operationId: '', outcome: 'applied' as const, roleIds: [], generation: 0 };
+const stubRecoveryCategory = { items: [], total: 0, truncated: false };
+const adminAuthorizationContractApp = new OpenAPIHono()
+  .openapi(adminRolesRoutes.listRolesRoute, (c) => c.json({ items: [], next: null }, 200))
+  .openapi(adminRolesRoutes.lookupRoleExternalKeyRoute, (c) => c.json({ item: null }, 200))
+  .openapi(adminRolesRoutes.createRoleRoute, (c) => c.json({ operationId: '', outcome: 'applied' as const, role: stubAdminRole }, 201))
+  .openapi(adminRolesRoutes.updateRoleRoute, (c) => c.json({ operationId: '', outcome: 'applied' as const, role: stubAdminRole }, 200))
+  .openapi(adminRolesRoutes.deleteRoleRoute, (c) => c.json({ operationId: '', outcome: 'applied' as const, roleId: '', status: 'inactive' as const }, 200))
+  .openapi(adminRolesRoutes.listRoleMembersRoute, (c) => c.json({ items: [], next: null }, 200))
+  .openapi(adminRolesRoutes.addRoleMemberRoute, (c) => c.json(stubMembershipResult, 200))
+  .openapi(adminRolesRoutes.removeRoleMemberRoute, (c) => c.json(stubMembershipResult, 200))
+  .openapi(adminRolesRoutes.getRoleUsageRoute, (c) => c.json({ items: [], next: null, members: false }, 200))
+  .openapi(adminRolesRoutes.listRoleExternalKeysRoute, (c) => c.json({ items: [], next: null }, 200))
+  .openapi(adminRolesRoutes.setRoleExternalKeyRoute, (c) => c.json(stubAdminExternalKey, 200))
+  .openapi(adminRolesRoutes.unsetRoleExternalKeyRoute, (c) => c.json(stubAdminExternalKey, 200))
+  .openapi(adminAccessRoutes.getRootPolicyRoute, (c) =>
+    c.json({ health: 'healthy' as const, policyId: '', headRevision: '', authorizationEpoch: 0, bindings: [] }, 200),
+  )
+  .openapi(adminAccessRoutes.updateRootPolicyRoute, (c) => c.json({ operationId: '', outcome: 'applied' as const, policyId: '', policyRevision: '' }, 200))
+  .openapi(adminAccessRoutes.listAuthorizationAuditRoute, (c) => c.json({ items: [], next: null }, 200))
+  .openapi(adminAccessRoutes.getRecoveryReportRoute, (c) =>
+    c.json(
+      {
+        categories: {
+          'dangling-pointer': stubRecoveryCategory,
+          'head-without-rows': stubRecoveryCategory,
+          'manager-less': stubRecoveryCategory,
+          'stale-marker': stubRecoveryCategory,
+          'expired-operation': stubRecoveryCategory,
+          'marker-value-diverged': stubRecoveryCategory,
+          'recovery-required-operation': stubRecoveryCategory,
+        },
+        healthIssues: stubRecoveryCategory,
+      },
+      200,
+    ),
+  )
+  .openapi(adminAccessRoutes.runAuthorizationSweepRoute, (c) =>
+    c.json({ counts: { resumed: 0, completed: 0, pending: 0, publishedRevisions: 0, issues: 0 }, issues: [], nextCursor: null }, 200),
+  );
+
 const adminPageDeletionContractApp = new OpenAPIHono()
   .openapi(adminPageDeletionRoutes.listPageDeletionsRoute, (c) => c.json({ records: [] }, 200))
   .openapi(adminPageDeletionRoutes.getPageDeletionsByPathRoute, (c) => c.json({ records: [] }, 200))
@@ -956,6 +1016,7 @@ export type LateContractApp = typeof lateContractApp;
 export type AdminSettingsContractApp = typeof adminSettingsContractApp;
 export type AdminUsersPluginsContractApp = typeof adminUsersPluginsContractApp;
 export type AdminPageDeletionContractApp = typeof adminPageDeletionContractApp;
+export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp;
 export type OAuthContractApp = typeof oauthContractApp;
 export type FederatedAuthContractApp = typeof federatedAuthContractApp;
 export type FederatedRegistrationContractApp = typeof federatedRegistrationContractApp;
@@ -997,6 +1058,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<AdminSettingsContractApp>> &
   ReturnType<typeof hc<AdminUsersPluginsContractApp>> &
   ReturnType<typeof hc<AdminPageDeletionContractApp>> &
+  ReturnType<typeof hc<AdminAuthorizationContractApp>> &
   ReturnType<typeof hc<OAuthContractApp>> &
   ReturnType<typeof hc<FederatedAuthContractApp>> &
   ReturnType<typeof hc<FederatedRegistrationContractApp>>;
