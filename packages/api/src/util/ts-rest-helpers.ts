@@ -2,6 +2,7 @@ import type { PageUser, UserPublic } from '@crowi/api-contract';
 import { UserPublicStatus } from '@crowi/api-contract';
 import type { RenderActor } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
+import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
 import { isDraftStatusHiddenFrom, pageCreatorId } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
@@ -183,20 +184,16 @@ export const isDraftHiddenFrom = (page: PageDocument, user: UserDocument | null 
 
 /**
  * DC-5 (`feature-revision-page-ref`): resolve the page that OWNS a revision
- * via the revision's immutable `page` id ref, gated on the caller's grant.
- * `null` covers "no page ref" (orphaned pre-migration revision — fail
- * closed), "page gone", and "not granted" alike — callers respond 404 to
- * hide existence either way. Shared by the revision routes and comment.ts's
- * by-revision listing so this security boundary's fail-closed semantics has
- * exactly one implementation.
- *
- * The grant check alone is not sufficient for drafts — see
- * `isDraftHiddenFrom` below, which this applies as well. It stays on raw
- * `isGrantedFor` rather than delegating to `findPageByIdAndGrantedUser`
- * because that one throws a not-found error where these callers want the
- * uniform `null` above.
+ * via the revision's immutable `page` id ref, gated on the caller's read
+ * authorization. `null` covers "no page ref" (orphaned pre-migration
+ * revision — fail closed), "page gone", and every refusal alike — callers
+ * respond 404 to hide existence either way. Shared by the revision routes and
+ * comment.ts's by-revision listing so this security boundary's fail-closed
+ * semantics has exactly one implementation. A database or authorization
+ * failure is not a refusal and propagates to the caller's own catch.
  */
 export const resolveGrantedRevisionOwner = async (
+  crowi: Crowi,
   Page: PageFindByIdLike,
   pageId: Types.ObjectId | null | undefined,
   user: UserDocument,
@@ -204,9 +201,8 @@ export const resolveGrantedRevisionOwner = async (
   if (!pageId) return null;
   const page = (await Page.findById(pageId).exec()) as PageDocument | null;
   if (!page) return null;
-  // The draft rule runs first: `isGrantedFor` reaches `isCreator`, which throws
-  // on a creator-less non-public draft instead of hiding it.
-  if (isDraftHiddenFrom(page, user)) return null;
-  if (!page.isGrantedFor(user)) return null;
-  return page;
+  // Loaded on use: this module is imported by the Page model, which the authorization service reads through.
+  const { authorizePageRead } = await import('src/service/page-authorization-read');
+  const decision = await authorizePageRead(crowi, page, user._id, 'read', { lifecycle: 'any' });
+  return decision === 'allow' ? page : null;
 };

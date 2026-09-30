@@ -450,6 +450,68 @@ describe('Routes /api/me (Hono)', () => {
         await Page.deleteMany({ path: { $regex: `^${PATH_PREFIX}` } });
       }
     });
+
+    describe('B-4 の失権・LRU・root・最大5・例外空200', () => {
+      describe('drops Pages the caller can no longer read, keeps the list order, skips the root and caps at five', () => {
+        it('B-4 の失権・LRU・root・最大5・例外空200', async () => {
+          const authHeader = { Authorization: `Bearer ${accessToken}` };
+          const PATH_PREFIX = '/hono-me-rvp-read/';
+          const Page = crowi.model('Page');
+          const raw = async (slug: string, fields: Record<string, unknown> = {}) => {
+            const _id = new Types.ObjectId();
+            await Page.collection.insertOne({ _id, path: `${PATH_PREFIX}${slug}`, status: 'published', grant: 1, redirectTo: null, ...fields });
+            return _id.toString();
+          };
+          const root = new Types.ObjectId();
+          await Page.collection.insertOne({ _id: root, path: '/', status: 'published', grant: 1, redirectTo: null });
+          const revoked = await raw('revoked', { grant: 4, creator: new Types.ObjectId() });
+          const marked = await raw('marked', { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } });
+          const readable = [await raw('a'), await raw('b'), await raw('c', { status: 'deleted' }), await raw('d'), await raw('e'), await raw('f')];
+          const lru = [readable[0], revoked, root.toString(), readable[1], marked, readable[2], readable[3], readable[4], readable[5]];
+
+          const lruGetSpy = jest.spyOn(crowi.lru, 'get').mockImplementationOnce(async (_key: string, count: number) => lru.slice(0, count));
+          try {
+            const res = await request(app).get('/api/me/recently-viewed-pages').set(authHeader);
+            expect(res.status).toBe(200);
+            // The list keeps six ids; of those only the readable non-root ones remain, in order.
+            expect(res.body.pages.map((p: { _id: string }) => p._id)).toEqual([readable[0], readable[1], readable[2]]);
+          } finally {
+            lruGetSpy.mockRestore();
+          }
+
+          const cappedSpy = jest.spyOn(crowi.lru, 'get').mockResolvedValueOnce(readable);
+          try {
+            const res = await request(app).get('/api/me/recently-viewed-pages').set(authHeader);
+            expect(res.body.pages.map((p: { _id: string }) => p._id)).toEqual(readable.slice(0, 5));
+          } finally {
+            cappedSpy.mockRestore();
+            await Page.deleteMany({ $or: [{ path: { $regex: `^${PATH_PREFIX}` } }, { _id: root }] });
+          }
+        });
+      });
+
+      describe('answers an empty list when authorizing the list fails', () => {
+        it('B-4 の失権・LRU・root・最大5・例外空200', async () => {
+          const authHeader = { Authorization: `Bearer ${accessToken}` };
+          const readAdapter = await import('src/service/page-authorization-read');
+          const Page = crowi.model('Page');
+          const _id = new Types.ObjectId();
+          await Page.collection.insertOne({ _id, path: '/hono-me-rvp-throw/a', status: 'published', grant: 1, redirectTo: null });
+          const lruGetSpy = jest.spyOn(crowi.lru, 'get').mockResolvedValueOnce([_id.toString()]);
+          const failing = jest.spyOn(readAdapter, 'authorizePagesRead').mockRejectedValueOnce(new Error('authorization down'));
+          try {
+            const res = await request(app).get('/api/me/recently-viewed-pages').set(authHeader);
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({ pages: [] });
+            expect(failing).toHaveBeenCalledTimes(1);
+          } finally {
+            lruGetSpy.mockRestore();
+            failing.mockRestore();
+            await Page.deleteMany({ _id });
+          }
+        });
+      });
+    });
   });
 
   describe('POST + DELETE /me/picture', () => {

@@ -259,4 +259,104 @@ describe('Routes /api/backlinks (Hono)', () => {
       expect(otherFromPageIds).toContain(source._id);
     });
   });
+
+  describe('GET /api/backlinks — readable sources page in the database (RFC-0026 B-1)', () => {
+    const pages = () => crowi.model('Page').collection;
+    const revisions = () => crowi.model('Revision').collection;
+    const backlinks = () => crowi.model('Backlink').collection;
+    let target: Types.ObjectId;
+    let n = 0;
+
+    beforeEach(async () => {
+      target = new Types.ObjectId();
+      await pages().insertOne({ _id: target, path: `${PATH_PREFIX}paging-target`, status: 'published', grant: 1, redirectTo: null });
+    });
+
+    afterEach(async () => {
+      await backlinks().deleteMany({ page: target });
+    });
+
+    /** A backlink row from a new source shaped by `fields`; each row is older than the one before, so rows list in insertion order. */
+    const link = async (fields: Record<string, unknown>, opts: { page?: boolean; revision?: boolean } = {}) => {
+      n += 1;
+      const pageId = new Types.ObjectId();
+      const revisionId = new Types.ObjectId();
+      if (opts.page !== false) {
+        await pages().insertOne({ _id: pageId, path: `${PATH_PREFIX}paging-${n}`, status: 'published', grant: 1, redirectTo: null, ...fields });
+      }
+      if (opts.revision !== false) await revisions().insertOne({ _id: revisionId, path: `${PATH_PREFIX}paging-${n}`, body: 'b', page: pageId });
+      await backlinks().insertOne({ page: target, fromPage: pageId, fromRevision: revisionId, updatedAt: new Date(Date.UTC(2026, 0, 1) - n * 1000) });
+      return `${PATH_PREFIX}paging-${n}`;
+    };
+
+    const get = (limit: number, offset: number) =>
+      request(app).get('/api/backlinks').set(authHeaders(accessToken)).query({ page_id: target.toString(), limit, offset });
+    const paths = (res: { body: { backlinks: { fromPage: { path: string } }[] } }) => res.body.backlinks.map((b) => b.fromPage.path);
+
+    describe('B-1のlimit=2でhidden/readable/readable/readable→2件・true→offset=2で残り1件・false、dangling Page / Revision、全hiddenで200空・false', () => {
+      describe('fills a page with readable rows past hidden ones and reports hasNext exactly', () => {
+        it('B-1のlimit=2でhidden/readable/readable/readable→2件・true→offset=2で残り1件・false、dangling Page / Revision、全hiddenで200空・false', async () => {
+          await link({ grant: 4, creator: new Types.ObjectId() });
+          const order = [await link({}), await link({}), await link({})];
+
+          const first = await get(2, 0);
+          expect(first.status).toBe(200);
+          expect(paths(first)).toEqual(order.slice(0, 2));
+          expect(first.body.hasNext).toBe(true);
+
+          const second = await get(2, 2);
+          expect(paths(second)).toEqual(order.slice(2));
+          expect(second.body.hasNext).toBe(false);
+        });
+      });
+
+      describe('never lists a dangling Page or Revision source, and answers 200 empty when nothing is readable', () => {
+        it('B-1のlimit=2でhidden/readable/readable/readable→2件・true→offset=2で残り1件・false、dangling Page / Revision、全hiddenで200空・false', async () => {
+          await link({}, { page: false });
+          await link({}, { revision: false });
+          await link({ accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } });
+          await link({ status: 'draft', creator: new Types.ObjectId() });
+          const res = await get(10, 0);
+          expect(res.status).toBe(200);
+          expect(res.body).toEqual({ backlinks: [], hasNext: false });
+
+          const readable = await link({});
+          const after = await get(1, 0);
+          expect(paths(after)).toEqual([readable]);
+          expect(after.body.hasNext).toBe(false);
+        });
+      });
+    });
+
+    describe('D-4(8)のstub除外、B-1のページ境界でstub / markerがあっても後続readableまで到達・重複なし', () => {
+      describe('never lists a redirect stub source', () => {
+        it('D-4(8)のstub除外、B-1のページ境界でstub / markerがあっても後続readableまで到達・重複なし', async () => {
+          await link({ redirectTo: `${PATH_PREFIX}elsewhere` });
+          const readable = await link({});
+          const res = await get(10, 0);
+          expect(res.status).toBe(200);
+          expect(paths(res)).toEqual([readable]);
+          expect(res.body.hasNext).toBe(false);
+        });
+      });
+
+      describe('reaches the readable rows behind a stub and a marked source at a page boundary, without duplicates', () => {
+        it('D-4(8)のstub除外、B-1のページ境界でstub / markerがあっても後続readableまで到達・重複なし', async () => {
+          const first = await link({});
+          await link({ redirectTo: `${PATH_PREFIX}elsewhere` });
+          await link({ accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } });
+          const second = await link({});
+          const third = await link({});
+
+          const page1 = await get(2, 0);
+          expect(paths(page1)).toEqual([first, second]);
+          expect(page1.body.hasNext).toBe(true);
+
+          const page2 = await get(2, 2);
+          expect(paths(page2)).toEqual([third]);
+          expect(page2.body.hasNext).toBe(false);
+        });
+      });
+    });
+  });
 });

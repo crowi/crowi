@@ -179,4 +179,49 @@ describe('GET /api/pages/:pageId/history', () => {
     expect(second.status).toBe(200);
     expect(second.body.entries).toHaveLength(1);
   });
+
+  describe('L-5 のdeleted200 / hidden404 / viewerとDB失敗500 / D-4(7)', () => {
+    const reshape = (id: string, update: Record<string, unknown>) => crowi.model('Page').collection.updateOne({ _id: new Types.ObjectId(id) }, update);
+    const get = (id: string) => request(app).get(`/api/pages/${id}/history`).set(authHeaders(ownerToken));
+
+    describe('D-4(7) のstub→404、real deleted→200、失敗500維持', () => {
+      describe('serves a trashed Page and answers 404 for a redirect stub, a marked, mid-move or creator-less private Page', () => {
+        const run = async () => {
+          const trashed = await createPageViaApi(ownerToken, `${PATH_PREFIX}l5-trashed`, '# t');
+          await reshape(trashed._id, { $set: { status: 'deleted' } });
+          expect((await get(trashed._id)).status).toBe(200);
+
+          const hidden: [string, Record<string, unknown>][] = [
+            ['stub', { $set: { redirectTo: `${PATH_PREFIX}elsewhere` } }],
+            ['marked', { $set: { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } } }],
+            ['renaming', { $set: { status: STATUS_RENAMING } }],
+            ['creatorless', { $set: { grant: 2, grantedUsers: [owner._id] }, $unset: { creator: '' } }],
+          ];
+          for (const [slug, update] of hidden) {
+            const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}l5-${slug}`, '# h');
+            await reshape(page._id, update);
+            const res = await get(page._id);
+            expect({ slug, status: res.status, code: res.body.error?.code }).toEqual({ slug, status: 404, code: 'PAGE_NOT_FOUND' });
+          }
+        };
+        it('D-4(7) のstub→404、real deleted→200、失敗500維持', run);
+        it('L-5 のdeleted200 / hidden404 / viewerとDB失敗500 / D-4(7)', run);
+      });
+
+      describe('answers 500 when the read viewer cannot be resolved, before reading any history', () => {
+        const run = async () => {
+          const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}l5-viewer-fails`, '# v');
+          const readAdapter = await import('src/service/page-authorization-read');
+          jest.spyOn(readAdapter, 'readViewer').mockRejectedValueOnce(new Error('authorization down'));
+          const revisionFind = jest.spyOn(crowi.model('Revision'), 'find');
+          const res = await get(page._id);
+          expect(res.status).toBe(500);
+          expect(res.body.error.code).toBe('INTERNAL_ERROR');
+          expect(revisionFind).not.toHaveBeenCalled();
+        };
+        it('D-4(7) のstub→404、real deleted→200、失敗500維持', run);
+        it('L-5 のdeleted200 / hidden404 / viewerとDB失敗500 / D-4(7)', run);
+      });
+    });
+  });
 });

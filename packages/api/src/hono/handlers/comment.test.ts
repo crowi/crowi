@@ -161,6 +161,67 @@ describe('Routes /api/comments (Hono)', () => {
     });
   });
 
+  describe('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在throw400維持', () => {
+    const mark = () => ({ operationId: new Types.ObjectId(), kind: 'move', fence: 'f', sourceDigestInputs: {} });
+
+    /** A public page with one comment by the tester, then reshaped in place with `fields`. */
+    const commentedPage = async (slug: string, fields: Record<string, unknown>, unset: Record<string, ''> = {}) => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}${slug}`);
+      const added = await request(app).post('/api/comments').set(authHeaders(accessToken)).send({ page_id: pageId, revision_id: revisionId, comment: 'note' });
+      expect(added.status).toBe(200);
+      await Page.collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $set: fields, ...(Object.keys(unset).length > 0 ? { $unset: unset } : {}) });
+      return { pageId, revisionId, commentId: added.body.comment._id as string };
+    };
+
+    describe('answers 404 for a page mid-move, mid-transition, with an unknown status or a private page naming no creator, on every route', () => {
+      it('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在throw400維持', async () => {
+        const hidden: [string, Record<string, unknown>, Record<string, ''>][] = [
+          ['renaming', { status: 'renaming' }, {}],
+          ['marked', { accessPolicyTransition: mark() }, {}],
+          ['unknown-status', { status: 'archived' }, {}],
+          ['creatorless', { grant: 2, grantedUsers: [] }, { creator: '' }],
+        ];
+        for (const [slug, fields, unset] of hidden) {
+          const { pageId, revisionId, commentId } = await commentedPage(slug, fields, unset);
+          const byPage = await request(app).get('/api/comments').query({ page_id: pageId }).set(authHeaders(accessToken));
+          expect({ slug, status: byPage.status, code: byPage.body.error?.code }).toEqual({ slug, status: 404, code: 'PAGE_NOT_FOUND' });
+          const byRevision = await request(app).get('/api/comments').query({ revision_id: revisionId }).set(authHeaders(accessToken));
+          expect({ slug, status: byRevision.status }).toEqual({ slug, status: 404 });
+          const removed = await request(app).delete('/api/comments').set(authHeaders(accessToken)).send({ comment_id: commentId, page_id: pageId });
+          expect({ slug, status: removed.status, code: removed.body.error?.code }).toEqual({ slug, status: 404, code: 'COMMENT_NOT_FOUND' });
+          expect(await Comment.countDocuments({ _id: new Types.ObjectId(commentId) })).toBe(1);
+        }
+      });
+    });
+
+    describe('keeps a trashed page readable and a forbidden marked page a 403 on delete', () => {
+      it('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在throw400維持', async () => {
+        const trashed = await commentedPage('trashed', { status: 'deleted' });
+        expect((await request(app).get('/api/comments').query({ page_id: trashed.pageId }).set(authHeaders(accessToken))).status).toBe(200);
+
+        const forbidden = await commentedPage('forbidden-marked', { grant: 4, grantedUsers: [], accessPolicyTransition: mark() });
+        const removed = await request(app)
+          .delete('/api/comments')
+          .set(authHeaders(otherAccessToken))
+          .send({ comment_id: forbidden.commentId, page_id: forbidden.pageId });
+        expect(removed.status).toBe(403);
+        expect(removed.body.error.code).toBe('PAGE_NOT_GRANTED');
+      });
+    });
+
+    describe('keeps the 400 of a page_id that names no page on the list route and the 404 on delete', () => {
+      it('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在throw400維持', async () => {
+        const missing = new Types.ObjectId().toString();
+        expect((await request(app).get('/api/comments').query({ page_id: missing }).set(authHeaders(accessToken))).status).toBe(400);
+        const removed = await request(app)
+          .delete('/api/comments')
+          .set(authHeaders(accessToken))
+          .send({ comment_id: new Types.ObjectId().toString(), page_id: missing });
+        expect(removed.status).toBe(404);
+      });
+    });
+  });
+
   describe('GET /api/comments', () => {
     it('returns 401 when no Authorization header is provided', async () => {
       const res = await request(app).get('/api/comments').query({ page_id: '000000000000000000000000' }).set('Content-Type', 'application/json');

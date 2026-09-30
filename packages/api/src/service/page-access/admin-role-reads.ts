@@ -66,9 +66,10 @@ export async function readRoleUsagePages(
       .find({ _id: { $in: unique }, redirectTo: null, status: { $nin: PAGE_TRANSITIONAL_STATUSES }, accessPolicyTransition: null })
       .select(PAGE_PROJECTION)
       .read('primary')
-      .lean<(AuthorizationPageSnapshot & { path: string })[]>()
       .exec();
-    return Object.freeze(rows.filter((row) => typeof row.path === 'string'));
+    // Hydrated rather than lean: a hydrated Page carries the evidence of its stored row, which a read-level
+    // decision needs to refuse a stored reference that only looks like a populated one.
+    return Object.freeze(rows.filter((row): row is typeof row & { path: string } => typeof row.path === 'string'));
   });
 }
 

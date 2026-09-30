@@ -1,4 +1,5 @@
 import type { Types } from 'mongoose';
+import type { PageViewer } from 'src/service/page-authorization-read';
 import { GRANT_OWNER, GRANT_PUBLIC, GRANT_RESTRICTED, GRANT_SPECIFIED } from './page-grants';
 
 /**
@@ -94,60 +95,81 @@ export function visiblePageGrantOr(userId: Types.ObjectId | string): Array<Recor
 }
 
 /**
- * Match conditions for "pages authored by `creatorId` that `viewerId` can
+ * Match conditions for "pages authored by `creatorId` that the viewer can
  * see" — the profile "created pages" set. `findListByCreator` builds its
  * `find()` from this; callers that need an accurate *count* of the same set
  * (`GET /user/{username}` `createdPagesCount`, `GET /user/{username}/pages`
- * `total`, `GET /pages/list?user=` `total` — feature-profile-stats-and-page-total)
- * call it directly instead of re-deriving the conditions inline, so the two
- * queries can never drift apart.
+ * `total`, `GET /pages/list?user=` `total`) call it directly with the same
+ * viewer instead of re-deriving the conditions inline, so the two queries can
+ * never drift apart.
  *
- * Mirrors `findListByCreator`'s own rule: the creator's own drafts are
- * visible only to themself (`visiblePageStatusOr`), and any other viewer is
- * further restricted to `GRANT_PUBLIC` rows — the creator listing never
- * exposes restricted/specified/owner pages to someone other than the
- * creator, even if the viewer is in `grantedUsers`.
+ * On top of the viewer's own read filter, the creator listing keeps its
+ * product rule: the creator's own drafts are visible only to themself
+ * (`visiblePageStatusOr`), and any other viewer is further restricted to
+ * `GRANT_PUBLIC` rows — the creator listing never exposes
+ * restricted/specified/owner pages to someone other than the creator, even
+ * if the viewer is in `grantedUsers`.
  */
-export function creatorPageListMatch(creatorId: Types.ObjectId | string, viewerId: Types.ObjectId | string): Record<string, unknown> {
+export function creatorPageListMatch(creatorId: Types.ObjectId | string, viewer: PageViewer): Record<string, unknown> {
   const match: Record<string, unknown> = {
     creator: creatorId,
     redirectTo: null,
-    $or: visiblePageStatusOr(viewerId, creatorId),
+    $or: visiblePageStatusOr(viewer.id, creatorId),
+    $and: [viewer.readFilter],
   };
-  if (String(creatorId) !== String(viewerId)) {
+  if (String(creatorId) !== String(viewer.id)) {
     match.grant = GRANT_PUBLIC;
+  }
+  return match;
+}
+
+/** The path condition shared by both path listings: `^path`, plus the slash-less twin of a portal path. */
+function startWithPathCondition(path: string): Record<string, string | RegExp>[] {
+  const pathCondition: Record<string, string | RegExp>[] = [{ path: new RegExp(`^${path}`) }];
+  if (path.match(/\/$/) && path.length > 1) {
+    pathCondition.push({ path: path.substring(0, path.length - 1) });
+  }
+  return pathCondition;
+}
+
+/**
+ * Match conditions for the pages a viewer reads under `path` — the
+ * portal/path-listing set of `GET /pages/list`. `findListByStartWith` builds
+ * its `find()` from this when handed a viewer, and the route counts the same
+ * match for `total`, so the listing and its count share one read filter.
+ * Which statuses are listed (live, or trash too) is the viewer's lifecycle.
+ *
+ * `path` is matched unescaped (`new RegExp('^' + path)`), as the mutation-side
+ * `startWithPageListMatch` does.
+ *
+ * `opt.excludeIds` folds a `_id: $nin` clause into the SAME match `find` and
+ * `count` share, for the `portalPage` / `contentPage` ids `GET /pages/list`
+ * surfaces separately and drops from `pages`, so `pages.length` stays
+ * accurate against `limit` at the skip/limit boundary.
+ */
+export function readStartWithPageListMatch(path: string, viewer: PageViewer, opt: { excludeIds?: Types.ObjectId[] } = {}): Record<string, unknown> {
+  const match: Record<string, unknown> = { $and: [{ $or: startWithPathCondition(path) }, viewer.readFilter] };
+  if (opt.excludeIds && opt.excludeIds.length > 0) {
+    match._id = { $nin: opt.excludeIds };
   }
   return match;
 }
 
 /**
  * Match conditions for "pages starting with `path`, visible to `viewerId`"
- * — the portal/path-listing set. `findListByStartWith` builds its `find()`
- * from this; `GET /pages/list`'s `total` for the same branch
- * (feature-profile-stats-and-page-total) calls it directly so the listing
- * and its count share one visibility rule.
+ * under the legacy grant and status rule — the member set a path-moving
+ * command (rename, subtree rename) enumerates as its input. Reading surfaces
+ * use `readStartWithPageListMatch`; this one keeps its own rule so a mutation
+ * never silently narrows the set of Pages it has to move.
  *
- * `path` is matched unescaped (`new RegExp('^' + path)`) — pre-existing
- * `findListByStartWith` behaviour, not changed here.
- *
- * `opt.excludeIds` (feature-profile-stats-and-page-total) folds a
- * `_id: $nin` clause into the SAME match `find` and `count` share, for the
- * `portalPage` / `contentPage` ids `GET /pages/list` surfaces separately
- * and drops from `pages`. Excluding them here — rather than filtering the
- * `find()` results afterward — keeps `pages.length` accurate against
- * `limit` at the skip/limit boundary, so `pager.next` and `total` never
- * drift from what a client can actually page through.
+ * `path` is matched unescaped (`new RegExp('^' + path)`).
  */
 export function startWithPageListMatch(
   path: string,
   viewerId: Types.ObjectId | string,
   opt: { includeDeletedPage?: boolean; excludeIds?: Types.ObjectId[] } = {},
 ): Record<string, unknown> {
-  const pathCondition: Record<string, string | RegExp>[] = [{ path: new RegExp(`^${path}`) }];
-  if (path.match(/\/$/) && path.length > 1) {
-    pathCondition.push({ path: path.substring(0, path.length - 1) });
-  }
-  const andClauses: Record<string, unknown>[] = [{ $or: pathCondition }];
+  const andClauses: Record<string, unknown>[] = [{ $or: startWithPathCondition(path) }];
   if (!opt.includeDeletedPage) {
     andClauses.push({ $or: visiblePageStatusOr(viewerId) });
   }

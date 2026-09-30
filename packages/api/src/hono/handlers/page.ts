@@ -71,16 +71,16 @@ import {
   PageContentTypeConflictError,
   type PageDocument,
   type PageModel,
+  readStartWithPageListMatch,
   STATUS_DELETED,
   STATUS_PUBLISHED,
-  startWithPageListMatch,
   type UpdatePageOptions,
-  visiblePageGrantOr,
-  visiblePageStatusOr,
 } from 'src/models/page';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
+import { DECISION_PAGE_FIELDS } from 'src/models/page-read-evidence';
 import type { SeenDocument } from 'src/models/seen';
 import type { UserDocument } from 'src/models/user';
+import { authorizePageRead, readViewer } from 'src/service/page-authorization-read';
 import { renamePageCommand } from 'src/service/page-history/commands/rename';
 import { restorePageCommand } from 'src/service/page-history/commands/restore';
 import { type SubtreeRenameInput, subtreeRenameCommand } from 'src/service/page-history/commands/subtree-rename';
@@ -396,6 +396,21 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
   // see the just-deleted Page as present.
   const pageStillExists = async (pageId: Types.ObjectId): Promise<boolean> => (await Page.countDocuments({ _id: pageId }).read('primary').exec()) > 0;
 
+  // `GET /pages/list`'s portal occupancy: true only when the Page at `path` is a redirect stub the caller may
+  // read as a point read. The portal lookup's own read filter drops stubs, so without this a listing could not
+  // tell "nothing here" from "a stub the caller can follow" and would offer to create over it. Every other
+  // outcome — no Page, a real Page, an unreadable one, a failed read — is false, so a hidden Page is
+  // indistinguishable from an absent one.
+  const isOccupiedByReadableStub = async (path: string, user: UserDocument): Promise<boolean> => {
+    try {
+      const page = await Page.findOne({ path }).select(DECISION_PAGE_FIELDS).exec();
+      if (!page || page.redirectTo == null) return false;
+      return (await authorizePageRead(crowi, page, user._id, 'read', { lifecycle: 'any' })) === 'allow';
+    } catch {
+      return false;
+    }
+  };
+
   // Mutation-endpoint convenience: `Page.populatePageData` (revision /
   // creator / lastUpdateUser) followed by `enrichOne` (D-2 relation
   // counts) is the shape every single-Page mutation response needs.
@@ -615,6 +630,15 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // match conditions as its `find()`, so `total` never drifts from
           // what the client can actually page through.
           let total = 0;
+          // Whether a redirect stub the caller may read sits at the listed path itself. Only the portal-bearing
+          // branches (a path outside trash, and the root) ever set it; everywhere else, and on any failure, the
+          // answer is false, the same as an absent or unreadable Page.
+          let portalPathOccupied = false;
+
+          // The listing and its count share one viewer; the portal / content lookups share a second, created
+          // only by the branches that show them.
+          const listViewer = await readViewer(crowi, user._id, 'read', { lifecycle: includeDeletedPage ? 'any' : 'live' });
+          const portalViewer = () => readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
 
           if (userParam) {
             // List pages by creator.
@@ -626,6 +650,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
                   pager: { prev: null, next: null, offset: 0 },
                   portalPage: null,
                   total: 0,
+                  portalPathOccupied: false,
                 },
                 200,
               );
@@ -637,9 +662,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             // `find` and `count` share `creatorPageListMatch` — the same
             // match `findListByCreator` builds internally — and run in
             // parallel (no id-exclusion dependency in this branch).
-            const creatorMatch = creatorPageListMatch(targetUser._id, user._id);
+            const creatorMatch = creatorPageListMatch(targetUser._id, listViewer);
             const [rawPages, creatorTotal] = await Promise.all([
-              Page.findListByCreator(targetUser, { limit, offset }, user),
+              Page.findListByCreator(targetUser, { limit, offset }, listViewer),
               Page.countDocuments(creatorMatch),
             ]);
             pages = (await Page.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
@@ -652,13 +677,14 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             // portalPage / contentPage must be resolved BEFORE the pages
             // find+count below: their ids need to fold into the SAME match
             // both queries share (via `excludeIds` — see
-            // `startWithPageListMatch`), or a to-be-dropped row would still
+            // `readStartWithPageListMatch`), or a to-be-dropped row would still
             // count against `skip`/`limit`, silently shrinking
             // `pages.length` below `limit` while more rows remain — which
             // collapses `pager.next` to `null` one page too early even
             // though `total` is still correct. `total` must equal the final
             // `pages` set exactly, so the same ids are excluded from both.
-            const rawPortalPage = isTrashPath ? null : await Page.findPortalPage(path, user, revision_id || null);
+            const viewer = isTrashPath ? null : await portalViewer();
+            const rawPortalPage = viewer ? await Page.findPortalPage(path, viewer, revision_id || null) : null;
             portalPage = rawPortalPage ? ((await Page.populate(rawPortalPage, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as PageDocument) : null;
 
             // §4 — a portal path (`/foo/`) with no portal document but a
@@ -666,60 +692,35 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             // content page (grant/draft-respecting; not-found → null) so the
             // client can offer to portalize it. Skipped for /trash and when
             // a real portal already exists (the two are exclusive).
-            if (!isTrashPath && !portalPage && path.endsWith('/')) {
+            if (viewer && !portalPage && path.endsWith('/')) {
               const strippedPath = path.replace(/\/+$/, '');
               if (strippedPath !== '') {
-                const rawContentPage = await Page.findPortalPage(strippedPath, user, null);
+                const rawContentPage = await Page.findPortalPage(strippedPath, viewer, null);
                 contentPage = rawContentPage
                   ? ((await Page.populate(rawContentPage, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as PageDocument)
                   : null;
               }
             }
 
-            // `find` and `count` now run in parallel and share the exact
-            // same match: `findListByStartWith` builds it internally via
-            // `startWithPageListMatch(path, user._id, { includeDeletedPage,
-            // excludeIds })` — the same call made here for `count` — the
-            // same precedent as the creator branch above sharing
-            // `creatorPageListMatch`.
+            if (viewer) portalPathOccupied = await isOccupiedByReadableStub(path, user);
+
+            // `find` and `count` run in parallel and share the exact same
+            // match: `findListByStartWith` builds it internally via
+            // `readStartWithPageListMatch(path, listViewer, { excludeIds })`
+            // — the same call made here for `count` — the same precedent as
+            // the creator branch above sharing `creatorPageListMatch`.
             const excludedIds = [portalPage?._id, contentPage?._id].filter((id): id is Types.ObjectId => id != null);
             const [rawPages, pathTotal] = await Promise.all([
-              Page.findListByStartWith(path, user, { limit, offset, includeDeletedPage, sort, desc: sortDir, excludeIds: excludedIds }),
-              Page.countDocuments(startWithPageListMatch(path, user._id, { includeDeletedPage, excludeIds: excludedIds })),
+              Page.findListByStartWith(path, listViewer, { limit, offset, sort, desc: sortDir, excludeIds: excludedIds }),
+              Page.countDocuments(readStartWithPageListMatch(path, listViewer, { excludeIds: excludedIds })),
             ]);
             pages = (await Page.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
             total = pathTotal;
           } else {
-            // List all pages the user can access (including path='/').
-            //
-            // Both visibility predicates come from the Page model:
-            //   visiblePageStatusOr — published + the viewer's own drafts
-            //   visiblePageGrantOr  — public + restricted/specified/owner
-            //                         pages where the viewer is in
-            //                         grantedUsers
-            //
-            // Previously this branch hard-coded `grant: { $in: [1, 2] }`,
-            // which (a) silently dropped GRANT_OWNER and GRANT_SPECIFIED
-            // pages the viewer creates or is granted, and (b) leaked
-            // GRANT_RESTRICTED pages to non-members because the
-            // grantedUsers check was missing. Replacing both predicates
-            // with the model helpers keeps the path-based and root /
-            // no-path branches consistent.
-            //
-            // include_deleted: when set (or when isTrashPath forced it),
-            // omit the status filter entirely — mirrors
-            // `findListByStartWith`, which adds visiblePageStatusOr only
-            // in the `!includeDeletedPage` branch. Without this the root
-            // branch would silently ignore the flag (the status helper
-            // never emits STATUS_DELETED).
-            const andClauses: Record<string, unknown>[] = [{ $or: visiblePageGrantOr(user._id) }];
-            if (!includeDeletedPage) {
-              andClauses.push({ $or: visiblePageStatusOr(user._id) });
-            }
-            const baseConditions = {
-              redirectTo: null,
-              $and: andClauses,
-            };
+            // List all pages the user can access (including path='/'): the
+            // list viewer's read filter alone, whose lifecycle already says
+            // whether trash is listed.
+            const baseConditions = { $and: [listViewer.readFilter] };
 
             // Same rationale as the path-prefix branch above: `portalPage`
             // must be resolved before the pages find/count so its id can
@@ -731,8 +732,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             // leaves it `null`, so `conditions` below falls back to
             // `baseConditions` unchanged).
             if (path === '/') {
-              const rawPortalPage = await Page.findPortalPage(path, user, revision_id || null);
+              const rawPortalPage = await Page.findPortalPage(path, await portalViewer(), revision_id || null);
               portalPage = rawPortalPage ? ((await Page.populate(rawPortalPage, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as PageDocument) : null;
+              portalPathOccupied = await isOccupiedByReadableStub(path, user);
             }
 
             const conditions = portalPage ? { ...baseConditions, _id: { $nin: [portalPage._id] } } : baseConditions;
@@ -830,6 +832,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
               portalPage: portalPageResponse,
               contentPage: contentPageResponse,
               total,
+              portalPathOccupied,
             },
             200,
           );
@@ -844,6 +847,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
               portalPage: null,
               contentPage: null,
               total: 0,
+              portalPathOccupied: false,
             },
             200,
           );
@@ -857,7 +861,8 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         const { path, depth } = c.req.valid('query');
         debug('listPageChildren called with:', { path, depth, userId: user._id });
         try {
-          const children = await Page.findChildSegments(path, user, depth);
+          const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'live' });
+          const children = await Page.findChildSegments(path, viewer, depth);
           return c.json({ children }, 200);
         } catch (err) {
           // Mirror listPages: a scan error collapses to an empty tree
@@ -903,7 +908,15 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         }
 
         try {
-          const existing = await Page.findPage(path, user, null, /* ignoreNotFound */ true);
+          // A Page the caller cannot see at the path still occupies it: `findPage` answers not-found for it
+          // even under `ignoreNotFound`, and the create is refused the same way as for a visible one.
+          let existing: PageDocument | null;
+          try {
+            existing = await Page.findPage(path, user, null, /* ignoreNotFound */ true);
+          } catch (lookupErr) {
+            if ((lookupErr as Error).name !== 'Crowi:Page:NotFound') throw lookupErr;
+            return c.json(pageBadRequestBody('PAGE_EXISTS', 'Page exists'), 400);
+          }
           if (existing !== null) {
             return c.json(pageBadRequestBody('PAGE_EXISTS', 'Page exists'), 400);
           }

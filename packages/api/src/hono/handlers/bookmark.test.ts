@@ -296,4 +296,85 @@ describe('Routes /api/bookmarks (Hono)', () => {
       expect(second.body.pager.offset).toBe(2);
     });
   });
+
+  describe('GET /api/bookmarks/me — readable public Pages only (RFC-0026 B-2 / B-3)', () => {
+    const pages = () => crowi.model('Page').collection;
+    const bookmarks = () => crowi.model('Bookmark').collection;
+    let n = 0;
+
+    /** A raw Page shaped by `fields`, bookmarked by the tester at a distinct time (later rows list first). */
+    const bookmarked = async (fields: Record<string, unknown>, opts: { page?: boolean } = {}) => {
+      n += 1;
+      const pageId = new Types.ObjectId();
+      const path = `${PATH_PREFIX}b2-${n}`;
+      if (opts.page !== false) {
+        await pages().insertOne({ _id: pageId, path, status: 'published', grant: 1, creator: new Types.ObjectId(userId), redirectTo: null, ...fields });
+      }
+      await bookmarks().insertOne({ page: pageId, user: new Types.ObjectId(userId), createdAt: new Date(Date.UTC(2030, 0, 1) + n * 1000) });
+      return { pageId, path };
+    };
+
+    afterEach(async () => {
+      await bookmarks().deleteMany({ user: new Types.ObjectId(userId) });
+    });
+
+    describe('B-2 / B-3 の自分の一覧・publicOnly・dangling・raw total・D-4(9)(10)', () => {
+      describe('keeps own drafts and trashed Pages, drops stubs, foreign drafts, marked, private and dangling bookmarks, and counts the stored rows', () => {
+        it('B-2 / B-3 の自分の一覧・publicOnly・dangling・raw total・D-4(9)(10)', async () => {
+          const ownDraft = await bookmarked({ status: 'draft' });
+          const trashed = await bookmarked({ status: 'deleted' });
+          const plain = await bookmarked({});
+          await bookmarked({ redirectTo: `${PATH_PREFIX}elsewhere` });
+          await bookmarked({ status: 'draft', creator: new Types.ObjectId() });
+          await bookmarked({ accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } });
+          await bookmarked({ grant: 4 });
+          await bookmarked({}, { page: false });
+
+          const res = await request(app).get('/api/bookmarks/me').set(authHeaders(accessToken)).query({ limit: 20, offset: 0 });
+          expect(res.status).toBe(200);
+          expect(res.body.bookmarks.map((b: { page: { path: string } }) => b.page.path)).toEqual([plain.path, trashed.path, ownDraft.path]);
+          // `total` is the stored bookmark rows, not the readable Pages.
+          expect(res.body.total).toBe(8);
+        });
+      });
+
+      describe('pages over the stored rows, so a page of results may come back short without refilling it', () => {
+        it('B-2 / B-3 の自分の一覧・publicOnly・dangling・raw total・D-4(9)(10)', async () => {
+          await bookmarked({});
+          await bookmarked({ grant: 4 });
+          const newest = await bookmarked({});
+          const res = await request(app).get('/api/bookmarks/me').set(authHeaders(accessToken)).query({ limit: 2, offset: 0 });
+          expect(res.body.bookmarks.map((b: { page: { path: string } }) => b.page.path)).toEqual([newest.path]);
+          expect(res.body.total).toBe(3);
+        });
+      });
+    });
+
+    const listMine = async () =>
+      (await request(app).get('/api/bookmarks/me').set(authHeaders(accessToken)).query({ limit: 20, offset: 0 })).body.bookmarks.map(
+        (b: { page: { path: string } }) => b.page.path,
+      );
+
+    describe('drops a bookmarked redirect stub and keeps the readable Page next to it', () => {
+      it('D-4(9) の自分のbookmark一覧のstub除外', async () => {
+        const plain = await bookmarked({});
+        const stub = await bookmarked({ redirectTo: `${PATH_PREFIX}elsewhere` });
+        const listed = await listMine();
+        expect(listed).toContain(plain.path);
+        expect(listed).not.toContain(stub.path);
+      });
+    });
+
+    describe('drops a public foreign draft, keeps a public own draft, and drops an own private Page by publicOnly', () => {
+      it('D-4(10) のpublic foreign draft除外、own draftとpublicOnlyの対比', async () => {
+        const ownDraft = await bookmarked({ status: 'draft' });
+        const foreignDraft = await bookmarked({ status: 'draft', creator: new Types.ObjectId() });
+        const ownPrivate = await bookmarked({ grant: 4 });
+        const listed = await listMine();
+        expect(listed).toContain(ownDraft.path);
+        expect(listed).not.toContain(foreignDraft.path);
+        expect(listed).not.toContain(ownPrivate.path);
+      });
+    });
+  });
 });

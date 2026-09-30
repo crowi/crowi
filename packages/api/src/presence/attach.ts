@@ -6,6 +6,7 @@ import Debug from 'debug';
 import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
+import { authorizePageRead } from 'src/service/page-authorization-read';
 import { type CommentChangedPayload, getPresenceService, type PageUpdatedPayload, type PresenceService } from 'src/service/presence';
 import { createPresenceTokenUtil } from 'src/util/presence-token';
 import { attachWsNamespace, politeCloseWithReason, splitUrl } from 'src/ws/attach-namespace';
@@ -298,19 +299,18 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
   const feedUnsubscribers: Array<() => void> = (Object.keys(feedHandlers) as PresenceFeed[]).map((feed) => presence.subscribe(feed, feedHandlers[feed]));
 
   /**
-   * Re-verify that `userId` still has read grant on `pageId`. Returns
-   * `false` when the page vanished or the grant was revoked. A throw
-   * is treated as "no permission" (fail-closed).
+   * Re-verify that `userId` may still read `pageId`. Returns `false` when
+   * the page or the user vanished or read access was lost. A throw is
+   * treated as "no permission" (fail-closed).
    */
   const hasReadPermission = async (pageId: string, userId: string): Promise<boolean> => {
     try {
       const page = await Page.findById(pageId).exec();
       if (!page) return false;
-      // `isGrantedFor` takes a user-like object; load the connecting
-      // user so OWNER / GROUP grants resolve against the real record.
+      // Decide for the stored user, not the id string the socket carried.
       const userDoc = (await User.findById(userId).exec()) as UserDocument | null;
       if (!userDoc) return false;
-      return page.isGrantedFor(userDoc);
+      return (await authorizePageRead(crowi, page, userDoc._id, 'read', { lifecycle: 'any' })) === 'allow';
     } catch (err) {
       debug('permission re-check threw for page=%s user=%s: %s', pageId, userId, (err as Error).message);
       return false;

@@ -6,24 +6,20 @@
  *   GET /backlinks — list backlinks targeting a page
  *
  * Behind `createJwtAuth(crowi)` applied broadly to `/backlinks/*`.
- * Wire-format parity is preserved: the response trims to `limit` after
- * filtering out dangling / hidden-draft / ungranted rows, and `hasNext`
- * is derived from an over-fetch of `limit + 1` records. Both the target
- * `page_id` and each `fromPage` are grant-checked (SEC-BACKLINK-LEAK):
- * the target page must be granted to the caller (404 otherwise, mirroring
- * the existence-hiding convention of other page-scoped endpoints) and a
- * `fromPage` without grant for the caller is dropped from the list, same
- * as RFC-0004 hidden-draft pages.
+ * `hasNext` is derived from an over-fetch of `limit + 1` readable rows.
+ * Both the target `page_id` and each `fromPage` are authorized
+ * (SEC-BACKLINK-LEAK): the target page must be readable by the caller (404
+ * otherwise, mirroring the existence-hiding convention of other
+ * page-scoped endpoints) and a `fromPage` the caller cannot read never
+ * appears in the list.
  */
 import { type Backlink as BacklinkResponse, getBacklinksRoute } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
-import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
-import type { PageDocument } from 'src/models/page';
-import { isDraftStatusHiddenFrom } from 'src/models/page-visibility';
-import type { UserDocument } from 'src/models/user';
+import type { ReadableBacklinkRow } from 'src/models/backlink';
+import { readViewer } from 'src/service/page-authorization-read';
 import { isPopulatedUser, isValidObjectId, loadGrantedPage, toISOStringOrNull, toStringId, toUserPublic } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
@@ -34,51 +30,16 @@ import { INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:backlink');
 
-interface RawBacklink {
-  _id: Types.ObjectId | string;
-  page?: Types.ObjectId | string;
-  fromPage: PageDocument | Types.ObjectId | string | null;
-  fromRevision: { _id: Types.ObjectId | string; author?: unknown } | Types.ObjectId | string | null;
-  updatedAt: Date;
-}
-
-const isPopulatedFromPage = (value: unknown): value is PageDocument => {
-  return !!value && typeof value === 'object' && '_id' in value && 'path' in value;
-};
-
-/**
- * RFC-0004: a draft `fromPage` is visible only to its author. Drop the
- * backlink so a draft can never leak its existence / path through
- * another user's backlink view.
- */
-const isHiddenDraftFromPage = (fromPage: { status?: string; creator?: Types.ObjectId | string }, viewerId: string): boolean =>
-  isDraftStatusHiddenFrom(fromPage.status, fromPage.creator, viewerId);
-
-const isPopulatedFromRevision = (value: unknown): value is { _id: Types.ObjectId | string; author?: unknown } => {
-  return !!value && typeof value === 'object' && '_id' in value;
-};
-
-const toBacklinkResponse = (raw: RawBacklink, pageId: string, user: UserDocument): BacklinkResponse | null => {
-  const { fromPage, fromRevision } = raw;
-  const viewerId = user._id.toString();
-  if (!isPopulatedFromPage(fromPage) || typeof fromPage.path !== 'string') return null;
-  if (isHiddenDraftFromPage(fromPage, viewerId)) return null;
-  // SEC-BACKLINK-LEAK: a fromPage without grant for the caller must not
-  // leak its existence / path through another page's backlink view.
-  if (!fromPage.isGrantedFor(user)) return null;
-  if (!isPopulatedFromRevision(fromRevision)) return null;
-
-  return {
-    _id: toStringId(raw._id),
-    page: pageId,
-    fromPage: { _id: toStringId(fromPage._id), path: fromPage.path },
-    fromRevision: {
-      _id: toStringId(fromRevision._id),
-      author: isPopulatedUser(fromRevision.author) ? toUserPublic(fromRevision.author) : null,
-    },
-    updatedAt: toISOStringOrNull(raw.updatedAt) ?? new Date(0).toISOString(),
-  };
-};
+const toBacklinkResponse = (row: ReadableBacklinkRow, pageId: string): BacklinkResponse => ({
+  _id: toStringId(row._id),
+  page: pageId,
+  fromPage: { _id: toStringId(row.fromPage._id), path: row.fromPage.path },
+  fromRevision: {
+    _id: toStringId(row.fromRevision._id),
+    author: isPopulatedUser(row.fromRevision.author) ? toUserPublic(row.fromRevision.author) : null,
+  },
+  updatedAt: toISOStringOrNull(row.updatedAt) ?? new Date(0).toISOString(),
+});
 
 export const registerBacklinkRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
   const Backlink = crowi.model('Backlink');
@@ -113,13 +74,14 @@ export const registerBacklinkRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
       return c.json(PAGE_NOT_FOUND_BODY, 404);
     }
 
-    const fetchLimit = limit + 1;
-    const rawBacklinks = (await Backlink.findByPageId(loaded.page._id, fetchLimit, offset)) as unknown as RawBacklink[];
+    // The source Pages are authorized by the database join itself (SEC-BACKLINK-LEAK): a source the caller
+    // cannot read — a foreign draft, a redirect stub, a page mid-transition — never occupies a row, so the
+    // readable rows page cleanly and `hasNext` comes from fetching one past `limit`.
+    const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+    const rows = await Backlink.findByPageId(loaded.page._id, limit + 1, offset, viewer);
 
-    const resolved = rawBacklinks.map((raw) => toBacklinkResponse(raw, page_id, user)).filter((b): b is BacklinkResponse => b !== null);
-
-    const hasNext = resolved.length > limit;
-    const backlinks = hasNext ? resolved.slice(0, limit) : resolved;
+    const hasNext = rows.length > limit;
+    const backlinks = rows.slice(0, limit).map((row) => toBacklinkResponse(row, page_id));
 
     return c.json({ backlinks, hasNext }, 200);
   });

@@ -37,6 +37,7 @@ import Debug from 'debug';
 import type Crowi from 'src/crowi';
 import { GRANT_PUBLIC, type PageDocument, STATUS_DRAFT } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
+import { readViewer } from 'src/service/page-authorization-read';
 import { isDraftHiddenFrom, isValidObjectId, toISOStringOrNull } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
@@ -213,7 +214,9 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         const user = c.get('user');
         debug('listDrafts called', { userId: user._id.toString() });
 
-        const drafts = (await Page.find({ status: STATUS_DRAFT, creator: user._id })
+        // The caller's own drafts, under the same live read filter as every listing (a draft mid-transition is not listed).
+        const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'live' });
+        const drafts = (await Page.find({ status: STATUS_DRAFT, creator: user._id, $and: [viewer.readFilter] })
           .sort({ createdAt: -1 })
           .select('_id path createdAt updatedAt')
           .lean()

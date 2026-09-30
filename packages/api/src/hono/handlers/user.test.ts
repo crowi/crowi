@@ -815,6 +815,105 @@ describe('Routes /api/user (Hono)', () => {
     });
   });
 
+  describe('read surfaces of a profile (RFC-0026 B-2 / L-2)', () => {
+    const pages = () => Page().collection;
+    const bookmarks = () => Bookmark().collection;
+    const PREFIX = `/user/${TARGET_USERNAME}/rs-`;
+    let n = 0;
+    const raw = async (fields: Record<string, unknown>) => {
+      n += 1;
+      const _id = new Types.ObjectId();
+      await pages().insertOne({
+        _id,
+        path: `${PREFIX}${n}`,
+        status: 'published',
+        grant: 1,
+        creator: targetUser._id,
+        redirectTo: null,
+        createdAt: new Date(Date.UTC(2031, 0, 1) + n * 1000),
+        ...fields,
+      });
+      return { _id, path: `${PREFIX}${n}` };
+    };
+    const bookmark = (pageId: Types.ObjectId) =>
+      bookmarks().insertOne({ page: pageId, user: targetUser._id, createdAt: new Date(Date.UTC(2031, 0, 1) + n * 1000) });
+    const get = (suffix: string, query: Record<string, number> = {}) =>
+      request(app).get(`/api/user/${TARGET_USERNAME}${suffix}`).query(query).set('Authorization', `Bearer ${viewerToken}`);
+
+    afterEach(async () => {
+      await pages().deleteMany({ path: { $regex: `^${PREFIX}` } });
+      await bookmarks().deleteMany({ user: targetUser._id, page: { $nin: [(await Page().findOne({ path: `/user/${TARGET_USERNAME}/notes` }))?._id] } });
+    });
+
+    describe('lists and counts the same created pages: a marked, mid-move or malformed Page is in neither', () => {
+      it('R-1 のcurrentUser、プロフィール・created pagesのfind/count', async () => {
+        const before = await get('/pages', { limit: 50, offset: 0 });
+        await raw({ accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } });
+        await raw({ status: 'renaming' });
+        await raw({ status: 'archived' });
+        await raw({ grant: '1' });
+        const visible = await raw({});
+        const after = await get('/pages', { limit: 50, offset: 0 });
+        expect(after.body.total).toBe(before.body.total + 1);
+        expect(after.body.pages.map((p: { path: string }) => p.path)).toContain(visible.path);
+        expect(after.body.pages).toHaveLength(after.body.total);
+
+        const profile = await get('');
+        expect(profile.body.createdPagesCount).toBe(after.body.total);
+      });
+    });
+
+    const bookmarkedPaths = async () => {
+      const profile = await get('');
+      const listed = await get('/bookmarks', { limit: 50, offset: 0 });
+      return {
+        recent: profile.body.recentBookmarks.map((b: { page: { path: string } }) => b.page.path),
+        listed: listed.body.bookmarks.map((b: { page: { path: string } }) => b.page.path),
+      };
+    };
+
+    describe('shows a readable bookmarked Page on both the profile and the bookmark list', () => {
+      it('B-2 のプロフィールとユーザーbookmark一覧', async () => {
+        const shown = await raw({});
+        await bookmark(shown._id);
+
+        const { recent, listed } = await bookmarkedPaths();
+        expect(recent).toContain(shown.path);
+        expect(listed).toContain(shown.path);
+      });
+    });
+
+    describe('never shows a bookmarked redirect stub on the profile or in the bookmark list', () => {
+      it('D-4(9) のプロフィールrecentBookmarks・ユーザーbookmark一覧のstub除外', async () => {
+        const stub = await raw({ redirectTo: '/somewhere' });
+        await bookmark(stub._id);
+        const shown = await raw({});
+        await bookmark(shown._id);
+
+        const { recent, listed } = await bookmarkedPaths();
+        expect(recent).toContain(shown.path);
+        expect(recent).not.toContain(stub.path);
+        expect(listed).toContain(shown.path);
+        expect(listed).not.toContain(stub.path);
+      });
+    });
+
+    describe('never shows a bookmarked foreign draft on the profile or in the bookmark list', () => {
+      it('D-4(10) のプロフィール・ユーザーbookmark一覧のforeign draft除外', async () => {
+        const foreignDraft = await raw({ status: 'draft' });
+        await bookmark(foreignDraft._id);
+        const shown = await raw({});
+        await bookmark(shown._id);
+
+        const { recent, listed } = await bookmarkedPaths();
+        expect(recent).toContain(shown.path);
+        expect(recent).not.toContain(foreignDraft.path);
+        expect(listed).toContain(shown.path);
+        expect(listed).not.toContain(foreignDraft.path);
+      });
+    });
+  });
+
   describe('GET /users (member directory)', () => {
     const SUSPENDED_EMAIL = 'user-suspended@example.com';
     const SUSPENDED_USERNAME = 'user-suspended';

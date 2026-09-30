@@ -2,7 +2,9 @@ import Crowi from 'src/crowi';
 import { Types, Document, Model, Schema, model } from 'mongoose';
 import Debug from 'debug';
 import LinkDetector, { decodeLinkPath, stripFragmentAndQuery } from 'src/util/link-detector';
+import type { PageViewer } from 'src/service/page-authorization-read';
 import { PageDocument } from './page';
+import type { UserDocument } from './user';
 
 export interface BacklinkDocument extends Document {
   _id: Types.ObjectId;
@@ -12,8 +14,16 @@ export interface BacklinkDocument extends Document {
   updatedAt: Date;
 }
 
+/** One backlink whose source Page the viewer may read, joined with the source Revision it was recorded from. */
+export type ReadableBacklinkRow = {
+  _id: Types.ObjectId;
+  fromPage: { _id: Types.ObjectId; path: string };
+  fromRevision: { _id: Types.ObjectId; author: UserDocument | null };
+  updatedAt: Date;
+};
+
 export interface BacklinkModel extends Model<BacklinkDocument> {
-  findByPageId(pageId: Types.ObjectId, limit: any, offset: any): Promise<BacklinkDocument[]>;
+  findByPageId(pageId: Types.ObjectId, fetchLimit: number, offset: number, viewer: PageViewer): Promise<ReadableBacklinkRow[]>;
   removeByPageId(pageId: Types.ObjectId): any;
   removeByPageIdForHardDelete(pageId: Types.ObjectId): Promise<{ deletedCount: number }>;
   removeBySavedPage(savedPage: any);
@@ -62,33 +72,80 @@ export default (crowi: Crowi) => {
     updatedAt: { type: Date, default: Date.now, index: true },
   });
 
-  backlinkSchema.statics.findByPageId = async function (pageId, limit, offset) {
-    limit = limit || 10;
-    offset = offset || 0;
+  // Backs `findByPageId`: the target's backlinks in their listing order, so the match and the sort run on the
+  // index before any source Page is joined.
+  backlinkSchema.index({ page: 1, updatedAt: -1, _id: -1 });
 
-    limit = parseInt(limit, 10);
-    offset = parseInt(offset, 10);
+  /**
+   * The backlinks of `pageId` whose source Page `viewer` may read, newest first (ties broken by id), with
+   * `offset` and `fetchLimit` applied to the readable rows only. The source Page is joined under the viewer's
+   * read filter and the source Revision must exist, both inside the database before paging, so a hidden or
+   * dangling row never takes a slot a readable one should have had. Only the returned rows have their author
+   * resolved.
+   */
+  backlinkSchema.statics.findByPageId = async function (
+    pageId: Types.ObjectId,
+    fetchLimit: number,
+    offset: number,
+    viewer: PageViewer,
+  ): Promise<ReadableBacklinkRow[]> {
+    const Page = crowi.model('Page');
+    const Revision = crowi.model('Revision');
+    const User = crowi.model('User');
 
-    const conditions = { page: pageId };
-    const projection = { fromPage: 1, fromRevision: 1, updatedAt: 1 };
-    const options = { limit, skip: offset, sort: { updatedAt: -1 } };
-
-    const backlinks = await Backlink.find(conditions, projection, options).populate('fromPage').populate('fromRevision');
-
-    // populate author
-    const populateOptions = {
-      path: 'fromRevision.author',
-      model: 'User',
-      select: {
-        username: 1,
-        name: 1,
-        image: 1,
+    const rows: Array<Omit<ReadableBacklinkRow, 'fromRevision'> & { fromRevision: { _id: Types.ObjectId; author?: unknown } }> = await Backlink.aggregate([
+      { $match: { page: new Types.ObjectId(pageId) } },
+      { $sort: { updatedAt: -1, _id: -1 } },
+      {
+        $lookup: {
+          from: Page.collection.name,
+          localField: 'fromPage',
+          foreignField: '_id',
+          pipeline: [{ $match: { $and: [viewer.readFilter, { $expr: { $eq: [{ $type: '$path' }, 'string'] } }] } }, { $project: { _id: 1, path: 1 } }],
+          as: 'fromPage',
+        },
       },
-    };
+      { $unwind: '$fromPage' },
+      {
+        $lookup: {
+          from: Revision.collection.name,
+          localField: 'fromRevision',
+          foreignField: '_id',
+          pipeline: [{ $project: { _id: 1, author: 1 } }],
+          as: 'fromRevision',
+        },
+      },
+      { $unwind: '$fromRevision' },
+      { $skip: offset },
+      { $limit: fetchLimit },
+      { $project: { _id: 1, fromPage: 1, fromRevision: 1, updatedAt: 1 } },
+    ]).exec();
 
-    const populatedBacklinks = await Backlink.populate(backlinks, populateOptions);
+    const authorIds = [
+      ...new Set(
+        rows
+          .map((row) => row.fromRevision.author)
+          .filter((id): id is Types.ObjectId => id instanceof Types.ObjectId)
+          .map(String),
+      ),
+    ];
+    const authors =
+      authorIds.length > 0
+        ? ((await User.find({ _id: { $in: authorIds } })
+            .select({ username: 1, name: 1, image: 1 })
+            .exec()) as UserDocument[])
+        : [];
+    const authorById = new Map(authors.map((author) => [String(author._id), author]));
 
-    return populatedBacklinks;
+    return rows.map((row) => ({
+      _id: row._id,
+      fromPage: row.fromPage,
+      fromRevision: {
+        _id: row.fromRevision._id,
+        author: row.fromRevision.author instanceof Types.ObjectId ? (authorById.get(String(row.fromRevision.author)) ?? null) : null,
+      },
+      updatedAt: row.updatedAt,
+    }));
   };
 
   backlinkSchema.statics.removeByPageId = function (pageId) {

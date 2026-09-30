@@ -5,6 +5,7 @@ import Crowi from 'src/crowi';
 import type { PageDocument, RenameTreeResult } from 'src/models/page';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
+import type { UserDocument } from 'src/models/user';
 import { mapWithConcurrency, RENAME_TREE_CONCURRENCY } from 'src/util/map-with-concurrency';
 
 import {
@@ -239,7 +240,7 @@ async function createRoot(crowi: Crowi, input: SubtreeRenameInput): Promise<Page
     const oldRoot = input.page.path;
     const descendantRoot = oldRoot.endsWith('/') ? oldRoot : `${oldRoot}/`;
     const selfPaths = new Set([oldRoot, oldRoot.replace(/\/+$/, '')]);
-    const subtree = (await Page.findListByStartWith(descendantRoot, input.user, { limit: 0 })) as PageDocument[];
+    const subtree = (await Page.findListByStartWith(descendantRoot, input.user as UserDocument, { limit: 0 })) as PageDocument[];
     members = [input.page, ...subtree.filter((page) => !selfPaths.has(page.path))];
   }
   const operationId = randomUUID();

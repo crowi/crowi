@@ -462,4 +462,123 @@ describe('Backlink', () => {
       expect(backlinks).toHaveLength(0);
     });
   });
+
+  describe('B-1の実DB join・updatedAt同値の_id降順・可読offsetの重複欠落なし、10,001件以上が全hiddenでも空、hidden後のreadable・可読offset>10,000・終端超過、複合索引とlookup先_id索引', () => {
+    const { ObjectId } = mongoose.Types;
+    const pages = () => mongoose.connection.collection('pages');
+    const revisions = () => mongoose.connection.collection('revisions');
+    const backlinks = () => mongoose.connection.collection('backlinks');
+    let target;
+    let viewer;
+
+    beforeEach(async () => {
+      target = new ObjectId();
+      const { readViewer } = await import('src/service/page-authorization-read');
+      viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+    });
+
+    afterEach(async () => {
+      await backlinks().deleteMany({ page: target });
+      await pages().deleteMany({ path: { $regex: '^/bl-join/' } });
+      await revisions().deleteMany({ path: { $regex: '^/bl-join/' } });
+    });
+
+    let n = 0;
+    /** One backlink to `target` from a new source Page shaped by `fields`, recorded at `updatedAt`. */
+    const source = async (fields: Record<string, unknown>, updatedAt: Date, opts: { revision?: boolean; page?: boolean } = {}) => {
+      n += 1;
+      const pageId = new ObjectId();
+      const revisionId = new ObjectId();
+      if (opts.page !== false)
+        await pages().insertOne({ _id: pageId, path: `/bl-join/${n}`, status: 'published', grant: 1, creator: user._id, redirectTo: null, ...fields });
+      if (opts.revision !== false) await revisions().insertOne({ _id: revisionId, path: `/bl-join/${n}`, body: 'secret body', author: user._id, page: pageId });
+      const _id = new ObjectId();
+      return { _id, page: target, fromPage: pageId, fromRevision: revisionId, updatedAt };
+    };
+
+    const ids = (rows) => rows.map((row) => String(row._id));
+
+    describe('joins readable sources only, newest first with ties by id, and never returns the revision body', () => {
+      it('B-1の実DB join・updatedAt同値の_id降順・可読offsetの重複欠落なし、10,001件以上が全hiddenでも空、hidden後のreadable・可読offset>10,000・終端超過、複合索引とlookup先_id索引', async () => {
+        const t = new Date('2026-01-01T00:00:00Z');
+        const rows = [
+          await source({}, t),
+          await source({}, t),
+          await source({ status: 'draft', creator: new ObjectId() }, new Date(t.getTime() + 1000)),
+          await source({ redirectTo: '/elsewhere' }, new Date(t.getTime() + 2000)),
+          await source(
+            { accessPolicyTransition: { operationId: new ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } },
+            new Date(t.getTime() + 3000),
+          ),
+          await source({ path: 42 }, new Date(t.getTime() + 4000)),
+          await source({}, new Date(t.getTime() + 5000), { page: false }),
+          await source({}, new Date(t.getTime() + 6000), { revision: false }),
+          await source({ status: 'deleted' }, new Date(t.getTime() - 1000)),
+        ];
+        await backlinks().insertMany(rows);
+        const found = await Backlink.findByPageId(target, 10, 0, viewer);
+        const tied = [rows[0], rows[1]].sort((a, b) => (String(a._id) < String(b._id) ? 1 : -1));
+        expect(ids(found)).toEqual([...ids(tied), String(rows[8]._id)]);
+        expect(found[0].fromPage).toEqual({ _id: tied[0].fromPage, path: expect.any(String) });
+        expect(Object.keys(found[0].fromRevision).sort()).toEqual(['_id', 'author']);
+        expect(found[0].fromRevision.author?.username).toBe(user.username);
+        expect(JSON.stringify(found)).not.toContain('secret body');
+      });
+    });
+
+    describe('pages over readable rows only, without duplicates or gaps, and returns nothing past the end', () => {
+      it('B-1の実DB join・updatedAt同値の_id降順・可読offsetの重複欠落なし、10,001件以上が全hiddenでも空、hidden後のreadable・可読offset>10,000・終端超過、複合索引とlookup先_id索引', async () => {
+        const t = Date.parse('2026-02-01T00:00:00Z');
+        const rows = [];
+        for (let i = 0; i < 9; i += 1) rows.push(await source(i % 3 === 0 ? { grant: 4, creator: new ObjectId() } : {}, new Date(t - i * 1000)));
+        await backlinks().insertMany(rows);
+        const readable = rows.filter((_, i) => i % 3 !== 0).map((row) => String(row._id));
+        const seen = [];
+        for (let offset = 0; offset < readable.length; offset += 2) seen.push(...ids(await Backlink.findByPageId(target, 2, offset, viewer)));
+        expect(seen).toEqual(readable);
+        expect(await Backlink.findByPageId(target, 2, readable.length, viewer)).toEqual([]);
+      });
+    });
+
+    describe('scans past more than 10,000 hidden rows and serves a readable offset beyond 10,000 without a cap', () => {
+      it('B-1の実DB join・updatedAt同値の_id降順・可読offsetの重複欠落なし、10,001件以上が全hiddenでも空、hidden後のreadable・可読offset>10,000・終端超過、複合索引とlookup先_id索引', async () => {
+        const hiddenPage = new ObjectId();
+        await pages().insertOne({ _id: hiddenPage, path: '/bl-join/hidden', status: 'published', grant: 4, creator: new ObjectId(), redirectTo: null });
+        const readablePage = new ObjectId();
+        const revision = new ObjectId();
+        await pages().insertOne({ _id: readablePage, path: '/bl-join/readable', status: 'published', grant: 1, redirectTo: null });
+        await revisions().insertOne({ _id: revision, path: '/bl-join/readable', body: 'b', author: user._id, page: readablePage });
+        const t = Date.parse('2026-03-01T00:00:00Z');
+        const hidden = Array.from({ length: 10001 }, (_, i) => ({
+          page: target,
+          fromPage: hiddenPage,
+          fromRevision: revision,
+          updatedAt: new Date(t + 100000 + i),
+        }));
+        await backlinks().insertMany(hidden);
+        expect(await Backlink.findByPageId(target, 3, 0, viewer)).toEqual([]);
+
+        const readable = Array.from({ length: 10003 }, (_, i) => ({
+          page: target,
+          fromPage: readablePage,
+          fromRevision: revision,
+          updatedAt: new Date(t - i),
+        }));
+        await backlinks().insertMany(readable);
+        expect((await Backlink.findByPageId(target, 3, 0, viewer)).map((row) => row.updatedAt.getTime())).toEqual([t, t - 1, t - 2]);
+        expect((await Backlink.findByPageId(target, 3, 10001, viewer)).map((row) => row.updatedAt.getTime())).toEqual([t - 10001, t - 10002]);
+        expect(await Backlink.findByPageId(target, 3, 10003, viewer)).toEqual([]);
+      }, 120000);
+    });
+
+    describe('has the listing index behind the match and sort, and joins on the _id index of Pages and Revisions', () => {
+      it('B-1の実DB join・updatedAt同値の_id降順・可読offsetの重複欠落なし、10,001件以上が全hiddenでも空、hidden後のreadable・可読offset>10,000・終端超過、複合索引とlookup先_id索引', async () => {
+        await Backlink.createIndexes();
+        const keys = (await Backlink.collection.indexes()).map((index) => index.key);
+        expect(keys).toContainEqual({ page: 1, updatedAt: -1, _id: -1 });
+        expect((await pages().indexes()).map((index) => index.name)).toContain('_id_');
+        expect((await revisions().indexes()).map((index) => index.name)).toContain('_id_');
+      });
+    });
+  });
 });

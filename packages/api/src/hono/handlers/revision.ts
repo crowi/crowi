@@ -100,7 +100,7 @@ export const registerRevisionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
   // DC-5 grant boundary — shared implementation in `ts-rest-helpers.ts`
   // (also used by comment.ts's by-revision listing); this thin bind only
   // fixes the Page model argument.
-  const resolveOwner = (pageId: Types.ObjectId | null | undefined, user: UserDocument) => resolveGrantedRevisionOwner(Page, pageId, user);
+  const resolveOwner = (pageId: Types.ObjectId | null | undefined, user: UserDocument) => resolveGrantedRevisionOwner(crowi, Page, pageId, user);
 
   // `/pages/*` covers all three routes; the broad apply is idempotent if
   // the page handler (Batch 4) registers it again with the same middleware

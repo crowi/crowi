@@ -4,8 +4,9 @@ import Debug from 'debug';
 import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
-import { isDraftStatusHiddenFrom, isTransitionalPageStatus, visiblePageGrantOr } from 'src/models/page-visibility';
+import { isDraftStatusHiddenFrom, isTransitionalPageStatus } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
+import { readViewer } from 'src/service/page-authorization-read';
 import { type PageHistoryCursor, PageHistoryCorruptionError, PageHistoryCursorError, decodeCursor, readPageHistory } from 'src/service/page-history/read';
 
 import type { CrowiHonoBindings } from '../app';
@@ -51,12 +52,14 @@ export const registerPageHistoryRoutes = <E extends OpenAPIHono<CrowiHonoBinding
       throw err;
     }
 
-    // The grant rule is expressed as query clauses, so it is evaluated by the
+    // The read rule is the viewer's query filter, so it is evaluated by the
     // database rather than re-implemented here — one place to be wrong instead
-    // of two. Only the few fields the draft rule needs come back.
+    // of two. A redirect stub has no history of its own and is not found.
+    // Only the few fields the draft rule needs come back.
     let visible: { status?: string | null; creator?: Types.ObjectId } | null;
     try {
-      visible = (await Page.findOne({ _id: objectId, $or: visiblePageGrantOr(user._id) })
+      const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+      visible = (await Page.findOne({ $and: [{ _id: objectId }, viewer.readFilter] })
         .select('status creator')
         .lean()
         .exec()) as typeof visible;

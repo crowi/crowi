@@ -18,6 +18,10 @@ import * as contentSequence from 'src/service/page-history/content-sequence';
 import { PageHistoryOutboxMalformedError } from 'src/service/page-history/pending-entry-shape';
 import { captureNativeCalls, expectRedactedOperationalError, failNativeCalls, newDriverFailure } from 'src/test/authorization-fixtures';
 import { crowi, Fixture } from 'src/test/setup';
+import { readViewer } from 'src/service/page-authorization-read';
+
+/** The read viewer a reading surface would resolve for `user`. */
+const viewerOf = (user: { _id: Types.ObjectId }, lifecycle: 'live' | 'any' = 'live') => readViewer(crowi, user._id, 'read', { lifecycle });
 
 describe('Page', () => {
   let Page;
@@ -452,7 +456,7 @@ describe('Page', () => {
 
       describe('checkPagesRenamable', () => {
         test('should return error', async () => {
-          const paths = await Page.findChildrenByPath('/jp/hoge', user, {});
+          const paths = await Page.findChildrenByPath('/jp/hoge', await viewerOf(user), {});
           const pathMap = Page.getPathMap(paths, 'jp', 'us');
           const [error] = await Page.checkPagesRenamable(Object.values(pathMap), user);
           expect(error).toBe(true);
@@ -474,7 +478,7 @@ describe('Page', () => {
 
       describe('findChildrenByPath', () => {
         test('should fetch a parent page and all children pages (more than 50 pages)', async () => {
-          const pages = await Page.findChildrenByPath('/parent', user, {});
+          const pages = await Page.findChildrenByPath('/parent', await viewerOf(user), {});
           expect(pages).toHaveLength(treeSize);
         });
       });
@@ -491,7 +495,7 @@ describe('Page', () => {
 
       describe('findChildrenByPath', () => {
         test('should not contain other trees', async () => {
-          const pages = await Page.findChildrenByPath('/car', user, {});
+          const pages = await Page.findChildrenByPath('/car', await viewerOf(user), {});
           expect(pages.length).toBe(4);
           expect(pages.some((page) => page.path === '/carrot')).toBe(false);
         });
@@ -509,12 +513,12 @@ describe('Page', () => {
 
       describe('last updated date and time', () => {
         it('should not changed', async () => {
-          const pages = await Page.findChildrenByPath('/hoge', user, {});
+          const pages = await Page.findChildrenByPath('/hoge', await viewerOf(user), {});
 
           const pathMap = Page.getPathMap(pages, '/hoge', '/huga');
           await Page.renameTree(pathMap, user, {});
 
-          const renamedPages = await Page.findChildrenByPath('/huga', user, {});
+          const renamedPages = await Page.findChildrenByPath('/huga', await viewerOf(user), {});
 
           const selectUpdatedAt = (pages) => pages.map((page) => page.updatedAt);
 
@@ -756,7 +760,7 @@ describe('Page', () => {
         },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', author);
+      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
       const leaf = segments.find((s) => s.segment === 'leaf');
       expect(leaf?.isPage).toBe(true);
       expect(leaf?.lastUpdatedAt).toBe(ownTime.toISOString());
@@ -787,7 +791,7 @@ describe('Page', () => {
         },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', author);
+      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
       const portal = segments.find((s) => s.segment === 'portal');
       expect(portal?.isPage).toBe(false);
       expect(portal?.hasPortal).toBe(true);
@@ -804,7 +808,7 @@ describe('Page', () => {
         { path: '/tree/onlyportal/', grant: Page.GRANT_PUBLIC, creator: author, status: 'published', updatedAt: portalTime, lastUpdateUser: author },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', author);
+      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
       const seg = segments.find((s) => s.segment === 'onlyportal');
       expect(seg?.isPage).toBe(false);
       expect(seg?.hasPortal).toBe(true);
@@ -831,7 +835,7 @@ describe('Page', () => {
 
       // `author` is neither the creator nor in `grantedUsers` of the
       // restricted descendant, so it must be invisible to them.
-      const segments = await Page.findChildSegments('/tree', author);
+      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
       const seg = segments.find((s) => s.segment === 'secure');
       expect(seg?.count).toBe(0); // the hidden descendant isn't even counted
       expect(seg?.lastUpdatedAt).toBe(visibleTime.toISOString());
@@ -853,7 +857,7 @@ describe('Page', () => {
         },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', author);
+      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
       const seg = segments.find((s) => s.segment === 'mix');
       expect(seg?.count).toBe(0);
       expect(seg?.lastUpdatedAt).toBe(publishedTime.toISOString());
@@ -891,7 +895,7 @@ describe('Page', () => {
         },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', author);
+      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
       const seg = segments.find((s) => s.segment === 'hiddenportal');
       expect(seg?.hasPortal).toBe(false); // the hidden draft portal doc never sets this
       expect(seg?.count).toBe(1); // only the visible child is counted
@@ -928,7 +932,7 @@ describe('Page', () => {
         },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', author);
+      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
       const seg = segments.find((s) => s.segment === 'viewerdraft');
       expect(seg?.isPage).toBe(false);
       expect(seg?.hasPortal).toBe(false); // a draft portal never sets hasPortal
@@ -963,7 +967,7 @@ describe('Page', () => {
         },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', author);
+      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
       const seg = segments.find((s) => s.segment === 'viewerdraft2');
       expect(seg?.isPage).toBe(false);
       expect(seg?.hasPortal).toBe(false);
@@ -985,7 +989,7 @@ describe('Page', () => {
         },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', author);
+      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
       const seg = segments.find((s) => s.segment === 'orphan');
       expect(seg?.isPage).toBe(true);
       expect(seg?.updater).toBeNull();
@@ -997,7 +1001,7 @@ describe('Page', () => {
         { path: '/tree/legacy', grant: Page.GRANT_PUBLIC, creator: author, status: 'published', updatedAt: new Date('2019-01-01T00:00:00Z') },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', author);
+      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
       const seg = segments.find((s) => s.segment === 'legacy');
       expect(seg?.updater).toBeNull();
       expect(seg?.lastUpdatedAt).toBe('2019-01-01T00:00:00.000Z');
@@ -1012,7 +1016,7 @@ describe('Page', () => {
     test('lastUpdatedAt is null (no throw) when the representative page has no updatedAt (legacy row predating the field)', async () => {
       await Fixture.generate('Page', [{ path: '/tree/notimestamp', grant: Page.GRANT_PUBLIC, creator: author, status: 'published', lastUpdateUser: author }]);
 
-      const segments = await Page.findChildSegments('/tree', author);
+      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
       const seg = segments.find((s) => s.segment === 'notimestamp');
       expect(seg?.isPage).toBe(true);
       expect(seg?.lastUpdatedAt).toBeNull();
@@ -1033,7 +1037,7 @@ describe('Page', () => {
           lastUpdateUser: author,
         },
       ]);
-      await Page.findChildSegments('/scale', author);
+      await Page.findChildSegments('/scale', await viewerOf(author));
       const smallPageCalls = pageFindSpy.mock.calls.length;
       const smallUserCalls = userFindSpy.mock.calls.length;
 
@@ -1052,7 +1056,7 @@ describe('Page', () => {
           lastUpdateUser: i % 2 === 0 ? author : other,
         })),
       );
-      await Page.findChildSegments('/scale', author);
+      await Page.findChildSegments('/scale', await viewerOf(author));
       const bigPageCalls = pageFindSpy.mock.calls.length;
       const bigUserCalls = userFindSpy.mock.calls.length;
 
@@ -1076,14 +1080,14 @@ describe('Page', () => {
       test('depth defaults to 1 — only first-level segments, exactly as before', async () => {
         await Fixture.generate('Page', [publish('/s/2026/08/03/spec'), publish('/s/2026/08/07/report')]);
 
-        const segments = await Page.findChildSegments('/s/2026/08', author);
+        const segments = await Page.findChildSegments('/s/2026/08', await viewerOf(author));
         expect(segments.map((seg) => seg.path)).toEqual(['/s/2026/08/03/', '/s/2026/08/07/']);
       });
 
       test('depth 2 adds the second level, each row carrying its own full path', async () => {
         await Fixture.generate('Page', [publish('/s/2026/08/03/spec'), publish('/s/2026/08/07/report'), publish('/s/2026/08/09')]);
 
-        const segments = await Page.findChildSegments('/s/2026/08', author, 2);
+        const segments = await Page.findChildSegments('/s/2026/08', await viewerOf(author), 2);
         expect(segments.map((seg) => seg.path)).toEqual(['/s/2026/08/03/', '/s/2026/08/03/spec/', '/s/2026/08/07/', '/s/2026/08/07/report/', '/s/2026/08/09/']);
         const report = segments.find((seg) => seg.segment === 'report');
         expect(report?.isPage).toBe(true);
@@ -1095,7 +1099,7 @@ describe('Page', () => {
       test('a deep row reports its own descendant count and portal flag', async () => {
         await Fixture.generate('Page', [publish('/s/2026/08/07/report'), publish('/s/2026/08/07/report/'), publish('/s/2026/08/07/report/admin')]);
 
-        const segments = await Page.findChildSegments('/s/2026/08', author, 2);
+        const segments = await Page.findChildSegments('/s/2026/08', await viewerOf(author), 2);
         const report = segments.find((seg) => seg.segment === 'report');
         expect(report?.isPage).toBe(true);
         expect(report?.hasPortal).toBe(true);
@@ -1110,7 +1114,7 @@ describe('Page', () => {
           { path: '/s/2026/08/07/secret', grant: Page.GRANT_OWNER, creator: other, status: 'published', updatedAt: new Date(), lastUpdateUser: other },
         ]);
 
-        const segments = await Page.findChildSegments('/s/2026/08', author, 2);
+        const segments = await Page.findChildSegments('/s/2026/08', await viewerOf(author), 2);
         expect(segments.map((seg) => seg.segment)).toEqual(['07', 'public']);
       });
 
@@ -1120,7 +1124,7 @@ describe('Page', () => {
           { path: '/s/2026/08/07/draft/', grant: Page.GRANT_PUBLIC, creator: author, status: 'draft', updatedAt: new Date(), lastUpdateUser: author },
         ]);
 
-        const segments = await Page.findChildSegments('/s/2026/08', author, 2);
+        const segments = await Page.findChildSegments('/s/2026/08', await viewerOf(author), 2);
         expect(segments.some((seg) => seg.segment === 'draft')).toBe(false);
       });
 
@@ -1132,7 +1136,7 @@ describe('Page', () => {
       test('a path with an empty segment contributes no node at any depth', async () => {
         await Fixture.generate('Page', [publish('/s/2026/08/07/report'), publish('/s/2026/08//ghost'), publish('/s/2026/09//')]);
 
-        const segments = await Page.findChildSegments('/s/2026', author, 2);
+        const segments = await Page.findChildSegments('/s/2026', await viewerOf(author), 2);
         expect(segments.map((seg) => seg.path)).toEqual(['/s/2026/08/', '/s/2026/08/07/']);
       });
 
@@ -1141,7 +1145,7 @@ describe('Page', () => {
         const pageFindSpy = jest.spyOn(Page, 'find');
         const userFindSpy = jest.spyOn(User, 'find');
 
-        await Page.findChildSegments('/s/2026/08', author, 2);
+        await Page.findChildSegments('/s/2026/08', await viewerOf(author), 2);
 
         expect(pageFindSpy.mock.calls.length).toBe(1);
         expect(userFindSpy.mock.calls.length).toBe(1);
@@ -1157,7 +1161,7 @@ describe('Page', () => {
       test("reports a page node's own kind, defaulting a hint-less legacy page to markdown", async () => {
         await Fixture.generate('Page', [publish('/k/art', 'artifact'), publish('/k/md', 'markdown'), publish('/k/legacy')]);
 
-        const segments = await Page.findChildSegments('/k', author);
+        const segments = await Page.findChildSegments('/k', await viewerOf(author));
         const bySegment = Object.fromEntries(segments.map((seg) => [seg.segment, seg.contentType]));
         expect(bySegment).toEqual({ art: 'artifact', md: 'markdown', legacy: 'markdown' });
       });
@@ -1165,7 +1169,7 @@ describe('Page', () => {
       test('omits it on a node with no page of its own, even when a portal or descendant there is an artifact', async () => {
         await Fixture.generate('Page', [publish('/k/dir/', 'artifact'), publish('/k/dir/child', 'artifact')]);
 
-        const segments = await Page.findChildSegments('/k', author);
+        const segments = await Page.findChildSegments('/k', await viewerOf(author));
         const dir = segments.find((seg) => seg.segment === 'dir');
         expect(dir?.isPage).toBe(false);
         expect(dir && 'contentType' in dir).toBe(false);
@@ -1174,7 +1178,7 @@ describe('Page', () => {
       test("a folder that is also a page carries that page's kind, not its descendants'", async () => {
         await Fixture.generate('Page', [publish('/k/both', 'artifact'), publish('/k/both/child', 'markdown')]);
 
-        const segments = await Page.findChildSegments('/k', author, 2);
+        const segments = await Page.findChildSegments('/k', await viewerOf(author), 2);
         expect(segments.find((seg) => seg.segment === 'both')?.contentType).toBe('artifact');
         expect(segments.find((seg) => seg.segment === 'child')?.contentType).toBe('markdown');
       });
@@ -1222,7 +1226,7 @@ describe('Page', () => {
       });
 
       test("excludes another user's draft from the listing", async () => {
-        const pages = await Page.findListByStartWith('/team', other, {});
+        const pages = await Page.findListByStartWith('/team', await viewerOf(other), {});
         const paths = pages.map((p) => p.path);
         expect(paths).toContain('/team/published');
         expect(paths).toContain('/team/other-draft'); // viewer's own draft
@@ -1230,7 +1234,7 @@ describe('Page', () => {
       });
 
       test("includes the viewer's own draft in the listing", async () => {
-        const pages = await Page.findListByStartWith('/team', author, {});
+        const pages = await Page.findListByStartWith('/team', await viewerOf(author), {});
         const paths = pages.map((p) => p.path);
         expect(paths).toContain('/team/published');
         expect(paths).toContain('/team/author-draft');
@@ -1247,14 +1251,14 @@ describe('Page', () => {
       });
 
       test('includes own drafts when the creator views their own pages', async () => {
-        const pages = await Page.findListByCreator(author, {}, author);
+        const pages = await Page.findListByCreator(author, {}, await viewerOf(author));
         const paths = pages.map((p) => p.path);
         expect(paths).toContain('/by/published');
         expect(paths).toContain('/by/draft');
       });
 
       test("excludes drafts when another user views the creator's pages", async () => {
-        const pages = await Page.findListByCreator(author, {}, other);
+        const pages = await Page.findListByCreator(author, {}, await viewerOf(other));
         const paths = pages.map((p) => p.path);
         expect(paths).toContain('/by/published');
         expect(paths).not.toContain('/by/draft');
@@ -1286,7 +1290,7 @@ describe('Page', () => {
         { path: '/user/alice2/other', grant: Page.GRANT_PUBLIC, creator: author, status: 'published' },
       ]);
 
-      const { rawPages, total } = await Page.findSubpagesByUserNamespace('/user/alice/', author._id, { limit: 50, offset: 0 });
+      const { rawPages, total } = await Page.findSubpagesByUserNamespace('/user/alice/', await viewerOf(author), { limit: 50, offset: 0 });
       const paths = rawPages.map((p) => p.path);
       // Sorted path-ascending; the other namespace (`/user/alice2/...`) and the
       // intermediate `/user/alice/project` (which doesn't exist as its own
@@ -1307,7 +1311,7 @@ describe('Page', () => {
         { path: '/user/alice/notes', grant: Page.GRANT_PUBLIC, creator: author, status: 'published' },
       ]);
 
-      const { rawPages, total } = await Page.findSubpagesByUserNamespace('/user/alice/', author._id, { limit: 50, offset: 0 });
+      const { rawPages, total } = await Page.findSubpagesByUserNamespace('/user/alice/', await viewerOf(author), { limit: 50, offset: 0 });
       const paths = rawPages.map((p) => p.path);
       expect(paths).toEqual(['/user/alice/notes']);
       expect(paths).not.toContain('/user/alice');
@@ -1322,7 +1326,7 @@ describe('Page', () => {
         { path: '/user/alice/visible', grant: Page.GRANT_PUBLIC, creator: author, status: 'published' },
       ]);
 
-      const { rawPages, total } = await Page.findSubpagesByUserNamespace('/user/alice/', author._id, { limit: 50, offset: 0 });
+      const { rawPages, total } = await Page.findSubpagesByUserNamespace('/user/alice/', await viewerOf(author), { limit: 50, offset: 0 });
       expect(rawPages.map((p) => p.path)).toEqual(['/user/alice/visible']);
       expect(total).toBe(1);
     });
@@ -1334,7 +1338,7 @@ describe('Page', () => {
         { path: '/user/alice/ok', grant: Page.GRANT_PUBLIC, creator: author, status: 'published' },
       ]);
 
-      const { rawPages, total } = await Page.findSubpagesByUserNamespace('/user/alice/', other._id, { limit: 50, offset: 0 });
+      const { rawPages, total } = await Page.findSubpagesByUserNamespace('/user/alice/', await viewerOf(other), { limit: 50, offset: 0 });
       expect(rawPages.map((p) => p.path)).toEqual(['/user/alice/ok']);
       expect(total).toBe(1);
     });
@@ -1342,11 +1346,11 @@ describe('Page', () => {
     test('a draft page is visible only to its creator', async () => {
       await Fixture.generate('Page', [{ path: '/user/alice/draft-page', grant: Page.GRANT_PUBLIC, creator: author, status: 'draft' }]);
 
-      const asAuthor = await Page.findSubpagesByUserNamespace('/user/alice/', author._id, { limit: 50, offset: 0 });
+      const asAuthor = await Page.findSubpagesByUserNamespace('/user/alice/', await viewerOf(author), { limit: 50, offset: 0 });
       expect(asAuthor.rawPages.map((p) => p.path)).toEqual(['/user/alice/draft-page']);
       expect(asAuthor.total).toBe(1);
 
-      const asOther = await Page.findSubpagesByUserNamespace('/user/alice/', other._id, { limit: 50, offset: 0 });
+      const asOther = await Page.findSubpagesByUserNamespace('/user/alice/', await viewerOf(other), { limit: 50, offset: 0 });
       expect(asOther.rawPages).toEqual([]);
       expect(asOther.total).toBe(0);
     });
@@ -1356,10 +1360,10 @@ describe('Page', () => {
         { path: '/user/alice/restricted', grant: Page.GRANT_RESTRICTED, grantedUsers: [author], creator: author, status: 'published' },
       ]);
 
-      const asOther = await Page.findSubpagesByUserNamespace('/user/alice/', other._id, { limit: 50, offset: 0 });
+      const asOther = await Page.findSubpagesByUserNamespace('/user/alice/', await viewerOf(other), { limit: 50, offset: 0 });
       expect(asOther.total).toBe(0);
 
-      const asAuthor = await Page.findSubpagesByUserNamespace('/user/alice/', author._id, { limit: 50, offset: 0 });
+      const asAuthor = await Page.findSubpagesByUserNamespace('/user/alice/', await viewerOf(author), { limit: 50, offset: 0 });
       expect(asAuthor.total).toBe(1);
     });
 
@@ -1371,7 +1375,7 @@ describe('Page', () => {
         { path: '/user/alice/other-draft-hidden', grant: Page.GRANT_PUBLIC, creator: author, status: 'draft' },
       ]);
 
-      const { rawPages, total } = await Page.findSubpagesByUserNamespace('/user/alice/', other._id, { limit: 50, offset: 0 });
+      const { rawPages, total } = await Page.findSubpagesByUserNamespace('/user/alice/', await viewerOf(other), { limit: 50, offset: 0 });
       expect(total).toBe(2);
       expect(rawPages).toHaveLength(2);
     });
@@ -1382,9 +1386,9 @@ describe('Page', () => {
         Array.from({ length: 5 }, (_, i) => ({ path: `/user/alice/page-${i}`, grant: Page.GRANT_PUBLIC, creator: author, status: 'published' })),
       );
 
-      const page1 = await Page.findSubpagesByUserNamespace('/user/alice/', author._id, { limit: 2, offset: 0 });
-      const page2 = await Page.findSubpagesByUserNamespace('/user/alice/', author._id, { limit: 2, offset: 2 });
-      const page3 = await Page.findSubpagesByUserNamespace('/user/alice/', author._id, { limit: 2, offset: 4 });
+      const page1 = await Page.findSubpagesByUserNamespace('/user/alice/', await viewerOf(author), { limit: 2, offset: 0 });
+      const page2 = await Page.findSubpagesByUserNamespace('/user/alice/', await viewerOf(author), { limit: 2, offset: 2 });
+      const page3 = await Page.findSubpagesByUserNamespace('/user/alice/', await viewerOf(author), { limit: 2, offset: 4 });
 
       const allPaths = [...page1.rawPages, ...page2.rawPages, ...page3.rawPages].map((p) => p.path);
       expect(allPaths).toEqual(['/user/alice/page-0', '/user/alice/page-1', '/user/alice/page-2', '/user/alice/page-3', '/user/alice/page-4']);
@@ -1398,7 +1402,7 @@ describe('Page', () => {
         { path: '/user/alice/artifact-note', grant: Page.GRANT_PUBLIC, creator: author, status: 'published', contentType: 'artifact' },
       ]);
 
-      const { rawPages, total } = await Page.findSubpagesByUserNamespace('/user/alice/', author._id, { limit: 50, offset: 0 });
+      const { rawPages, total } = await Page.findSubpagesByUserNamespace('/user/alice/', await viewerOf(author), { limit: 50, offset: 0 });
       const byPath = new Map(rawPages.map((p) => [p.path, p.contentType]));
       expect(byPath.get('/user/alice/markdown-note')).toBeUndefined();
       expect(byPath.get('/user/alice/artifact-note')).toBe('artifact');
@@ -1759,7 +1763,7 @@ describe('Page', () => {
 
     test('with a viewerId who is not in grantedUsers, drops the owner-only page but keeps the public one', async () => {
       const ids = [publicPage._id, ownerGrantedPage._id];
-      const pages = await Page.findListByPageIds(ids, { limit: ids.length }, other._id);
+      const pages = await Page.findListByPageIds(ids, { limit: ids.length }, await viewerOf(other, 'any'));
       const paths = pages.map((p) => p.path);
       expect(paths).toContain('/refilter/public');
       expect(paths).not.toContain('/refilter/owner-only');
@@ -1767,7 +1771,7 @@ describe('Page', () => {
 
     test('with a viewerId not in grantedUsers, keeps a legacy grant:null page (treated as public)', async () => {
       const ids = [legacyPublicPage._id, ownerGrantedPage._id];
-      const pages = await Page.findListByPageIds(ids, { limit: ids.length }, other._id);
+      const pages = await Page.findListByPageIds(ids, { limit: ids.length }, await viewerOf(other, 'any'));
       const paths = pages.map((p) => p.path);
       expect(paths).toContain('/refilter/legacy-public');
       expect(paths).not.toContain('/refilter/owner-only');
@@ -1775,7 +1779,7 @@ describe('Page', () => {
 
     test('with a viewerId who is in grantedUsers, keeps the owner-only page', async () => {
       const ids = [publicPage._id, ownerGrantedPage._id];
-      const pages = await Page.findListByPageIds(ids, { limit: ids.length }, owner._id);
+      const pages = await Page.findListByPageIds(ids, { limit: ids.length }, await viewerOf(owner, 'any'));
       const paths = pages.map((p) => p.path);
       expect(paths).toContain('/refilter/public');
       expect(paths).toContain('/refilter/owner-only');
@@ -1783,7 +1787,7 @@ describe('Page', () => {
 
     test('grant refiltering and missing-doc dropping compose: only the visible+existing id survives', async () => {
       const ids = [publicPage._id, ownerGrantedPage._id, missingId];
-      const pages = await Page.findListByPageIds(ids, { limit: ids.length }, other._id);
+      const pages = await Page.findListByPageIds(ids, { limit: ids.length }, await viewerOf(other, 'any'));
       const paths = pages.map((p) => p.path);
       expect(pages).toHaveLength(1);
       expect(paths).toEqual(['/refilter/public']);
@@ -1825,7 +1829,7 @@ describe('Page', () => {
     test("creator's page still appears in findListByStartWith after a non-creator (admin) restricts the grant", async () => {
       await createPageThenRestrictedByAdmin('/grant-parity/team-doc');
 
-      const pages = await Page.findListByStartWith('/grant-parity', creator, {});
+      const pages = await Page.findListByStartWith('/grant-parity', await viewerOf(creator), {});
       const paths = pages.map((p) => p.path);
       expect(paths).toContain('/grant-parity/team-doc');
     });
@@ -2063,6 +2067,224 @@ describe('Page', () => {
       const reloaded = await Page.findById(page._id).select('status grantedUsers').lean();
       expect(reloaded?.status).toBe(STATUS_DELETED);
       expect((reloaded?.grantedUsers ?? []).map((id) => id.toString())).toContain(claimant._id.toString());
+    });
+  });
+
+  describe('point-read statics through the read adapter (RFC-0026 read surfaces)', () => {
+    let reader;
+    let other;
+    const pages = () => mongoose.connection.collection('pages');
+    const mark = () => ({ operationId: new Types.ObjectId(), kind: 'move', fence: 'f', sourceDigestInputs: {} });
+    const notFound = { name: 'Crowi:Page:NotFound' };
+    const notGranted = 'Page is not granted for the user';
+    let n = 0;
+    /** A native row, so every field is exactly what the database holds. */
+    const raw = async (fields: Record<string, unknown>) => {
+      const _id = new Types.ObjectId();
+      n += 1;
+      await pages().insertOne({
+        _id,
+        path: `/point-read/${n}`,
+        status: 'published',
+        grant: 1,
+        creator: other._id,
+        grantedUsers: [],
+        redirectTo: null,
+        ...fields,
+      });
+      return _id;
+    };
+
+    beforeAll(async () => {
+      [reader, other] = await Fixture.generate('User', [
+        { name: 'Point Reader', username: 'pointReader', email: 'point-reader@example.com' },
+        { name: 'Point Other', username: 'pointOther', email: 'point-other@example.com' },
+      ]);
+    });
+
+    afterEach(async () => {
+      jest.restoreAllMocks();
+      await pages().deleteMany({ path: { $regex: '^/point-read' } });
+    });
+
+    describe('P-1〜P-5、ID不在、actor不在、any、ignoreNotFoundとhidden', () => {
+      describe('P-1: returns the populated Page for every status a reader reaches and maps refusals to not-found or not-granted', () => {
+        test('P-1〜P-5、ID不在、actor不在、any、ignoreNotFoundとhidden', async () => {
+          const deleted = await raw({ status: 'deleted' });
+          const page = await Page.findPageByIdAndGrantedUser(deleted, reader);
+          expect(page.status).toBe('deleted');
+          expect(page.creator.username).toBe('pointOther');
+
+          await expect(Page.findPageByIdAndGrantedUser(await raw({ grant: 2 }), reader)).rejects.toThrow(notGranted);
+          for (const fields of [
+            { status: 'renaming' },
+            { accessPolicyTransition: mark() },
+            { status: 'draft' },
+            { grant: 2, creator: null, grantedUsers: [reader._id] },
+            { status: 'archived' },
+          ]) {
+            await expect(Page.findPageByIdAndGrantedUser(await raw(fields), reader)).rejects.toMatchObject(notFound);
+          }
+          // A marked Page the reader is not granted stays a grant refusal, not a new 404.
+          await expect(Page.findPageByIdAndGrantedUser(await raw({ grant: 2, accessPolicyTransition: mark() }), reader)).rejects.toThrow(notGranted);
+          await expect(Page.findPageByIdAndGrantedUser(new Types.ObjectId(), reader)).rejects.toThrow('Page not found');
+        });
+      });
+
+      describe('P-2: findPage hides a Page the caller cannot see even under ignoreNotFound, and checks a requested revision', () => {
+        test('P-1〜P-5、ID不在、actor不在、any、ignoreNotFoundとhidden', async () => {
+          await raw({ path: '/point-read/hidden-draft', status: 'draft' });
+          await expect(Page.findPage('/point-read/hidden-draft', reader, null, true)).rejects.toMatchObject(notFound);
+          await expect(Page.findPage('/point-read/absent', reader, null, true)).resolves.toBeNull();
+          await expect(Page.findPage('/point-read/absent', reader)).rejects.toMatchObject(notFound);
+          await raw({ path: '/point-read/moving', status: 'renaming' });
+          await expect(Page.findPage('/point-read/moving', reader, null, true)).resolves.toBeNull();
+          await raw({ path: '/point-read/private', grant: 2 });
+          await expect(Page.findPage('/point-read/private', reader)).rejects.toThrow(notGranted);
+          await raw({ path: '/point-read/public' });
+          await expect(Page.findPage('/point-read/public', null)).rejects.toThrow(notGranted);
+          // A revision that belongs to another Page is not served through this one.
+          const foreignRevision = await crowi
+            .model('Revision')
+            .create({ page: new Types.ObjectId(), path: '/x', body: 'b', format: 'markdown', author: other._id });
+          await expect(Page.findPage('/point-read/public', reader, foreignRevision._id)).rejects.toMatchObject(notFound);
+          expect((await Page.findPage('/point-read/public', reader)).path).toBe('/point-read/public');
+        });
+      });
+
+      describe('P-3: the re-entry read sees a Page mid-move or mid-transition and nothing it would otherwise hide', () => {
+        test('P-1〜P-5、ID不在、actor不在、any、ignoreNotFoundとhidden', async () => {
+          for (const fields of [
+            { status: 'renaming' },
+            { accessPolicyTransition: mark() },
+            { status: 'renaming', accessPolicyTransition: mark() },
+            { status: 'deleted' },
+          ]) {
+            expect((await Page.findPageByIdForReentry(await raw(fields), reader))?._id).toBeDefined();
+          }
+          await expect(Page.findPageByIdForReentry(await raw({ status: 'draft' }), reader)).rejects.toMatchObject(notFound);
+          await expect(
+            Page.findPageByIdForReentry(await raw({ status: 'renaming', grant: 2, creator: null, grantedUsers: [reader._id] }), reader),
+          ).rejects.toMatchObject(notFound);
+          await expect(Page.findPageByIdForReentry(await raw({ status: 'renaming', grant: 2 }), reader)).rejects.toThrow(notGranted);
+          await expect(Page.findPageByIdForReentry(new Types.ObjectId(), reader)).resolves.toBeNull();
+        });
+      });
+
+      describe('P-4: the internal no-user branches hide drafts (and, by id, mid-move Pages) without evaluating a grant', () => {
+        test('P-1〜P-5、ID不在、actor不在、any、ignoreNotFoundとhidden', async () => {
+          const restricted = await raw({ grant: 4 });
+          expect((await Page.findPageByIdAndGrantedUser(restricted, null))._id.equals(restricted)).toBe(true);
+          await expect(Page.findPageByIdAndGrantedUser(await raw({ status: 'renaming' }), null)).rejects.toMatchObject(notFound);
+          await expect(Page.findPageByIdAndGrantedUser(await raw({ status: 'draft' }), null)).rejects.toMatchObject(notFound);
+          expect(await Page.findPageByIdForReentry(await raw({ status: 'renaming' }), null)).not.toBeNull();
+          await expect(Page.findPageByIdForReentry(await raw({ status: 'draft' }), null)).rejects.toMatchObject(notFound);
+          expect((await Page.findPageByIdForSharedLinkAccess(restricted, null)).granted).toBe(false);
+          await expect(Page.findPageByIdForSharedLinkAccess(await raw({ status: 'draft' }), null)).rejects.toMatchObject(notFound);
+        });
+      });
+
+      describe('P-5: a redirect stub read by id comes back as the stub itself under legacy authority', () => {
+        test('P-1〜P-5、ID不在、actor不在、any、ignoreNotFoundとhidden', async () => {
+          const stub = await raw({ redirectTo: '/point-read/target' });
+          expect((await Page.findPageByIdAndGrantedUser(stub, reader)).redirectTo).toBe('/point-read/target');
+        });
+      });
+    });
+
+    describe('D-2 のpass-through、CAS成功snapshot、miss再読、競合grant・status変更', () => {
+      describe('D-2: a pass-through claim writes nothing, an eligible one writes once and decides the returned document', () => {
+        test('D-2 のpass-through、CAS成功snapshot、miss再読、競合grant・status変更', async () => {
+          const grantedUsersOf = async (id) => ((await pages().findOne({ _id: id }))?.grantedUsers ?? []).map(String);
+          const open = await raw({ grant: 1 });
+          const passThrough = await Page.findPageByIdForSharedLinkAccess(open, reader);
+          expect(passThrough.granted).toBe(false);
+          expect(await grantedUsersOf(open)).toEqual([]);
+
+          const restricted = await raw({ grant: 2 });
+          const spy = jest.spyOn(Page, 'findOneAndUpdate');
+          const claimed = await Page.findPageByIdForSharedLinkAccess(restricted, reader);
+          expect(claimed.granted).toBe(true);
+          expect(claimed.page.grantedUsers.map(String)).toContain(String(reader._id));
+          expect(spy.mock.calls[0][0]).toEqual({
+            _id: restricted,
+            grant: Page.GRANT_RESTRICTED,
+            status: { $in: [null, Page.STATUS_PUBLISHED ?? 'published'] },
+            redirectTo: null,
+            grantedUsers: { $ne: reader._id },
+          });
+
+          // Not eligible: another grant, a trashed Page, a hidden one.
+          await expect(Page.findPageByIdForSharedLinkAccess(await raw({ grant: 4 }), reader)).rejects.toThrow(notGranted);
+          await expect(Page.findPageByIdForSharedLinkAccess(await raw({ grant: 2, status: 'deleted' }), reader)).rejects.toThrow(notGranted);
+          await expect(Page.findPageByIdForSharedLinkAccess(await raw({ grant: 2, status: 'draft' }), reader)).rejects.toMatchObject(notFound);
+        });
+      });
+
+      describe('D-2: a missed claim re-reads and decides the fresh document, not the one it missed with', () => {
+        test('D-2 のpass-through、CAS成功snapshot、miss再読、競合grant・status変更', async () => {
+          const original = Page.findOneAndUpdate.bind(Page);
+          // Another tab's claim lands first: the re-read shows the reader granted, so the answer is a pass-through.
+          const raced = await raw({ grant: 2 });
+          jest.spyOn(Page, 'findOneAndUpdate').mockImplementationOnce(async (...args) => {
+            await pages().updateOne({ _id: raced }, { $addToSet: { grantedUsers: reader._id } });
+            return original(...args);
+          });
+          const passThrough = await Page.findPageByIdForSharedLinkAccess(raced, reader);
+          expect(passThrough.granted).toBe(false);
+          expect(passThrough.page.grantedUsers.map(String)).toContain(String(reader._id));
+
+          // The Page turns owner-only first: the re-read is refused.
+          const tightened = await raw({ grant: 2 });
+          jest.spyOn(Page, 'findOneAndUpdate').mockImplementationOnce(async (...args) => {
+            await pages().updateOne({ _id: tightened }, { $set: { grant: 4 } });
+            return original(...args);
+          });
+          await expect(Page.findPageByIdForSharedLinkAccess(tightened, reader)).rejects.toThrow(notGranted);
+
+          // The Page is trashed and turns into a draft-like hidden state first: the re-read is not found.
+          const hidden = await raw({ grant: 2 });
+          jest.spyOn(Page, 'findOneAndUpdate').mockImplementationOnce(async (...args) => {
+            await pages().updateOne({ _id: hidden }, { $set: { status: 'renaming' } });
+            return original(...args);
+          });
+          await expect(Page.findPageByIdForSharedLinkAccess(hidden, reader)).rejects.toMatchObject(notFound);
+        });
+      });
+    });
+
+    describe('N-7: a hydrated Page is decided on the raw row it came from, before casting and population', () => {
+      test('N-7 のnative投入→hydrate/populate、grant/generation文字列・grantedUsers単一値の救済なし、raw creator保持、CAS成功snapshot', async () => {
+        // A string grant and a single-valued grantedUsers are cast into valid-looking values; neither is rescued.
+        await expect(Page.findPageByIdAndGrantedUser(await raw({ grant: '2', creator: reader._id }), reader)).rejects.toMatchObject(notFound);
+        await expect(Page.findPageByIdAndGrantedUser(await raw({ grant: 2, grantedUsers: reader._id }), reader)).rejects.toMatchObject(notFound);
+        await expect(Page.findPageByIdAndGrantedUser(await raw({ accessGeneration: '1' }), reader)).rejects.toMatchObject(notFound);
+        const hydrated = await Page.findById(await raw({ grant: '2', creator: reader._id })).exec();
+        expect(hydrated.grant).toBe(2);
+
+        // A stored reference shaped like a populated one is malformed in the row, however the document casts it.
+        await expect(Page.findPageByIdAndGrantedUser(await raw({ grant: 1, creator: { _id: reader._id } }), reader)).rejects.toMatchObject(notFound);
+        await expect(Page.findPageByIdAndGrantedUser(await raw({ grant: 2, grantedUsers: [{ _id: reader._id }] }), reader)).rejects.toMatchObject(notFound);
+
+        // A creator reference that population turns into null is still the reference the row holds.
+        const gone = new Types.ObjectId();
+        const page = await Page.findPageByIdAndGrantedUser(await raw({ grant: 2, creator: gone, grantedUsers: [reader._id] }), reader);
+        expect(page.creator).toBeNull();
+
+        // The document a matched claim returns carries the evidence of the row it was written to.
+        const claimed = await Page.findPageByIdForSharedLinkAccess(await raw({ grant: 2 }), reader);
+        expect(claimed.granted).toBe(true);
+      });
+    });
+
+    describe('L-4: a viewer re-filters the ids it is handed; the internal read without one does not', () => {
+      test('L-4 のviewerあり・内部省略、markerによる再フィルタ', async () => {
+        const ids = [await raw({}), await raw({ accessPolicyTransition: mark() }), await raw({ grant: 2 }), await raw({ status: 'renaming' })];
+        const withViewer = (await Page.findListByPageIds(ids, { limit: ids.length }, await viewerOf(reader, 'any'))).map((p) => String(p._id));
+        expect(withViewer).toEqual([String(ids[0])]);
+        const internal = (await Page.findListByPageIds(ids, { limit: ids.length })).map((p) => String(p._id)).sort();
+        expect(internal).toEqual([String(ids[0]), String(ids[1]), String(ids[2])].sort());
+      });
     });
   });
 

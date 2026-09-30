@@ -52,6 +52,7 @@ import type Crowi from 'src/crowi';
 import { PROFILE_PICTURE_ALLOWED_MIME, PROFILE_PICTURE_MAX_BYTES, resolveEffectiveUploadMime } from 'src/hono/handlers/attachment';
 import type { PageDocument } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
+import { authorizePagesRead } from 'src/service/page-authorization-read';
 import FileUploader from 'src/util/file-uploader';
 import { createJwtUtil } from 'src/util/jwt';
 import { mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
@@ -565,9 +566,12 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
           return c.json({ pages: [] }, 200);
         }
 
+        // Only Pages the caller may still read: the list remembers every Page once viewed, including ones whose
+        // access has since been lost.
         const found = (await Page.findPagesByIds(ids)) as PageDocument[];
+        const decisions = found.length > 0 ? await authorizePagesRead(crowi, found, user._id, 'read', { lifecycle: 'any' }) : new Map();
         const byId = new Map<string, PageDocument>();
-        for (const p of found) byId.set(p._id.toString(), p);
+        for (const p of found) if (decisions.get(p._id.toString()) === 'allow') byId.set(p._id.toString(), p);
 
         const ordered: PageDocument[] = [];
         for (const id of ids) {

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { inspect } from 'node:util';
 import type { SearchableDoc, SearchDriver } from '@crowi/plugin-api';
 import Debug from 'debug';
-import { Types } from 'mongoose';
+import { mongo, Types } from 'mongoose';
 import { ARTIFACT_HARD_MAX_BYTES, ARTIFACT_MIN_MAX_BYTES, ARTIFACT_SCRIPT_DIGEST_META_NAME, DEFAULT_ARTIFACT_MAX_BYTES } from 'src/artifact/constants';
 import * as artifactIngest from 'src/artifact/ingest';
 import * as artifactPolicy from 'src/artifact/policy';
@@ -10,6 +10,7 @@ import { PageContentTypeConflictError } from 'src/models/page';
 import { deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure } from 'src/test/authorization-fixtures';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { authHeaders, createPageViaApi, createTestUser, idempotencyKey } from 'src/test/test-helpers';
 import { waitForModel } from 'src/test/wait-for-model';
@@ -6116,5 +6117,470 @@ describe('Routes /api/pages (explicit update target missing, RFC-0026 phase 1)',
     // The Page is gone, and the Revision that was made durable first is the only trace left.
     expect(await Page.countDocuments({ path })).toBe(0);
     expect(await Revision.countDocuments({ path })).toBe(1);
+  });
+});
+
+describe('Routes /api/pages/list — read surfaces (RFC-0026)', () => {
+  const PATH_PREFIX = '/hono-page-read-surfaces/';
+  let Page;
+  let accessToken: string;
+  let userId: Types.ObjectId;
+  let n = 0;
+  const mark = () => ({ operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} });
+
+  beforeAll(async () => {
+    Page = crowi.model('Page');
+    const tester = await createTestUser({ name: 'Read Surfaces', username: 'readSurfacesTester', email: 'read-surfaces-tester@example.com' });
+    accessToken = tester.accessToken;
+    userId = tester.user._id;
+  });
+
+  afterEach(async () => {
+    setRequestAuthorityForTests(crowi, null);
+    jest.restoreAllMocks();
+    await cleanupPathPrefix(PATH_PREFIX);
+  });
+
+  /** A native Page row, owned by the tester unless `fields` says otherwise. */
+  const raw = async (path: string, fields: Record<string, unknown> = {}) => {
+    n += 1;
+    const _id = new Types.ObjectId();
+    await Page.collection.insertOne({
+      _id,
+      path,
+      status: 'published',
+      grant: 1,
+      creator: userId,
+      redirectTo: null,
+      updatedAt: new Date(Date.UTC(2032, 0, 1) + n * 1000),
+      createdAt: new Date(Date.UTC(2032, 0, 1) + n * 1000),
+      ...fields,
+    });
+    return _id;
+  };
+  const list = (query: Record<string, string | number | boolean>) =>
+    request(app)
+      .get('/api/pages/list')
+      .set(authHeaders(accessToken))
+      .query({ limit: 50, ...query });
+  const paths = (res: { body: { pages: { path: string }[] } }) => res.body.pages.map((p) => p.path);
+
+  describe('D-3 の403 / 404 / 500、P-3 のrename / trash / restore / subtree再送', () => {
+    describe('D-3: a single-page read answers 404 for a granted marked Page, 403 for a forbidden one marked or not, and 500 when the decision throws', () => {
+      it('D-3 の403 / 404 / 500、P-3 のrename / trash / restore / subtree再送', async () => {
+        const markedPage = await raw(`${PATH_PREFIX}d3-marked`, { accessPolicyTransition: mark() });
+        const forbidden = await raw(`${PATH_PREFIX}d3-forbidden`, { grant: 4, creator: new Types.ObjectId() });
+        const forbiddenMarked = await raw(`${PATH_PREFIX}d3-forbidden-marked`, { grant: 4, creator: new Types.ObjectId(), accessPolicyTransition: mark() });
+        const readable = await raw(`${PATH_PREFIX}d3-readable`);
+        const get = (query: Record<string, string>) => request(app).get('/api/pages').set(authHeaders(accessToken)).query(query);
+
+        for (const query of [{ page_id: String(markedPage) }, { path: `${PATH_PREFIX}d3-marked` }]) {
+          const res = await get(query);
+          expect({ query, status: res.status, code: res.body.error?.code }).toEqual({ query, status: 404, code: 'PAGE_NOT_FOUND' });
+        }
+        for (const id of [forbidden, forbiddenMarked]) {
+          const res = await get({ page_id: String(id) });
+          expect({ id: String(id), status: res.status, code: res.body.error?.code }).toEqual({ id: String(id), status: 403, code: 'PAGE_NOT_GRANTED' });
+        }
+
+        const readAdapter = await import('src/service/page-authorization-read');
+        jest.spyOn(readAdapter, 'authorizePageRead').mockRejectedValueOnce(new Error('authorization down'));
+        const failing = await get({ page_id: String(readable) });
+        expect(failing.status).toBe(500);
+        expect(failing.body.error.code).toBe('INTERNAL_ERROR');
+      });
+    });
+
+    describe('P-3: a same-key resend sees through the transition it left behind', () => {
+      const PageHistoryOperation = () => crowi.model('PageHistoryOperation');
+      const fingerprint = (body: Record<string, unknown>) => createHash('sha256').update(JSON.stringify(body)).digest('hex');
+      /** Seeds the operation row of a single-page command and leaves the Page mid-transition, as a crash after entering it would. */
+      const crashMidTransition = async (
+        pageId: string,
+        command: 'rename' | 'trash' | 'restore',
+        fields: { fromPath: string; toPath: string; toStatus: string | null; createRedirect: boolean; body: Record<string, unknown> },
+      ) => {
+        const key = idempotencyKey();
+        const operationId = `${command}-p3-${key}`;
+        const before = await Page.findById(pageId);
+        await PageHistoryOperation().create({
+          actor: before.creator,
+          command,
+          idempotencyKey: key,
+          operationId,
+          requestFingerprint: fingerprint(fields.body),
+          page: pageId,
+          fromPath: fields.fromPath,
+          toPath: fields.toPath,
+          fromStatus: before.status ?? null,
+          fromStatusPresent: before.status != null,
+          toStatus: fields.toStatus,
+          createRedirect: fields.createRedirect,
+          source: 'web',
+        });
+        await Page.updateOne({ _id: pageId }, { $set: { path: fields.toPath, status: 'renaming', historyTransition: { operationId, kind: command } } });
+        return key;
+      };
+
+      describe('resumes a rename, a trash and a restore that crashed mid-transition', () => {
+        it('D-3 の403 / 404 / 500、P-3 のrename / trash / restore / subtree再送', async () => {
+          const headers = authHeaders(accessToken);
+
+          const renamed = await createPageViaApi(accessToken, `${PATH_PREFIX}p3-rename`, '# r');
+          const renameTo = `${PATH_PREFIX}p3-rename-moved`;
+          const renameKey = await crashMidTransition(renamed._id, 'rename', {
+            fromPath: renamed.path,
+            toPath: renameTo,
+            toStatus: 'published',
+            createRedirect: false,
+            body: { page_id: renamed._id, new_path: renameTo, create_redirect: false },
+          });
+          const renameRes = await request(app)
+            .post('/api/pages/rename')
+            .set(headers)
+            .set('Idempotency-Key', renameKey)
+            .send({ page_id: renamed._id, new_path: renameTo });
+          expect({ status: renameRes.status, path: renameRes.body.page?.path }).toEqual({ status: 200, path: renameTo });
+
+          const trashed = await createPageViaApi(accessToken, `${PATH_PREFIX}p3-trash`, '# t');
+          const trashTo = Page.getDeletedPageName(trashed.path);
+          const trashKey = await crashMidTransition(trashed._id, 'trash', {
+            fromPath: trashed.path,
+            toPath: trashTo,
+            toStatus: 'deleted',
+            createRedirect: true,
+            body: { page_id: trashed._id, completely: false },
+          });
+          const trashRes = await request(app).delete('/api/pages').set(headers).set('Idempotency-Key', trashKey).send({ page_id: trashed._id });
+          expect({ status: trashRes.status, path: trashRes.body.page?.path }).toEqual({ status: 200, path: trashTo });
+
+          const restored = await createPageViaApi(accessToken, `${PATH_PREFIX}p3-restore`, '# s');
+          const deleted = await request(app).delete('/api/pages').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: restored._id });
+          await Page.deleteOne({ path: restored.path });
+          const restoreKey = await crashMidTransition(restored._id, 'restore', {
+            fromPath: deleted.body.page.path,
+            toPath: restored.path,
+            toStatus: 'published',
+            createRedirect: false,
+            body: { page_id: restored._id },
+          });
+          const restoreRes = await request(app).post('/api/pages/revert').set(headers).set('Idempotency-Key', restoreKey).send({ page_id: restored._id });
+          expect({ status: restoreRes.status, path: restoreRes.body.page?.path }).toEqual({ status: 200, path: restored.path });
+        });
+      });
+
+      describe('replays a sealed subtree rename and still answers 404 once the root is forbidden to the caller', () => {
+        it('D-3 の403 / 404 / 500、P-3 のrename / trash / restore / subtree再送', async () => {
+          const headers = authHeaders(accessToken);
+          const root = await createPageViaApi(accessToken, `${PATH_PREFIX}p3-subtree`, '# root');
+          const movedTo = `${PATH_PREFIX}p3-subtree-moved`;
+          const key = idempotencyKey();
+          const creator = (await Page.findById(root._id)).creator;
+          await PageHistoryOperation().create({
+            actor: creator,
+            command: 'subtree_rename',
+            idempotencyKey: key,
+            operationId: `root-p3-${key}`,
+            requestFingerprint: fingerprint({ page_id: root._id, new_path: movedTo, create_redirect: false }),
+            memberPageIds: [new Types.ObjectId(root._id)],
+            groupOperationId: `group-p3-${key}`,
+          });
+          const send = () =>
+            request(app)
+              .post('/api/pages/rename')
+              .set(headers)
+              .set('Idempotency-Key', key)
+              .send({ page_id: root._id, new_path: movedTo, include_descendants: true });
+
+          const otherOwner = new Types.ObjectId();
+          await Page.updateOne({ _id: root._id }, { $set: { grant: 4, creator: otherOwner, grantedUsers: [otherOwner] } });
+          const denied = await send();
+          expect({ status: denied.status, page: denied.body.page }).toEqual({ status: 404, page: undefined });
+
+          expect(await Page.findById(root._id)).toMatchObject({ path: root.path });
+
+          await Page.updateOne({ _id: root._id }, { $set: { grant: 1, creator, grantedUsers: [] } });
+          const replayed = await send();
+          expect({ status: replayed.status, path: replayed.body.page?.path }).toEqual({ status: 200, path: movedTo });
+        });
+      });
+    });
+  });
+
+  describe('D-4(4): a trash or include_deleted listing keeps own drafts and readable trash and never lists a foreign draft', () => {
+    it('D-4(4) のroot / path省略 / trash / include_deleted', async () => {
+      const base = `${PATH_PREFIX}d44/`;
+      await raw(`${base}own-draft`, { status: 'draft' });
+      await raw(`${base}foreign-draft`, { status: 'draft', creator: new Types.ObjectId() });
+      await raw(`${base}trashed`, { status: 'deleted' });
+      await raw(`${base}renaming`, { status: 'renaming' });
+      await raw(`${base}live`);
+      for (const query of [{ path: base, include_deleted: true }, { include_deleted: true }, { path: '/', include_deleted: true }]) {
+        const listed = paths(await list({ ...query, limit: 100 })).filter((p) => p.startsWith(base));
+        expect({ query, listed: listed.sort() }).toEqual({ query, listed: [`${base}live`, `${base}own-draft`, `${base}trashed`] });
+      }
+      const live = paths(await list({ path: base })).sort();
+      expect(live).toEqual([`${base}live`, `${base}own-draft`]);
+    });
+  });
+
+  describe('D-5 表のcreator / root / path分岐とexcludeIds', () => {
+    describe('D-5: every branch lists and counts the same readable set, leaving out marked and malformed rows', () => {
+      it('D-5 表のcreator / root / path分岐とexcludeIds', async () => {
+        const base = `${PATH_PREFIX}d5/`;
+        await raw(`${base}live`);
+        await raw(`${base}marked`, { accessPolicyTransition: mark() });
+        await raw(`${base}decimal`, { grant: new mongo.Decimal128('1') });
+        await raw(`${base}creatorless`, { grant: 2, creator: null, grantedUsers: [userId] });
+        const byPath = await list({ path: base });
+        expect(paths(byPath)).toEqual([`${base}live`]);
+        expect(byPath.body.total).toBe(1);
+
+        const byCreator = await list({ user: String(userId) });
+        expect(byCreator.body.total).toBe(byCreator.body.pages.length);
+        expect(paths(byCreator)).toContain(`${base}live`);
+        expect(paths(byCreator)).not.toContain(`${base}marked`);
+
+        const all = await list({ limit: 100 });
+        expect(paths(all).filter((p) => p.startsWith(base))).toEqual([`${base}live`]);
+      });
+    });
+
+    describe('D-5: resolves one viewer for the listing and count, and a second only where a portal is shown', () => {
+      it('D-5 表のcreator / root / path分岐とexcludeIds', async () => {
+        const readAdapter = await import('src/service/page-authorization-read');
+        const resolve = jest.spyOn(readAdapter, 'readViewer');
+        const callsFor = async (query: Record<string, string | number | boolean>) => {
+          resolve.mockClear();
+          expect((await list(query)).status).toBe(200);
+          return resolve.mock.calls.map((call) => call[3]);
+        };
+        expect(await callsFor({ path: `${PATH_PREFIX}d5-views/` })).toEqual([{ lifecycle: 'live' }, { lifecycle: 'any' }]);
+        expect(await callsFor({ path: '/' })).toEqual([{ lifecycle: 'live' }, { lifecycle: 'any' }]);
+        expect(await callsFor({ path: `/trash${PATH_PREFIX}` })).toEqual([{ lifecycle: 'any' }]);
+        expect(await callsFor({ user: String(userId) })).toEqual([{ lifecycle: 'live' }]);
+        expect(await callsFor({ include_deleted: true })).toEqual([{ lifecycle: 'any' }]);
+      });
+    });
+
+    describe('D-5: a path listing leaves the portal and content Page out of both the rows and the count', () => {
+      it('D-5 表のcreator / root / path分岐とexcludeIds', async () => {
+        const portal = `${PATH_PREFIX}d5-exclude/`;
+        await createPageViaApi(accessToken, portal, '# portal');
+        await createPageViaApi(accessToken, `${portal}child`, '# child');
+        const withPortal = await list({ path: portal });
+        expect(withPortal.body.portalPage?.path).toBe(portal);
+        expect(paths(withPortal)).toEqual([`${portal}child`]);
+        expect(withPortal.body.total).toBe(1);
+
+        const contentOnly = `${PATH_PREFIX}d5-content`;
+        await createPageViaApi(accessToken, contentOnly, '# content');
+        await createPageViaApi(accessToken, `${contentOnly}/child`, '# child');
+        const withContent = await list({ path: `${contentOnly}/` });
+        expect(withContent.body.contentPage?.path).toBe(contentOnly);
+        expect(paths(withContent)).toEqual([`${contentOnly}/child`]);
+        expect(withContent.body.total).toBe(1);
+      });
+    });
+  });
+
+  describe('L-6: serves a trashed portal with its body and refuses a revision that belongs to another Page', () => {
+    it('L-6 のdeleted portal、revision所有権、body / renderedAstとD-4(6)', async () => {
+      const portal = `${PATH_PREFIX}l6/`;
+      const created = await createPageViaApi(accessToken, portal, '# portal body');
+      await Page.collection.updateOne({ _id: new Types.ObjectId(created._id) }, { $set: { status: 'deleted' } });
+      const res = await list({ path: portal });
+      expect(res.body.portalPage?._id).toBe(created._id);
+      expect(res.body.portalPage?.revision?.body).toBe('# portal body');
+      expect(res.body.portalPage?.revision?.renderedAst).toBeDefined();
+
+      const other = await createPageViaApi(accessToken, `${PATH_PREFIX}l6-other`, '# other');
+      const foreign = await list({ path: portal, revision_id: other.revision._id });
+      expect(foreign.body.portalPage).toBeNull();
+      expect(foreign.body.portalPathOccupied).toBe(false);
+    });
+
+    describe('D-4(6)の不在時false→rename(create_redirect=true)→旧portal一覧200・portalPage=null・occupied=true→POST400 PAGE_EXISTS、root・対象外・実ページ・deny/pending・catchのfalse、L-6のrevision回帰', () => {
+      describe('is true only for a redirect stub the caller may read at the listed path, and false everywhere else', () => {
+        it('D-4(6)の不在時false→rename(create_redirect=true)→旧portal一覧200・portalPage=null・occupied=true→POST400 PAGE_EXISTS、root・対象外・実ページ・deny/pending・catchのfalse、L-6のrevision回帰', async () => {
+          const stubPath = `${PATH_PREFIX}d46-stub/`;
+          await raw(stubPath, { redirectTo: `${PATH_PREFIX}d46-target/` });
+          const readable = await list({ path: stubPath });
+          expect(readable.status).toBe(200);
+          expect(readable.body.portalPage).toBeNull();
+          expect(readable.body.portalPathOccupied).toBe(true);
+
+          await raw(`${PATH_PREFIX}d46-hidden/`, { redirectTo: '/x', grant: 4, creator: new Types.ObjectId() });
+          await raw(`${PATH_PREFIX}d46-marked/`, { redirectTo: '/x', accessPolicyTransition: mark() });
+          await raw(`${PATH_PREFIX}d46-real/`);
+          for (const query of [
+            { path: `${PATH_PREFIX}d46-absent/` },
+            { path: `${PATH_PREFIX}d46-hidden/` },
+            { path: `${PATH_PREFIX}d46-marked/` },
+            { path: `${PATH_PREFIX}d46-real/` },
+            { path: '/' },
+            { path: `/trash${PATH_PREFIX}` },
+            { user: String(userId) },
+            {},
+          ]) {
+            const res = await list(query);
+            expect({ query, occupied: res.body.portalPathOccupied }).toEqual({ query, occupied: false });
+          }
+        });
+      });
+
+      describe('is false when the occupancy check or the whole listing fails', () => {
+        it('D-4(6)の不在時false→rename(create_redirect=true)→旧portal一覧200・portalPage=null・occupied=true→POST400 PAGE_EXISTS、root・対象外・実ページ・deny/pending・catchのfalse、L-6のrevision回帰', async () => {
+          const stubPath = `${PATH_PREFIX}d46-fail/`;
+          await raw(stubPath, { redirectTo: '/x' });
+          const readAdapter = await import('src/service/page-authorization-read');
+          jest.spyOn(readAdapter, 'authorizePageRead').mockRejectedValueOnce(new Error('authorization down'));
+          const occupancyFails = await list({ path: stubPath });
+          expect(occupancyFails.status).toBe(200);
+          expect(occupancyFails.body.portalPathOccupied).toBe(false);
+
+          jest.spyOn(readAdapter, 'readViewer').mockRejectedValueOnce(new Error('authorization down'));
+          const listingFails = await list({ path: stubPath });
+          expect(listingFails.status).toBe(200);
+          expect(listingFails.body).toEqual({
+            pages: [],
+            pager: { prev: null, next: null, offset: 0 },
+            portalPage: null,
+            contentPage: null,
+            total: 0,
+            portalPathOccupied: false,
+          });
+        });
+      });
+
+      describe('reports the stub a rename leaves at the old portal, and a create there is refused without touching it', () => {
+        it('D-4(6)の不在時false→rename(create_redirect=true)→旧portal一覧200・portalPage=null・occupied=true→POST400 PAGE_EXISTS、root・対象外・実ページ・deny/pending・catchのfalse、L-6のrevision回帰', async () => {
+          const oldPortal = `${PATH_PREFIX}d46-old/`;
+          const newPortal = `${PATH_PREFIX}d46-new/`;
+          const created = await createPageViaApi(accessToken, oldPortal, '# portal');
+          expect((await list({ path: oldPortal })).body.portalPathOccupied).toBe(false);
+
+          const renamed = await request(app)
+            .post('/api/pages/rename')
+            .set(authHeaders(accessToken))
+            .set('Idempotency-Key', idempotencyKey())
+            .send({ page_id: created._id, new_path: newPortal, create_redirect: true });
+          expect(renamed.status).toBe(200);
+
+          const afterRename = await list({ path: oldPortal });
+          expect(afterRename.status).toBe(200);
+          expect(afterRename.body.portalPage).toBeNull();
+          expect(afterRename.body.portalPathOccupied).toBe(true);
+
+          const stubBefore = await Page.collection.findOne({ path: oldPortal });
+          const create = await request(app).post('/api/pages').set(authHeaders(accessToken)).send({ path: oldPortal, body: '# over the stub' });
+          expect(create.status).toBe(400);
+          expect(create.body.error.code).toBe('PAGE_EXISTS');
+          expect(await Page.collection.findOne({ path: oldPortal })).toEqual(stubBefore);
+        });
+      });
+    });
+  });
+
+  describe('answers identically whether the Page at the path is absent or hidden, and refuses a create at a hidden one, in both authorities', () => {
+    it('D-4(6)の同一actor/path/可読周辺ページでhidden Page（実ページ・stub）あり/なしを切り替え、HTTP statusとportal/content/pages/件数/occupiedを含む応答全体のdeep equality、hidden時のPOST400 PAGE_EXISTSと非上書き、両authority', async () => {
+      const { publishPolicy, binding, collectionOf, resetNonRootPolicies } = await import('src/test/authorization-fixtures');
+      const everyone = (await collectionOf('roles').findOne({ normalizedName: 'everyone' }))?._id as Types.ObjectId;
+      const manager = await createTestUser({
+        name: 'Read Surfaces Manager',
+        username: `readSurfacesManager${n}`,
+        email: `read-surfaces-manager-${n}@example.com`,
+      });
+      const readable = await publishPolicy(crowi, [binding('role', everyone, 'read'), binding('user', manager.user._id, 'manage')]);
+      const closed = await publishPolicy(crowi, [binding('user', manager.user._id, 'manage')]);
+
+      for (const authority of ['legacy', 'model'] as const) {
+        setRequestAuthorityForTests(crowi, authority === 'model' ? { mode: 'model', version: 1 } : null);
+        const target = `${PATH_PREFIX}d46-eq-${authority}/`;
+        const neighbour = (suffix: string) => raw(`${target}${suffix}`, { effectiveAccessPolicyId: readable._id, accessGeneration: 1 });
+        await neighbour('a');
+        await neighbour('b');
+        const hiddenFields = { grant: 4, creator: manager.user._id, effectiveAccessPolicyId: closed._id, accessGeneration: 1 };
+
+        const absent = await list({ path: target });
+        expect(absent.status).toBe(200);
+        expect(absent.body.total).toBe(2);
+
+        const hiddenReal = await raw(target, hiddenFields);
+        const withHiddenReal = await list({ path: target });
+        const createOverReal = await request(app).post('/api/pages').set(authHeaders(accessToken)).send({ path: target, body: '# over' });
+        expect({ authority, status: createOverReal.status, code: createOverReal.body.error?.code }).toEqual({ authority, status: 400, code: 'PAGE_EXISTS' });
+        expect((await Page.collection.findOne({ _id: hiddenReal }))?.creator).toEqual(manager.user._id);
+        await Page.collection.deleteOne({ _id: hiddenReal });
+
+        await raw(target, { ...hiddenFields, redirectTo: `${PATH_PREFIX}elsewhere` });
+        const withHiddenStub = await list({ path: target });
+
+        expect({ authority, status: withHiddenReal.status, body: withHiddenReal.body }).toEqual({ authority, status: absent.status, body: absent.body });
+        expect({ authority, status: withHiddenStub.status, body: withHiddenStub.body }).toEqual({ authority, status: absent.status, body: absent.body });
+      }
+      await resetNonRootPolicies();
+    });
+  });
+
+  describe('L-3のchild viewer、M-1のrenamePageRoute / renameSubtreeRouteでmarked descendantが列挙されmember failureに現れる', () => {
+    describe('L-3: the sidebar children count only the readable live Pages', () => {
+      it('L-3のchild viewer、M-1のrenamePageRoute / renameSubtreeRouteでmarked descendantが列挙されmember failureに現れる', async () => {
+        const base = `${PATH_PREFIX}l3/`;
+        await raw(`${base}seg/live`);
+        await raw(`${base}seg/marked`, { accessPolicyTransition: mark() });
+        await raw(`${base}seg/trashed`, { status: 'deleted' });
+        await raw(`${base}only-hidden/x`, { grant: 4, creator: new Types.ObjectId() });
+        const res = await request(app).get('/api/pages/children').set(authHeaders(accessToken)).query({ path: base });
+        expect(res.status).toBe(200);
+        expect(res.body.children.map((c: { segment: string; count: number }) => [c.segment, c.count])).toEqual([['seg', 1]]);
+      });
+    });
+
+    describe('M-1: a path-moving command still enumerates marked descendants as members', () => {
+      describe('reports a marked descendant as a member failure of a subtree rename, by id and by path, while the rest moves', () => {
+        it('L-3のchild viewer、M-1のrenamePageRoute / renameSubtreeRouteでmarked descendantが列挙されmember failureに現れる', async () => {
+          const headers = authHeaders(accessToken);
+          const byIdFrom = `${PATH_PREFIX}m1-id`;
+          const byPathFrom = `${PATH_PREFIX}m1-path/`;
+          const { _id: byIdRoot } = await createPageViaApi(accessToken, byIdFrom, '# root');
+          const { _id: byIdMarked } = await createPageViaApi(accessToken, `${byIdFrom}/marked`, '# marked');
+          await createPageViaApi(accessToken, `${byIdFrom}/sibling`, '# sibling');
+          const { _id: byPathMarked } = await createPageViaApi(accessToken, `${byPathFrom}marked`, '# marked');
+          await createPageViaApi(accessToken, `${byPathFrom}sibling`, '# sibling');
+          await Page.collection.updateMany(
+            { _id: { $in: [new Types.ObjectId(byIdMarked), new Types.ObjectId(byPathMarked)] } },
+            { $set: { accessPolicyTransition: mark() } },
+          );
+
+          const byId = await request(app)
+            .post('/api/pages/rename')
+            .set(headers)
+            .set('Idempotency-Key', idempotencyKey())
+            .send({ page_id: byIdRoot, new_path: `${PATH_PREFIX}m1-id-moved`, include_descendants: true });
+          const byPath = await request(app)
+            .post('/api/pages/rename-subtree')
+            .set(headers)
+            .set('Idempotency-Key', idempotencyKey())
+            .send({ old_path: byPathFrom, new_path: `${PATH_PREFIX}m1-path-moved/` });
+
+          for (const [label, res, markedPath] of [
+            ['by id', byId, `${byIdFrom}/marked`],
+            ['by path', byPath, `${byPathFrom}marked`],
+          ] as const) {
+            expect({ label, status: res.status, code: res.body.error?.code, partial: res.body.error?.partial }).toEqual({
+              label,
+              status: 400,
+              code: 'PAGE_RENAME_TREE_FAILED',
+              partial: true,
+            });
+            expect(res.body.error.message).toContain(markedPath);
+            expect(await Page.findOne({ path: markedPath })).not.toBeNull();
+          }
+          expect(await Page.findOne({ path: `${PATH_PREFIX}m1-id-moved/sibling`, redirectTo: null })).not.toBeNull();
+          expect(await Page.findOne({ path: `${PATH_PREFIX}m1-path-moved/sibling`, redirectTo: null })).not.toBeNull();
+        });
+      });
+    });
   });
 });

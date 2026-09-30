@@ -318,6 +318,54 @@ describe('Routes /api/search (Hono)', () => {
     });
   });
 
+  describe('L-4 のSEC-SEARCH-DELEGATED、post-filter、順序・total補正', () => {
+    describe('keeps readable live hits in driver order and drops marked, creator-less, trashed and malformed ones, adjusting total by the dropped count', () => {
+      it('L-4 のSEC-SEARCH-DELEGATED、post-filter、順序・total補正', async () => {
+        const Page = crowi.model('Page');
+        const insert = async (slug: string, fields: Record<string, unknown>) => {
+          const _id = new Types.ObjectId();
+          await Page.collection.insertOne({ _id, path: `${PATH_PREFIX}l4-${slug}`, status: 'published', grant: 1, redirectTo: null, ...fields });
+          return { id: _id.toString(), path: `${PATH_PREFIX}l4-${slug}` };
+        };
+        const second = await insert('second', {});
+        const marked = await insert('marked', { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } });
+        const creatorless = await insert('creatorless', { grant: 3, grantedUsers: [] });
+        const trashed = await insert('trashed', { status: 'deleted' });
+        const unknownStatus = await insert('unknown', { status: 'archived' });
+        const first = await insert('first', {});
+        const hits = [first, marked, creatorless, trashed, unknownStatus, second].map((page) => ({ id: page.id, path: page.path }));
+
+        const driver = buildMockDriver({ total: 40, hits });
+        await withMockDriver(driver, async () => {
+          const res = await search(accessToken, { q: 'l4' });
+          expect(res.status).toBe(200);
+          expect(res.body.data.map((hit: { path: string }) => hit.path)).toEqual([first.path, second.path]);
+          expect(res.body.meta.results).toBe(2);
+          expect(res.body.meta.total).toBe(40 - (hits.length - 2));
+        });
+      });
+    });
+
+    describe('resolves the read viewer once, under the any lifecycle, and keeps the driver total when no hit came back', () => {
+      it('L-4 のSEC-SEARCH-DELEGATED、post-filter、順序・total補正', async () => {
+        const readAdapter = await import('src/service/page-authorization-read');
+        const resolve = jest.spyOn(readAdapter, 'readViewer');
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}l4-once`, '# once');
+        await withMockDriver(buildMockDriver({ total: 3, hits: [{ id: page._id, path: page.path }] }), async () => {
+          expect((await search(accessToken, { q: 'once' })).status).toBe(200);
+        });
+        expect(resolve).toHaveBeenCalledTimes(1);
+        expect(resolve.mock.calls[0].slice(2)).toEqual(['read', { lifecycle: 'any' }]);
+        resolve.mockRestore();
+
+        await withMockDriver(buildMockDriver({ total: 7, hits: [] }), async () => {
+          const res = await search(accessToken, { q: 'nothing' });
+          expect(res.body.meta.total).toBe(7);
+        });
+      });
+    });
+  });
+
   describe('Grant refilter (SEC-SEARCH-DELEGATED defense-in-depth)', () => {
     it('drops a hit for a page the viewer has no grant for, even though the driver returned it', async () => {
       const owner = await createTestUser({

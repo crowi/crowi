@@ -11,11 +11,12 @@ export interface BookmarkDocument extends Document {
   createdAt: Date;
 }
 export interface BookmarkModel extends Model<BookmarkDocument> {
-  populatePage(bookmarks: any[], requestUser?: any): Promise<BookmarkDocument[]>;
+  populatePage(bookmarks: BookmarkDocument[], requestUser: UserDocument, opts?: { publicOnly?: boolean }): Promise<BookmarkDocument[]>;
   findByPageIdAndUserId(pageId: Types.ObjectId, userId: Types.ObjectId): Promise<BookmarkDocument | null>;
   findByUserId(
     userId: Types.ObjectId,
     option: any,
+    requestUser: UserDocument,
   ): Promise<{
     meta: {
       total: any;
@@ -43,9 +44,12 @@ export default (crowi: Crowi) => {
   });
   BookmarkSchema.index({ page: 1, user: 1 }, { unique: true });
 
-  BookmarkSchema.statics.populatePage = async function (bookmarks: BookmarkDocument[], requestUser: UserDocument | null) {
-    requestUser = requestUser || null;
-
+  /**
+   * Populate each bookmark's Page and keep only the bookmarks whose Page `requestUser` may read — every status a
+   * reader can reach (trash included), a foreign draft and a redirect stub never. A bookmark whose Page is gone is
+   * dropped before anything is decided. `publicOnly` further keeps public Pages only.
+   */
+  BookmarkSchema.statics.populatePage = async function (bookmarks: BookmarkDocument[], requestUser: UserDocument, opts: { publicOnly?: boolean } = {}) {
     const populatedBookmarks = await Bookmark.populate(bookmarks, {
       path: 'page',
       // Populate creator / lastUpdateUser alongside the revision so the
@@ -58,18 +62,17 @@ export default (crowi: Crowi) => {
       ],
     });
 
-    // hmm...
-    return populatedBookmarks.filter((bookmark) => {
-      // Populated above, so this is always a hydrated PageDocument at
-      // runtime — the static field type stays `ObjectId | PageDocument`
-      // (D-2) because unpopulated bookmarks (GET /bookmarks) exist too.
-      const page = bookmark.page as PageDocument;
-      // requestUser を指定しない場合 public のみを返す
-      if (requestUser === null) {
-        return page.isPublic();
-      }
+    const withPage = populatedBookmarks.filter((bookmark) => bookmark.page != null);
+    const pages = withPage.map((bookmark) => bookmark.page as PageDocument);
+    if (pages.length === 0) return [];
 
-      return page.isGrantedFor(requestUser);
+    // Loaded on use: the authorization service reads Page rows through the Page model, which this model sits beside.
+    const { authorizePagesRead } = await import('src/service/page-authorization-read');
+    const decisions = await authorizePagesRead(crowi, pages, requestUser._id, 'read', { lifecycle: 'any' });
+    return withPage.filter((bookmark) => {
+      const page = bookmark.page as PageDocument;
+      if (decisions.get(String(page._id)) !== 'allow') return false;
+      return !opts.publicOnly || page.isPublic();
     });
   };
 
@@ -78,7 +81,12 @@ export default (crowi: Crowi) => {
     return Bookmark.findOne({ page: pageId, user: userId }).exec();
   };
 
-  BookmarkSchema.statics.findByUserId = async function (userId, option) {
+  /**
+   * One page of a user's bookmarks, as seen by `requestUser`: public Pages the requester may read. `total` counts
+   * the stored bookmark rows, not the readable ones — paging runs over the rows, and a page of results may come
+   * back shorter than `limit`.
+   */
+  BookmarkSchema.statics.findByUserId = async function (userId, option, requestUser: UserDocument) {
     const limit = option.limit || 50;
     const offset = option.offset || 0;
 
@@ -87,7 +95,7 @@ export default (crowi: Crowi) => {
       .skip(offset)
       .limit(limit)
       .exec()
-      .then((bookmarks) => Bookmark.populatePage(bookmarks));
+      .then((bookmarks) => Bookmark.populatePage(bookmarks, requestUser, { publicOnly: true }));
 
     const counter = Bookmark.countDocuments({ user: userId }).exec();
 
@@ -127,7 +135,7 @@ export default (crowi: Crowi) => {
   };
 
   BookmarkSchema.statics.findByUser = async function (user, option) {
-    const requestUser = option.requestUser || null;
+    const requestUser: UserDocument | null = option.requestUser || null;
 
     const limit = option.limit || 50;
     const offset = option.offset || 0;
@@ -139,6 +147,8 @@ export default (crowi: Crowi) => {
       return bookmarks;
     }
 
+    // Populated Pages are only ever handed out for a requester they were authorized for.
+    if (!requestUser) throw new Error('Bookmark.findByUser: populatePage requires requestUser');
     return Bookmark.populatePage(bookmarks, requestUser);
   };
 

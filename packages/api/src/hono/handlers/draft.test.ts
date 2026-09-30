@@ -395,6 +395,42 @@ describe('Routes /api/pages/drafts (Hono draft)', () => {
     });
   });
 
+  describe('GET /api/pages/drafts — live read filter (RFC-0026 L-5 / D-4(3))', () => {
+    const listed = async () =>
+      ((await request(app).get('/api/pages/drafts').set(authHeaders(aliceToken))).body.drafts as Array<{ path: string }>).map((d) => d.path);
+    const insert = (slug: string, fields: Record<string, unknown>) =>
+      crowi.model('Page').collection.insertOne({
+        path: `${PATH_PREFIX}l5-${slug}`,
+        status: 'draft',
+        grant: 1,
+        creator: new Types.ObjectId(aliceId),
+        redirectTo: null,
+        ...fields,
+      });
+
+    describe('lists an own draft and leaves out an own draft that is mid-transition or malformed', () => {
+      it('L-5 の自分のdraft一覧、marker除外', async () => {
+        await insert('plain', {});
+        await insert('marked', { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } });
+        await insert('malformed-generation', { accessGeneration: -1 });
+        const paths = await listed();
+        expect(paths).toContain(`${PATH_PREFIX}l5-plain`);
+        expect(paths).not.toContain(`${PATH_PREFIX}l5-marked`);
+        expect(paths).not.toContain(`${PATH_PREFIX}l5-malformed-generation`);
+      });
+    });
+
+    describe('hides an own draft carrying a transition marker from its own creator', () => {
+      it('D-4(3) のmarked own draft', async () => {
+        await insert('d43-plain', {});
+        await insert('d43-marked', { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } });
+        const paths = await listed();
+        expect(paths).toContain(`${PATH_PREFIX}l5-d43-plain`);
+        expect(paths).not.toContain(`${PATH_PREFIX}l5-d43-marked`);
+      });
+    });
+  });
+
   describe('DELETE /api/pages/drafts/:id', () => {
     it('lets the author cancel their draft and releases the path', async () => {
       const path = `${PATH_PREFIX}cancel-me`;

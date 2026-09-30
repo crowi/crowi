@@ -278,24 +278,58 @@ describe('service/page-history/commands/subtree-rename (RFC-0021 Phase 2c-2b)', 
     expect((await PageHistoryOperation.findOne({ command: 'subtree_rename' }).lean()).result).toBeNull();
   });
 
-  test('re-enters a result-null root from its seal without scanning again', async () => {
-    const root = await createReadyPage('/subtree/reentry');
-    await createReadyPage('/subtree/reentry/child');
-    const key = nextKey();
-    const first = await run(root, '/subtree/reentry-moved', key);
-    expect(first.status).toBe('completed');
+  describe('M-1の初回memberにmarked descendantを含めtransition相互排他でmember failure、sealed replay非走査、read専用不正evidence条件で集合を狭めない', () => {
+    describe('M-1: the first member enumeration keeps marked and read-malformed descendants, and a marked one fails its member', () => {
+      test('M-1の初回memberにmarked descendantを含めtransition相互排他でmember failure、sealed replay非走査、read専用不正evidence条件で集合を狭めない', async () => {
+        const root = await createReadyPage('/subtree/m1');
+        const marked = await createReadyPage('/subtree/m1/marked');
+        const creatorless = await createReadyPage('/subtree/m1/creatorless');
+        const sibling = await createReadyPage('/subtree/m1/sibling');
+        await Page.collection.updateOne(
+          { _id: marked._id },
+          { $set: { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } } },
+        );
+        // Creator-less but still granted to the mover under the legacy rule: the read-level evidence conditions must
+        // not narrow the member set.
+        await Page.collection.updateOne(
+          { _id: creatorless._id },
+          { $set: { grant: Page.GRANT_RESTRICTED, grantedUsers: [user._id] }, $unset: { creator: '' } },
+        );
 
-    const rootOperation = await PageHistoryOperation.findOne({ command: 'subtree_rename', idempotencyKey: key });
-    await PageHistoryOperation.updateOne({ _id: rootOperation._id }, { $set: { result: null, expiresAt: null } });
-    const scanSpy = jest.spyOn(Page, 'findListByStartWith');
-    const replay = await run(await Page.findById(root._id), '/subtree/reentry-moved', key);
-    const scanCalls = scanSpy.mock.calls.length;
-    scanSpy.mockRestore();
+        const outcome = await run(root, '/subtree/m1-moved');
 
-    expect(replay.status).toBe('completed');
-    expect(scanCalls).toBe(0);
-    expect(await PageHistoryEvent.countDocuments({ operationId: rootOperation.groupOperationId })).toBe(2);
-    expect((await PageHistoryOperation.findById(rootOperation._id).lean()).result.status).toBe('succeeded');
+        const rootOperation = await PageHistoryOperation.findOne({ command: 'subtree_rename' }).lean();
+        expect(rootOperation.memberPageIds.map(String).sort()).toEqual([root._id, marked._id, creatorless._id, sibling._id].map(String).sort());
+        expect(outcome.status).toBe('completed');
+        expect(outcome.status === 'completed' && outcome.failures).toEqual([
+          { oldPath: '/subtree/m1/marked', error: 'Failed to update page (/subtree/m1/marked).' },
+        ]);
+        expect(await Page.findById(marked._id).lean()).toMatchObject({ path: '/subtree/m1/marked' });
+        expect(await Page.findById(creatorless._id).lean()).toMatchObject({ path: '/subtree/m1-moved/creatorless' });
+      });
+    });
+
+    describe('re-enters a result-null root from its seal without scanning again', () => {
+      test('M-1の初回memberにmarked descendantを含めtransition相互排他でmember failure、sealed replay非走査、read専用不正evidence条件で集合を狭めない', async () => {
+        const root = await createReadyPage('/subtree/reentry');
+        await createReadyPage('/subtree/reentry/child');
+        const key = nextKey();
+        const first = await run(root, '/subtree/reentry-moved', key);
+        expect(first.status).toBe('completed');
+
+        const rootOperation = await PageHistoryOperation.findOne({ command: 'subtree_rename', idempotencyKey: key });
+        await PageHistoryOperation.updateOne({ _id: rootOperation._id }, { $set: { result: null, expiresAt: null } });
+        const scanSpy = jest.spyOn(Page, 'findListByStartWith');
+        const replay = await run(await Page.findById(root._id), '/subtree/reentry-moved', key);
+        const scanCalls = scanSpy.mock.calls.length;
+        scanSpy.mockRestore();
+
+        expect(replay.status).toBe('completed');
+        expect(scanCalls).toBe(0);
+        expect(await PageHistoryEvent.countDocuments({ operationId: rootOperation.groupOperationId })).toBe(2);
+        expect((await PageHistoryOperation.findById(rootOperation._id).lean()).result.status).toBe('succeeded');
+      });
+    });
   });
 
   test('AC-20: a replay continues from a root sealed before any member record was created', async () => {

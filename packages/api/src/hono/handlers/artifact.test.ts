@@ -1,3 +1,4 @@
+import { Types } from 'mongoose';
 import Debug from 'debug';
 import { DEFAULT_ARTIFACT_MAX_BYTES } from 'src/artifact/constants';
 import { resolveArtifactTokenKey, verifyArtifactToken } from 'src/artifact/delivery';
@@ -106,63 +107,97 @@ describe('POST /api/pages/:id/artifact-url (Hono)', () => {
     expect(res.body.error.code).toBe('INSUFFICIENT_SCOPE');
   });
 
-  test('400 INVALID_PAGE_ID for a malformed page id', async () => {
-    const res = await request(app).post('/api/pages/not-a-valid-id/artifact-url').set(authHeaders(accessToken)).send({});
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('INVALID_PAGE_ID');
-  });
-
-  test('404 PAGE_NOT_FOUND for a nonexistent page id', async () => {
-    const res = await request(app).post('/api/pages/000000000000000000000000/artifact-url').set(authHeaders(accessToken)).send({});
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
-  });
-
-  test('404 PAGE_NOT_FOUND for a page the caller is not granted', async () => {
-    const page = await createPageViaApi(otherAccessToken, `${PATH_PREFIX}private`, '# secret', 4 /* GRANT_OWNER */);
-    const res = await request(app).post(`/api/pages/${page._id}/artifact-url`).set(authHeaders(accessToken)).send({});
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
-  });
-
-  test('404 PAGE_NOT_FOUND for a draft page owned by someone else', async () => {
-    const other = await createTestUser({
-      name: 'Artifact URL Draft Owner',
-      username: `artifactUrlDraft${Date.now()}`,
-      email: `artifact-url-draft-${Date.now()}@example.com`,
+  describe('P-1 のtoken発行前の400 / 404 / marker拒否', () => {
+    describe('400 INVALID_PAGE_ID for a malformed page id', () => {
+      test('P-1 のtoken発行前の400 / 404 / marker拒否', async () => {
+        const res = await request(app).post('/api/pages/not-a-valid-id/artifact-url').set(authHeaders(accessToken)).send({});
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('INVALID_PAGE_ID');
+      });
     });
-    const draft = await Page.create({ path: `${PATH_PREFIX}draft`, creator: other.user._id, lastUpdateUser: other.user._id, status: STATUS_DRAFT });
-    const res = await request(app).post(`/api/pages/${draft._id}/artifact-url`).set(authHeaders(accessToken)).send({});
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
-  });
 
-  test('404 PAGE_NOT_FOUND for a transitional (renaming) page', async () => {
-    const page = await createArtifactPage(`${PATH_PREFIX}renaming`, await ingestedBody(validArtifactHtml()));
-    await Page.updateOne({ _id: page._id }, { $set: { status: STATUS_RENAMING } });
-    const res = await request(app).post(`/api/pages/${page._id}/artifact-url`).set(authHeaders(accessToken)).send({});
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
-  });
+    describe('404 PAGE_NOT_FOUND for a nonexistent page id', () => {
+      test('P-1 のtoken発行前の400 / 404 / marker拒否', async () => {
+        const res = await request(app).post('/api/pages/000000000000000000000000/artifact-url').set(authHeaders(accessToken)).send({});
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      });
+    });
 
-  test('404 PAGE_NOT_FOUND when revisionId names a revision belonging to a different page', async () => {
-    await enableArtifactDelivery();
-    const pageA = await createArtifactPage(`${PATH_PREFIX}cross-a`, await ingestedBody(validArtifactHtml()));
-    const pageB = await createArtifactPage(`${PATH_PREFIX}cross-b`, await ingestedBody(validArtifactHtml({ body: '<p>b</p>' })));
-    const res = await request(app)
-      .post(`/api/pages/${pageA._id}/artifact-url`)
-      .set(authHeaders(accessToken))
-      .send({ revisionId: pageB.revision._id.toString() });
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
-  });
+    describe('404 PAGE_NOT_FOUND for a page the caller is not granted', () => {
+      test('P-1 のtoken発行前の400 / 404 / marker拒否', async () => {
+        const page = await createPageViaApi(otherAccessToken, `${PATH_PREFIX}private`, '# secret', 4 /* GRANT_OWNER */);
+        const res = await request(app).post(`/api/pages/${page._id}/artifact-url`).set(authHeaders(accessToken)).send({});
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      });
+    });
 
-  test('404 PAGE_NOT_FOUND when revisionId names a revision that does not exist', async () => {
-    await enableArtifactDelivery();
-    const page = await createArtifactPage(`${PATH_PREFIX}missing-revision`, await ingestedBody(validArtifactHtml()));
-    const res = await request(app).post(`/api/pages/${page._id}/artifact-url`).set(authHeaders(accessToken)).send({ revisionId: '000000000000000000000000' });
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+    describe('404 PAGE_NOT_FOUND for a draft page owned by someone else', () => {
+      test('P-1 のtoken発行前の400 / 404 / marker拒否', async () => {
+        const other = await createTestUser({
+          name: 'Artifact URL Draft Owner',
+          username: `artifactUrlDraft${Date.now()}`,
+          email: `artifact-url-draft-${Date.now()}@example.com`,
+        });
+        const draft = await Page.create({ path: `${PATH_PREFIX}draft`, creator: other.user._id, lastUpdateUser: other.user._id, status: STATUS_DRAFT });
+        const res = await request(app).post(`/api/pages/${draft._id}/artifact-url`).set(authHeaders(accessToken)).send({});
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      });
+    });
+
+    describe('404 PAGE_NOT_FOUND for a page mid-authorization-transition, before any token is minted', () => {
+      test('P-1 のtoken発行前の400 / 404 / marker拒否', async () => {
+        enableArtifactDelivery();
+        const page = await createArtifactPage(`${PATH_PREFIX}marked`, await ingestedBody(validArtifactHtml()));
+        await Page.collection.updateOne(
+          { _id: page._id },
+          { $set: { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } } },
+        );
+        const res = await request(app).post(`/api/pages/${page._id}/artifact-url`).set(authHeaders(accessToken)).send({});
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+        expect(res.body).not.toHaveProperty('url');
+      });
+    });
+
+    describe('404 PAGE_NOT_FOUND for a transitional (renaming) page', () => {
+      test('P-1 のtoken発行前の400 / 404 / marker拒否', async () => {
+        const page = await createArtifactPage(`${PATH_PREFIX}renaming`, await ingestedBody(validArtifactHtml()));
+        await Page.updateOne({ _id: page._id }, { $set: { status: STATUS_RENAMING } });
+        const res = await request(app).post(`/api/pages/${page._id}/artifact-url`).set(authHeaders(accessToken)).send({});
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      });
+    });
+
+    describe('404 PAGE_NOT_FOUND when revisionId names a revision belonging to a different page', () => {
+      test('P-1 のtoken発行前の400 / 404 / marker拒否', async () => {
+        await enableArtifactDelivery();
+        const pageA = await createArtifactPage(`${PATH_PREFIX}cross-a`, await ingestedBody(validArtifactHtml()));
+        const pageB = await createArtifactPage(`${PATH_PREFIX}cross-b`, await ingestedBody(validArtifactHtml({ body: '<p>b</p>' })));
+        const res = await request(app)
+          .post(`/api/pages/${pageA._id}/artifact-url`)
+          .set(authHeaders(accessToken))
+          .send({ revisionId: pageB.revision._id.toString() });
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      });
+    });
+
+    describe('404 PAGE_NOT_FOUND when revisionId names a revision that does not exist', () => {
+      test('P-1 のtoken発行前の400 / 404 / marker拒否', async () => {
+        await enableArtifactDelivery();
+        const page = await createArtifactPage(`${PATH_PREFIX}missing-revision`, await ingestedBody(validArtifactHtml()));
+        const res = await request(app)
+          .post(`/api/pages/${page._id}/artifact-url`)
+          .set(authHeaders(accessToken))
+          .send({ revisionId: '000000000000000000000000' });
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      });
+    });
   });
 
   test('400 VALIDATION_ERROR for a malformed revisionId', async () => {

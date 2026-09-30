@@ -405,6 +405,30 @@ describe('Routes /api/pages/.../revisions (Hono)', () => {
     });
   });
 
+  describe('serves a revision of a trashed page and hides one whose page is mid-move, mid-transition or private with no creator', () => {
+    const Page = () => crowi.model('Page');
+
+    it('P-6 のrevision.page所有者認可、404と既存400', async () => {
+      const trashed = await createTestPage(`${PATH_PREFIX}owner-trashed`);
+      await Page().collection.updateOne({ _id: new Types.ObjectId(trashed.pageId) }, { $set: { status: 'deleted' } });
+      expect((await request(app).get(`/api/pages/revisions/${trashed.revisionId}`).set(authHeaders(accessToken))).status).toBe(200);
+
+      const hidden: [string, Record<string, unknown>][] = [
+        ['renaming', { $set: { status: 'renaming' } }],
+        ['marked', { $set: { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'move', fence: 'f', sourceDigestInputs: {} } } }],
+        ['creatorless', { $set: { grant: 2, grantedUsers: [new Types.ObjectId(accessTokenUserId)] }, $unset: { creator: '' } }],
+      ];
+      for (const [slug, update] of hidden) {
+        const page = await createTestPage(`${PATH_PREFIX}owner-${slug}`);
+        await Page().collection.updateOne({ _id: new Types.ObjectId(page.pageId) }, update);
+        const res = await request(app).get(`/api/pages/revisions/${page.revisionId}`).set(authHeaders(accessToken));
+        expect({ slug, status: res.status, code: res.body.error?.code }).toEqual({ slug, status: 404, code: 'PAGE_NOT_FOUND' });
+        const listed = await request(app).get(`/api/pages/${page.pageId}/revisions`).set(authHeaders(accessToken));
+        expect({ slug, listed: listed.status }).toEqual({ slug, listed: 404 });
+      }
+    });
+  });
+
   describe('GET /api/pages/revisions?ids=...', () => {
     it('returns 401 when no Authorization header is provided', async () => {
       const res = await request(app).get('/api/pages/revisions').query({ ids: '000000000000000000000000' }).set('Content-Type', 'application/json');

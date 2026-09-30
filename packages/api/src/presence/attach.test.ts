@@ -6,6 +6,7 @@
 process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secret-base64-32bytes-=';
 
 import { EventEmitter } from 'node:events';
+import { Types } from 'mongoose';
 import http from 'node:http';
 import { AddressInfo } from 'node:net';
 import type { PresenceViewer } from '@crowi/api-contract';
@@ -258,6 +259,100 @@ describe('attachPresenceServer (feature-presence-consistency-fixes)', () => {
       } finally {
         await stopTestServer(testServer);
       }
+    });
+  });
+
+  describe('D-7の失権 / User不在 / marker / throw、cache期限直前は再認可なし・期限到達後の受信で再認可、D-4(11)', () => {
+    const Page = () => crowi.model('Page');
+    const mark = () => ({ operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} });
+    let n = 0;
+    const rawPage = async (fields: Record<string, unknown>) => {
+      n += 1;
+      const _id = new Types.ObjectId();
+      await Page().collection.insertOne({
+        _id,
+        path: `${PATH_PREFIX}d7-${n}`,
+        status: 'published',
+        grant: 1,
+        creator: new Types.ObjectId(userId),
+        redirectTo: null,
+        ...fields,
+      });
+      return _id.toString();
+    };
+    const open = (port: number, forPage: string, forUser = userId) => {
+      const token = createPresenceTokenUtil().signPresenceToken({ userId: forUser, pageId: forPage }).token;
+      return connectWs(`ws://127.0.0.1:${port}/presence/${encodeURIComponent(forPage)}?token=${encodeURIComponent(token)}`);
+    };
+
+    afterEach(() => jest.restoreAllMocks());
+
+    describe('D-4(11) のpublic foreign draft→falseと既存切断、own draft回帰、D-7のserver再認可条件維持', () => {
+      describe('refuses a foreign draft, a marked, a revoked or a creator-less private Page, an unknown user and a failing check, and admits the own draft', () => {
+        const run = async () => {
+          const testServer = await startTestServer();
+          try {
+            const refused: [string, string, string?][] = [
+              ['foreign draft', await rawPage({ status: 'draft', creator: new Types.ObjectId() })],
+              ['marked', await rawPage({ accessPolicyTransition: mark() })],
+              ['revoked', await rawPage({ grant: 4, creator: new Types.ObjectId() })],
+              ['creator-less private', await rawPage({ grant: 2, creator: null, grantedUsers: [new Types.ObjectId(userId)] })],
+              ['unknown user', await rawPage({}), new Types.ObjectId().toString()],
+            ];
+            for (const [label, forPage, forUser] of refused) {
+              const tab = open(testServer.port, forPage, forUser);
+              await waitUntil(() => tab.closeCode !== null);
+              expect({ label, code: tab.closeCode }).toEqual({ label, code: WS_CLOSE_CODES.FORBIDDEN });
+            }
+
+            const readAdapter = await import('src/service/page-authorization-read');
+            jest.spyOn(readAdapter, 'authorizePageRead').mockRejectedValueOnce(new Error('authorization down'));
+            const failing = open(testServer.port, await rawPage({}));
+            await waitUntil(() => failing.closeCode !== null);
+            expect(failing.closeCode).toBe(WS_CLOSE_CODES.FORBIDDEN);
+
+            const own = open(testServer.port, await rawPage({ status: 'draft' }));
+            await waitUntil(() => own.messages.some((m) => m.type === 'viewers'));
+            own.ws.close();
+            await waitUntil(() => own.closeCode !== null);
+          } finally {
+            await stopTestServer(testServer);
+          }
+        };
+        it('D-4(11) のpublic foreign draft→falseと既存切断、own draft回帰、D-7のserver再認可条件維持', run);
+        it('D-7の失権 / User不在 / marker / throw、cache期限直前は再認可なし・期限到達後の受信で再認可、D-4(11)', run);
+      });
+
+      describe('keeps the decision for the cache window and re-decides on the first heartbeat received once it has lapsed', () => {
+        const run = async () => {
+          const testServer = await startTestServer();
+          try {
+            const forPage = await rawPage({});
+            const tab = open(testServer.port, forPage);
+            await waitUntil(() => tab.messages.some((m) => m.type === 'viewers'));
+            await Page().collection.updateOne({ _id: new Types.ObjectId(forPage) }, { $set: { status: 'draft', creator: new Types.ObjectId() } });
+
+            const readAdapter = await import('src/service/page-authorization-read');
+            const decide = jest.spyOn(readAdapter, 'authorizePageRead');
+            const start = Date.now();
+            const now = jest.spyOn(Date, 'now').mockReturnValue(start + 59_000);
+            tab.ws.send(JSON.stringify({ type: 'heartbeat' }));
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            expect(decide).not.toHaveBeenCalled();
+            expect(tab.closeCode).toBeNull();
+
+            now.mockReturnValue(start + 61_000);
+            tab.ws.send(JSON.stringify({ type: 'heartbeat' }));
+            await waitUntil(() => tab.closeCode !== null);
+            expect(decide).toHaveBeenCalledTimes(1);
+            expect(tab.closeCode).toBe(WS_CLOSE_CODES.FORBIDDEN);
+          } finally {
+            await stopTestServer(testServer);
+          }
+        };
+        it('D-4(11) のpublic foreign draft→falseと既存切断、own draft回帰、D-7のserver再認可条件維持', run);
+        it('D-7の失権 / User不在 / marker / throw、cache期限直前は再認可なし・期限到達後の受信で再認可、D-4(11)', run);
+      });
     });
   });
 

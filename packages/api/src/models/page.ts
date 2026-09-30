@@ -13,6 +13,8 @@ import {
   validatePendingEntryPayload,
 } from 'src/service/page-history/pending-entry-shape';
 import { PAGE_CONTENT_COMMAND_PROFILES, type PageContentCommandId } from 'src/service/page-access/page-write-registry';
+import type { Decision } from 'src/service/page-authorization';
+import type { PageViewer } from 'src/service/page-authorization-read';
 import { escapeRegExp } from 'src/util/regex';
 import { mapWithConcurrency, RENAME_TREE_CONCURRENCY } from 'src/util/map-with-concurrency';
 import { type PopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
@@ -41,6 +43,7 @@ import {
   isTransitionalPageStatus,
   PAGE_TRANSITIONAL_STATUSES,
   pageCreatorId,
+  readStartWithPageListMatch,
   startWithPageListMatch,
   STATUS_DELETED,
   STATUS_DEPRECATED,
@@ -52,6 +55,7 @@ import {
   visiblePageGrantOr,
   visiblePageStatusOr,
 } from './page-visibility';
+import { captureReadPageEvidence } from './page-read-evidence';
 import { PageWriteBoundaryError, registerRawPageModel } from './page-write-site';
 import { RevisionDocument } from './revision';
 import { UserDocument } from './user';
@@ -67,6 +71,7 @@ export {
   isLegacyPageGrantedFor,
   isTransitionalPageStatus,
   PAGE_TRANSITIONAL_STATUSES,
+  readStartWithPageListMatch,
   startWithPageListMatch,
   STATUS_DELETED,
   STATUS_DEPRECATED,
@@ -287,6 +292,12 @@ export class PageContentTypeConflictError extends Error {
   }
 }
 
+type StartWithListSort = { sort?: string; desc?: number; offset?: number; limit?: number };
+/** Options of a reading path listing; which statuses it lists is the viewer's lifecycle. */
+export type ReadStartWithListOption = StartWithListSort & { excludeIds?: Types.ObjectId[] };
+/** Options of a path-moving command's member enumeration. */
+export type StartWithListOption = StartWithListSort & { includeDeletedPage?: boolean; excludeIds?: Types.ObjectId[] };
+
 export interface PageModel extends Model<PageDocument> {
   GRANT_PUBLIC: number;
   GRANT_RESTRICTED: number;
@@ -302,7 +313,7 @@ export interface PageModel extends Model<PageDocument> {
   populatePageListToAnyObjects(pageIdObjectArray): any;
   updateCommentCount(page, num): any;
   hasPortalPage(path, user, revisionId?): Promise<boolean>;
-  findPortalPage(path, user, revisionId?): Promise<PageDocument | null>;
+  findPortalPage(path: string, viewer: PageViewer, revisionId?: Types.ObjectId | string | null): Promise<PageDocument | null>;
   findExistingTwin(path: string, options?: { excludeId?: unknown }): Promise<PageDocument | null>;
   getGrantLabels(): any;
   normalizePath(path): any;
@@ -338,12 +349,14 @@ export interface PageModel extends Model<PageDocument> {
   isExistById(id): any;
   isNonExistentUserPage(path: string): Promise<boolean>;
   isNonExistentUserTrashPage(path: string): Promise<boolean>;
-  findListByPageIds(ids, options, viewerId?: Types.ObjectId | string): any;
+  findListByPageIds(ids, options, viewer?: PageViewer): any;
   findPagesByIds(ids): any;
-  findListByCreator(user, option, currentUser): any;
+  findListByCreator(user, option, viewer: PageViewer): any;
   getStreamOfFindAll(options?): any;
-  findListByStartWith(path, userData, option): Promise<PageDocument[]>;
-  findChildrenByPath(path, userData, option): any;
+  /** A reading surface passes the viewer it resolved; a path-moving command's member enumeration passes the user. */
+  findListByStartWith(path: string, viewer: PageViewer, option: ReadStartWithListOption): Promise<PageDocument[]>;
+  findListByStartWith(path: string, userData: UserDocument, option: StartWithListOption): Promise<PageDocument[]>;
+  findChildrenByPath(path: string, viewer: PageViewer, option?: ReadStartWithListOption): Promise<PageDocument[]>;
   /**
    * `GET /user/{username}/subpages` — path-rooted, fully recursive listing
    * under `prefix` (e.g. `/user/alice/`), self excluded. See the
@@ -352,12 +365,12 @@ export interface PageModel extends Model<PageDocument> {
    */
   findSubpagesByUserNamespace(
     prefix: string,
-    viewerId: Types.ObjectId,
+    viewer: PageViewer,
     options: { limit: number; offset: number },
   ): Promise<{ rawPages: PageDocument[]; total: number }>;
   findChildSegments(
-    path,
-    userData,
+    path: string,
+    viewer: PageViewer,
     depth?: number,
   ): Promise<
     Array<{
@@ -870,6 +883,12 @@ export default (crowi: Crowi) => {
     { partialFilterExpression: { 'accessPolicyTransition.operationId': { $exists: true } } },
   );
 
+  // Every hydrated Page keeps the read evidence of the raw row it came from, before casting, defaults or
+  // population reshape its fields; a read-level authorization of that document decides on this evidence.
+  pageSchema.pre('init', function (raw: Record<string, unknown>) {
+    captureReadPageEvidence(this, raw);
+  });
+
   pageEvent.on('create', pageEvent.onCreate);
   pageEvent.on('update', pageEvent.onUpdate);
   pageEvent.on('delete', pageEvent.onDelete);
@@ -1067,10 +1086,21 @@ export default (crowi: Crowi) => {
     }
   };
 
-  pageSchema.statics.findPortalPage = async function (path, user, revisionId) {
+  /**
+   * The portal / content Page `GET /pages/list` shows beside the listing, read under the viewer the route
+   * resolved for it: a Page the viewer cannot read, and a redirect stub, come back as `null` exactly like an
+   * absent one. A requested revision must belong to the Page (DC-5, as in `findPage`) before it is populated.
+   */
+  pageSchema.statics.findPortalPage = async function (path: string, viewer: PageViewer, revisionId?: Types.ObjectId | string | null) {
     try {
-      const page = await Page.findPage(path, user, revisionId);
-      return page;
+      const page = await Page.findOne({ $and: [{ path }, viewer.readFilter] });
+      if (page === null) return null;
+      if (revisionId && Types.ObjectId.isValid(revisionId)) {
+        const Revision = crowi.model('Revision');
+        const requestedRevision = await Revision.findById(revisionId).select('page').exec();
+        if (!requestedRevision?.page || !requestedRevision.page.equals(page._id)) return null;
+      }
+      return await Page.populatePageData(page, (revisionId || null) as Types.ObjectId | null);
     } catch (err) {
       return null;
     }
@@ -1212,29 +1242,36 @@ export default (crowi: Crowi) => {
     return Page.populatePageData(pageData, null);
   };
 
+  /**
+   * The read adapter, loaded when a by-id or by-path static first runs rather than at module load: the
+   * authorization service reads Page rows through this module, so a static import here would put the two into
+   * one initialization cycle.
+   */
+  const loadReadAdapter = () => import('src/service/page-authorization-read');
+
+  /** Decide a Page this module just fetched, as the snapshot it was fetched as, for an authenticated reader. */
+  async function authorizeFetchedPage(page: PageDocument, userData: { _id: Types.ObjectId }, opts: { reentry?: boolean } = {}): Promise<Decision> {
+    const { authorizePageRead } = await loadReadAdapter();
+    return authorizePageRead(crowi, page, userData._id, 'read', { lifecycle: 'any', ...opts });
+  }
+
+  /** The by-id / by-path statics' error mapping: forbidden stays the grant error, anything else not allowed is not found. */
+  function throwUnlessAllowed(decision: Decision): void {
+    if (decision === 'allow') return;
+    if (decision === 'deny-forbidden') throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
+    throw pageNotFoundError();
+  }
+
   pageSchema.statics.findPageByIdAndGrantedUser = async function (id, userData) {
     const pageData = await Page.findPageById(id);
 
-    // RFC-0004: a draft page is visible only to its author. Collapse a
-    // non-author's by-id access into a not-found error (not a grant
-    // error) so draft existence is never leaked.
-    if (isDraftHiddenFromViewer(pageData, userData)) {
-      throw pageNotFoundError();
+    // Internal callers without a user: only the draft and mid-move collapses apply, never a grant.
+    if (!userData) {
+      if (isDraftHiddenFromViewer(pageData, userData) || isTransitionalPageStatus(pageData.status)) throw pageNotFoundError();
+      return pageData;
     }
 
-    // RFC-0021 Phase 2c-2: a Page between the entering and leaving CAS of a
-    // path-moving command has an ambiguous path — collapse it into not-found
-    // for the same reason as a draft above, rather than serving a `renaming`
-    // projection. The check sits here rather than in the shared
-    // `findPageById` so it reaches only the readers DC-5 names.
-    if (isTransitionalPageStatus(pageData.status)) {
-      throw pageNotFoundError();
-    }
-
-    if (userData && !pageData.isGrantedFor(userData)) {
-      throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR, null);
-    }
-
+    throwUnlessAllowed(await authorizeFetchedPage(pageData, userData));
     return pageData;
   };
 
@@ -1243,14 +1280,13 @@ export default (crowi: Crowi) => {
    * (rename / trash / restore / subtree rename) uses in place of
    * `findPageByIdAndGrantedUser` above.
    *
-   * It applies the same draft-hiding and grant enforcement as the granted
-   * read — a caller who has lost access must not get this page's content back
-   * just because they are replaying a request they made while they still had
-   * it. The one check it drops is the transitional-status collapse: a page
-   * between `enterTransition` and `exitTransition` is exactly the page a
-   * re-entry needs to see, so `findPageByIdAndGrantedUser`'s existence-hiding
-   * of it would 404 the retry before the caller's own operation ever gets a
-   * chance to resolve.
+   * It goes through the same read authorization as the granted read — a
+   * caller who has lost access must not get this page's content back just
+   * because they are replaying a request they made while they still had it.
+   * As a re-entry it alone sees through the transitional status and the
+   * transition marker: a page between `enterTransition` and `exitTransition`
+   * is exactly the page a re-entry needs to see, so hiding it would 404 the
+   * retry before the caller's own operation ever gets a chance to resolve.
    *
    * Returns `null` — rather than throwing, as `findPageById` does — when no
    * such Page exists at all, so a caller can tell "gone" from "hidden" and
@@ -1264,15 +1300,12 @@ export default (crowi: Crowi) => {
     }
     const populated = await Page.populatePageData(pageData, null);
 
-    // RFC-0004: same draft existence-hiding rule as `findPageByIdAndGrantedUser`.
-    if (isDraftHiddenFromViewer(populated, userData)) {
-      throw pageNotFoundError();
+    if (!userData) {
+      if (isDraftHiddenFromViewer(populated, userData)) throw pageNotFoundError();
+      return populated;
     }
 
-    if (userData && !populated.isGrantedFor(userData)) {
-      throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR, null);
-    }
-
+    throwUnlessAllowed(await authorizeFetchedPage(populated, userData, { reentry: true }));
     return populated;
   };
 
@@ -1289,10 +1322,11 @@ export default (crowi: Crowi) => {
    * here would be circular, since that module already imports
    * `STATUS_DELETED` / `STATUS_DRAFT` from this one).
    *
-   * The invite write is attempted only when ALL of the following hold —
-   * otherwise the first read is handed straight to the same `isGrantedFor`
-   * gate every by-id read uses, so pages the caller could already open
-   * (public / their own / already-granted) pass through with zero writes:
+   * The first read is authorized like every by-id read, so pages the caller
+   * could already open (public / their own / already-granted) pass through
+   * with zero writes and a hidden page stays not found. Only a forbidden
+   * answer can become an invite write, and only when ALL of the following
+   * hold:
    *   - `grant === GRANT_RESTRICTED`, the caller isn't the creator, and
    *     isn't already in `grantedUsers`.
    *   - the page is an actually-published real page: `status` is `null` or
@@ -1308,63 +1342,49 @@ export default (crowi: Crowi) => {
    * between this function's read and its write can never be invited
    * against stale state (TOCTOU-safe). A `null` result (filter didn't
    * match — grant changed, page got trashed, or another tab's own claim
-   * beat us to it) re-reads fresh and falls through to the same
-   * `isGrantedFor` gate as the pass-through case.
+   * beat us to it) re-reads fresh; either the returned or the re-read
+   * document is authorized again before it is handed back.
    */
   pageSchema.statics.findPageByIdForSharedLinkAccess = async function (id, userData) {
     const pageData = await Page.findPageById(id);
 
-    // RFC-0004: a draft page is visible only to its author — same
-    // existence-hiding rule as `findPageByIdAndGrantedUser` above.
-    if (isDraftHiddenFromViewer(pageData, userData)) {
-      throw pageNotFoundError();
+    if (!userData) {
+      if (isDraftHiddenFromViewer(pageData, userData)) throw pageNotFoundError();
+      return { page: pageData, granted: false };
     }
 
+    const first = await authorizeFetchedPage(pageData, userData);
+    if (first === 'allow') return { page: pageData, granted: false };
+    if (first !== 'deny-forbidden') throw pageNotFoundError();
+
+    // Only a forbidden answer may turn into a claim, and only for a published, restricted real Page the
+    // caller neither created nor is already listed on.
     const isEligibleForLinkGrant =
-      !!userData &&
       pageData.grant === GRANT_RESTRICTED &&
-      !pageData.isCreator(userData) &&
+      String(pageCreatorId(pageData)) !== String(userData._id) &&
       !pageData.grantedUsers.some((granted) => granted.equals(userData._id)) &&
       pageData.isPublished() &&
       pageData.redirectTo == null;
+    if (!isEligibleForLinkGrant) throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
 
-    let currentPageData = pageData;
-    let granted = false; // did THIS call add the caller to grantedUsers?
+    const updated = await Page.findOneAndUpdate(
+      {
+        _id: pageData._id,
+        grant: GRANT_RESTRICTED,
+        status: { $in: [null, STATUS_PUBLISHED] },
+        redirectTo: null,
+        grantedUsers: { $ne: userData._id },
+      },
+      { $addToSet: { grantedUsers: userData._id } },
+      { returnDocument: 'after' },
+    );
 
-    if (isEligibleForLinkGrant) {
-      const updated = await Page.findOneAndUpdate(
-        {
-          _id: pageData._id,
-          grant: GRANT_RESTRICTED,
-          status: { $in: [null, STATUS_PUBLISHED] },
-          redirectTo: null,
-          grantedUsers: { $ne: userData._id },
-        },
-        { $addToSet: { grantedUsers: userData._id } },
-        { returnDocument: 'after' },
-      );
-
-      if (updated) {
-        // Matched: the write committed atomically against a still-eligible
-        // document, and `returnDocument: 'after'` handed back that exact
-        // post-write state — no separate re-read window for a concurrent
-        // delete to land in between write and response.
-        currentPageData = updated;
-        granted = true;
-      } else {
-        // Filter didn't match: a concurrent grant change / soft-delete, or
-        // another tab's own claim, raced ahead of us. Re-read fresh and let
-        // the shared `isGrantedFor` gate below decide (403 if we lost
-        // access, 200 pass-through if the other tab already granted us).
-        currentPageData = await Page.findPageById(id);
-      }
-    }
-
-    if (userData && !currentPageData.isGrantedFor(userData)) {
-      throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR, null);
-    }
-
-    return { page: currentPageData, granted };
+    // A matched write hands back the exact post-write document, which is what gets decided. A miss (a
+    // concurrent grant change, a trash, or another tab's own claim) is re-read and decided afresh; neither
+    // borrows the snapshot of the other.
+    const current = updated ?? (await Page.findPageById(id));
+    throwUnlessAllowed(await authorizeFetchedPage(current, userData));
+    return { page: current, granted: updated !== null };
   };
 
   // find page and check if granted user
@@ -1381,17 +1401,10 @@ export default (crowi: Crowi) => {
       throw pageNotFoundError();
     }
 
-    // RFC-0004: a draft page is visible only to its author. By-path
-    // access by anyone else collapses into the same not-found error a
-    // missing page raises, so a draft's existence at a path is never
-    // leaked to non-authors.
-    if (isDraftHiddenFromViewer(pageData, userData)) {
-      throw pageNotFoundError();
-    }
-
-    if (!pageData.isGrantedFor(userData)) {
-      throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR, null);
-    }
+    // A hidden or pending Page is not found even under `ignoreNotFound`: a create pre-check must never try
+    // to create at the path of a Page the caller cannot see.
+    if (!userData) throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
+    throwUnlessAllowed(await authorizeFetchedPage(pageData, userData));
 
     // DC-5 (`feature-revision-page-ref`): `revisionId` is caller-supplied
     // (`GET /pages?path=...&revision_id=...`) and `populatePageData` below
@@ -1477,7 +1490,7 @@ export default (crowi: Crowi) => {
     return userData === null;
   };
 
-  pageSchema.statics.findListByPageIds = function (ids, options, viewerId?: Types.ObjectId | string) {
+  pageSchema.statics.findListByPageIds = function (ids, options, viewer?: PageViewer) {
     options = options || {};
     const limit = options.limit || 50;
     const offset = options.skip || 0;
@@ -1486,11 +1499,11 @@ export default (crowi: Crowi) => {
     // matches a missing `status`, so legacy pages are unaffected).
     const query: Record<string, unknown> = { _id: { $in: ids }, status: { $nin: PAGE_TRANSITIONAL_STATUSES } };
     // Defense-in-depth (SEC-SEARCH-DELEGATED): when a viewer is given,
-    // re-apply the grant filter here rather than trusting the caller's
+    // re-apply its read filter here rather than trusting the caller's
     // `ids` to already be authorization-checked (e.g. a pluggable search
     // driver's hits).
-    if (viewerId !== undefined) {
-      query.$or = visiblePageGrantOr(viewerId);
+    if (viewer !== undefined) {
+      query.$and = [viewer.readFilter];
     }
 
     return (
@@ -1529,10 +1542,10 @@ export default (crowi: Crowi) => {
       .exec();
   };
 
-  pageSchema.statics.findListByCreator = function (user, option, currentUser) {
+  pageSchema.statics.findListByCreator = function (user, option, viewer: PageViewer) {
     const limit = option.limit || 50;
     const offset = option.offset || 0;
-    const conditions = creatorPageListMatch(user._id, currentUser._id);
+    const conditions = creatorPageListMatch(user._id, viewer);
 
     return Page.find(conditions)
       .sort({ createdAt: -1 })
@@ -1569,21 +1582,16 @@ export default (crowi: Crowi) => {
    *
    * If `path` has `/` at the end, returns '{path}/*' and '{path}' self.
    * If `path` doesn't have `/` at the end, returns '{path}*'
-   * e.g.
+   *
+   * Handed a viewer (a reading surface), the match is `readStartWithPageListMatch`: exactly what the caller's
+   * `Page.countDocuments(readStartWithPageListMatch(...))` counts for `total`. Handed a user (a path-moving
+   * command enumerating its members), it is the legacy `startWithPageListMatch`, unchanged.
    */
-  pageSchema.statics.findListByStartWith = function (path, userData, option) {
-    const includeDeletedPage = option.includeDeletedPage || false;
-    // feature-profile-stats-and-page-total — ids to fold into this call's
-    // match via `_id: $nin` (the `portalPage` / `contentPage` the caller
-    // already resolved and will surface/count separately). Threaded through
-    // to `startWithPageListMatch` so `find` stays behind the exact same
-    // match the caller's `Page.countDocuments(startWithPageListMatch(...))`
-    // uses for `total`.
-    const excludeIds: Types.ObjectId[] | undefined = option.excludeIds;
-
-    if (!option) {
-      option = { sort: 'updatedAt', desc: -1, offset: 0, limit: 50 };
-    }
+  pageSchema.statics.findListByStartWith = function (
+    path: string,
+    viewerOrUser: PageViewer | UserDocument,
+    option: ReadStartWithListOption | StartWithListOption,
+  ) {
     const opt = {
       sort: option.sort || 'updatedAt',
       desc: option.desc || -1,
@@ -1593,9 +1601,12 @@ export default (crowi: Crowi) => {
     const sortOpt = {};
     sortOpt[opt.sort] = opt.desc;
 
-    // FIXME: might be heavy
-    const query = startWithPageListMatch(path, userData._id, { includeDeletedPage, excludeIds });
-    debug('findListByStartWith query:', JSON.stringify({ path, opt, userData: userData._id }));
+    const excludeIds = option.excludeIds;
+    const query =
+      'readFilter' in viewerOrUser
+        ? readStartWithPageListMatch(path, viewerOrUser, { excludeIds })
+        : startWithPageListMatch(path, viewerOrUser._id, { includeDeletedPage: (option as StartWithListOption).includeDeletedPage || false, excludeIds });
+    debug('findListByStartWith query:', JSON.stringify({ path, opt }));
 
     return Page.find(query)
       .populate({ path: 'revision', populate: { path: 'author', model: 'User' } })
@@ -1609,9 +1620,8 @@ export default (crowi: Crowi) => {
       });
   };
 
-  pageSchema.statics.findChildrenByPath = async function (path, userData, option) {
-    path = addTrailingSlash(path);
-    return Page.findListByStartWith(path, userData, { limit: 0, ...option });
+  pageSchema.statics.findChildrenByPath = async function (path: string, viewer: PageViewer, option: ReadStartWithListOption = {}) {
+    return Page.findListByStartWith(addTrailingSlash(path), viewer, { limit: 0, ...option });
   };
 
   /**
@@ -1649,14 +1659,13 @@ export default (crowi: Crowi) => {
    */
   pageSchema.statics.findSubpagesByUserNamespace = async function (
     prefix: string,
-    viewerId: Types.ObjectId,
+    viewer: PageViewer,
     { limit, offset }: { limit: number; offset: number },
   ): Promise<{ rawPages: PageDocument[]; total: number }> {
     const pathRegex = new RegExp(`^${escapeRegExp(prefix)}`);
     const match = {
-      redirectTo: null,
       path: { $regex: pathRegex, $ne: prefix },
-      $and: [{ $or: visiblePageGrantOr(viewerId) }, { $or: visiblePageStatusOr(viewerId) }],
+      $and: [viewer.readFilter],
     };
 
     const [rawPages, total] = await Promise.all([
@@ -1723,12 +1732,11 @@ export default (crowi: Crowi) => {
    * docs saved at that node. `contentType` (only alongside `isPage`) is that
    * node's own page's kind, for the sidebar's artifact marker.
    */
-  pageSchema.statics.findChildSegments = async function (path, userData, depth = 1) {
+  pageSchema.statics.findChildSegments = async function (path: string, viewer: PageViewer, depth = 1) {
     const prefix = addTrailingSlash(path);
     const query = {
-      redirectTo: null,
       path: new RegExp(`^${escapeRegExp(prefix)}`),
-      $and: [{ $or: visiblePageGrantOr(userData._id) }, { $or: visiblePageStatusOr(userData._id) }],
+      $and: [viewer.readFilter],
     };
     // Raw `lastUpdateUser` id only — resolving it to a `PageUser` happens
     // once, below, over just the representative ids (see doc comment).

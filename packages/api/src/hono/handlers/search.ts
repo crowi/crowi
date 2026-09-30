@@ -33,7 +33,7 @@
  *     that check is fully delegated to a pluggable (possibly
  *     third-party) implementation. This handler does not trust it
  *     blindly: `Page.findListByPageIds` is called with the requesting
- *     `user._id` as viewer, which re-applies `visiblePageGrantOr` at the
+ *     user's read viewer, which re-applies its read filter at the
  *     Mongo query level, so any hit the viewer isn't authorized to read
  *     is dropped before it reaches `data[]`.
  *   - feature-restricted-grant-share-banner §7 — grant is not the only
@@ -56,6 +56,7 @@ import Debug from 'debug';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
+import { readViewer } from 'src/service/page-authorization-read';
 import { pageToResponse, populatePageRelationData } from 'src/util/page-response';
 import { isDraftHiddenFrom } from 'src/util/ts-rest-helpers';
 
@@ -144,14 +145,17 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
       // revision.author) and bulk bookmark counts. Both are bounded by
       // `limit` (max 100) so the parallel work is small.
       //
-      // `findListByPageIds` is given `user._id` as the viewer so it
-      // re-applies `visiblePageGrantOr` (SEC-SEARCH-DELEGATED
+      // `findListByPageIds` is given the caller's read viewer so it
+      // re-applies the read filter (SEC-SEARCH-DELEGATED
       // defense-in-depth): the driver should already have filtered by
       // grant, but a stale index or a third-party driver's filtering bug
       // can outrun it — the API boundary re-checks rather than trusting
-      // the driver's hits unconditionally.
+      // the driver's hits unconditionally. The viewer admits every status a
+      // reader can reach; the status filter below narrows that to what a
+      // search result may show.
+      const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
       const [pages, bookmarkCounts] = await Promise.all([
-        Page.findListByPageIds(objectIds, { limit: hits.length }, user._id) as Promise<PageDocument[]>,
+        Page.findListByPageIds(objectIds, { limit: hits.length }, viewer) as Promise<PageDocument[]>,
         Bookmark.getCountsByPageIds(objectIds),
       ]);
 
