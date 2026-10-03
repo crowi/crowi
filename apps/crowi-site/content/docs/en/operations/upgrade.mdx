@@ -63,6 +63,45 @@ The command is idempotent. Confirm every replica runs the new version, then run 
 
 Stopping and starting works the same way, but you have to clear the coordination state on the old instance before switching. See [Redis operations](./redis) for the procedure.
 
+## Enabling page permission protection in stages
+
+Page permission protection comes in three stages, each switched on by its own migration that you apply during a maintenance stop. A routine upgrade never enables them: a bare `crowi-admin migrate apply` leaves them out, boot does not check them, and `crowi-admin migrate status` does not count them as pending. Running without applying them is a supported state.
+
+| Order | Migration ID | Stage it enables |
+| --- | --- | --- |
+| 1 | `authorization-enable-revision-staging` | revision-staging |
+| 2 | `authorization-enable-page-marker-producers` | page-marker-producers |
+| 3 | `authorization-enable-model-authority` | model-authority |
+
+Each migration checks that the previous stage is enabled and that the prerequisites of its own stage hold, and fails with the reason when they do not. The prerequisites are judged against the build of the process running the CLI and the plugins loaded into it. Other running replicas are not inspected, so no api replica may be running while you apply. A single-replica deployment needs the stop too.
+
+<Callout type="warn">
+  **Do not apply these with api replicas running.** Each replica reads the enabled stages at startup and keeps that value until it stops. A running replica never learns what you applied.
+</Callout>
+
+### Procedure
+
+1. Take a [Backup](./backup).
+2. Stop every api replica, and stop automatic restarts by your orchestrator or process manager.
+3. Prepare the CLI from a build that handles the stage you are enabling, with the same plugin set and the same database settings as the replicas.
+4. Run `crowi-admin migrate plan`. The section for migrations applied only by id during a maintenance stop shows each stage's state and its prerequisite verdict.
+5. Run `crowi-admin migrate apply --id <id>` in the order of the table above. You may go one stage at a time, and stop, apply and start again for each stage.
+6. Confirm with `crowi-admin migrate status` and `crowi-admin migrate plan` that the stage you applied is enabled.
+7. Start every replica and restore automatic restarts.
+8. Check that viewing and editing pages work as usual.
+
+Run one CLI at a time. With `--dry-run`, you can see the result of the checks without writing anything.
+
+### When it fails
+
+When a prerequisite does not hold or the previous stage is not enabled, the migration fails without writing anything. Fix the reason it reports and run the same ID again. Stages that already succeeded stay enabled; a re-run never changes them.
+
+### Changing the deployment after enabling, and rolling back
+
+When you change the plugin set or update the build after enabling a stage, run `crowi-admin migrate plan` with a CLI from the new build and plugin set before starting the replicas, and confirm that the prerequisites of every enabled stage still hold.
+
+There is no procedure that turns an enabled stage back off. When you roll back, do not go back to a build older than the release in which you enabled a stage: that build has no code that handles the enabled stage.
+
 ## Next steps
 
 - [Backup](./backup) — what to capture before you start
