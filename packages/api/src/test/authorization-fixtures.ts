@@ -34,6 +34,7 @@ export const collectionOf = (
     | 'authorizationauditevents'
     | 'roleexternalkeys'
     | 'roleexternalkeywritestates'
+    | 'authorizationactivationstates'
     | 'pages'
     | 'users',
 ) => mongoose.connection.collection(name);

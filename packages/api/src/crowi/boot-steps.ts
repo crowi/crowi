@@ -1,5 +1,6 @@
 import type Crowi from 'src/crowi';
 import { runBootMigrations } from 'src/migration/run-boot-migrations';
+import { loadActivationSnapshot } from 'src/service/page-access/activation-arm';
 import type { BootLayer } from 'src/util/boot-reporter';
 import { runOAuthClientSeed } from 'src/util/oauth-client-seed';
 
@@ -62,6 +63,18 @@ export const ALL_BOOT_STEPS: BootStep[] = [
     layer: 'core',
     debugLabel: 'setupModels',
     run: (crowi) => crowi.setupModels(),
+  },
+  {
+    name: 'activationState',
+    layer: 'core',
+    // Every process that can write Pages — the server and the admin CLI alike — runs under the arms it reads
+    // here. The CLI keeps this step: its own Page rewrites must obey the same arms. A read only; it creates no
+    // collection, and a failed read stops boot rather than reading as "disabled".
+    after: ['models'],
+    debugLabel: 'loadActivationSnapshot',
+    run: async (crowi) => {
+      await loadActivationSnapshot(crowi);
+    },
   },
   {
     name: 'redis',

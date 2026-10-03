@@ -134,7 +134,7 @@ describe('model authority readiness', () => {
       reason: 'boundary-view-not-installed',
     });
 
-    // Installed in compatibility mode: that is enough. Closed is the arm's admission, after the flip.
+    // Installed in compatibility mode: that is enough. Closed follows from the arm state each replica reads at boot.
     installPageWriteBoundary(crowi, { liveCommandStatics: deriveLiveCommandStatics() });
     expect(isPageWriteBoundaryViewInstalled(crowi)).toBe(true);
     expect(isPageWriteBoundaryClosed(crowi)).toBe(false);
@@ -220,12 +220,13 @@ describe('model authority readiness', () => {
     expect(Object.keys(readinessModule).filter((name) => /inject|setLoadedPlugins|setPluginInventory/i.test(name))).toEqual([]);
   });
 
+  // Case: D-3 の名残除去後の required closure 表（`fleet-homogeneity` を含まない）と reason union（`fleet-not-homogeneous` を含まない）、write readiness の既存回帰
   it('exports the closed activation result interface and required closure table without implementing assertActivationReady', () => {
     expect('assertActivationReady' in readinessModule).toBe(false);
     expect(Object.keys(ACTIVATION_REQUIRED_CLOSURES).sort()).toEqual(['model-authority', 'page-marker-producers', 'revision-staging']);
 
     const staging = ACTIVATION_REQUIRED_CLOSURES['revision-staging'];
-    expect(staging).toEqual(['page-write-source-gate', 'revision-read-source-gate', 'revision-reader-closure', 'plugin-inventory', 'fleet-homogeneity']);
+    expect(staging).toEqual(['page-write-source-gate', 'revision-read-source-gate', 'revision-reader-closure', 'plugin-inventory']);
     // The marker-producing arm needs everything staging does, plus the creation protocol, the recovery resumer, the read closure and the interlock.
     expect(ACTIVATION_REQUIRED_CLOSURES['page-marker-producers']).toEqual([
       ...staging,
@@ -234,19 +235,21 @@ describe('model authority readiness', () => {
       'marker-hidden-read-closure',
       'user-pinned-writers-interlocked',
     ]);
-    expect(ACTIVATION_REQUIRED_CLOSURES['model-authority']).toEqual([
-      'all-page-write-sites-landed',
-      'plugin-inventory',
-      'boundary-view-installed',
-      'fleet-homogeneity',
-    ]);
+    expect(ACTIVATION_REQUIRED_CLOSURES['model-authority']).toEqual(['all-page-write-sites-landed', 'plugin-inventory', 'boundary-view-installed']);
+    // No arm requires a runtime proof about other replicas: the arms are enabled while every replica is stopped.
+    for (const closures of Object.values(ACTIVATION_REQUIRED_CLOSURES)) expect(closures).not.toContain('fleet-homogeneity');
 
     // The readiness result the gate returns is a closed union: a value, never an open record.
     const results: readinessModule.ActivationReadiness[] = [
       { ok: true, arm: 'revision-staging', state: 'enabled' },
-      { ok: false, arm: 'model-authority', reason: 'fleet-not-homogeneous' },
+      { ok: false, arm: 'model-authority', reason: 'model-authority-write-not-ready' },
+      { ok: false, arm: 'page-marker-producers', reason: 'required-closure-not-ready' },
+      { ok: false, arm: 'revision-staging', reason: 'activation-conflict' },
     ];
-    expect(results.map((result) => result.ok)).toEqual([true, false]);
+    expect(results.map((result) => result.ok)).toEqual([true, false, false, false]);
+    // @ts-expect-error the runtime fleet proof is gone, and so is its reason
+    const removed: readinessModule.ActivationReadiness = { ok: false, arm: 'model-authority', reason: 'fleet-not-homogeneous' };
+    expect(removed.ok).toBe(false);
     // The source declares the interface and never defines the function.
     const text = fs.readFileSync(path.join(SRC, 'service/page-access/model-authority-readiness.ts'), 'utf8');
     expect(text).toMatch(/interface ActivationReadinessGate/);
@@ -265,7 +268,7 @@ describe('model authority readiness', () => {
     const after = evaluateModelAuthorityWriteReadiness({ ...green, boundaryViewInstalled: isPageWriteBoundaryViewInstalled(crowi) });
     expect(after).toEqual({ ok: true });
 
-    // Closing the boundary changes nothing about readiness: closed is what the arm's admission enforces afterwards.
+    // Closing the boundary changes nothing about readiness: closed follows from the arm state a replica reads at boot.
     controller.setMode('closed');
     expect(evaluateModelAuthorityWriteReadiness({ ...green, boundaryViewInstalled: isPageWriteBoundaryViewInstalled(crowi) })).toEqual({ ok: true });
     expect(ACTIVATION_REQUIRED_CLOSURES['model-authority']).toContain('boundary-view-installed');

@@ -14,25 +14,28 @@ import {
 /**
  * What must be true before a write-protection arm can be switched on, and the runtime check that the
  * model authority itself can be. This module owns the arm names, the closed readiness result, the table
- * of what each arm requires, and `assertModelAuthorityWriteReady`. It does NOT implement
- * `assertActivationReady`: proving that every replica in the fleet carries the same closure, the arm
- * state, the two-phase flip and the boot admission are the activation gate's mechanism, and that gate
- * calls into this module.
+ * of what each arm requires, and `assertModelAuthorityWriteReady`. The activation gate (`activation-arm.ts`
+ * and the activation migrations) owns the arm state: an operator enables each arm with a forward-only
+ * migration applied while every API replica is stopped, and each replica reads the enabled arms once at boot.
+ * The closed Page write mode under `model-authority` follows from that boot-time read.
  *
  * Imports run one way: the registry and the boundary come in here; nothing here is imported by either.
  */
 
 export type ActivationArm = 'revision-staging' | 'page-marker-producers' | 'model-authority';
 
+/** Enable order. The set of enabled arms is always a prefix of this list. */
+export const ARM_ORDER: readonly ActivationArm[] = ['revision-staging', 'page-marker-producers', 'model-authority'];
+
 export type ActivationReadiness =
   | Readonly<{ ok: true; arm: ActivationArm; state: 'enabled' }>
   | Readonly<{
       ok: false;
       arm: ActivationArm;
-      reason: 'model-authority-write-not-ready' | 'required-closure-not-ready' | 'fleet-not-homogeneous' | 'activation-conflict';
+      reason: 'model-authority-write-not-ready' | 'required-closure-not-ready' | 'activation-conflict';
     }>;
 
-/** The contract the activation gate leaf implements. Declared here only so callers and the gate agree on the shape. */
+/** The contract `activation-arm.ts` implements. Declared here only so callers and the gate agree on the shape. */
 export interface ActivationReadinessGate {
   assertActivationReady(crowi: Crowi, arm: ActivationArm): Promise<ActivationReadiness>;
 }
@@ -42,7 +45,6 @@ export type ActivationClosure =
   | 'revision-read-source-gate'
   | 'revision-reader-closure'
   | 'plugin-inventory'
-  | 'fleet-homogeneity'
   | 'creation-protocol'
   | 'recovery-repair-resumer'
   | 'marker-hidden-read-closure'
@@ -50,21 +52,15 @@ export type ActivationClosure =
   | 'all-page-write-sites-landed'
   | 'boundary-view-installed';
 
-const REVISION_STAGING_CLOSURES = [
-  'page-write-source-gate',
-  'revision-read-source-gate',
-  'revision-reader-closure',
-  'plugin-inventory',
-  'fleet-homogeneity',
-] as const;
+const REVISION_STAGING_CLOSURES = ['page-write-source-gate', 'revision-read-source-gate', 'revision-reader-closure', 'plugin-inventory'] as const;
 
 /**
- * The closures each arm requires. `page-marker-producers` needs everything `revision-staging` does plus
- * the hierarchy leaf's creation protocol, the admin leaf's `recovery-repair` resumer, the read closure
- * that hides marker-held Pages, and every user-reachable pinned-field writer landed and interlocked.
- * `model-authority` needs every site landed, the plugin inventory, the installed boundary view and the
- * fleet proof; it does not need the boundary to be closed — the closed mode is enforced by the arm's
- * admission after the flip, not required before it.
+ * The closures each arm requires, judged by the migration that enables it against the build and plugins of
+ * the process running that migration. `page-marker-producers` needs everything `revision-staging` does plus
+ * the hierarchy leaf's creation protocol, the recovery-repair leaf's resumer, the read closure that hides
+ * marker-held Pages, and every user-reachable pinned-field writer landed and interlocked. `model-authority`
+ * needs every site landed, the plugin inventory and the installed boundary view; it does not need the
+ * boundary to be closed — each replica closes it at boot once it reads the arm as enabled.
  */
 export const ACTIVATION_REQUIRED_CLOSURES: Readonly<Record<ActivationArm, readonly ActivationClosure[]>> = {
   'revision-staging': REVISION_STAGING_CLOSURES,
@@ -75,7 +71,7 @@ export const ACTIVATION_REQUIRED_CLOSURES: Readonly<Record<ActivationArm, readon
     'marker-hidden-read-closure',
     'user-pinned-writers-interlocked',
   ],
-  'model-authority': ['all-page-write-sites-landed', 'plugin-inventory', 'boundary-view-installed', 'fleet-homogeneity'],
+  'model-authority': ['all-page-write-sites-landed', 'plugin-inventory', 'boundary-view-installed'],
 };
 
 /** One loaded plugin as the readiness check sees it: its package and the model names it declared. */

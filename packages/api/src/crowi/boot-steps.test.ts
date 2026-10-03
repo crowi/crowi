@@ -10,6 +10,7 @@ import * as grantModule from 'src/models/page-access-grant';
 import { readPolicyByScope } from 'src/models/page-access-policy';
 import { RoleHealthError } from 'src/models/role';
 import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
+import { getActivationSnapshot } from 'src/service/page-access/activation-arm';
 import { captureNativeCalls, clearCollections, collectionOf, hexOf } from 'src/test/authorization-fixtures';
 import { crowi, MONGO_URI } from 'src/test/setup';
 
@@ -76,12 +77,13 @@ describe('resolveBootOrder', () => {
 });
 
 describe('ALL_BOOT_STEPS', () => {
-  it('declares each of the 14 runInitLayers steps exactly once', () => {
+  it('declares each of the 15 runInitLayers steps exactly once', () => {
     const names = ALL_BOOT_STEPS.map((s) => s.name);
     expect(names).toEqual([
       'encryption',
       'database',
       'models',
+      'activationState',
       'redis',
       'config',
       'artifactPolicy',
@@ -103,7 +105,7 @@ describe('ALL_BOOT_STEPS', () => {
 
   it("resolveBootOrder(ALL_BOOT_STEPS, { skip: CLI_SKIP_STEPS }) matches initForCli()'s current execution order (AC-4/AC-6)", () => {
     const order = resolveBootOrder(ALL_BOOT_STEPS, { skip: CLI_SKIP_STEPS }).map((s) => s.name);
-    expect(order).toEqual(['encryption', 'database', 'models', 'config', 'renderer', 'plugins']);
+    expect(order).toEqual(['encryption', 'database', 'models', 'activationState', 'config', 'renderer', 'plugins']);
   });
 
   it("CLI_SKIP_STEPS names are all declared in ALL_BOOT_STEPS (no stale/typo'd entries)", () => {
@@ -126,6 +128,7 @@ describe('ALL_BOOT_STEPS', () => {
       encryption: 'setupEncryption',
       database: 'setupDatabase',
       models: 'setupModels',
+      activationState: 'loadActivationSnapshot',
       redis: 'setupRedisClient',
       config: 'setupConfig',
       artifactPolicy: 'checkArtifactPolicy',
@@ -188,6 +191,24 @@ describe('ALL_BOOT_STEPS', () => {
 
     step?.run(fakeCrowi, { mode: 'server' });
     expect(callCount).toBe(1);
+  });
+
+  // Case: C-1 の `activationState` step が `models` の後に並び、CLI の起動でも省かれない
+  it('runs the activationState step after models on the server and in the CLI and loads the snapshot through it', async () => {
+    const step = ALL_BOOT_STEPS.find((s) => s.name === 'activationState');
+    expect(step?.after).toEqual(['models']);
+    expect(CLI_SKIP_STEPS.has('activationState')).toBe(false);
+    for (const order of [resolveBootOrder(ALL_BOOT_STEPS), resolveBootOrder(ALL_BOOT_STEPS, { skip: CLI_SKIP_STEPS })]) {
+      const names = order.map((s) => s.name);
+      expect(names.indexOf('activationState')).toBeGreaterThan(names.indexOf('models'));
+      // Before the plugins and the renderer, so nothing that can write a Page runs ahead of the snapshot.
+      expect(names.indexOf('activationState')).toBeLessThan(names.indexOf('plugins'));
+    }
+
+    // The booted test Crowi went through the step; running it again reloads the same snapshot.
+    expect(getActivationSnapshot(crowi).arms).toEqual({ 'revision-staging': false, 'page-marker-producers': false, 'model-authority': false });
+    await step?.run(crowi, { mode: 'cli' });
+    expect(getActivationSnapshot(crowi).arms['revision-staging']).toBe(false);
   });
 });
 
@@ -328,7 +349,7 @@ describe('accessPolicyBootstrap boot step (RFC-0026)', () => {
   it('leaves all nine RBAC collections absent after initForCli and creates every collection and catalog only through bootstrap after migrations and relation indexes', async () => {
     const db = mongoose.connection.db;
     if (!db) throw new Error('no db');
-    for (const name of [...RBAC_COLLECTIONS, 'pages']) await db.dropCollection(name).catch(() => undefined);
+    for (const name of [...RBAC_COLLECTIONS, 'pages', 'authorizationactivationstates']) await db.dropCollection(name).catch(() => undefined);
 
     // The CLI boots through `initForCli()` itself, in its own process: it compiles and initializes every model
     // and must build no RBAC collection, no catalog and not even the Page collection.
@@ -349,6 +370,9 @@ describe('accessPolicyBootstrap boot step (RFC-0026)', () => {
     expect(server.executed.indexOf('relationUniqueIndexes')).toBeGreaterThan(server.executed.indexOf('bootMigrations'));
     expect(server.executed.indexOf('accessPolicyBootstrap')).toBeGreaterThan(server.executed.indexOf('relationUniqueIndexes'));
     for (const name of [...RBAC_COLLECTIONS, 'pages']) expect({ name, present: server.collections.includes(name) }).toEqual({ name, present: true });
+    // Neither boot creates the activation collection: only an activation migration does.
+    expect(cli.collections).not.toContain('authorizationactivationstates');
+    expect(server.collections).not.toContain('authorizationactivationstates');
     const pageIndexes = await collectionOf('pages').listIndexes().toArray();
     expect(pageIndexes.find((i) => JSON.stringify(i.key) === JSON.stringify({ path: 1 }))?.unique).toBe(true);
     expect(pageIndexes.some((i) => JSON.stringify(i.key) === JSON.stringify({ 'accessPolicyTransition.operationId': 1, _id: 1 }))).toBe(true);

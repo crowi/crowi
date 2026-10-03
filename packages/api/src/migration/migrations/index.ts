@@ -1,4 +1,5 @@
 import type { MigrationDefinition } from '../types';
+import { enableModelAuthority, enablePageMarkerProducers, enableRevisionStaging } from './authorization-activation';
 import { collabLifecycleVersion } from './collab-lifecycle-version';
 import { filesUrlToAttachments } from './files-url-to-attachments';
 import { pageLikerSeenUsersToRelations } from './page-liker-seenusers-to-relations';
@@ -31,4 +32,7 @@ export const allMigrations: MigrationDefinition[] = [
   collabLifecycleVersion, // feature-collab-invalidate-on-rename-delete (boot) — RFC-0017 Phase 1 backfill
   revisionPageRefBackfill, // feature-revision-page-ref (boot — see migration JSDoc for the layer-deviation rationale) — DC-5 Revision.page backfill
   pageLikerSeenUsersToRelations, // feature-page-relations-cutover (preflight, blocking) — pages.liker/seenUsers -> likes/seens
+  enableRevisionStaging, // feature-rbac activation gate (preflight, explicit --id only)
+  enablePageMarkerProducers, // feature-rbac activation gate (preflight, explicit --id only)
+  enableModelAuthority, // feature-rbac activation gate (preflight, explicit --id only)
 ];

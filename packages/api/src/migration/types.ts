@@ -202,6 +202,12 @@ interface MigrationDefinitionBase {
 export interface PreflightMigrationDefinition extends MigrationDefinitionBase {
   layer: 'preflight';
   severity: MigrationSeverity;
+  /**
+   * A migration that must only ever run when an operator names it. Boot does not probe it (so it never gates or
+   * warns at startup), a bare `migrate apply` skips it, `migrate status` does not count it as pending, and
+   * `migrate apply --id <id>` applies it. A definition without this flag behaves exactly as before.
+   */
+  explicitOnly?: true;
 }
 
 /**

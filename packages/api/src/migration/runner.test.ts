@@ -273,6 +273,66 @@ describe('runBootMigrations — two layers (§4.2.1/§4.2.7)', () => {
   });
 });
 
+// Case: D-2 の `explicitOnly` は probe / stage / 起動制約なし、付いていない定義の blocking / cosmetic と boot 自動適用を維持
+describe('runBootMigrations — explicitOnly preflight migrations', () => {
+  it('neither probes nor stages an explicitOnly migration and never gates boot on it', async () => {
+    const state = { probes: 0, stageRuns: 0 };
+    const explicit = defineMigration({
+      id: 'frt-explicit-only',
+      fromVersion: '1.x',
+      toVersion: '2.0',
+      layer: 'preflight',
+      severity: 'blocking',
+      explicitOnly: true,
+      description: 'explicit only',
+      isPending: async () => {
+        state.probes += 1;
+        return true;
+      },
+      stages: [
+        {
+          name: 'transform',
+          fn: async () => {
+            state.stageRuns += 1;
+            return { name: 'transform' };
+          },
+        },
+      ],
+    });
+    const result = await runBootMigrations(crowi, { registry: new MigrationRegistry([explicit]), policy: 'block' });
+    expect(result).toEqual({ appliedBootIds: [], pendingBlockingIds: [], pendingCosmeticIds: [], policy: 'block' });
+    expect(state).toEqual({ probes: 0, stageRuns: 0 });
+    expect(await MigrationApplication().countDocuments({ migrationId: 'frt-explicit-only' })).toBe(0);
+  });
+
+  it('keeps blocking, cosmetic and boot auto-apply unchanged next to an explicitOnly migration', async () => {
+    const explicit = defineMigration({
+      id: 'frt-explicit-sibling',
+      fromVersion: '1.x',
+      toVersion: '2.0',
+      layer: 'preflight',
+      severity: 'blocking',
+      explicitOnly: true,
+      description: 'explicit only',
+      isPending: async () => true,
+      stages: [],
+    });
+    const { def: boot, state: bootState } = pendingOnce('frt-x-boot', 'boot');
+    const { def: blocking } = pendingOnce('frt-x-blk', 'preflight', 'blocking');
+    const { def: cosmetic } = pendingOnce('frt-x-cos', 'preflight', 'cosmetic');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const registry = new MigrationRegistry([explicit, boot, blocking, cosmetic]);
+    await expect(runBootMigrations(crowi, { registry, policy: 'block' })).rejects.toMatchObject({ pendingIds: ['frt-x-blk'] });
+    expect(bootState.stageRuns).toBe(1);
+
+    const warned = await runBootMigrations(crowi, { registry, policy: 'warn' });
+    expect(warned.pendingBlockingIds).toEqual(['frt-x-blk']);
+    expect(warned.pendingCosmeticIds).toEqual(['frt-x-cos']);
+    warn.mockRestore();
+  });
+});
+
 describe('AC-17: PreflightBlockedError recovery guidance uses --id, never a bare apply', () => {
   it('lists every pending id and never recommends a bare `crowi-admin migrate apply`', async () => {
     const { def: a } = pendingOnce('frt-id-a', 'preflight');

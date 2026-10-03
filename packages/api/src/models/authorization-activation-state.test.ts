@@ -1,0 +1,227 @@
+import mongoose from 'mongoose';
+import { clearCollections, collectionOf } from 'src/test/authorization-fixtures';
+import { crowi } from 'src/test/setup';
+import {
+  ActivationStateError,
+  enableActivationArm,
+  ensureActivationRow,
+  ensureAuthorizationActivationStateIndexes,
+  readActivationState,
+} from './authorization-activation-state';
+import { AuthorizationIndexError, AuthorizationModelOperationalError } from './authorization-model-support';
+
+const rows = () => collectionOf('authorizationactivationstates');
+const ALL_OFF = { 'revision-staging': false, 'page-marker-producers': false, 'model-authority': false };
+
+describe('authorization activation state', () => {
+  beforeEach(async () => {
+    await mongoose.connection.db?.dropCollection('authorizationactivationstates').catch(() => undefined);
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await clearCollections('authorizationactivationstates');
+  });
+
+  // Case: D-1 / C-1 の未作成・正常 prefix・欠損 / 不正値 / 順序破損、primary read、読取障害、副 index を持たない（`_id` だけ）ことの確認、collection 作成時の code 48 の扱いと ensure 前の行非作成
+  describe('D-1 / C-1 reading the single row', () => {
+    it('reads a missing row as every arm off without creating the collection', async () => {
+      expect(await readActivationState(crowi)).toEqual({ arms: ALL_OFF });
+      const names = (await mongoose.connection.db?.listCollections().toArray())?.map((c) => c.name) ?? [];
+      expect(names).not.toContain('authorizationactivationstates');
+    });
+
+    it('returns a frozen arms-only DTO for every valid prefix and never exposes cutover or the row id', async () => {
+      const prefixes = [
+        ALL_OFF,
+        { ...ALL_OFF, 'revision-staging': true },
+        { 'revision-staging': true, 'page-marker-producers': true, 'model-authority': false },
+        { 'revision-staging': true, 'page-marker-producers': true, 'model-authority': true },
+      ];
+      for (const arms of prefixes) {
+        await rows().deleteMany({});
+        await rows().insertOne({ _id: 'global', arms, cutover: { sentinel: 'leaf-10' } } as never);
+        const state = await readActivationState(crowi);
+        expect(state).toEqual({ arms });
+        expect(Object.keys(state)).toEqual(['arms']);
+        expect(Object.isFrozen(state)).toBe(true);
+        expect(Object.isFrozen(state.arms)).toBe(true);
+      }
+    });
+
+    it('rejects a missing, non-boolean, extra, out-of-order arm or a row under another id as corruption without repairing it', async () => {
+      const corrupt: Record<string, unknown>[] = [
+        { _id: 'global' },
+        { _id: 'global', arms: 'on' },
+        { _id: 'global', arms: { 'revision-staging': true, 'page-marker-producers': false } },
+        { _id: 'global', arms: { ...ALL_OFF, 'revision-staging': 'true' } },
+        { _id: 'global', arms: { ...ALL_OFF, 'revision-staging': 1 } },
+        { _id: 'global', arms: { ...ALL_OFF, 'fleet-homogeneity': true } },
+        { _id: 'global', arms: { ...ALL_OFF, 'page-marker-producers': true } },
+        { _id: 'global', arms: { 'revision-staging': true, 'page-marker-producers': false, 'model-authority': true } },
+        { _id: 'other', arms: ALL_OFF },
+      ];
+      for (const row of corrupt) {
+        await rows().deleteMany({});
+        await rows().insertOne(row as never);
+        const error = await readActivationState(crowi).catch((e: unknown) => e);
+        expect([row, error instanceof ActivationStateError && (error as ActivationStateError).code]).toEqual([row, 'activation-state-corrupt']);
+        // Corruption is reported, never rewritten.
+        expect(await rows().findOne({})).toEqual(row);
+      }
+
+      // Two rows — the right one and a stray — are corruption as well.
+      await rows().deleteMany({});
+      await rows().insertMany([{ _id: 'global', arms: ALL_OFF } as never, { _id: 'stray', arms: ALL_OFF } as never]);
+      await expect(readActivationState(crowi)).rejects.toMatchObject({ code: 'activation-state-corrupt' });
+    });
+
+    it('reads from the primary and maps a driver failure to a redacted error instead of all-off', async () => {
+      const modes: (string | undefined)[] = [];
+      const exec = mongoose.Query.prototype.exec;
+      jest.spyOn(mongoose.Query.prototype, 'exec').mockImplementation(function (this: mongoose.Query<unknown, unknown>, ...args: unknown[]) {
+        if ((this as unknown as { model: { modelName: string } }).model.modelName === 'AuthorizationActivationState') {
+          modes.push((this.getOptions().readPreference as { mode?: string } | undefined)?.mode);
+        }
+        return (exec as (...a: unknown[]) => unknown).apply(this, args);
+      } as never);
+      await readActivationState(crowi);
+      jest.restoreAllMocks();
+      expect(modes).toEqual(['primary']);
+
+      const secret = 'connection refused for mongodb://admin:hunter2@db/crowi { arms: 1 }';
+      jest.spyOn(mongoose.Query.prototype, 'exec').mockRejectedValue(Object.assign(new Error(secret), { code: 6 }));
+      const error = await readActivationState(crowi).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(AuthorizationModelOperationalError);
+      expect(`${(error as Error).message} ${JSON.stringify(error)}`).not.toMatch(/hunter2|mongodb:|refused|arms/);
+    });
+  });
+
+  // Case: D-1 / C-1 の未作成・正常 prefix・欠損 / 不正値 / 順序破損、primary read、読取障害、副 index を持たない（`_id` だけ）ことの確認、collection 作成時の code 48 の扱いと ensure 前の行非作成
+  describe('collection and index bootstrap', () => {
+    it('declares no index beyond _id and treats an existing collection (code 48) as success', async () => {
+      await ensureAuthorizationActivationStateIndexes(crowi);
+      const indexes = await rows().listIndexes().toArray();
+      expect(indexes.map((i) => i.key)).toEqual([{ _id: 1 }]);
+
+      jest.spyOn(mongoose.Model, 'createCollection').mockRejectedValueOnce(Object.assign(new Error('exists'), { code: 48 }));
+      await expect(ensureActivationRow(crowi)).resolves.toBeUndefined();
+      expect(await rows().findOne({ _id: 'global' } as never)).toEqual({ _id: 'global', arms: ALL_OFF });
+    });
+
+    it('writes no row when the collection or index build fails', async () => {
+      for (const install of [
+        () => jest.spyOn(mongoose.Model, 'createCollection').mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 13 })),
+        () => jest.spyOn(mongoose.Model, 'createIndexes').mockRejectedValueOnce(Object.assign(new Error('conflict'), { code: 85 })),
+      ]) {
+        const spy = install();
+        const ensureError = await ensureActivationRow(crowi).catch((e: unknown) => e);
+        spy.mockRestore();
+        expect(ensureError).toBeInstanceOf(AuthorizationIndexError);
+        const enableSpy = install();
+        const enableError = await enableActivationArm(crowi, 'revision-staging').catch((e: unknown) => e);
+        enableSpy.mockRestore();
+        expect(enableError).toBeInstanceOf(AuthorizationIndexError);
+        expect(await rows().countDocuments({})).toBe(0);
+      }
+    });
+  });
+
+  // Case: D-1 / C-1 の `ensureActivationRow` が全 false で作成し既存行（cutover だけを持つ行を含む）を変えない、`_id: 'global'` 以外の行を破損として拒否、C-2 の単独 / 重複適用、別 arm と任意 cutover sentinel の保存、競合後の再読、無効化経路なし
+  describe('C-2 ensureActivationRow and enableActivationArm', () => {
+    it('creates the row with every arm off and leaves an existing row, including a cutover-only row, untouched', async () => {
+      await ensureActivationRow(crowi);
+      expect(await rows().findOne({})).toEqual({ _id: 'global', arms: ALL_OFF });
+      await ensureActivationRow(crowi);
+      expect(await rows().countDocuments({})).toBe(1);
+
+      await rows().deleteMany({});
+      await rows().insertOne({ _id: 'global', cutover: { state: 'leaf-10-owned' } } as never);
+      await ensureActivationRow(crowi);
+      expect(await rows().findOne({})).toEqual({ _id: 'global', cutover: { state: 'leaf-10-owned' } });
+
+      await rows().deleteMany({});
+      const enabled = { _id: 'global', arms: { ...ALL_OFF, 'revision-staging': true }, cutover: { v: 3 } };
+      await rows().insertOne(enabled as never);
+      await ensureActivationRow(crowi);
+      expect(await rows().findOne({})).toEqual(enabled);
+    });
+
+    it('converges concurrent ensures on one row', async () => {
+      await Promise.all(Array.from({ length: 4 }, () => ensureActivationRow(crowi)));
+      expect(await rows().find({}).toArray()).toEqual([{ _id: 'global', arms: ALL_OFF }]);
+    });
+
+    it('enables arms in order, sets only its own field, and keeps another arm and any cutover sentinel', async () => {
+      await rows().insertOne({ _id: 'global', arms: ALL_OFF, cutover: { sentinel: { nested: [1, 2] }, version: 7 } } as never);
+      await enableActivationArm(crowi, 'revision-staging');
+      expect(await rows().findOne({})).toEqual({
+        _id: 'global',
+        arms: { ...ALL_OFF, 'revision-staging': true },
+        cutover: { sentinel: { nested: [1, 2] }, version: 7 },
+      });
+      await enableActivationArm(crowi, 'page-marker-producers');
+      await enableActivationArm(crowi, 'model-authority');
+      expect(await rows().findOne({})).toEqual({
+        _id: 'global',
+        arms: { 'revision-staging': true, 'page-marker-producers': true, 'model-authority': true },
+        cutover: { sentinel: { nested: [1, 2] }, version: 7 },
+      });
+    });
+
+    it('treats a repeated or duplicated enable as idempotent and never turns an arm off', async () => {
+      await enableActivationArm(crowi, 'revision-staging');
+      await enableActivationArm(crowi, 'revision-staging');
+      await Promise.all([enableActivationArm(crowi, 'page-marker-producers'), enableActivationArm(crowi, 'page-marker-producers')]);
+      expect((await readActivationState(crowi)).arms).toEqual({ ...ALL_OFF, 'revision-staging': true, 'page-marker-producers': true });
+    });
+
+    it('re-reads once after a lost write and reports a conflict when the arm is not on', async () => {
+      // An out-of-order request matches nothing and the re-read finds the arm still off.
+      await expect(enableActivationArm(crowi, 'model-authority')).rejects.toMatchObject({ code: 'activation-conflict' });
+      expect((await readActivationState(crowi)).arms).toEqual(ALL_OFF);
+
+      // A write that lost to another writer which already enabled the arm converges on that result.
+      const exec = mongoose.Query.prototype.exec;
+      let first = true;
+      jest.spyOn(mongoose.Query.prototype, 'exec').mockImplementation(async function (this: mongoose.Query<unknown, unknown>, ...args: unknown[]) {
+        const filter = this.getFilter();
+        if (first && this.op === 'updateOne' && filter['arms.revision-staging'] === false) {
+          first = false;
+          // Another applier gets there first, so this conditional write matches nothing.
+          await rows().updateOne({ _id: 'global' } as never, { $set: { 'arms.revision-staging': true } });
+        }
+        return (exec as (...a: unknown[]) => unknown).apply(this, args);
+      } as never);
+      await expect(enableActivationArm(crowi, 'revision-staging')).resolves.toBeUndefined();
+      expect(first).toBe(false);
+      expect((await readActivationState(crowi)).arms['revision-staging']).toBe(true);
+    });
+
+    it('rejects a corrupt row before writing, so an enable never repairs it or adds a row beside a stray one', async () => {
+      const corrupt = { _id: 'global', arms: { 'revision-staging': false, 'page-marker-producers': true, 'model-authority': false }, cutover: { v: 1 } };
+      await rows().insertOne(corrupt as never);
+      await expect(enableActivationArm(crowi, 'revision-staging')).rejects.toMatchObject({ code: 'activation-state-corrupt' });
+      expect(await rows().find({}).toArray()).toEqual([corrupt]);
+
+      await rows().deleteMany({});
+      await rows().insertOne({ _id: 'other', arms: ALL_OFF } as never);
+      await expect(enableActivationArm(crowi, 'revision-staging')).rejects.toMatchObject({ code: 'activation-state-corrupt' });
+      expect(await rows().find({}).toArray()).toEqual([{ _id: 'other', arms: ALL_OFF }]);
+    });
+
+    it('offers no path that turns an arm off', async () => {
+      const module = await import('./authorization-activation-state');
+      expect(Object.keys(module).sort()).toEqual([
+        'ActivationStateError',
+        'enableActivationArm',
+        'ensureActivationRow',
+        'ensureAuthorizationActivationStateIndexes',
+        'readActivationState',
+      ]);
+      await enableActivationArm(crowi, 'revision-staging');
+      await expect(enableActivationArm(crowi, 'bogus' as never)).rejects.toMatchObject({ code: 'validation-failed' });
+      expect((await readActivationState(crowi)).arms['revision-staging']).toBe(true);
+    });
+  });
+});

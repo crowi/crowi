@@ -15,6 +15,7 @@ import * as auditModule from './authorization-audit-event';
 import * as externalKeyModule from './role-external-key';
 import * as externalKeyWriteModule from './role-external-key-write-state';
 import * as userModule from './user';
+import * as activationModule from './authorization-activation-state';
 import { AuthorizationModelError, AuthorizationModelOperationalError } from './authorization-model-support';
 
 const authorizationModelNames = [
@@ -28,6 +29,7 @@ const authorizationModelNames = [
   'AuthorizationOperation',
   'AuthorizationAuditEvent',
   'RoleExternalKeyWriteState',
+  'AuthorizationActivationState',
 ] as const;
 
 /** Owner module of each authority model: the only file allowed one two-argument compile of it. */
@@ -42,6 +44,7 @@ const OWNERS: Record<(typeof authorizationModelNames)[number], string> = {
   AuthorizationOperation: 'packages/api/src/models/authorization-operation.ts',
   AuthorizationAuditEvent: 'packages/api/src/models/authorization-audit-event.ts',
   RoleExternalKeyWriteState: 'packages/api/src/models/role-external-key-write-state.ts',
+  AuthorizationActivationState: 'packages/api/src/models/authorization-activation-state.ts',
 };
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
@@ -345,6 +348,7 @@ describe('authorization model boundary', () => {
       operationModule,
       auditModule,
       externalKeyWriteModule,
+      activationModule,
     ]) {
       expect(exportsOf(module).filter((name) => /^(default|compile\w*|\w*Schema|\w*Model)$/.test(name))).toEqual([]);
     }
@@ -400,6 +404,61 @@ describe('authorization model boundary', () => {
       expect(source).toMatch(/let compiled: Model</);
       expect(source).not.toMatch(/export default/);
     }
+  });
+
+  // Case: D-1 の private compile / 非登録 / handle 非公開、source gate の違反 fixture と C-5 の message / cause / serialization
+  it('keeps the activation state owner private unregistered and policed by the source gate', async () => {
+    // Out of the runtime registry and the plugin surface; compiled once by its owner.
+    expect(Object.keys(crowi.models)).not.toContain('AuthorizationActivationState');
+    expect(mongoose.modelNames()).toContain('AuthorizationActivationState');
+    expect(mongoose.model('AuthorizationActivationState').schema.options).toMatchObject({ autoIndex: false, autoCreate: false });
+    for (const file of ['packages/api/src/models/index.ts', 'packages/api/src/plugin/plugin-context.ts', 'packages/api/src/plugin/authorization-models.ts']) {
+      expect({
+        file,
+        mentions: /authorization-activation-state|AuthorizationActivationState/.test(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')),
+      }).toEqual({
+        file,
+        mentions: false,
+      });
+    }
+    // Only sanctioned functions and the sanitized error class leave the module: no Model, schema, query or collection.
+    expect(exportsOf(activationModule)).toEqual([
+      'ActivationStateError',
+      'enableActivationArm',
+      'ensureActivationRow',
+      'ensureAuthorizationActivationStateIndexes',
+      'readActivationState',
+    ]);
+    const owner = stripComments(fs.readFileSync(path.join(REPO_ROOT, OWNERS.AuthorizationActivationState), 'utf8'));
+    expect(owner).toMatch(/let compiled: Model</);
+    expect(owner).not.toMatch(/export (const|let|function) compile|export default/);
+
+    const stranger = path.join(REPO_ROOT, 'packages/api/src/service/page-access/x.ts');
+    expect(findBoundaryViolations([{ file: stranger, source: "mongoose.model('AuthorizationActivationState')" }]).join()).toMatch(/one-argument lookup/);
+    expect(findBoundaryViolations([{ file: stranger, source: "mongoose.model('AuthorizationActivationState', schema);" }]).join()).toMatch(
+      /two-argument compile outside/,
+    );
+    expect(findBoundaryViolations([{ file: stranger, source: "crowi.getMongo().models['AuthorizationActivationState']" }]).join()).toMatch(/registry access/);
+    expect(
+      findBoundaryViolations([{ file: stranger, source: "import { activationSchema } from 'src/models/authorization-activation-state';" }]).join(),
+    ).toMatch(/imports a model handle/);
+    expect(
+      findBoundaryViolations([
+        { file: stranger, source: "import { compileAuthorizationActivationState } from 'src/models/authorization-activation-state';" },
+      ]).join(),
+    ).toMatch(/imports a model handle/);
+    expect(findBoundaryViolations([{ file: stranger, source: "import { readActivationState } from 'src/models/authorization-activation-state';" }])).toEqual(
+      [],
+    );
+
+    // Its errors carry a fixed code and nothing from the row or the driver.
+    await collectionOf('authorizationactivationstates').insertOne({ _id: 'global', arms: { secret: 'value-0123456789abcdef01234567' } } as never);
+    const corrupt = await activationModule.readActivationState(crowi).catch((e: unknown) => e);
+    await collectionOf('authorizationactivationstates').deleteMany({});
+    expect(corrupt).toBeInstanceOf(activationModule.ActivationStateError);
+    expect(corrupt).toBeInstanceOf(AuthorizationModelError);
+    expect(`${(corrupt as Error).message} ${JSON.stringify(corrupt)} ${String((corrupt as Error).cause ?? '')}`).not.toMatch(/secret|value-|0123456789/);
+    expect((corrupt as Error).message).toBe('authorization activation state rejected: activation-state-corrupt');
   });
 
   it('allows one owner compile and rejects a one argument lookup a nonowner two argument compile a second owner compile and an authority handle import', () => {
@@ -591,6 +650,7 @@ describe('authorization model boundary', () => {
   it('maps authority model driver failures to redacted operational errors', async () => {
     const secret = 'E11000 duplicate key { normalizedName: "top secret role" } for user 0123456789abcdef01234567';
     const outcomes: [string, () => Promise<unknown>][] = [
+      ['authorization-activation-state', () => activationModule.readActivationState(crowi)],
       ['role', () => roleModule.readActiveRoles(crowi)],
       ['role-membership', () => membershipModule.readRoleMemberships(crowi, { roleId: newId() })],
       ['page-link-claim', () => claimModule.readPageLinkClaims(crowi, { pageId: newId() })],
@@ -612,6 +672,11 @@ describe('authorization model boundary', () => {
     }
     expect(summary).toMatchInlineSnapshot(`
 {
+  "authorization-activation-state": {
+    "code": "operation-failed",
+    "message": "authorization model operation failed in authorization-activation-state",
+    "name": "AuthorizationModelOperationalError",
+  },
   "page-access-grant": {
     "code": "operation-failed",
     "message": "authorization model operation failed in page-access-grant",

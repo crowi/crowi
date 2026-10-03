@@ -32,6 +32,8 @@ export interface MigrationSummary {
    * `plan` / `list`.
    */
   severity?: MigrationSeverity;
+  /** Present on a `preflight` migration that only `apply --id` runs (see `PreflightMigrationDefinition.explicitOnly`). */
+  explicitOnly?: true;
   description: string;
 }
 
@@ -56,6 +58,8 @@ export interface MigrationStatus {
   pendingBoot: number;
 }
 
+const isExplicitOnly = (def: MigrationDefinition): boolean => def.layer === 'preflight' && def.explicitOnly === true;
+
 function toSummary(def: MigrationDefinition): MigrationSummary {
   return {
     id: def.id,
@@ -64,6 +68,7 @@ function toSummary(def: MigrationDefinition): MigrationSummary {
     layer: def.layer,
     // `severity` is a `preflight`-only field (boot migrations are never probed).
     ...(def.layer === 'preflight' ? { severity: def.severity } : {}),
+    ...(isExplicitOnly(def) ? { explicitOnly: true as const } : {}),
     description: def.description,
   };
 }
@@ -107,7 +112,9 @@ export class MigrationCliApi {
     for (const layer of layers) {
       for (const def of this.registry.byLayer(layer)) {
         const pending = await runner.isPending(def);
-        const detail = pending ? await runner.detect(def) : null;
+        // An operator-only migration reports its detect verdict even when applied, so `plan` can show whether
+        // what it enabled still holds for this build.
+        const detail = pending || isExplicitOnly(def) ? await runner.detect(def) : null;
         entries.push({ ...toSummary(def), pending, detail });
       }
     }
@@ -117,7 +124,7 @@ export class MigrationCliApi {
   /**
    * `migrate apply` — apply pending preflight migrations (or both layers
    * with `allLayers`), in order. `dryRun` runs detect only. A single `id`
-   * narrows to one migration. Returns per-migration outcomes.
+   * narrows to one migration; an `explicitOnly` migration runs only then. Returns per-migration outcomes.
    */
   async apply(
     options: { allLayers?: boolean; dryRun?: boolean; id?: string; continueOnError?: boolean } = {},
@@ -129,6 +136,7 @@ export class MigrationCliApi {
     for (const layer of layers) {
       for (const def of this.registry.byLayer(layer)) {
         if (options.id && def.id !== options.id) continue;
+        if (!options.id && isExplicitOnly(def)) continue;
         targets.push(def);
       }
     }
@@ -159,6 +167,7 @@ export class MigrationCliApi {
 
     let pendingPreflight = 0;
     for (const def of this.registry.byLayer('preflight')) {
+      if (def.explicitOnly) continue;
       if (await runner.isPending(def)) pendingPreflight++;
     }
     let pendingBoot = 0;
