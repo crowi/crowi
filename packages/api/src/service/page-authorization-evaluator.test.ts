@@ -1,5 +1,6 @@
 import mongoose, { type Types } from 'mongoose';
 import { AuthorizationModelOperationalError } from 'src/models/authorization-model-support';
+import type { LowercaseObjectIdHex } from 'src/models/page-access-canonical';
 import * as grantModule from 'src/models/page-access-grant';
 import { SnapshotIntegrityError } from 'src/models/page-access-grant';
 import * as policyModule from 'src/models/page-access-policy';
@@ -27,10 +28,13 @@ import {
   newId,
   pageUnder,
   publishPolicy,
+  publishRawPolicy,
   readPreferenceMode,
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
+import { createSnapshot, validatePageAccessBindings } from './page-access/policy-bindings';
+import { type Decision, getPageAuthorizationService } from './page-authorization';
 import {
   AuthorizationUnavailableError,
   buildModelReadPredicate,
@@ -43,10 +47,7 @@ import {
   resolveModelAccessContext,
   setRequestAuthorityForTests,
 } from './page-authorization-evaluator';
-import { createSnapshot, validatePageAccessBindings } from './page-access/policy-bindings';
 import { authorizePageRead, authorizePagesRead, readViewer } from './page-authorization-read';
-import { type Decision, getPageAuthorizationService } from './page-authorization';
-import type { LowercaseObjectIdHex } from 'src/models/page-access-canonical';
 
 const everyoneId = async (): Promise<Types.ObjectId> => (await collectionOf('roles').findOne({ normalizedName: 'everyone' }))?._id as Types.ObjectId;
 const idsOf = (rows: { _id: Types.ObjectId }[]): string[] => rows.map((r) => hexOf(r._id)).sort();
@@ -84,7 +85,11 @@ async function parityFixtureFor(actor: { _id: Types.ObjectId }, manager: { _id: 
     roleManageOverridden: await publishPolicy(crowi, [binding('role', role, 'manage'), binding('user', actor._id, 'read')]),
     hidden: await publishPolicy(crowi, [binding('user', other._id, 'manage')]),
     claimOnly: await publishPolicy(crowi, [binding('linkClaimant', '*', 'edit'), binding('user', manager._id, 'manage')]),
-    claimAndRole: await publishPolicy(crowi, [binding('role', role, 'read'), binding('linkClaimant', '*', 'manage'), binding('user', manager._id, 'manage')]),
+    claimAndRole: await publishRawPolicy(crowi, [
+      binding('role', role, 'read'),
+      binding('linkClaimant', '*', 'manage'),
+      binding('user', manager._id, 'manage'),
+    ]),
   };
   const statuses: (string | null)[] = ['published', null, 'draft:own', 'draft:foreign', 'deleted', 'wip', 'deprecated', 'renaming', 'archived'];
   const ids: Types.ObjectId[] = [];
@@ -175,7 +180,7 @@ describe('model evaluator', () => {
       // The claim only reads; it never lowers what the Role already gives.
       expect(await point(x, actor, 'manage')).toBe('deny-forbidden');
 
-      const claimPolicy = await publishPolicy(crowi, [
+      const claimPolicy = await publishRawPolicy(crowi, [
         binding('role', role, 'read'),
         binding('linkClaimant', '*', 'manage'),
         binding('user', manager._id, 'manage'),
@@ -404,7 +409,7 @@ describe('model evaluator', () => {
         binding('user', manager._id, 'manage'),
         binding('user', actor._id, 'read'),
       ]);
-      const none = await publishPolicy(crowi, [
+      const none = await publishRawPolicy(crowi, [
         binding('linkClaimant', '*', 'manage'),
         binding('user', manager._id, 'manage'),
         binding('user', actor._id, 'none'),
@@ -494,12 +499,12 @@ describe('model evaluator', () => {
 
     it('excludes claim pairs below the requested level and after exact-user none or lower overrides', async () => {
       const readClaim = await publishPolicy(crowi, [binding('linkClaimant', '*', 'read'), binding('user', manager._id, 'manage')]);
-      const noneOverride = await publishPolicy(crowi, [
+      const noneOverride = await publishRawPolicy(crowi, [
         binding('linkClaimant', '*', 'manage'),
         binding('user', manager._id, 'manage'),
         binding('user', actor._id, 'none'),
       ]);
-      const lowerOverride = await publishPolicy(crowi, [
+      const lowerOverride = await publishRawPolicy(crowi, [
         binding('linkClaimant', '*', 'manage'),
         binding('user', manager._id, 'manage'),
         binding('user', actor._id, 'read'),
@@ -598,7 +603,7 @@ describe('model evaluator', () => {
       expect(claimOnly.headPrincipals).not.toContain(`user:${hexOf(actor._id)}`);
       expect(await point(page, actor)).toBe('allow');
 
-      const overridden = await publishPolicy(crowi, [
+      const overridden = await publishRawPolicy(crowi, [
         binding('linkClaimant', '*', 'manage'),
         binding('user', manager._id, 'manage'),
         binding('user', actor._id, 'none'),
@@ -770,7 +775,7 @@ describe('model evaluator', () => {
 
       // The same holds for a claimed Page a query snapshot depends on: its pointer moves during the policy re-read.
       const oldPolicy = await publishPolicy(crowi, [binding('linkClaimant', '*', 'read'), binding('user', manager._id, 'manage')]);
-      const newPolicy = await publishPolicy(crowi, [binding('linkClaimant', '*', 'manage'), binding('user', manager._id, 'manage')]);
+      const newPolicy = await publishRawPolicy(crowi, [binding('linkClaimant', '*', 'manage'), binding('user', manager._id, 'manage')]);
       const claimed = await pageUnder(oldPolicy);
       await claimPageFor(crowi, actor._id, claimed);
       let claimReads = 0;
@@ -862,7 +867,7 @@ describe('model evaluator', () => {
 
     it('retries after a claimed Page pointer change and adopts only the new policy pair', async () => {
       const oldPolicy = await publishPolicy(crowi, [binding('linkClaimant', '*', 'read'), binding('user', manager._id, 'manage')]);
-      const newPolicy = await publishPolicy(crowi, [binding('linkClaimant', '*', 'manage'), binding('user', manager._id, 'manage')]);
+      const newPolicy = await publishRawPolicy(crowi, [binding('linkClaimant', '*', 'manage'), binding('user', manager._id, 'manage')]);
       const page = await pageUnder(oldPolicy);
       await claimPageFor(crowi, actor._id, page);
 

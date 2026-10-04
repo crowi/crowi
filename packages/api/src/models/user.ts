@@ -1,11 +1,11 @@
-import Crowi from 'src/crowi';
-import { Types, Document, Schema, model } from 'mongoose';
-import type { PaginateModel, PaginateOptions, PaginateResult } from 'mongoose';
-import Debug from 'debug';
-import crypto from 'crypto';
-import bcrypt from 'bcryptjs';
 import { UsernameSchema } from '@crowi/api-contract';
-import { googleLoginEnabled, githubLoginEnabled, isDisabledPasswordAuth } from 'src/models/config';
+import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
+import Debug from 'debug';
+import type { PaginateModel, PaginateOptions, PaginateResult } from 'mongoose';
+import { Document, model, Schema, Types } from 'mongoose';
+import Crowi from 'src/crowi';
+import { githubLoginEnabled, googleLoginEnabled, isDisabledPasswordAuth } from 'src/models/config';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { applyPaginatePlugin } from 'src/util/mongoose-paginate';
 import { guarded } from './authorization-model-support';
@@ -159,7 +159,7 @@ export interface UserDocument extends Document {
  * rename so the client-facing JSON contract is unchanged. Re-exported here so
  * existing `import { PaginateResult } from 'models/user'` consumers keep working.
  */
-export type { PaginateResult, PaginateOptions } from 'mongoose';
+export type { PaginateOptions, PaginateResult } from 'mongoose';
 
 export interface UserModel extends PaginateModel<UserDocument> {
   getLanguageLabels(): Record<string, string>;
@@ -319,6 +319,14 @@ export default (crowi: Crowi) => {
   // data so the build never hits E11000 on an in-place v1→v2 upgrade.
   userSchema.index({ email: 1 }, { unique: true, collation: USER_UNIQUE_COLLATION });
   userSchema.index({ username: 1 }, { unique: true, sparse: true, collation: USER_UNIQUE_COLLATION });
+
+  // S-1: every path that saves an account as active records its durable activation marker first, so the home Page
+  // side effect survives a crash between the save and the 'activated' listener and is drained from the marker.
+  // A brand-new account saved active by registration records its marker in `createUserByEmailAndPassword` itself.
+  userSchema.pre('save', async function () {
+    if (this.isNew || this.status !== STATUS_ACTIVE || !this.isModified('status')) return;
+    await crowi.model('UserActivation').ensurePendingMarker(this._id);
+  });
 
   // `onActivated` is async but `emit('activated', ...)` (a synchronous
   // EventEmitter dispatch) does not await it. Track the returned promise so
@@ -1095,16 +1103,21 @@ export default (crowi: Crowi) => {
     newUser.createdAt = Date.now() as any;
     newUser.status = decideUserStatusOnRegistration();
 
+    // S-1: an account registered straight into ACTIVE records its activation marker before it is saved.
+    const markerFirst = newUser.status === STATUS_ACTIVE ? crowi.model('UserActivation').ensurePendingMarker(newUser._id) : Promise.resolve();
+
     // mongoose 7 dropped Document#save(callback); bridge the promise.
-    newUser.save().then(
-      (userData) => {
-        if (userData.status == STATUS_ACTIVE) {
-          userEvent.emit('activated', userData);
-        }
-        return callback(null, userData);
-      },
-      (err) => callback(err as Error, null),
-    );
+    markerFirst
+      .then(() => newUser.save())
+      .then(
+        (userData) => {
+          if (userData.status == STATUS_ACTIVE) {
+            userEvent.emit('activated', userData);
+          }
+          return callback(null, userData);
+        },
+        (err) => callback(err as Error, null),
+      );
   };
 
   userSchema.statics.createUserPictureFilePath = function (user, ext) {

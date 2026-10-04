@@ -16,7 +16,7 @@ import { assertOutboxAllowsContentSave, isWellFormedPendingEntry, PageHistoryOut
 import { mapWithConcurrency, RENAME_TREE_CONCURRENCY } from 'src/util/map-with-concurrency';
 import { escapeRegExp } from 'src/util/regex';
 import { type PopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
-import { type PageAccessTransition, pageAccessTransitionSchema } from './access-components';
+import { type CreationReceipt, creationReceiptSchema, type PageAccessTransition, pageAccessTransitionSchema } from './access-components';
 import { AuthorizationModelOperationalError, ensureCollectionAndIndexes, guarded } from './authorization-model-support';
 // Split into their own leaf module (feature-page-history-phase1-model) so
 // `page-history-event.ts` can depend on `GRANTS` without a page.ts <->
@@ -221,6 +221,8 @@ export interface PageDocument extends Document {
   accessPolicyTransition?: PageAccessTransition | null;
   /** Plugin metadata slots, keyed by the encoded plugin name; absent when no plugin has written one. */
   metadata?: Map<string, unknown>;
+  /** The private receipt of a hierarchy creation (RFC-0026 C); absent on every Page created any other way. Never serialized. */
+  creationReceipt?: CreationReceipt;
 
   // dynamic fields
   latestRevision?: Types.ObjectId;
@@ -284,7 +286,12 @@ export interface CreatePageOptions {
 export type CreateDraftPageResult =
   | { kind: 'created'; page: PageDocument }
   /** The seed did not land (`not-applied`: the caller may remove the empty draft) or could not be judged (`indeterminate`: leave it). */
-  | { kind: 'seed-failed'; pageId: Types.ObjectId; seed: 'not-applied' | 'indeterminate'; error: unknown };
+  | { kind: 'seed-failed'; pageId: Types.ObjectId; seed: 'not-applied' | 'indeterminate'; error: unknown }
+  /**
+   * Under page-marker-producers: the creation was accepted at its internal path and did not publish in this request.
+   * The Page is never removed to compensate; its author resumes or cancels it by id.
+   */
+  | { kind: 'not-published'; pageId: Types.ObjectId; reason: 'pending' | 'scope-changed' | 'path-conflict' | 'cancelled'; code: string };
 
 /**
  * RFC-0020 §1 — thrown by `Page.pushRevision` when a pointer-bearing Page
@@ -417,6 +424,8 @@ export interface PageModel extends Model<PageDocument> {
   purgeCollabLineage(pageId: Types.ObjectId | string): Promise<void>;
   pushToGrantedUsers(page, userData): any;
   pushRevision(context: PageContentWriteContext, newRevision: RevisionDocument, options?: PushRevisionOptions): Promise<CommittedContentPointerWrite>;
+  /** The Page an accepted content write returns: its base row, the exact command set it sent and the Revision it saved. */
+  snapshotCommittedWrite(committed: CommittedContentPointerWrite): Promise<PageDocument>;
   createPage(path: string, body: string, user: UserDocument | null, options: CreatePageOptions): Promise<PageDocument>;
   createDraftPage(path: string, initialBody: string, user: UserDocument): Promise<CreateDraftPageResult>;
   updatePage(context: PageContentWriteContext, body: string, user: UserDocument, options?: UpdatePageOptions): Promise<PageDocument>;
@@ -696,6 +705,30 @@ pendingHistoryEntrySchema.pre('validate', function () {
 
 // The shared predicate reads the creator's id instead of calling `isCreator`,
 // which throws on a missing creator.
+/**
+ * The three indexes of the creation receipt (C-4c): the prepared-only request identity (unique, so a concurrent
+ * duplicate of one request inserts once), the region scan of prepared creations by requested path, and the prepared
+ * sweep cursor. Published and cancelled receipts leave the partial indexes. Declared once for the schema and the
+ * boot-time verification.
+ */
+const CREATION_RECEIPT_INDEXES = [
+  {
+    key: { 'creationReceipt.actorKey': 1, 'creationReceipt.command': 1, 'creationReceipt.requestedPath': 1, 'creationReceipt.fingerprint': 1 },
+    unique: true,
+    partialFilterExpression: { 'creationReceipt.actorKey': { $type: 'string' }, 'creationReceipt.state': 'prepared' },
+  },
+  {
+    key: { 'creationReceipt.state': 1, 'creationReceipt.requestedPath': 1, _id: 1 },
+    unique: false,
+    partialFilterExpression: { 'creationReceipt.state': 'prepared' },
+  },
+  {
+    key: { 'creationReceipt.state': 1, _id: 1 },
+    unique: false,
+    partialFilterExpression: { 'creationReceipt.state': 'prepared' },
+  },
+] as const satisfies readonly { key: Record<string, 1>; unique: boolean; partialFilterExpression: Record<string, unknown> }[];
+
 function isDraftHiddenFromViewer(page: PageDocument, viewer: { _id: Types.ObjectId | string } | null | undefined): boolean {
   return isDraftStatusHiddenFrom(page.status, pageCreatorId(page), viewer?._id);
 }
@@ -861,6 +894,8 @@ export default (crowi: Crowi) => {
       // Plugin metadata: one slot per loaded plugin, keyed by the base64url of its package name and written only by
       // the plugin metadata commands. `default: undefined` keeps every row without metadata free of the field.
       metadata: { type: Map, of: Schema.Types.Mixed, default: undefined },
+      // RFC-0026 C: written only by the hierarchy creation writers. `default: undefined` keeps every other Page free of it.
+      creationReceipt: { type: creationReceiptSchema, default: undefined },
     },
     {
       toJSON: { getters: true },
@@ -888,6 +923,7 @@ export default (crowi: Crowi) => {
     { 'accessPolicyTransition.operationId': 1, _id: 1 },
     { partialFilterExpression: { 'accessPolicyTransition.operationId': { $exists: true } } },
   );
+  for (const spec of CREATION_RECEIPT_INDEXES) pageSchema.index(spec.key, { unique: spec.unique, partialFilterExpression: spec.partialFilterExpression });
 
   // Every hydrated Page keeps the read evidence of the raw row it came from, before casting, defaults or
   // population reshape its fields; a read-level authorization of that document decides on this evidence.
@@ -1250,6 +1286,7 @@ export default (crowi: Crowi) => {
   // The write service and the protected write gateway read Page rows through this module too; loaded on use for the same reason.
   const loadWriteService = () => import('src/service/page-authorization-write');
   const loadProtectedWrite = () => import('src/service/page-access/protected-page-write');
+  const loadHierarchyCreation = () => import('src/service/page-access/hierarchy-creation');
 
   /** Decide a Page this module just fetched, as the snapshot it was fetched as, for an authenticated reader. */
   async function authorizeFetchedPage(page: PageDocument, userData: { _id: Types.ObjectId }, opts: { reentry?: boolean } = {}): Promise<Decision> {
@@ -1902,6 +1939,8 @@ export default (crowi: Crowi) => {
    * registry names; a named callback would become a site of its own.
    */
   const terminalWrite = (write: TerminalPageWrite): TerminalPageWrite => write;
+  /** The same attribution for a creation's insert and seed callbacks: their writes and reads belong to the static that hands them over. */
+  const ownedByStatic = <F>(callback: F): F => callback;
 
   /**
    * The one content-pointer writer. Every writer of `revision` — a user's direct push or update, a
@@ -1918,7 +1957,11 @@ export default (crowi: Crowi) => {
 
     // RFC-0020 §1 — a Page whose kind is settled never takes a Revision of the other kind; a Page with no
     // pointer yet takes the first kind it is given.
-    if (context.kind !== 'creation' && context.baseContentType !== null && (newRevision.contentType ?? 'markdown') !== context.baseContentType) {
+    if (
+      (context.kind === 'user' || context.kind === 'maintenance') &&
+      context.baseContentType !== null &&
+      (newRevision.contentType ?? 'markdown') !== context.baseContentType
+    ) {
       throw new PageContentTypeConflictError(evidence.pageId);
     }
     await assertOutboxAllowsContentSave(crowi, evidence.pageId, protectedWrite.getProtectedPageWritePendingHistoryEntry(context.base));
@@ -1958,7 +2001,8 @@ export default (crowi: Crowi) => {
     const row: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(projection)) row[key] = Array.isArray(value) ? [...value] : value;
     for (const [key, value] of Object.entries(commandSet)) {
-      if (key === 'revision') continue;
+      // A dotted key (a creation's receipt state) is a write to a private field no response carries.
+      if (key === 'revision' || key.includes('.')) continue;
       row[key] = Array.isArray(value) ? [...value] : value;
     }
     row.revision = revision._id;
@@ -1974,6 +2018,10 @@ export default (crowi: Crowi) => {
     await copy.populate({ path: 'author', model: 'User' });
     return snapshot;
   }
+
+  pageSchema.statics.snapshotCommittedWrite = function (committed: CommittedContentPointerWrite) {
+    return buildCommittedPageSnapshot(committed.base, committed.commandSet, committed.revision);
+  };
 
   /** Bounded lineage cleanup: only the PageYjsUpdate rows of the epoch the accepted write superseded, never later ones. */
   function cleanupSupersededLineage(pageId: Types.ObjectId, previousEpoch: number): void {
@@ -2027,13 +2075,47 @@ export default (crowi: Crowi) => {
       throw new Error('Cannot create new page to existed path');
     }
 
+    // The one terminal insert of this static, shared by both creation paths.
+    const insertPage = ownedByStatic((doc: Record<string, unknown>) => Page.create(doc) as unknown as Promise<PageDocument>);
+
+    // Under page-marker-producers a real Page is a hierarchy creation: staged, inserted at its internal path and
+    // published under the scope it was accepted in. A redirect stub keeps the marker-null seed below.
+    if (getActivationSnapshot(crowi).arms['page-marker-producers'] && redirectTo === null) {
+      const hierarchy = await loadHierarchyCreation();
+      let context: import('src/service/page-access/hierarchy-creation').HierarchyCreationContext;
+      if (creation.kind === 'user') {
+        context = { kind: 'user', actorId: creation.actorId, command: 'pages.create' };
+      } else if (creation.activation && user?._id && creation.activation.userId.equals(user._id)) {
+        context = { kind: 'system', command: 'user-home', activationId: creation.activation.activationId, userId: creation.activation.userId };
+      } else {
+        throw new PageWriteBoundaryError('profile-violation');
+      }
+      const creator: Types.ObjectId | null = user?._id ?? null;
+      const prepared = await hierarchy.prepareHierarchyCreation(crowi, {
+        context,
+        requestedPath: path,
+        bodyDigest: hierarchy.bodyDigestOf(body),
+        initial: { grant, grantedUsers: creator ? [creator] : [], status: STATUS_PUBLISHED, creator, contentType: options.contentType ?? 'markdown', format },
+        prepareSeed: (ids) =>
+          prepareCreationSeed(ids, { path, body, user: user as UserDocument, format, editVia: options.editVia, contentType: options.contentType }),
+        insert: async (doc) => {
+          await insertPage(doc);
+        },
+      });
+      if (prepared.kind === 'denied') throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
+      if (prepared.kind === 'stage-failed') throw new writeService.PageWriteIndeterminateError();
+      const finished = await hierarchy.finishHierarchyCreation(crowi, { pageId: prepared.pageId, requester: { kind: 'internal' } });
+      if (finished.kind === 'created') return finished.page;
+      throw hierarchy.creationErrorOf(finished);
+    }
+
     if (creation.kind === 'user' && (await writeService.authorizeCreateScope(crowi, path, creation.actorId)) !== 'allow') {
       throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
     }
 
     const now = Date.now();
     const grantedUsers: Types.ObjectId[] = user ? [user._id] : [];
-    const newPage = await Page.create({
+    const newPage = await insertPage({
       path,
       creator: user,
       lastUpdateUser: user,
@@ -2106,6 +2188,26 @@ export default (crowi: Crowi) => {
   }
 
   /**
+   * The seed of a hierarchy creation, authored before its Page exists: a detached snapshot of the Page id and the
+   * requested path (never the internal path, so relative links and history name the real place), under the fixed
+   * Revision id the creation's receipt records.
+   */
+  async function prepareCreationSeed(
+    ids: { pageId: Types.ObjectId; revisionId: Types.ObjectId },
+    input: { path: string; body: string; user: UserDocument; format: string; editVia?: string; contentType?: PageContentType },
+  ): Promise<RevisionDocument> {
+    const Revision = crowi.model('Revision');
+    const snapshot = { _id: ids.pageId, path: input.path, revision: undefined, contentType: undefined } as unknown as PrepareRevisionPage;
+    const seed = await Revision.prepareRevision(snapshot, input.body, input.user, {
+      format: input.format,
+      editVia: input.editVia as PrepareRevisionOptions['editVia'],
+      contentType: input.contentType,
+    });
+    seed._id = ids.revisionId;
+    return seed;
+  }
+
+  /**
    * RFC-0004 — create the caller's draft at `path`: a typed insert (status draft, public grant, the creator as
    * the only listed user) and its seed. A seed that definitely did not land reports `not-applied`, and only then
    * may the caller remove the empty draft; an outcome that could not be judged reports `indeterminate` and the
@@ -2113,15 +2215,37 @@ export default (crowi: Crowi) => {
    */
   pageSchema.statics.createDraftPage = async function (path: string, initialBody: string, user: UserDocument): Promise<CreateDraftPageResult> {
     // The boot-time arms decide how the seed is written; an unloaded snapshot refuses before the Page is inserted.
-    getActivationSnapshot(crowi);
+    const arms = getActivationSnapshot(crowi).arms;
     const writeService = await loadWriteService();
     const protectedWrite = await loadProtectedWrite();
+    // The one terminal insert of this static, shared by both creation paths.
+    const insertDraft = ownedByStatic((doc: Record<string, unknown>) => Page.create(doc) as unknown as Promise<PageDocument>);
+    if (arms['page-marker-producers']) {
+      const hierarchy = await loadHierarchyCreation();
+      const prepared = await hierarchy.prepareHierarchyCreation(crowi, {
+        context: { kind: 'user', actorId: user._id, command: 'drafts.create' },
+        requestedPath: path,
+        bodyDigest: hierarchy.bodyDigestOf(initialBody),
+        initial: { grant: GRANT_PUBLIC, grantedUsers: [user._id], status: STATUS_DRAFT, creator: user._id, contentType: 'markdown', format: 'markdown' },
+        prepareSeed: (ids) => prepareCreationSeed(ids, { path, body: initialBody, user, format: 'markdown' }),
+        insert: async (doc) => {
+          await insertDraft(doc);
+        },
+      });
+      if (prepared.kind === 'denied') throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
+      if (prepared.kind === 'stage-failed') throw new writeService.PageWriteIndeterminateError();
+      const finished = await hierarchy.finishHierarchyCreation(crowi, { pageId: prepared.pageId, requester: { kind: 'author', actorId: user._id } });
+      if (finished.kind === 'created') return { kind: 'created', page: finished.page };
+      const error = hierarchy.creationErrorOf(finished);
+      if (error instanceof hierarchy.CreationNotPublishedError) return { kind: 'not-published', pageId: error.pageId, reason: error.kind, code: error.code };
+      throw error;
+    }
     if ((await writeService.authorizeCreateScope(crowi, path, user._id)) !== 'allow') {
       throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
     }
     const now = Date.now();
     const grantedUsers = [user._id];
-    const newPage = await Page.create({
+    const newPage = await insertDraft({
       path,
       creator: user._id,
       lastUpdateUser: user._id,
@@ -2168,7 +2292,8 @@ export default (crowi: Crowi) => {
     const Revision = crowi.model('Revision');
     const Bookmark = crowi.model('Bookmark');
     const writeService = await loadWriteService();
-    if (!writeService.isIssuedPageContentWriteContext(context) || context.kind === 'creation') throw new PageWriteBoundaryError('profile-violation');
+    if (!writeService.isIssuedPageContentWriteContext(context) || context.kind === 'creation' || context.kind === 'creation-publication')
+      throw new PageWriteBoundaryError('profile-violation');
     if (!user?._id || (context.kind === 'user' && !context.actorId.equals(user._id))) throw new PageWriteBoundaryError('profile-violation');
 
     const page = context.page;
@@ -2654,6 +2779,7 @@ export async function ensurePageIndexes(crowi: Crowi): Promise<void> {
     { key: { effectiveAccessPolicyId: 1, status: 1 } },
     { key: { authorizationPath: 1, status: 1 } },
     { key: { 'accessPolicyTransition.operationId': 1, _id: 1 }, partialFilterExpression: { 'accessPolicyTransition.operationId': { $exists: true } } },
+    ...CREATION_RECEIPT_INDEXES,
   ]);
 }
 

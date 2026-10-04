@@ -73,6 +73,8 @@ import {
   type SettleResult,
   settleOperationFromEvidence,
 } from './authorization-operations';
+import { createClaimChangeResumer, createVisibilityResumer } from './mutation-operations';
+import { registerPageAccessOperationResumers } from './operation-registration';
 import {
   type CanonicalBindingDigest,
   createSnapshot,
@@ -81,7 +83,6 @@ import {
   type UnvalidatedBinding,
   validatePageAccessBindings,
 } from './policy-bindings';
-import { createClaimChangeResumer, createVisibilityResumer } from './mutation-operations';
 
 /**
  * The four administrative operation kinds: Role writes (create, update, external-key set / unset), Role
@@ -1195,11 +1196,16 @@ export function createAdminAuthorizationDispatcher(crowi: Crowi, ports: Partial<
       'role-write': createRoleWriteResumer(),
       'role-delete': createRoleDeleteResumer(),
       'membership-change': createMembershipChangeResumer(),
-      'policy-edit': createPolicyEditResumer(),
-      // The Page mutations an HTTP request starts: the same resumers carry a pending one forward from the sweep. A
-      // `page-transition` of any kind other than a visibility change goes on to the shared transition resumer.
-      'page-transition': createVisibilityResumer({ ports: resolvedPorts }),
-      'claim-change': createClaimChangeResumer({ ports: resolvedPorts }),
+      // The page access operations route by their stored command: the root replacement, the page policy commands and
+      // the hierarchy operations, the visibility change (with its shared transition fallback) and the link claim.
+      ...registerPageAccessOperationResumers(
+        {
+          rootPolicyEdit: createPolicyEditResumer(),
+          visibility: createVisibilityResumer({ ports: resolvedPorts }),
+          claimChange: createClaimChangeResumer({ ports: resolvedPorts }),
+        },
+        { ports: resolvedPorts },
+      ),
     },
     ports: resolvedPorts,
   });

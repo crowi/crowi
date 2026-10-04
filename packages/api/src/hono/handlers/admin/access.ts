@@ -7,7 +7,7 @@
  */
 import { adminAccessRoutes } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
-
+import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import {
   type AuthorizationAuditEventEntry,
@@ -22,9 +22,9 @@ import { readPolicyByScope } from 'src/models/page-access-policy';
 import { createAdminAuthorizationDispatcher, runRootPolicyEdit } from 'src/service/page-access/admin-operations';
 import { runAdminAuthorizationSweep } from 'src/service/page-access/admin-sweep';
 import { type AuthorizationOperationDispatcher, AuthorizationSweepCursorError } from 'src/service/page-access/authorization-operations';
+import { cancelHierarchyCreation, finishHierarchyCreation } from 'src/service/page-access/hierarchy-creation';
 import { buildRecoveryReport } from 'src/service/page-access/recovery-inventory';
 import { createLogger } from 'src/util/logger';
-
 import type { CrowiHonoBindings } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import {
@@ -41,6 +41,8 @@ import {
   scopeMismatch,
   validationError,
 } from '../_helpers/admin-authorization';
+import { PAGE_NOT_FOUND_BODY } from '../_helpers/errors';
+import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from '../page-creation-responses';
 
 const logger = () => createLogger('crowi:hono:handlers:admin:access');
 
@@ -139,11 +141,56 @@ export const registerAdminAccessRoutes = <E extends OpenAPIHono<CrowiHonoBinding
         }
       }),
     )
+    .openapi(adminAccessRoutes.resumeAdminPageCreationRoute, async (c) =>
+      guard(c, async () => {
+        const { pageId } = c.req.valid('param');
+        // The administrator only asks: the receipt's own requester and accepted scope decide the publication.
+        const outcome = await finishHierarchyCreation(crowi, { pageId: new Types.ObjectId(pageId), requester: { kind: 'admin' } });
+        switch (outcome.kind) {
+          case 'created':
+          case 'published':
+            return reply(c, creationReceiptBody(outcome.pageId), 200);
+          case 'pending':
+            return reply(c, creationPendingBody(outcome.pageId), 202);
+          case 'scope-changed':
+          case 'path-conflict':
+          case 'cancelled':
+            return reply(c, creationConflictBody(outcome.kind, outcome.pageId), 409);
+          case 'denied':
+          case 'not-found':
+            return reply(c, PAGE_NOT_FOUND_BODY, 404);
+        }
+      }),
+    )
+    .openapi(adminAccessRoutes.cancelAdminPageCreationRoute, async (c) =>
+      guard(c, async () => {
+        const { pageId } = c.req.valid('param');
+        const outcome = await cancelHierarchyCreation(crowi, { pageId: new Types.ObjectId(pageId), requester: { kind: 'admin' } });
+        switch (outcome.kind) {
+          case 'cancelled':
+            return reply(c, creationCancelledBody(outcome.pageId), 200);
+          case 'published':
+          case 'indeterminate':
+            return reply(c, creationConflictBody('not-cancellable', outcome.pageId), 409);
+          case 'not-found':
+            return reply(c, PAGE_NOT_FOUND_BODY, 404);
+        }
+      }),
+    )
     .openapi(adminAccessRoutes.runAuthorizationSweepRoute, async (c) =>
       guard(c, async () => {
-        const body = (c.req.valid('json') ?? {}) as { cursor?: unknown; batchSize?: number };
+        const body = (c.req.valid('json') ?? {}) as { cursor?: unknown; batchSize?: number; creationCursor?: unknown; searchWorkCursor?: unknown };
         try {
-          return reply(c, await runAdminAuthorizationSweep(crowi, dispatcher, { cursor: body.cursor, batchSize: body.batchSize }), 200);
+          return reply(
+            c,
+            await runAdminAuthorizationSweep(crowi, dispatcher, {
+              cursor: body.cursor,
+              batchSize: body.batchSize,
+              creationCursor: body.creationCursor,
+              searchWorkCursor: body.searchWorkCursor,
+            }),
+            200,
+          );
         } catch (err) {
           if (err instanceof AuthorizationSweepCursorError) return validationError(c, [body.batchSize !== undefined ? 'batchSize' : 'cursor']);
           throw err;

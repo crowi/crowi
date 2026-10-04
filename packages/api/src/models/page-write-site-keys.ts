@@ -23,7 +23,9 @@ export type PageWriteSiteKey =
   | 'service/page-history/content-sequence.ts#allocateContentSequence'
   | 'service/page-access/maintenance-page-write.ts#commitQuietMaintenancePage'
   | 'service/page-access/mutation-operations.ts#commitLinkClaimPage'
-  | 'service/page-history/repair.ts#commitRepairSequenceClaim';
+  | 'service/page-history/repair.ts#commitRepairSequenceClaim'
+  | 'service/page-access/hierarchy-creation.ts#fenceProvisionalCreation'
+  | 'service/page-access/hierarchy-creation.ts#cancelHierarchyCreation';
 
 /**
  * The key of the plugin metadata writer. It is not a profile row: its one field is derived from the plugin's opaque
@@ -55,11 +57,12 @@ export const PAGE_WRITE_SITE_PROFILES = {
   'service/page-access/page-transition.ts#clearPageAccessTransition': {
     $set: ['accessPolicyTransition', 'accessGeneration'],
   },
+  // `accessPolicyTransition` / `accessGeneration` only for a command that releases its own marker in the same write.
   'service/page-history/page-event-command.ts#runPageEventCommand:event': {
-    $set: ['grant', 'grantedUsers', 'status', 'historyTransition', 'historySequence', 'pendingHistoryEntry'],
+    $set: ['grant', 'grantedUsers', 'status', 'historyTransition', 'historySequence', 'pendingHistoryEntry', 'accessPolicyTransition', 'accessGeneration'],
   },
   'service/page-history/page-event-command.ts#runPageEventCommand:noEvent': {
-    $set: ['grant', 'grantedUsers', 'status', 'historyTransition'],
+    $set: ['grant', 'grantedUsers', 'status', 'historyTransition', 'accessPolicyTransition', 'accessGeneration'],
   },
   'service/page-history/materialize.ts#drainPendingHistoryEntry': {
     $unset: ['pendingHistoryEntry'],
@@ -82,5 +85,13 @@ export const PAGE_WRITE_SITE_PROFILES = {
   // The repair scan's sequence claim for a reachable, canonical Revision.
   'service/page-history/repair.ts#commitRepairSequenceClaim': {
     $set: ['historySequence', 'pendingHistoryEntry'],
+  },
+  // A topology fencing a prepared creation it reached: the next generation and the fencing operation, nothing else.
+  'service/page-access/hierarchy-creation.ts#fenceProvisionalCreation': {
+    $set: ['accessGeneration', 'creationReceipt.lastFencedBy'],
+  },
+  // The author's (or an administrator's) cancel of a prepared creation: the cancelled receipt and the next generation.
+  'service/page-access/hierarchy-creation.ts#cancelHierarchyCreation': {
+    $set: ['creationReceipt.state', 'accessGeneration'],
   },
 } as const satisfies Record<PageWriteSiteKey, PageWriteSiteProfile>;

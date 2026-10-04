@@ -1,10 +1,10 @@
 process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secret-base64-32bytes-=';
 
-import request from 'supertest';
-import { app, crowi, Fixture } from 'src/test/setup';
 import type { UserDocument } from 'src/models/user';
-import { createMailTokenUtil } from 'src/util/mail-token';
 import { creationFor } from 'src/test/page-write-helpers';
+import { app, crowi, Fixture } from 'src/test/setup';
+import { createMailTokenUtil } from 'src/util/mail-token';
+import request from 'supertest';
 
 const jsonHeaders = { 'Content-Type': 'application/json' };
 
@@ -51,7 +51,7 @@ describe('Routes /api/auth/activate (Hono)', () => {
       expect(reloaded?.emailConfirmedAt).toBeTruthy();
     });
 
-    it('AC-15: creates the canonical user page without recording the internal repair rename', async () => {
+    it('keeps a Page already at the user path as the home: never renamed, no history recorded', async () => {
       const { user, token } = await createUnconfirmedUser('activate-user-page@example.com');
       const Page = crowi.model('Page');
       const PageHistoryEvent = crowi.model('PageHistoryEvent');
@@ -64,8 +64,10 @@ describe('Routes /api/auth/activate (Hono)', () => {
       expect(res.status).toBe(200);
       const canonicalPage = await Page.findOne({ path: userPagePath });
       expect(canonicalPage).toBeTruthy();
-      expect(canonicalPage?._id.toString()).not.toBe(manualPage._id.toString());
-      expect(await PageHistoryEvent.countDocuments({ page: manualPage._id })).toBe(0);
+      expect(canonicalPage?._id.toString()).toBe(manualPage._id.toString());
+      expect(await Page.countDocuments({ path: { $regex: `^${userPagePath}` } })).toBe(1);
+      expect(await PageHistoryEvent.countDocuments({ page: manualPage._id, kind: { $ne: 'created' } })).toBe(0);
+      expect((await crowi.model('UserActivation').findOne({ userId: user._id }))?.status).toBe('done');
     });
 
     it('rejects an invalid token with 401', async () => {

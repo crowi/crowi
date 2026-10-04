@@ -1,10 +1,10 @@
 import { Types } from 'mongoose';
-import request from 'supertest';
 import * as policyModel from 'src/models/page-access-policy';
 import * as roleModel from 'src/models/role';
-import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
 import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
+import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
 import * as opsModule from 'src/service/page-access/authorization-operations';
+import { CreationNotPublishedError } from 'src/service/page-access/hierarchy-creation';
 import { setPageAccessTransition } from 'src/service/page-access/page-transition';
 import {
   binding,
@@ -20,11 +20,14 @@ import {
   newDriverFailure,
   newId,
   publishPolicy,
+  withPointerGateHeld,
 } from 'src/test/authorization-fixtures';
 import { beginInput, created, expireLease } from 'src/test/authorization-operation-fixtures';
+import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
+import request from 'supertest';
 import { createHonoApp } from '../../app';
 import { registerAdminAccessRoutes } from './access';
 import { registerAdminRolesRoutes } from './roles';
@@ -100,6 +103,8 @@ describe('Routes /api/admin/access (Hono)', () => {
       ['get', '/api/admin/access/audit'],
       ['get', '/api/admin/access/recovery'],
       ['post', '/api/admin/access/recovery/sweep'],
+      ['post', `/api/admin/access/creations/${newId().toHexString()}/resume`],
+      ['delete', `/api/admin/access/creations/${newId().toHexString()}`],
     ]) {
       expect([method, path, (await verbs[method](path)).status]).toEqual([method, path, 401]);
       for (const [label, headers] of [
@@ -595,3 +600,85 @@ describe('Routes /api/admin/access (Hono)', () => {
 function newIdFrom(hex: string): Types.ObjectId {
   return new Types.ObjectId(hex);
 }
+
+describe('Routes /api/admin/access/creations (RFC-0026 C-4a, AC-12)', () => {
+  let adminToken: string;
+  let author: { _id: Types.ObjectId };
+  let hono: ReturnType<typeof finishing>;
+
+  beforeAll(async () => {
+    adminToken = (await createTestUser({ name: 'Creation Admin', username: 'creationAdmin', email: 'creation-admin@example.com', admin: true })).accessToken;
+    author = (await createTestUser({ name: 'Creation Author', username: 'creationAuthor', email: 'creation-author@example.com' })).user as unknown as {
+      _id: Types.ObjectId;
+    };
+    hono = finishing();
+  });
+
+  beforeEach(async () => {
+    await enableArmsForTest('page-marker-producers');
+  });
+
+  afterEach(async () => {
+    await resetArmsForTest();
+    await collectionOf('pages').deleteMany({ $or: [{ path: /^\/authz-creation/ }, { 'creationReceipt.requestedPath': /^\/authz-creation/ }] });
+  });
+
+  const call = async (method: string, path: string): Promise<Call> => {
+    const res = await hono.request(path, { method, headers: authHeaders(adminToken) });
+    return { status: res.status, body: (await res.json()) as Call['body'] };
+  };
+
+  async function pending(path: string): Promise<string> {
+    const user = await crowi.model('User').findById(author._id);
+    try {
+      await withPointerGateHeld(crowi, () => crowi.model('Page').createPage(path, 'body', user, { creation: { kind: 'user', actorId: author._id } }));
+    } catch (err) {
+      if (err instanceof CreationNotPublishedError) return String(err.pageId);
+      throw err;
+    }
+    throw new Error('expected a pending creation');
+  }
+
+  it('resumes a creation under its author, not the administrator: published once, then replayed as created', async () => {
+    const pageId = await pending('/authz-creation/resume');
+    expect(await call('POST', `/admin/access/creations/${pageId}/resume`)).toEqual({ status: 200, body: { outcome: 'created', pageId } });
+    expect(await call('POST', `/admin/access/creations/${pageId}/resume`)).toEqual({ status: 200, body: { outcome: 'created', pageId } });
+    expect((await collectionOf('pages').findOne({ _id: new Types.ObjectId(pageId) }))?.path).toBe('/authz-creation/resume');
+  });
+
+  it('answers 202 while a topology holds the gate, and refuses with the author authority that no longer holds', async () => {
+    const pageId = await pending('/authz-creation/held');
+    expect(await withPointerGateHeld(crowi, () => call('POST', `/admin/access/creations/${pageId}/resume`))).toEqual({
+      status: 202,
+      body: { outcome: 'pending', pageId },
+    });
+
+    // The author is suspended: an administrator's resume cannot publish on the administrator's own authority.
+    await crowi.model('User').updateOne({ _id: author._id }, { $set: { status: crowi.model('User').STATUS_SUSPENDED } });
+    try {
+      const refused = await call('POST', `/admin/access/creations/${pageId}/resume`);
+      expect(refused.status).not.toBe(200);
+      expect((await collectionOf('pages').findOne({ _id: new Types.ObjectId(pageId) }))?.creationReceipt?.state).toBe('prepared');
+    } finally {
+      await crowi.model('User').updateOne({ _id: author._id }, { $set: { status: crowi.model('User').STATUS_ACTIVE } });
+    }
+  });
+
+  it('cancels a prepared creation, answers an unknown id 404, and never cancels a published one', async () => {
+    const pageId = await pending('/authz-creation/cancel');
+    expect(await call('DELETE', `/admin/access/creations/${pageId}`)).toEqual({ status: 200, body: { outcome: 'cancelled', pageId } });
+    expect((await call('DELETE', `/admin/access/creations/${hexOf(newId())}`)).status).toBe(404);
+    const published = await pending('/authz-creation/published');
+    await call('POST', `/admin/access/creations/${published}/resume`);
+    const refused = await call('DELETE', `/admin/access/creations/${published}`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error?.code).toBe('CREATION_NOT_CANCELLABLE');
+  });
+
+  it('is refused to a non-admin', async () => {
+    const pageId = await pending('/authz-creation/non-admin');
+    const userToken = (await createTestUser({ name: 'Creation Plain', username: 'creationPlain', email: 'creation-plain@example.com' })).accessToken;
+    const res = await hono.request(`/admin/access/creations/${pageId}/resume`, { method: 'POST', headers: authHeaders(userToken) });
+    expect(res.status).toBe(403);
+  });
+});

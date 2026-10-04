@@ -3,31 +3,28 @@ import * as nodePath from 'node:path';
 import mongoose, { Types } from 'mongoose';
 import {
   ensurePageIndexes,
+  isTransitionalPageStatus,
   PageContentTypeConflictError,
   readRawPageRowForAuthorization,
   STATUS_DELETED,
   STATUS_PUBLISHED,
   STATUS_RENAMING,
   STATUSES,
-  isTransitionalPageStatus,
   visiblePageGrantOr,
 } from 'src/models/page';
+import { readUserAuthorizationState } from 'src/models/user-authorization-state';
 import { PAGE_CONTENT_COMMAND_PROFILES, PAGE_WRITE_COMMANDS } from 'src/service/page-access/page-write-registry';
+import { ProtectedPageWriteConflictError } from 'src/service/page-access/protected-page-write';
+import * as pageAuthorizationEvaluator from 'src/service/page-authorization-evaluator';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import { authorizePageRead, readViewer } from 'src/service/page-authorization-read';
+import { systemPageCreation, userPageCreation, withPageWriteAuthorization } from 'src/service/page-authorization-write';
+import { changePageVisibility } from 'src/service/page-history/commands/visibility';
 import * as contentSequence from 'src/service/page-history/content-sequence';
 import { PageHistoryOutboxMalformedError } from 'src/service/page-history/pending-entry-shape';
-import { captureNativeCalls, failNativeCalls, newDriverFailure } from 'src/test/authorization-fixtures';
-import { crowi, Fixture } from 'src/test/setup';
-import { readViewer } from 'src/service/page-authorization-read';
+import { binding, captureNativeCalls, failNativeCalls, makeUser, newDriverFailure, pageUnder, publishPolicy } from 'src/test/authorization-fixtures';
 import { creationFor, enableArmsForTest, pushRevisionForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
-import { readUserAuthorizationState } from 'src/models/user-authorization-state';
-import { authorizePageRead } from 'src/service/page-authorization-read';
-import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
-import { systemPageCreation, userPageCreation } from 'src/service/page-authorization-write';
-import { binding, makeUser, pageUnder, publishPolicy } from 'src/test/authorization-fixtures';
-import { ProtectedPageWriteConflictError } from 'src/service/page-access/protected-page-write';
-import { withPageWriteAuthorization } from 'src/service/page-authorization-write';
-import { changePageVisibility } from 'src/service/page-history/commands/visibility';
-import * as pageAuthorizationEvaluator from 'src/service/page-authorization-evaluator';
+import { crowi, Fixture } from 'src/test/setup';
 
 /** The read viewer a reading surface would resolve for `user`. */
 const viewerOf = (user: { _id: Types.ObjectId }, lifecycle: 'live' | 'any' = 'live') => readViewer(crowi, user._id, 'read', { lifecycle });
@@ -1434,7 +1431,7 @@ describe('Page', () => {
       await Revision.deleteMany({ path: { $regex: '^/artifact-storage-model' } });
     });
 
-    test('AC-SC-3: the only new persisted fields are Page.contentType and Revision.contentType (plus the RFC-0026 authorization fields, the Revision stage and the plugin metadata map)', () => {
+    test('AC-SC-3: the only new persisted fields are Page.contentType and Revision.contentType (plus the RFC-0026 authorization fields, the private creation receipt, the Revision stage and the plugin metadata map)', () => {
       expect(Object.keys(Page.schema.paths).sort()).toEqual(
         [
           '__v',
@@ -1447,6 +1444,7 @@ describe('Page', () => {
           'commentCount',
           'contentType',
           'createdAt',
+          'creationReceipt',
           'creator',
           'currentRevision',
           'extended',

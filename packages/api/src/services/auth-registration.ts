@@ -31,70 +31,134 @@ import type Crowi from 'src/crowi';
 import { type PendingAuthRegistrationDocument, TERMINAL_TTL_MS } from 'src/models/pending-auth-registration';
 import { USER_UNIQUE_COLLATION, type UserDocument, type UserModel } from 'src/models/user';
 import type { UserIdentityModel } from 'src/models/user-identity';
-import { isDuplicateKeyError, mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import { systemPageCreation } from 'src/service/page-authorization-write';
+import { isDuplicateKeyError, mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 
 /**
- * `drainUserActivation`'s durable side effect: the user's wiki page exists
- * (created here, or already present — never renamed, never duplicated).
- * Mirrors `events/user.ts#createUserPage` but WITHOUT the legacy
- * rename-and-recreate branch (design decision 4 — JIT path never renames a
- * pre-existing manual page).
+ * Where a user's home Page stands after one attempt (S-1 / S-2). `done` only for a real, live, seeded Page at the
+ * user's path that the user can read now; `pending` while its creation waits or failed transiently (with the
+ * creation's Page id when one was accepted); `blocked` when something the user cannot use holds the path.
  */
-export async function ensureUserPage(crowi: Crowi, user: UserDocument): Promise<void> {
+export type UserHomeOutcome =
+  | { state: 'done' }
+  | { state: 'pending'; code: string; creationPageId: Types.ObjectId | null }
+  | { state: 'blocked'; code: string; creationPageId: Types.ObjectId | null };
+
+const HOME_PATH_OCCUPIED = 'HOME_PATH_OCCUPIED';
+const homeBody = (user: UserDocument): string => `# ${user.username}\nThis is ${user.username}'s page`;
+
+/** The home Page as the primary stores it at exactly the user's path, if any — never through a read that hides it. */
+async function readHomeRow(crowi: Crowi, path: string): Promise<Record<string, unknown> | null> {
+  return (await crowi.model('Page').collection.findOne({ path }, { readPreference: 'primary' })) as Record<string, unknown> | null;
+}
+
+/** Whether an existing row at the home path is a real home this user can use: live, not a stub, not held, seeded and readable. */
+async function isUsableHome(crowi: Crowi, row: Record<string, unknown>, user: UserDocument): Promise<boolean> {
+  const live = (row.redirectTo === undefined || row.redirectTo === null) && (row.status === undefined || row.status === null || row.status === 'published');
+  const settled = (row.accessPolicyTransition === undefined || row.accessPolicyTransition === null) && row.revision !== undefined && row.revision !== null;
+  if (!live || !settled) return false;
+  const { authorizePageRead } = await import('src/service/page-authorization-read');
+  return (await authorizePageRead(crowi, row as never, user._id, 'read')) === 'allow';
+}
+
+/**
+ * `drainUserActivation`'s side effect: the user's wiki page exists (created here, or already present — never
+ * renamed, never duplicated). Under page-marker-producers the home is a hierarchy creation bound to this
+ * activation; a creation this activation already started is resumed by its id, never started again.
+ */
+export async function ensureUserPage(
+  crowi: Crowi,
+  user: UserDocument,
+  activation: { activationId: Types.ObjectId; creationPageId: Types.ObjectId | null } | null = null,
+): Promise<UserHomeOutcome> {
   const Page = crowi.model('Page');
   const userPagePath = Page.getUserPagePath(user);
+  const { getActivationSnapshot } = await import('src/service/page-access/activation-snapshot');
 
-  const existing = await Page.findPage(userPagePath, user, undefined, true);
-  if (existing) return;
+  if (!getActivationSnapshot(crowi).arms['page-marker-producers'] || !activation) {
+    const existing = await Page.findPage(userPagePath, user, undefined, true);
+    if (existing) return { state: 'done' };
+    try {
+      await Page.createPage(userPagePath, homeBody(user), user, { creation: systemPageCreation('registration') });
+    } catch (err) {
+      // Duplicate/conflict race (another drain won first) — re-check for idempotent success instead of surfacing.
+      const reloaded = await Page.findPage(userPagePath, user, undefined, true);
+      if (reloaded) return { state: 'done' };
+      throw err;
+    }
+    return { state: 'done' };
+  }
+
+  const existing = await readHomeRow(crowi, userPagePath);
+  if (existing) {
+    return (await isUsableHome(crowi, existing, user)) ? { state: 'done' } : { state: 'blocked', code: HOME_PATH_OCCUPIED, creationPageId: null };
+  }
+
+  const hierarchy = await import('src/service/page-access/hierarchy-creation');
+  if (activation.creationPageId) {
+    // The creation this activation started earlier: re-entered by its id, never matched by content.
+    const resumed = await hierarchy.finishHierarchyCreation(crowi, { pageId: activation.creationPageId, requester: { kind: 'internal' } });
+    if (resumed.kind === 'created' || resumed.kind === 'published') return { state: 'done' };
+    if (resumed.kind === 'pending') return { state: 'pending', code: resumed.code, creationPageId: activation.creationPageId };
+    if (resumed.kind !== 'cancelled' && resumed.kind !== 'not-found') {
+      return { state: 'blocked', code: resumed.kind === 'path-conflict' ? HOME_PATH_OCCUPIED : resumed.kind, creationPageId: activation.creationPageId };
+    }
+  }
 
   try {
-    await Page.createPage(userPagePath, `# ${user.username}\nThis is ${user.username}'s page`, user, { creation: systemPageCreation('registration') });
+    await Page.createPage(userPagePath, homeBody(user), user, {
+      creation: systemPageCreation('user-home-page', { activationId: activation.activationId, userId: user._id }),
+    });
+    return { state: 'done' };
   } catch (err) {
-    // Duplicate/conflict race (another drain, or the legacy listener, won
-    // first) — re-check for idempotent success instead of surfacing.
-    const reloaded = await Page.findPage(userPagePath, user, undefined, true);
-    if (reloaded) return;
+    if (err instanceof hierarchy.CreationNotPublishedError) {
+      if (err.kind === 'pending') return { state: 'pending', code: err.code, creationPageId: err.pageId };
+      return { state: 'blocked', code: err.kind === 'path-conflict' ? HOME_PATH_OCCUPIED : err.code, creationPageId: err.pageId };
+    }
     throw err;
   }
 }
 
 /**
- * `drainUserActivation`'s result: `'done'` means the marker is genuinely,
- * durably `done` — either THIS call ran the side effect and marked it so,
- * or it found the marker already `done` from a prior run. `'holding'` means
- * neither: another caller currently holds a LIVE lease on the marker (a
- * genuinely concurrent drain still running, OR a prior attempt that crashed
- * mid-side-effect and whose lease has not yet lapsed — indistinguishable
- * from here), so this call could not confirm completion. Callers MUST NOT
- * treat `'holding'` as success (see `provisionClaimedRow`'s use below).
+ * `drainUserActivation`'s result: the home outcome of this drain, or `holding` when another caller holds a live
+ * lease on the marker (a concurrent drain, or a crashed one whose lease has not lapsed). None of them is a failure
+ * of the activation itself: the account is active either way, and the marker stays for the next drain.
  */
-export type UserActivationDrainResult = 'done' | 'holding';
+export type UserActivationDrainResult = UserHomeOutcome | { state: 'holding' };
 
 /**
- * CAS-claim + run + mark-done the durable activation marker for `userId`.
- * A no-op when the marker is already `done` or another caller holds a live
- * lease — safe to call from multiple sites (design decision 4).
+ * CAS-claim the durable activation marker for `userId` and prepare the home Page under it. A done home marks the
+ * marker done; a pending or blocked home hands the marker back with the outcome recorded, so the next sign-in, the
+ * activation event or an administrator retry drains it again. A user that is gone or not active gets no Page.
  */
 export async function drainUserActivation(crowi: Crowi, userId: Types.ObjectId | string): Promise<UserActivationDrainResult> {
   const UserActivation = crowi.model('UserActivation');
   const claimed = await UserActivation.claimActivationLease(userId);
-  if (claimed) {
-    const User = crowi.model('User');
-    const user = (await User.findById(userId)) as UserDocument | null;
-    if (user) {
-      await ensureUserPage(crowi, user);
-    }
-    await UserActivation.markActivationDone(userId);
-    return 'done';
+  if (!claimed) {
+    const marker = await UserActivation.findOne({ userId });
+    if (marker?.status === 'done') return { state: 'done' };
+    return { state: 'holding' };
+  }
+  const User = crowi.model('User');
+  const user = (await User.findById(userId)) as UserDocument | null;
+  if (!user || user.status !== User.STATUS_ACTIVE) {
+    await UserActivation.releaseActivationLease(userId, { state: 'pending', code: 'user-not-active', creationPageId: claimed.homeCreationPageId ?? null });
+    return { state: 'pending', code: 'user-not-active', creationPageId: claimed.homeCreationPageId ?? null };
   }
 
-  // Didn't claim: `claimActivationLease` returns `null` for BOTH a `done`
-  // marker AND a live `running` lease held by someone else — re-read the
-  // marker to tell them apart. Only a genuinely `done` marker is safe to
-  // report as complete.
-  const marker = await UserActivation.findOne({ userId });
-  return marker?.status === 'done' ? 'done' : 'holding';
+  let outcome: UserHomeOutcome;
+  try {
+    outcome = await ensureUserPage(crowi, user, { activationId: claimed._id, creationPageId: claimed.homeCreationPageId ?? null });
+  } catch {
+    // A failure of the side effect is not a failure of the activation: the marker returns to pending for a retry.
+    outcome = { state: 'pending', code: 'home-create-failed', creationPageId: claimed.homeCreationPageId ?? null };
+  }
+  if (outcome.state === 'done') {
+    await UserActivation.markActivationDone(userId);
+    return outcome;
+  }
+  await UserActivation.releaseActivationLease(userId, { state: outcome.state, code: outcome.code, creationPageId: outcome.creationPageId });
+  return outcome;
 }
 
 /**
@@ -160,14 +224,9 @@ export function createAuthRegistrationTerminal(crowi: Crowi): FederatedProfileTe
             // this SAME branch once the lease legitimately lapses.
             const UserActivation = crowi.model('UserActivation');
             const marker = await UserActivation.findOne({ userId: user._id });
-            if (marker && marker.status !== 'done') {
-              const drainResult = await drainUserActivation(crowi, user._id);
-              if (drainResult !== 'done') {
-                throw new Error(
-                  `createAuthRegistrationTerminal: activation-time page side effect for User ${String(user._id)} could not be confirmed complete on re-auth (drain result: ${drainResult})`,
-                );
-              }
-            }
+            // The home Page is prepared apart from the sign-in itself (S-2): a pending, blocked or concurrently
+            // held drain is recorded on the marker and retried later, never turned into a failed sign-in.
+            if (marker && marker.status !== 'done') await drainUserActivation(crowi, user._id);
             return { kind: 'resolved', user };
           }
           // AC-3: the identity is linked but the User never finished
@@ -551,29 +610,9 @@ async function provisionClaimedRow(
   }
 
   if (reloaded.status === User.STATUS_ACTIVE) {
-    const drainResult = await drainUserActivation(crowi, userId);
-    if (drainResult !== 'done') {
-      // AC-5/AC-6: the account is genuinely ACTIVE, but the durable
-      // activation-time page side effect (`ensureUserPage`) could not be
-      // confirmed complete — another caller currently holds the
-      // `UserActivation` lease (a genuinely concurrent drain, OR a PRIOR
-      // attempt that crashed mid-side-effect and whose lease has not yet
-      // lapsed; this call cannot tell those apart). Handing out the
-      // handoff here regardless would silently strand the marker: the
-      // client would treat the response as a definitive success and never
-      // retry, and nothing else in the system re-triggers
-      // `drainUserActivation` until either a resubmit or a fresh IdP
-      // re-authentication happens. Throwing (mapped by the HTTP handler to
-      // its existing 500) is the spec's own contract for this shape
-      // ("crash/temporary DB error は 500 とし grant を取消さず retry 可能
-      // にする" — phase 2 spec's Error semantics section): nothing durable
-      // is rolled back here (the journal and the User both stay ACTIVE),
-      // and a client retry of the SAME grant resumes via
-      // `beginProvisioning`'s own ACTIVE-row support.
-      throw new Error(
-        `provisionPendingRegistration: activation-time page side effect for User ${String(userId)} could not be confirmed complete (drain result: ${drainResult})`,
-      );
-    }
+    // The account is active whatever its home Page's state: a pending, blocked or concurrently held drain stays on
+    // the durable marker for the next sign-in, the activation event or an administrator retry (S-2).
+    await drainUserActivation(crowi, userId);
   }
 
   // AC-7 (single-winner), final re-check: the fast-path check above (right

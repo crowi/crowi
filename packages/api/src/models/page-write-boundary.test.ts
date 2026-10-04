@@ -537,3 +537,43 @@ describe('Page write boundary', () => {
     await expect(writer.updateOne(crowi, { _id: new Types.ObjectId() }, { $unset: { pendingHistoryEntry: '' } })).resolves.toMatchObject({ matchedCount: 0 });
   });
 });
+
+describe('Page creation sites under the marker arm (RFC-0026 C, AC-21)', () => {
+  afterEach(async () => {
+    const { resetArmsForTest } = await import('src/test/page-write-helpers');
+    await resetArmsForTest();
+    await crowi.model('Page').deleteMany({ $or: [{ path: { $regex: '^/ac21/' } }, { 'creationReceipt.requestedPath': { $regex: '^/ac21/' } }] });
+  });
+
+  it('declares the Page create terminal and the draft create as two landed sites with one owning leaf each', () => {
+    const create = PAGE_WRITE_SITES.find((site) => site.key === 'packages/api/src/models/page.ts#createPage:create');
+    const draft = PAGE_WRITE_SITES.find((site) => site.key === 'packages/api/src/models/page.ts#createDraftPage:create');
+    expect({ create: create?.landed, createInterlocked: create?.interlocked, draft: draft?.landed, draftInterlocked: draft?.interlocked }).toEqual({
+      create: true,
+      createInterlocked: true,
+      draft: true,
+      draftInterlocked: true,
+    });
+    expect(create?.ownerLeaf).toBe('feature-rbac-phase4-hierarchy-operations');
+    expect(PAGE_WRITE_COMMANDS.find((command) => command.id === 'create-page')?.landed).toBe(true);
+  });
+
+  it('refuses an unknown creation profile, a forged system creation and a user creation naming someone else, before anything is written', async () => {
+    const { enableArmsForTest } = await import('src/test/page-write-helpers');
+    await enableArmsForTest('page-marker-producers');
+    const [user, other] = (await Fixture.generate('User', [
+      { name: 'Boundary Creator', username: `ac21-${new Types.ObjectId().toHexString()}`, email: `ac21-${new Types.ObjectId().toHexString()}@example.com` },
+      { name: 'Boundary Other', username: `ac21-${new Types.ObjectId().toHexString()}`, email: `ac21-${new Types.ObjectId().toHexString()}@example.com` },
+    ])) as never[];
+    const Page = crowi.model('Page');
+    const before = await Page.countDocuments({});
+    await expect(Page.createPage('/ac21/unknown', 'x', user, { creation: { kind: 'plugin' } as never })).rejects.toMatchObject({
+      name: PageWriteBoundaryError.name,
+    });
+    await expect(Page.createPage('/ac21/system', 'x', user, { creation: { kind: 'system', source: 'registration' } as never })).rejects.toMatchObject({
+      name: PageWriteBoundaryError.name,
+    });
+    await expect(Page.createPage('/ac21/other', 'x', user, { creation: creationFor(other) })).rejects.toMatchObject({ name: PageWriteBoundaryError.name });
+    expect(await Page.countDocuments({})).toBe(before);
+  });
+});

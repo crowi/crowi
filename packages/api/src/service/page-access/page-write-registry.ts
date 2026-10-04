@@ -169,7 +169,7 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     reachability: 'user',
     ownerLeaf: PHASE1_OPS,
     closure:
-      'base-pinned CAS of the user, maintenance or creation-seed context (exact command profile, both transitions null, seeded); staging, publish and reader reachability under the revision-staging arm',
+      'base-pinned CAS of the user, maintenance or creation-seed context (exact command profile, both transitions null, seeded), and the creation-publication CAS pinned to its own creation marker and generation; staging, publish and reader reachability under the revision-staging arm',
     landed: true,
     interlocked: true,
   }),
@@ -203,10 +203,10 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     reachability: 'user',
     ownerLeaf: PHASE3,
     closure:
-      'typed draft insert with its initial visibility fixed (no public-then-narrow), seeded through the creation profile of pushRevision; the pending-region marker is the hierarchy leaf',
+      'typed draft insert with its initial visibility fixed (no public-then-narrow); under page-marker-producers the insert is the hierarchy creation at its internal path under its own creation marker, published by the creation-publication profile of pushRevision',
     landed: true,
-    // The insert itself pins nothing: the hierarchy leaf's creation marker is what interlocks a creation.
-    interlocked: false,
+    // The creation marker interlocks the insert: nothing reads, fences or publishes it except its own creation.
+    interlocked: true,
   }),
   tombstone(
     terminal({
@@ -331,7 +331,10 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     writesPinnedFields: true,
     reachability: 'user',
     ownerLeaf: PHASE4,
-    closure: 'path unique index, initial pointer and fence, post-insert check; redirect stubs only after the marker has cleared',
+    closure:
+      'under page-marker-producers the insert is the hierarchy creation: internal path, creation marker and prepared receipt, published by the exact creation-publication CAS of pushRevision; redirect stubs keep the marker-null seed',
+    landed: true,
+    interlocked: true,
   }),
   terminal({
     key: 'packages/api/src/models/page.ts#purgeCollabLineage:updateOne',
@@ -413,6 +416,19 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     ownerLeaf: PHASE4,
     closure: 'hard delete with redirect-stub cleanup; redirectTo pinned and both transition fields null in the interlock',
   }),
+
+  siteWriter(
+    'service/page-access/hierarchy-creation.ts#fenceProvisionalCreation',
+    true,
+    'C-3 fence: generation + 1 and the fencing operation, pinned to the prepared receipt, its creation marker, the captured generation and no content pointer',
+    { ownerLeaf: PHASE4, interlocked: true },
+  ),
+  siteWriter(
+    'service/page-access/hierarchy-creation.ts#cancelHierarchyCreation',
+    true,
+    'C-4 cancel: cancelled receipt and generation + 1, pinned to the prepared receipt, its creation marker, the captured generation and no content pointer; the marker stays',
+    { ownerLeaf: PHASE4, interlocked: true },
+  ),
 
   // ---- page-history repair ----
   tombstone(
@@ -661,6 +677,26 @@ export const PAGE_CONTENT_COMMAND_PROFILES = {
  */
 export const PAGE_CREATION_SEED_PROFILE = ['revision', 'contentType', 'grant', 'grantedUsers', 'lastUpdateUser', 'updatedAt'] as const;
 
+/**
+ * The exact `$set` keys of a creation's publication: the one write that moves a Page from its internal path to the
+ * requested one with its seed, its first pointer, its initial visibility, the next generation and the cleared
+ * creation marker. Declared apart from the seed profile, which keeps refusing any row that carries a marker.
+ */
+export const PAGE_CREATION_PUBLICATION_PROFILE = [
+  'path',
+  'effectiveAccessPolicyId',
+  'authorizationPath',
+  'revision',
+  'contentType',
+  'grant',
+  'grantedUsers',
+  'lastUpdateUser',
+  'updatedAt',
+  'accessGeneration',
+  'accessPolicyTransition',
+  'creationReceipt.state',
+] as const;
+
 /** Everything a command does besides writing the Page row. All of it is bound to the same normalized page id. */
 export type PageWriteEffect =
   | 'page-update-event'
@@ -827,10 +863,11 @@ export const PAGE_WRITE_COMMANDS: readonly PageWriteCommand[] = [
     sites: ['packages/api/src/models/page.ts#createPage:create', 'packages/api/src/models/page.ts#pushRevision:updateOne'],
     staticName: 'createPage',
     ownerLeaf: PHASE4,
-    landed: false,
+    landed: true,
     liveness: 'live',
     effects: ['page-update-event', 'sequence-allocation'],
-    shape: 'insert with redirectTo and the initial pointer; redirect-stub creation is a profile of the same site',
+    shape:
+      'arm off / redirect stub: insert with redirectTo and the marker-null seed; page-marker-producers: internal-path insert under the creation marker, then the creation-publication $set (PAGE_CREATION_PUBLICATION_PROFILE)',
   },
   {
     id: 'create-draft',

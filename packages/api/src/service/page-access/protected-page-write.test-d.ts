@@ -13,8 +13,8 @@ import * as gateway from './protected-page-write';
 import {
   buildContentCommandSet,
   buildLifecycleOwnerCommandSet,
-  commitProtectedPageUpdate,
   type ContentCommandSet,
+  commitProtectedPageUpdate,
   type LifecycleEpoch,
   type LifecycleOwnerCommandSet,
   type ProtectedPageWriteGateway,
@@ -175,8 +175,8 @@ gateway.getProtectedPageWriteBaseEvidence({} as PageVersionEvidence);
 type MaintenanceBegun = Extract<Awaited<ReturnType<typeof gateway.beginMaintenancePageWrite>>, { kind: 'ok' }>;
 export type MaintenanceBaseIsOpaque = Expect<Equal<MaintenanceBegun['base'], ProtectedWriteBaseEvidence>>;
 export type MaintenanceBeginTakesNoActor = Expect<Equal<Parameters<typeof gateway.beginMaintenancePageWrite>, [Crowi, Types.ObjectId]>>;
-// A content write names whose write it is: exactly the user, maintenance and creation variants.
-export type ContextVariants = Expect<Equal<PageContentWriteContext['kind'], 'user' | 'maintenance' | 'creation'>>;
+// A content write names whose write it is: exactly the user, maintenance, creation-seed and creation-publication variants.
+export type ContextVariants = Expect<Equal<PageContentWriteContext['kind'], 'user' | 'maintenance' | 'creation' | 'creation-publication'>>;
 // @ts-expect-error no other variant exists
 export const otherContext: PageContentWriteContext['kind'] = 'system';
 // The maintenance rewrite builds its set from the base too: a caller-made epoch is refused for it as for any lifecycle owner.

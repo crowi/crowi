@@ -1,0 +1,688 @@
+import { randomBytes } from 'node:crypto';
+import { Types } from 'mongoose';
+import type Crowi from 'src/crowi';
+import { canonicalJson, isRecord, SnapshotIntegrityError, sha256Hex } from 'src/models/authorization-model-support';
+import {
+  type AuthorizationOperationDocument,
+  readAuthorizationOperationByIdentity,
+  readAuthorizationOperationPrimary,
+} from 'src/models/authorization-operation';
+import { canonicalizeBindings, isLowercaseObjectIdHex, type LowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
+import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
+import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
+import { snapshotOfEvidence } from '../page-authorization';
+import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence, readRequestAuthority } from '../page-authorization-evaluator';
+import { authorizePageMutation } from '../page-authorization-write';
+import { runPageEventCommand, toPageHistoryEventSource } from '../page-history/page-event-command';
+import {
+  authorizeStructuralPolicy,
+  listPolicyReferences,
+  type ResolvedAnchor,
+  readOwnAnchorPolicy,
+  readVerifiedBindings,
+  resolveNearestAnchor,
+  type StructuralTarget,
+  scanRegion,
+} from './anchor-resolver';
+import type { AuthorizationOperationPorts, DurableIntentEvidenceInspector } from './authorization-operation-types';
+import {
+  type AuthorizationOperationDispatcher,
+  type AuthorizationOperationResumer,
+  advanceOperationProgress,
+  beginAuthorizationOperation,
+  consumeFreshStartPermit,
+  createDefaultAuthorizationPorts,
+  createOperationHandle,
+  type DispatchContext,
+  type FreshStartPermit,
+  failAuthorizationOperationAfterConflict,
+  failAuthorizationOperationBeforeStart,
+  failAuthorizationOperationInvalidIntent,
+  inspectPolicyIntentEvidence,
+  type OperationHandle,
+  parseCommonIntent,
+  readPolicyEditIntent,
+  renewOperation,
+  runPolicyHeadStep,
+  type SettleResult,
+  settleOperationFromEvidence,
+} from './authorization-operations';
+import {
+  beginPointerOperation,
+  findOverlappingPendingTopology,
+  type OperationConfirmation,
+  type PointerExecution,
+  pointerTargetDigest,
+  readIntentBindings,
+  readIntentConfirmation,
+  reconcilePointerOperation,
+  resumeExpiredHierarchyHolder,
+  snapshotConfirmation,
+} from './pointer-operation';
+import { createSnapshot, type DestructiveReason, type UnvalidatedBinding, validatePageAccessBindings } from './policy-bindings';
+
+export { readPreparedPolicySnapshotRef as readPreparedPagePolicySnapshot } from './pointer-operation';
+
+/**
+ * The page policy commands leaf 7's routes call (P): set a Page's own policy (install it, reinstall a retained
+ * one, or replace its bindings) and remove it. Every request is identified by actor, command and idempotency key
+ * first: a request that already has an operation is answered from it — replayed or resumed — and is never judged
+ * again against state that moved since. Only a new request is authorized (READ, then MANAGE), validated and
+ * compared against the state the caller saw, and every refusal there writes nothing durable.
+ *
+ * Installing and removing an anchor move pointers across its region and run through the topology coordinator
+ * (`page-transition`). Replacing an existing anchor's bindings moves no pointer and runs as a `policy-edit` with
+ * a page scope. Nothing here is the HTTP mapping; leaf 7 owns that.
+ */
+
+export const PAGE_POLICY_PUT = 'pages.access.policy.put';
+export const PAGE_POLICY_DELETE = 'pages.access.policy.delete';
+
+export type InheritedSource = { policyId: string; headRevision: string };
+
+export type PageAccessPolicyConfirmation = { confirmDestructive?: boolean; confirmationDigest?: string; confirmationReason?: DestructiveReason };
+
+export type PageAccessPolicyPutAction = { kind: 'put'; bindings: UnvalidatedBinding[] } & PageAccessPolicyConfirmation &
+  ({ expectedRevision: null; expectedInheritedSource: InheritedSource } | { expectedRevision: string; expectedInheritedSource?: never });
+
+export type PageAccessPolicyDeleteAction = {
+  kind: 'delete';
+  expectedRevision: string;
+  expectedInheritedSource: InheritedSource;
+} & PageAccessPolicyConfirmation;
+
+export type PageAccessPolicyAction = PageAccessPolicyPutAction | PageAccessPolicyDeleteAction;
+
+export interface PageAccessPolicyCommandInput {
+  pageId: Types.ObjectId;
+  actorId: Types.ObjectId;
+  idempotencyKey: string;
+  action: PageAccessPolicyAction;
+  /** The edit channel recorded on the anchor's history entry. */
+  source?: string;
+  /** The dispatcher the request shares with the admin sweep; it carries the registered ports. */
+  dispatcher?: AuthorizationOperationDispatcher;
+}
+
+export type PageAccessPolicyCommandOutcome =
+  | { outcome: 'applied' | 'applied-then-superseded'; operationId: string; action: 'put' | 'delete'; policyId: string; policyRevision: string }
+  | { outcome: 'hidden' | 'not-found' | 'forbidden' }
+  | { outcome: 'pending'; operationId: string }
+  | { outcome: 'busy'; operationId?: string; retryAt?: string }
+  | { outcome: 'idempotency-conflict' }
+  | { outcome: 'invalid-request'; code: string; bindingErrors?: { index: number; code: string }[] }
+  | { outcome: 'failed'; code: string; replay: boolean; digest?: string; reason?: string }
+  | { outcome: 'internal-error' };
+
+const CONFIRMATION_DIGEST = /^[0-9a-f]{64}$/;
+const newOwner = (): string => `page-policy:${randomBytes(8).toString('hex')}`;
+
+const storedBinding = (b: UnvalidatedBinding): UnvalidatedBinding => ({ principalType: b.principalType, principalId: b.principalId, level: b.level });
+
+const bindingSortKey = (b: UnvalidatedBinding): string => JSON.stringify([b.principalType, b.principalId, b.level]);
+
+/** P-3: the fingerprint of the request as the caller wrote it — never of anything read for it. */
+export function pageAccessPolicyFingerprint(input: { pageId: Types.ObjectId; action: PageAccessPolicyAction }): string {
+  const { action } = input;
+  return sha256Hex(
+    canonicalJson({
+      pageId: objectIdHex(input.pageId),
+      action: action.kind,
+      bindings:
+        action.kind === 'put'
+          ? action.bindings.map(storedBinding).sort((a, b) => (bindingSortKey(a) < bindingSortKey(b) ? -1 : bindingSortKey(a) > bindingSortKey(b) ? 1 : 0))
+          : null,
+      expectedRevision: action.expectedRevision ?? null,
+      expectedInheritedSource: action.expectedInheritedSource
+        ? { policyId: action.expectedInheritedSource.policyId, headRevision: action.expectedInheritedSource.headRevision }
+        : null,
+      confirmDestructive: action.confirmDestructive === true,
+      confirmationDigest: action.confirmationDigest ?? null,
+      confirmationReason: action.confirmationReason ?? null,
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The state a request compares against
+// ---------------------------------------------------------------------------------------------
+
+export type PageAccessPolicyState =
+  | { kind: 'inherited'; page: PageVersionEvidence; effective: PolicySnapshotHead }
+  | { kind: 'explicit'; page: PageVersionEvidence; own: PolicySnapshotHead; inherited: ResolvedAnchor | null };
+
+/**
+ * P-2 / leaf 7 preview: whether the Page is an anchor now, the head it is compared at, and — for an anchor — the
+ * source a removal would land on, resolved with the Page itself ignored. `null` when the Page or a pointer it rests
+ * on cannot be read.
+ */
+export async function readPageAccessPolicyState(crowi: Crowi, pageId: Types.ObjectId): Promise<PageAccessPolicyState | null> {
+  let page: PageVersionEvidence | null;
+  try {
+    page = await loadRawPageVersionEvidence(crowi, pageId);
+  } catch (err) {
+    if (err instanceof PageEvidenceMalformedError) return null;
+    throw err;
+  }
+  if (!page || !page.effectiveAccessPolicyId) return null;
+  let own: PolicySnapshotHead | null;
+  try {
+    own = await readOwnAnchorPolicy(crowi, { _id: page.pageId, effectiveAccessPolicyId: page.effectiveAccessPolicyId });
+  } catch (err) {
+    if (err instanceof SnapshotIntegrityError) return null;
+    throw err;
+  }
+  if (own) {
+    const inherited = await resolveNearestAnchor(crowi, page.path, { ignoreAnchorPageIds: [objectIdHex(page.pageId)] });
+    return { kind: 'explicit', page, own, inherited: inherited.kind === 'ok' ? inherited.anchor : null };
+  }
+  const effective = await readCurrentPolicy(crowi, page.effectiveAccessPolicyId);
+  return effective ? { kind: 'inherited', page, effective } : null;
+}
+
+const sameSource = (head: PolicySnapshotHead | null, source: InheritedSource): boolean =>
+  !!head && objectIdHex(head._id) === source.policyId && head.headRevision === source.headRevision;
+
+// ---------------------------------------------------------------------------------------------
+// The command
+// ---------------------------------------------------------------------------------------------
+
+function mapStoredSuccess(result: unknown): PageAccessPolicyCommandOutcome | null {
+  if (!isRecord(result) || 'failure' in result) return null;
+  if (result.kind !== 'applied' && result.kind !== 'applied-then-superseded') return null;
+  if (!isLowercaseObjectIdHex(result.operationId) || !isLowercaseObjectIdHex(result.policyId) || !isLowercaseObjectIdHex(result.policyRevision)) return null;
+  if (result.action !== 'put' && result.action !== 'delete') return null;
+  return {
+    outcome: result.kind,
+    operationId: result.operationId as string,
+    action: result.action,
+    policyId: result.policyId as string,
+    policyRevision: result.policyRevision as string,
+  };
+}
+
+const failureCodeOf = (result: unknown): string | null =>
+  isRecord(result) && isRecord(result.failure) && typeof result.failure.code === 'string' ? result.failure.code : null;
+
+interface StartRequest {
+  kind: 'page-transition' | 'policy-edit';
+  command: string;
+  fingerprint: string;
+  intent: Record<string, unknown>;
+}
+
+type ExecutorResult = PointerExecution;
+
+async function executeHeld(
+  crowi: Crowi,
+  operation: AuthorizationOperationDocument,
+  token: string,
+  context: DispatchContext,
+  permit: FreshStartPermit | null,
+): Promise<ExecutorResult> {
+  if (operation.kind === 'policy-edit') return executePagePolicyEdit(crowi, operation, token, context, permit);
+  return permit ? beginPointerOperation(crowi, operation, token, permit, context) : reconcilePointerOperation(crowi, operation, token, context);
+}
+
+/** Accept one request (or reach the operation its key already names) and drive it as far as it goes now. */
+async function startOperation(crowi: Crowi, input: PageAccessPolicyCommandInput, request: StartRequest): Promise<PageAccessPolicyCommandOutcome> {
+  const begun = await beginAuthorizationOperation(crowi, {
+    kind: request.kind,
+    actorKey: objectIdHex(input.actorId),
+    command: request.command,
+    idempotencyKey: input.idempotencyKey,
+    requestFingerprint: request.fingerprint,
+    intent: request.intent,
+    owner: newOwner(),
+  });
+  switch (begun.kind) {
+    case 'invalid-envelope':
+      return { outcome: 'invalid-request', code: begun.code };
+    case 'idempotency-conflict':
+      return { outcome: 'idempotency-conflict' };
+    case 'busy':
+      return { outcome: 'busy', operationId: objectIdHex(begun.operationId), retryAt: begun.retryAt.toISOString() };
+    case 'replay': {
+      if (begun.state === 'failed') {
+        const code = failureCodeOf(begun.result);
+        return code ? { outcome: 'failed', code, replay: true } : { outcome: 'internal-error' };
+      }
+      return mapStoredSuccess(begun.result) ?? { outcome: 'internal-error' };
+    }
+    case 'created':
+    case 'resume': {
+      const dispatcher = input.dispatcher;
+      const context: DispatchContext = {
+        ports: dispatcher?.ports ?? createDefaultAuthorizationPorts(),
+        portNotRegistered: () => undefined,
+      };
+      const permit = begun.kind === 'created' ? begun.freshStartPermit : null;
+      const executed = await executeHeld(crowi, begun.operation, begun.token, context, permit);
+      const operationId = objectIdHex(begun.operation._id);
+      const stored = await readAuthorizationOperationPrimary(crowi, begun.operation._id);
+      if (executed.outcome === 'completed') return mapStoredSuccess(stored?.result) ?? { outcome: 'internal-error' };
+      if (executed.outcome === 'failed') {
+        const code = failureCodeOf(stored?.result);
+        if (!code) return { outcome: 'internal-error' };
+        return { outcome: 'failed', code, replay: false, ...(executed.details ?? {}) };
+      }
+      return { outcome: 'pending', operationId };
+    }
+  }
+}
+
+/** READ then MANAGE on the Page, before anything durable. Hidden and not-found are told apart only as the read decision tells them. */
+async function authorizeManage(
+  crowi: Crowi,
+  input: { page: PageVersionEvidence | null; actorId: Types.ObjectId },
+): Promise<{ ok: true } | { ok: false; outcome: 'hidden' | 'not-found' | 'forbidden' }> {
+  const page = input.page;
+  if (!page || page.redirectTo !== null) return { ok: false, outcome: 'not-found' };
+  const snapshot = snapshotOfEvidence(page);
+  const read = await authorizePageMutation(crowi, snapshot, input.actorId, 'read');
+  if (read !== 'allow') return { ok: false, outcome: 'hidden' };
+  const manage = await authorizePageMutation(crowi, snapshot, input.actorId, 'manage');
+  if (manage === 'deny-forbidden') return { ok: false, outcome: 'forbidden' };
+  if (manage !== 'allow') return { ok: false, outcome: 'hidden' };
+  return { ok: true };
+}
+
+/** R-3 at the request: the actor holds MANAGE over every pre-change policy in the anchor's region (nested anchors excluded). */
+async function authorizeRegion(crowi: Crowi, input: { page: PageVersionEvidence; actorId: Types.ObjectId }): Promise<'allow' | 'forbidden' | 'unavailable'> {
+  const heads = new Map<string, PolicySnapshotHead>();
+  let after: Types.ObjectId | null = null;
+  for (;;) {
+    const batch = await scanRegion(crowi, { rootPath: input.page.path, rootPageId: input.page.pageId, excludeNestedAnchors: true, after });
+    for (const member of batch.members) {
+      // A member without a pointer is the operation's to report (recovery-required); it gives no policy to authorize against.
+      if (member.kind !== 'page' || !member.effectiveAccessPolicyId) continue;
+      const key = objectIdHex(member.effectiveAccessPolicyId);
+      if (heads.has(key)) continue;
+      const head = await readCurrentPolicy(crowi, member.effectiveAccessPolicyId);
+      if (!head) return 'unavailable';
+      heads.set(key, head);
+    }
+    if (!batch.next) break;
+    after = batch.next;
+  }
+  const targets: StructuralTarget[] = [...heads.values()].map((policy) => ({ policy }));
+  const decided = await authorizeStructuralPolicy(crowi, { actorId: input.actorId, targets });
+  if (decided.kind === 'allow') return 'allow';
+  return decided.kind === 'unavailable' ? 'unavailable' : 'forbidden';
+}
+
+const confirmationOf = (action: PageAccessPolicyAction, digest: string | null): OperationConfirmation =>
+  action.confirmDestructive === true &&
+  typeof action.confirmationDigest === 'string' &&
+  action.confirmationReason !== undefined &&
+  (digest === null || action.confirmationDigest === digest)
+    ? { destructive: true, digest: action.confirmationDigest, reason: action.confirmationReason }
+    : { destructive: false };
+
+/**
+ * The one entrance leaf 7 calls (I-1): put or delete a Page's own policy. See the module comment for the order;
+ * every refusal before `beginAuthorizationOperation` creates no operation, snapshot or marker.
+ */
+export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAccessPolicyCommandInput): Promise<PageAccessPolicyCommandOutcome> {
+  if (readRequestAuthority(crowi).mode !== 'model') return { outcome: 'failed', code: 'policy-model-required', replay: false };
+  const { action } = input;
+  if (action.confirmationDigest !== undefined && !CONFIRMATION_DIGEST.test(action.confirmationDigest))
+    return { outcome: 'invalid-request', code: 'confirmation-digest' };
+  const command = action.kind === 'put' ? PAGE_POLICY_PUT : PAGE_POLICY_DELETE;
+  const fingerprint = pageAccessPolicyFingerprint({ pageId: input.pageId, action });
+
+  // A request whose key already names an operation is answered by that operation, whatever the state reads now.
+  const existing = await readAuthorizationOperationByIdentity(crowi, { actorKey: objectIdHex(input.actorId), command, idempotencyKey: input.idempotencyKey });
+  if (existing) {
+    if (existing.requestFingerprint !== fingerprint) return { outcome: 'idempotency-conflict' };
+    return startOperation(crowi, input, {
+      kind: existing.kind === 'policy-edit' ? 'policy-edit' : 'page-transition',
+      command,
+      fingerprint,
+      intent: isRecord(existing.intent) ? existing.intent : {},
+    });
+  }
+
+  // A new request: READ, then MANAGE.
+  let page: PageVersionEvidence | null;
+  try {
+    page = await loadRawPageVersionEvidence(crowi, input.pageId);
+  } catch (err) {
+    if (err instanceof PageEvidenceMalformedError) return { outcome: 'hidden' };
+    throw err;
+  }
+  const authorized = await authorizeManage(crowi, { page, actorId: input.actorId });
+  if (!authorized.ok) return { outcome: authorized.outcome };
+  const evidence = page as PageVersionEvidence;
+
+  // PUT validates its bindings before anything else is compared.
+  let validated: Awaited<ReturnType<typeof validatePageAccessBindings>> | null = null;
+  if (action.kind === 'put') {
+    validated = await validatePageAccessBindings(crowi, action.bindings);
+    if (validated.kind === 'invalid')
+      return { outcome: 'invalid-request', code: 'validation-error', bindingErrors: validated.errors.map((e) => ({ index: e.index, code: e.code })) };
+    if (validated.kind === 'limit-exceeded')
+      return { outcome: 'invalid-request', code: 'validation-error', bindingErrors: [{ index: validated.limit, code: 'limit-exceeded' }] };
+  }
+
+  const state = await readPageAccessPolicyState(crowi, input.pageId);
+  if (!state) return { outcome: 'hidden' };
+
+  // The gate: another topology holding it is given one bounded chance to finish; a live holder means busy, and no operation is created.
+  if (action.kind === 'delete' || action.expectedRevision === null) {
+    if ((await readPointerOperationGate(crowi)).operationId) {
+      if (input.dispatcher) await resumeExpiredHierarchyHolder(crowi, input.dispatcher);
+      const after = await readPointerOperationGate(crowi);
+      if (after.operationId) return { outcome: 'busy', operationId: objectIdHex(after.operationId) };
+    }
+    // A pending topology still owing work over an overlapping region (its strict barrier, its release) is waited for.
+    const overlapping = await findOverlappingPendingTopology(crowi, evidence.path);
+    if (overlapping) return { outcome: 'busy', operationId: objectIdHex(overlapping) };
+  }
+
+  const audit = null;
+  const source = input.source ?? 'system';
+  const pageHex = objectIdHex(input.pageId);
+
+  if (action.kind === 'put' && action.expectedRevision !== null) {
+    // Replace the bindings of the Page's own policy.
+    if (state.kind !== 'explicit' || state.own.headRevision !== action.expectedRevision)
+      return { outcome: 'failed', code: 'policy-revision-stale', replay: false };
+    const policyHex = objectIdHex(state.own._id);
+    const ok = validated as Extract<NonNullable<typeof validated>, { kind: 'ok' }>;
+    return startOperation(crowi, input, {
+      kind: 'policy-edit',
+      command,
+      fingerprint,
+      intent: {
+        version: 1,
+        mode: 'replace',
+        policy: { policyId: policyHex, policyRevision: objectIdHex(new Types.ObjectId()), expectedHeadRevision: state.own.headRevision },
+        bindings: ok.bindings.map(storedBinding),
+        confirmation: confirmationOf(action, ok.digest),
+        anchor: { pageId: pageHex, actorId: objectIdHex(input.actorId), source },
+        audit,
+        invalidation: { kind: 'policy', policyId: policyHex },
+      },
+    });
+  }
+
+  if (action.kind === 'put') {
+    // Install (or reinstall a retained policy): the Page is not an anchor now, and its effective source is the one the caller saw.
+    if (state.kind !== 'inherited' || !sameSource(state.effective, action.expectedInheritedSource as InheritedSource)) {
+      return { outcome: 'failed', code: 'policy-revision-stale', replay: false };
+    }
+    const retained = await readPolicyByScope(crowi, { kind: 'page', anchorPageId: input.pageId });
+    if (retained) {
+      // R-4: a retained policy still referenced elsewhere (trash, stubs, other Pages) needs MANAGE over its head too.
+      const references = await listPolicyReferences(crowi, { policyId: retained._id, excludePageId: input.pageId, limit: 1 });
+      if (references.count > 0) {
+        const decided = await authorizeStructuralPolicy(crowi, { actorId: input.actorId, targets: [{ policy: retained }] });
+        if (decided.kind === 'deny') return { outcome: 'forbidden' };
+        if (decided.kind === 'unavailable') return { outcome: 'hidden' };
+      }
+    }
+    const region = await authorizeRegion(crowi, { page: evidence, actorId: input.actorId });
+    if (region === 'forbidden') return { outcome: 'forbidden' };
+    if (region === 'unavailable') return { outcome: 'hidden' };
+
+    const ok = validated as Extract<NonNullable<typeof validated>, { kind: 'ok' }>;
+    const policyId = retained?._id ?? new Types.ObjectId();
+    const policyRevision = objectIdHex(new Types.ObjectId()) as LowercaseObjectIdHex;
+    const mode = 'install';
+    return startOperation(crowi, input, {
+      kind: 'page-transition',
+      command,
+      fingerprint,
+      intent: {
+        version: 1,
+        mode,
+        transition: {
+          kind: 'pointer',
+          targetDigest: pointerTargetDigest({ mode, anchorPageId: input.pageId, anchorPath: evidence.path, targetPolicyId: policyId }),
+          region: { kind: 'path-prefix', prefix: evidence.path },
+        },
+        pointer: {
+          anchorPageId: pageHex,
+          anchorPath: evidence.path,
+          targetPolicyId: objectIdHex(policyId),
+          targetHeadRevision: policyRevision,
+          newPolicy: !retained,
+          expected: {
+            anchorPolicyId: null,
+            anchorHeadRevision: null,
+            inheritedPolicyId: objectIdHex(state.effective._id),
+            inheritedHeadRevision: state.effective.headRevision,
+          },
+          removalDigest: null,
+          actorId: objectIdHex(input.actorId),
+          source,
+          historyAction: 'install',
+        },
+        policy: { policyId: objectIdHex(policyId), policyRevision, expectedHeadRevision: retained?.headRevision ?? null },
+        bindings: ok.bindings.map(storedBinding),
+        confirmation: confirmationOf(action, ok.digest),
+        audit,
+        invalidation: { kind: 'policy', policyId: objectIdHex(policyId) },
+      },
+    });
+  }
+
+  // Remove: the Page is an anchor at the caller's revision, and the source it would land on is the one the caller saw.
+  if (state.kind !== 'explicit' || state.own.headRevision !== action.expectedRevision || !state.inherited) {
+    return { outcome: 'failed', code: 'policy-revision-stale', replay: false };
+  }
+  if (!sameSource(state.inherited.policy, action.expectedInheritedSource)) return { outcome: 'failed', code: 'policy-revision-stale', replay: false };
+  const inheritedBindings = await readVerifiedBindings(crowi, state.inherited.policy);
+  if (!inheritedBindings) return { outcome: 'hidden' };
+  const removalDigest = canonicalizeBindings(inheritedBindings).digest;
+  const target = state.inherited.policy;
+  const mode = 'remove';
+  return startOperation(crowi, input, {
+    kind: 'page-transition',
+    command,
+    fingerprint,
+    intent: {
+      version: 1,
+      mode,
+      transition: {
+        kind: 'pointer',
+        targetDigest: pointerTargetDigest({ mode, anchorPageId: input.pageId, anchorPath: evidence.path, targetPolicyId: target._id }),
+        region: { kind: 'path-prefix', prefix: evidence.path },
+      },
+      pointer: {
+        anchorPageId: pageHex,
+        anchorPath: evidence.path,
+        targetPolicyId: objectIdHex(target._id),
+        targetHeadRevision: target.headRevision,
+        newPolicy: false,
+        expected: {
+          anchorPolicyId: objectIdHex(state.own._id),
+          anchorHeadRevision: state.own.headRevision,
+          inheritedPolicyId: objectIdHex(target._id),
+          inheritedHeadRevision: target.headRevision,
+        },
+        removalDigest,
+        actorId: objectIdHex(input.actorId),
+        source,
+        historyAction: 'remove',
+      },
+      confirmation: confirmationOf(action, removalDigest),
+      audit,
+      invalidation: { kind: 'policy', policyId: objectIdHex(state.own._id) },
+    },
+  });
+}
+
+/** Leaf 7's install entry: a PUT against an inherited Page. */
+export function installAnchorCommand(
+  crowi: Crowi,
+  input: Omit<PageAccessPolicyCommandInput, 'action'> & { action: Extract<PageAccessPolicyPutAction, { expectedRevision: null }> },
+): Promise<PageAccessPolicyCommandOutcome> {
+  return writePageAccessPolicyCommand(crowi, input);
+}
+
+/** Leaf 7's removal entry: a DELETE of the Page's own policy, landing on the inherited source the caller saw. */
+export function removeAnchorCommand(
+  crowi: Crowi,
+  input: Omit<PageAccessPolicyCommandInput, 'action'> & { action: PageAccessPolicyDeleteAction },
+): Promise<PageAccessPolicyCommandOutcome> {
+  return writePageAccessPolicyCommand(crowi, input);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Replacing an anchor's bindings (policy-edit, page scope)
+// ---------------------------------------------------------------------------------------------
+
+type PagePolicyEditIntent = {
+  policyId: Types.ObjectId;
+  policyRevision: LowercaseObjectIdHex;
+  expectedHeadRevision: LowercaseObjectIdHex | null;
+  bindings: UnvalidatedBinding[];
+  confirmation: OperationConfirmation;
+  pageId: Types.ObjectId;
+  actorId: Types.ObjectId;
+  source: string;
+};
+
+function readPagePolicyEditIntent(operation: Pick<AuthorizationOperationDocument, 'intent'>): PagePolicyEditIntent | null {
+  const policy = readPolicyEditIntent(operation);
+  const intent = operation.intent;
+  if (!policy || !isRecord(intent) || intent.mode !== 'replace' || !isRecord(intent.anchor)) return null;
+  const bindings = readIntentBindings(intent.bindings);
+  const confirmation = readIntentConfirmation(intent.confirmation);
+  if (!bindings || !confirmation) return null;
+  if (!isLowercaseObjectIdHex(intent.anchor.pageId) || !isLowercaseObjectIdHex(intent.anchor.actorId)) return null;
+  return {
+    policyId: policy.policyId,
+    policyRevision: policy.policyRevision as LowercaseObjectIdHex,
+    expectedHeadRevision: policy.expectedHeadRevision as LowercaseObjectIdHex | null,
+    bindings,
+    confirmation,
+    pageId: new Types.ObjectId(intent.anchor.pageId as string),
+    actorId: new Types.ObjectId(intent.anchor.actorId as string),
+    source: typeof intent.anchor.source === 'string' ? intent.anchor.source : 'system',
+  };
+}
+
+/** Whether a stored policy-edit operation is a page policy replacement (as opposed to the root replacement). */
+export const isPagePolicyEdit = (operation: Pick<AuthorizationOperationDocument, 'command' | 'intent'>): boolean =>
+  operation.command === PAGE_POLICY_PUT && isRecord(operation.intent) && operation.intent.mode === 'replace';
+
+/** S-3 for a replacement: the anchor's history entry, written once (its operation id makes a resend idempotent). */
+async function recordReplacement(handle: OperationHandle, edit: PagePolicyEditIntent): Promise<'done' | 'pending' | 'lease-lost'> {
+  if (handle.progress.historyRecorded === true) return 'done';
+  // A Page that is no longer this policy's anchor (removed or moved since) has no entry to carry: the head is what changed.
+  const current = await loadRawPageVersionEvidence(handle.crowi, edit.pageId).catch(() => null);
+  if (!current || !current.effectiveAccessPolicyId?.equals(edit.policyId) || current.redirectTo !== null) {
+    const recorded = await advanceOperationProgress(handle, { historyRecorded: true });
+    return recorded === 'recorded' ? 'done' : 'lease-lost';
+  }
+  const outcome = await runPageEventCommand(handle.crowi, {
+    pageId: edit.pageId,
+    actor: edit.actorId,
+    source: toPageHistoryEventSource(edit.source),
+    operationId: objectIdHex(handle.id),
+    plan: (snapshot) =>
+      snapshot
+        ? {
+            decision: 'write',
+            expected: { redirectTo: null, effectiveAccessPolicyId: edit.policyId },
+            set: {},
+            event: { kind: 'access_policy_changed', payload: { action: 'replace', operationId: objectIdHex(handle.id) } },
+          }
+        : { decision: 'noop', reason: 'gone' },
+  });
+  if (outcome.status === 'committed' || outcome.status === 'not-found' || outcome.status === 'noop') {
+    const recorded = await advanceOperationProgress(handle, { historyRecorded: true });
+    return recorded === 'recorded' ? 'done' : 'lease-lost';
+  }
+  return 'pending';
+}
+
+function pagePolicyResults(handle: OperationHandle, edit: PagePolicyEditIntent): { applied: SettleResult; appliedSuperseded: SettleResult } {
+  const base = { operationId: objectIdHex(handle.id), action: 'put', policyId: objectIdHex(edit.policyId), policyRevision: edit.policyRevision };
+  return { applied: { kind: 'applied', ...base }, appliedSuperseded: { kind: 'applied-then-superseded', ...base } };
+}
+
+async function executePagePolicyEdit(
+  crowi: Crowi,
+  operation: AuthorizationOperationDocument,
+  token: string,
+  context: DispatchContext,
+  permit: FreshStartPermit | null,
+): Promise<ExecutorResult> {
+  const edit = readPagePolicyEditIntent(operation);
+  const common = parseCommonIntent(operation.intent);
+  if (!edit || !common.ok) {
+    const failed = await failAuthorizationOperationInvalidIntent(crowi, operation, token, 'page-policy-intent-invalid');
+    return { outcome: failed === 'failed' ? 'failed' : 'lease-lost', details: null };
+  }
+  const handle = createOperationHandle(crowi, operation, token);
+  const fail = async (code: string, details?: { digest?: string; reason?: string }): Promise<ExecutorResult> => {
+    let outcome: 'failed' | 'must-resume' | 'lease-lost' = 'must-resume';
+    if (permit) outcome = await failAuthorizationOperationBeforeStart(crowi, handle.operation, token, permit, async () => ({ kind: 'absent' }), { code });
+    if (outcome === 'must-resume') outcome = await failAuthorizationOperationAfterConflict(crowi, handle.id, token, inspectPolicyIntentEvidence, { code });
+    if (outcome === 'failed') return { outcome: 'failed', details: details ?? null };
+    return { outcome: outcome === 'lease-lost' ? 'lease-lost' : 'pending', details: null };
+  };
+  const finish = async (): Promise<ExecutorResult> => {
+    const history = await recordReplacement(handle, edit);
+    if (history !== 'done') return { outcome: history === 'lease-lost' ? 'lease-lost' : 'pending', details: null };
+    const settled = await settleOperationFromEvidence(handle, context, inspectPolicyIntentEvidence, {
+      preparedOnly: 'resume',
+      results: pagePolicyResults(handle, edit),
+    });
+    if (settled.kind === 'succeeded') return { outcome: 'completed', details: null };
+    if (settled.kind === 'failed') return { outcome: 'failed', details: null };
+    return { outcome: settled.kind === 'lease-lost' ? 'lease-lost' : 'pending', details: null };
+  };
+
+  const evidence = permit ? { kind: 'absent' as const } : await inspectPolicyIntentEvidence(crowi, operation);
+  if (evidence.kind === 'applied-current' || evidence.kind === 'applied-superseded') return finish();
+
+  const validation = await validatePageAccessBindings(crowi, edit.bindings);
+  if (validation.kind !== 'ok') return fail('validation-error');
+  if (permit) consumeFreshStartPermit(permit);
+  if ((await renewOperation(handle)) === 'lease-lost') return { outcome: 'lease-lost', details: null };
+  const snapshot = await createSnapshot(crowi, {
+    policyId: edit.policyId,
+    policyRevision: edit.policyRevision,
+    ownerOperationId: handle.id,
+    expectedHeadRevision: edit.expectedHeadRevision,
+    bindings: validation.bindings,
+    scope: { kind: 'page', anchorPageId: edit.pageId },
+    confirmation: snapshotConfirmation(edit.confirmation),
+  });
+  if (snapshot.kind === 'destructive-confirmation-required')
+    return fail('destructive-confirmation-required', { digest: snapshot.digest, reason: snapshot.reason });
+  if (snapshot.kind === 'conflict') return fail('policy-snapshot-conflict');
+
+  if ((await renewOperation(handle)) === 'lease-lost') return { outcome: 'lease-lost', details: null };
+  const published = await runPolicyHeadStep(handle, { policyId: edit.policyId, expectedHeadRevision: edit.expectedHeadRevision, ref: snapshot.ref });
+  switch (published.kind) {
+    case 'published':
+    case 'applied-superseded':
+      return finish();
+    case 'stale-prepared':
+      return fail('policy-revision-stale');
+    case 'invalid-snapshot':
+      return fail('policy-snapshot-invalid');
+    case 'recovery-required':
+      return { outcome: 'pending', details: null };
+    case 'lease-lost':
+      return { outcome: 'lease-lost', details: null };
+  }
+}
+
+/** The resumer the dispatcher registers for page policy replacements (`policy-edit` under the page put command). */
+export function createPagePolicyEditResumer(options: { ports?: AuthorizationOperationPorts } = {}): AuthorizationOperationResumer {
+  const inspect: DurableIntentEvidenceInspector = inspectPolicyIntentEvidence;
+  return {
+    inspectDurableIntentEvidence: inspect,
+    async resume(crowi, operation, token, context) {
+      const effective = context ?? { ports: options.ports ?? createDefaultAuthorizationPorts(), portNotRegistered: () => undefined };
+      return (await executePagePolicyEdit(crowi, operation, token, effective, null)).outcome;
+    },
+  };
+}

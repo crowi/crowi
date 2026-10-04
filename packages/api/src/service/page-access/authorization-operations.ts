@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
+import { CREATION_MARKER_KIND } from 'src/models/access-components';
 import { guarded, isObjectId } from 'src/models/authorization-model-support';
 import {
+  AUTHORIZATION_OPERATION_LEASE_MS,
   type AuthorizationOperationDocument,
   type AuthorizationOperationKind,
-  AUTHORIZATION_OPERATION_LEASE_MS,
   type BeginAuthorizationOperationInput,
   beginAuthorizationOperationRow,
   failAuthorizationOperationInvalidIntent as failInvalidIntentRow,
@@ -23,8 +24,9 @@ import {
 import { isLowercaseObjectIdHex } from 'src/models/page-access-canonical';
 import { readCurrentPolicy, swapHead } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
-import { type ActorCasResult, type AcceptedActorCas, reconcileActorRelations } from 'src/models/user-authorization-state';
+import { type AcceptedActorCas, type ActorCasResult, reconcileActorRelations } from 'src/models/user-authorization-state';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
+import { getActivationSnapshot } from './activation-snapshot';
 import type {
   AuditAppender,
   AuthorizationOperationPorts,
@@ -36,9 +38,9 @@ import type {
 } from './authorization-operation-types';
 import { markerFenceMatches, markerOwnedBy, readPageTransitionIntent, repairTerminalPageTransition } from './page-transition';
 import type { CompletePolicySnapshotRef } from './policy-bindings';
-import { getActivationSnapshot } from './activation-snapshot';
 import { sweepStagedRevisions } from './revision-staging';
 
+export type { AuthorizationOperationKind, BeginAuthorizationOperationInput, LeaseOwnerIdentity } from 'src/models/authorization-operation';
 export type {
   AuditAppender,
   AuthorizationOperationPorts,
@@ -49,7 +51,6 @@ export type {
   PointerFinal,
   PointerFinalResolver,
 } from './authorization-operation-types';
-export type { AuthorizationOperationKind, BeginAuthorizationOperationInput, LeaseOwnerIdentity } from 'src/models/authorization-operation';
 
 /**
  * The audited authorization operation service: accepting an operation exactly once, keeping its lease,
@@ -966,7 +967,11 @@ async function sweepMarkersStage(
 ): Promise<SweepStageCursor<{ operationId: Types.ObjectId; pageId: Types.ObjectId }>> {
   if (cursor.done) return cursor;
   const Page = state.crowi.model('Page');
-  const filter: Record<string, unknown> = { 'accessPolicyTransition.operationId': { $exists: true } };
+  // A creation marker names its creation, not an operation: the creation's own sweep handles it, never the generic repair.
+  const filter: Record<string, unknown> = {
+    'accessPolicyTransition.operationId': { $exists: true },
+    'accessPolicyTransition.kind': { $ne: CREATION_MARKER_KIND },
+  };
   if (cursor.after) {
     filter.$or = [
       { 'accessPolicyTransition.operationId': { $gt: cursor.after.operationId } },

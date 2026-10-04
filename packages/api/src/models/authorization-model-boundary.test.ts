@@ -3,20 +3,20 @@ import path from 'node:path';
 import mongoose from 'mongoose';
 import { clearCollections, collectionOf, makeUser, newId } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
+import * as activationModule from './authorization-activation-state';
+import * as auditModule from './authorization-audit-event';
+import { AuthorizationModelError, AuthorizationModelOperationalError } from './authorization-model-support';
+import * as operationModule from './authorization-operation';
 import * as grantModule from './page-access-grant';
-import * as manifestModule from './page-access-snapshot-manifest';
 import * as policyModule from './page-access-policy';
+import * as manifestModule from './page-access-snapshot-manifest';
 import * as claimModule from './page-link-claim';
 import * as roleModule from './role';
-import * as membershipModule from './role-membership';
-import * as operationModule from './authorization-operation';
-import * as stateModule from './user-authorization-state';
-import * as auditModule from './authorization-audit-event';
 import * as externalKeyModule from './role-external-key';
 import * as externalKeyWriteModule from './role-external-key-write-state';
+import * as membershipModule from './role-membership';
 import * as userModule from './user';
-import * as activationModule from './authorization-activation-state';
-import { AuthorizationModelError, AuthorizationModelOperationalError } from './authorization-model-support';
+import * as stateModule from './user-authorization-state';
 
 const authorizationModelNames = [
   'Role',
@@ -252,13 +252,16 @@ describe('authorization model boundary', () => {
 
   it('exposes exactly readCurrentPolicy readPolicyByScope and readPolicyHeadsByPrincipals for policy reads without exposing the policy model', () => {
     const reads = exportsOf(policyModule).filter((name) => name.startsWith('read'));
-    expect(reads).toEqual(['readCurrentPolicy', 'readPolicyByScope', 'readPolicyHeadsByPrincipals']);
+    // The hierarchy operations add one more head read: the page-scope policies of given anchor Pages, for the region scan.
+    expect(reads).toEqual(['readCurrentPolicy', 'readPageScopePoliciesByAnchors', 'readPolicyByScope', 'readPolicyHeadsByPrincipals']);
     expect(exportsOf(policyModule)).toEqual([
       'ensurePageAccessPolicyIndexes',
       'insertHeadedPolicy',
       'readCurrentPolicy',
+      'readPageScopePoliciesByAnchors',
       'readPolicyByScope',
       'readPolicyHeadsByPrincipals',
+      'scanPageScopePolicies',
       'scanPolicyHeadsForInventory',
       'swapHead',
     ]);
@@ -331,6 +334,7 @@ describe('authorization model boundary', () => {
       'failAuthorizationOperationInvalidIntent',
       'findExpiredPendingOperations',
       'findPendingMutationOperationPrimary',
+      'listPendingPathPrefixOperations',
       'markRecoveryRequired',
       'readAuthorizationOperationByIdentity',
       'readAuthorizationOperationPrimary',

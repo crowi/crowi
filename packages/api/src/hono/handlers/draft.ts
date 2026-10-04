@@ -42,6 +42,7 @@ import { isDraftHiddenFrom, isValidObjectId, toISOStringOrNull } from 'src/util/
 
 import type { CrowiHonoBindings } from '../app';
 import { applyScope } from '../middleware/require-scope';
+import { creationConflictBody, creationPendingBody } from './page-creation-responses';
 
 const debug = Debug('crowi:hono:handlers:draft');
 
@@ -155,6 +156,13 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         if (created.kind === 'created') {
           debug('createDraft created draft page', { pageId: created.page._id.toString(), path });
           return c.json({ pageId: created.page._id.toString() }, 201);
+        }
+
+        // Under page-marker-producers the draft was accepted at its internal path and did not publish now. It is
+        // never removed to compensate: its author resumes or cancels it by id.
+        if (created.kind === 'not-published') {
+          if (created.reason === 'pending') return c.json(creationPendingBody(created.pageId), 202);
+          return c.json(creationConflictBody(created.reason, created.pageId), 409);
         }
 
         // The draft was inserted but its seed failed. Only a seed that definitely did not land leaves a Page with

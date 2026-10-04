@@ -1,15 +1,17 @@
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
-import { AuthorizationModelError } from 'src/models/authorization-model-support';
 import { ensureAuthorizationAuditEventIndexes } from 'src/models/authorization-audit-event';
+import { AuthorizationModelError } from 'src/models/authorization-model-support';
 import { ensureAuthorizationOperationIndexes } from 'src/models/authorization-operation';
+import { ensurePageIndexes } from 'src/models/page';
 import { type LowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
 import { ensurePageAccessGrantIndexes, readCurrentPolicyGrants, SnapshotIntegrityError } from 'src/models/page-access-grant';
 import { ensurePageAccessPolicyIndexes, insertHeadedPolicy, type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
 import { ensurePageAccessSnapshotManifestIndexes } from 'src/models/page-access-snapshot-manifest';
-import { ensurePageIndexes } from 'src/models/page';
 import { ensurePageLinkClaimIndexes } from 'src/models/page-link-claim';
-import { ensureEveryoneRoleAtBoot, ensureRoleIndexes, readEveryoneRole, RoleHealthError } from 'src/models/role';
+import { ensurePageSearchWorkIndexes } from 'src/models/page-search-work';
+import { ensurePointerOperationGateIndexes } from 'src/models/pointer-operation-gate';
+import { ensureEveryoneRoleAtBoot, ensureRoleIndexes, RoleHealthError, readEveryoneRole } from 'src/models/role';
 import { ensureRoleExternalKeyIndexes } from 'src/models/role-external-key';
 import { ensureRoleExternalKeyWriteStateIndexes } from 'src/models/role-external-key-write-state';
 import { ensureRoleMembershipIndexes } from 'src/models/role-membership';
@@ -87,6 +89,8 @@ export async function ensureAccessPolicyBootstrap(crowi: Crowi): Promise<AccessP
   await ensureAuthorizationOperationIndexes(crowi);
   await ensureAuthorizationAuditEventIndexes(crowi);
   await ensureRoleExternalKeyWriteStateIndexes(crowi);
+  await ensurePointerOperationGateIndexes(crowi);
+  await ensurePageSearchWorkIndexes(crowi);
   await ensurePageIndexes(crowi);
 
   const ensured = await ensureEveryoneRoleAtBoot(crowi);

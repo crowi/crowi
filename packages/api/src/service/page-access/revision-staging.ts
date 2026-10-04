@@ -271,3 +271,32 @@ export async function sweepStagedRevisions(
   if (rows.length > input.batchSize && last) result.next = { pageId: (last.authorizationStage as { pageId: Types.ObjectId }).pageId, revisionId: last._id };
   return result;
 }
+
+// ---------------------------------------------------------------------------------------------
+// The staged seed of a creation
+// ---------------------------------------------------------------------------------------------
+
+export type StagedCreationSeed = { kind: 'ok'; revision: RevisionDocument } | { kind: 'missing' } | { kind: 'other' } | { kind: 'unreadable' };
+
+/**
+ * The seed a creation staged before its Page was inserted, read by its fixed id from the primary. It is this
+ * creation's own only when it is still staged under the creation's stage id and Page; a row that was published,
+ * restaged or belongs elsewhere is `other`, never adopted.
+ */
+export async function loadStagedCreationSeed(
+  crowi: Crowi,
+  input: { revisionId: Types.ObjectId; pageId: Types.ObjectId; stageId: Types.ObjectId },
+): Promise<StagedCreationSeed> {
+  const Revision = crowi.model('Revision');
+  let row: Record<string, unknown> | null;
+  try {
+    row = (await Revision.collection.findOne({ _id: input.revisionId }, { readPreference: 'primary' })) as Record<string, unknown> | null;
+  } catch {
+    return { kind: 'unreadable' };
+  }
+  if (!row) return { kind: 'missing' };
+  const stage = revisionStageOf(row as RevisionRow);
+  if (stage.kind !== 'ok' || !isObjectId(row.page) || !row.page.equals(input.pageId)) return { kind: 'other' };
+  if (!stage.stage.id.equals(input.stageId) || !stage.stage.pageId.equals(input.pageId)) return { kind: 'other' };
+  return { kind: 'ok', revision: Revision.hydrate(row) as RevisionDocument };
+}

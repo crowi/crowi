@@ -9,7 +9,7 @@ import * as artifactPolicy from 'src/artifact/policy';
 import { PageContentTypeConflictError } from 'src/models/page';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
-import { deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure } from 'src/test/authorization-fixtures';
+import { deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure, withPointerGateHeld } from 'src/test/authorization-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { enableArmsForTest, pushRevisionForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { app, crowi, Fixture, responseBarrier } from 'src/test/setup';
@@ -6924,31 +6924,46 @@ describe('Routes /api/pages — mutation levels (RFC-0026 mutation leaf)', () =>
       for (const markerArm of [false, true]) {
         if (markerArm) await enableArmsForTest('page-marker-producers');
         const path = nextPath(`w3b-${markerArm}`);
-        const real = protectedWrite.commitCreationPageSeed;
         let during: { claim: number; grant: number; pageId: string } | null = null;
-        jest.spyOn(protectedWrite, 'commitCreationPageSeed').mockImplementationOnce(async (c, input) => {
-          const row = await pages().findOne({ path });
+        // Arm off: the insert is at the requested path and the seed is the marker-null seed. Arm on: the insert is the
+        // hierarchy creation at its internal path under its own creation marker, published by the creation publication.
+        const rowQuery = () => (markerArm ? { 'creationReceipt.requestedPath': path } : { path });
+        const observe = async () => {
+          const row = await pages().findOne(rowQuery());
           const pageId = String(row?._id);
           const [claimed, granted] = await Promise.all([claim(otherToken, pageId), putGrant(ownerToken, pageId, 1)]);
           during = { claim: claimed.status, grant: granted.status, pageId };
-          const untouched = await pages().findOne({ path });
+          const untouched = await pages().findOne(rowQuery());
           expect({
             grant: untouched?.grant,
             listed: untouched?.grantedUsers?.map(String),
-            marker: untouched?.accessPolicyTransition ?? null,
+            marker: untouched?.accessPolicyTransition?.kind ?? null,
             revision: untouched?.revision ?? null,
           }).toEqual({
             grant: 2,
             listed: [String(owner._id)],
-            marker: null,
+            marker: markerArm ? 'creation' : null,
             revision: null,
           });
-          return real(c, input);
-        });
+        };
+        if (markerArm) {
+          const real = protectedWrite.commitCreationPublication;
+          jest.spyOn(protectedWrite, 'commitCreationPublication').mockImplementationOnce(async (c, input) => {
+            await observe();
+            return real(c, input);
+          });
+        } else {
+          const real = protectedWrite.commitCreationPageSeed;
+          jest.spyOn(protectedWrite, 'commitCreationPageSeed').mockImplementationOnce(async (c, input) => {
+            await observe();
+            return real(c, input);
+          });
+        }
         const res = await request(app).post('/api/pages').set(authHeaders(ownerToken)).send({ path, body: '# seeded', grant: 2 });
         jest.restoreAllMocks();
         expect(res.status).toBe(200);
-        expect(during).toMatchObject({ claim: 404, grant: 400 });
+        // A creation still at its internal path is hidden by its own marker: neither request learns it exists.
+        expect(during).toMatchObject(markerArm ? { claim: 404, grant: 404 } : { claim: 404, grant: 400 });
         const pageId = (during as unknown as { pageId: string }).pageId;
         expect(await operationsCollection().countDocuments({ 'intent.pageId': pageId })).toBe(0);
         const seeded = await rowOf(pageId);
@@ -7154,5 +7169,112 @@ describe('Routes /api/pages — mutation levels (RFC-0026 mutation leaf)', () =>
       expect((await putGrant(ownerToken, created._id, 2)).status).toBe(200);
       expect(await Operation.countDocuments({ 'intent.pageId': created._id })).toBe(count + 1);
     });
+  });
+});
+
+describe('POST /api/pages lease-less creation outcomes (RFC-0026 C-4 / C-4a, AC-22 / AC-12)', () => {
+  const PREFIX = '/hono-page-creation-c4/';
+  let aliceToken: string;
+  let bobToken: string;
+
+  beforeAll(async () => {
+    aliceToken = (await createTestUser({ name: 'Creation Alice', username: 'creationAlice', email: 'creation-alice@example.com' })).accessToken;
+    bobToken = (await createTestUser({ name: 'Creation Bob', username: 'creationBob', email: 'creation-bob@example.com' })).accessToken;
+  });
+
+  beforeEach(async () => {
+    await enableArmsForTest('page-marker-producers');
+  });
+
+  afterEach(async () => {
+    await resetArmsForTest();
+    const Page = crowi.model('Page');
+    await Page.deleteMany({ $or: [{ path: { $regex: `^${PREFIX}` } }, { 'creationReceipt.requestedPath': { $regex: `^${PREFIX}` } }] });
+  });
+
+  const create = (token: string, path: string, body = '# body') => request(app).post('/api/pages').set(authHeaders(token)).send({ path, body });
+  const resume = (token: string, pageId: string) => request(app).post(`/api/pages/${pageId}/creation/resume`).set(authHeaders(token));
+  const cancel = (token: string, pageId: string) => request(app).delete(`/api/pages/${pageId}/creation`).set(authHeaders(token));
+
+  it('401 AUTHENTICATION_REQUIRED for resume and cancel without a bearer token; the pending creation is untouched', async () => {
+    const path = `${PREFIX}unauthenticated`;
+    const accepted = await withPointerGateHeld(crowi, () => create(aliceToken, path));
+    expect(accepted.status).toBe(202);
+    const pageId = accepted.body.pageId as string;
+    const resumed = await request(app).post(`/api/pages/${pageId}/creation/resume`);
+    const cancelled = await request(app).delete(`/api/pages/${pageId}/creation`);
+    expect([resumed.status, resumed.body.error?.code]).toEqual([401, 'AUTHENTICATION_REQUIRED']);
+    expect([cancelled.status, cancelled.body.error?.code]).toEqual([401, 'AUTHENTICATION_REQUIRED']);
+    const Page = crowi.model('Page');
+    expect(await Page.countDocuments({ path })).toBe(0);
+    expect(await Page.countDocuments({ 'creationReceipt.requestedPath': path })).toBe(1);
+  });
+
+  it('200 returns the page; the published row carries no internal path and no event names one', async () => {
+    const emitted: unknown[] = [];
+    const listener = (page: unknown) => emitted.push(page);
+    crowi.event('Page').on('create', listener);
+    try {
+      const res = await create(aliceToken, `${PREFIX}ok`);
+      expect(res.status).toBe(200);
+      expect(res.body.page.path).toBe(`${PREFIX}ok`);
+      expect(JSON.stringify(res.body)).not.toContain('_crowi-internal');
+      expect(JSON.stringify(res.body)).not.toContain('creationReceipt');
+    } finally {
+      crowi.event('Page').off('create', listener);
+    }
+    expect(JSON.stringify(emitted.map((page) => (page as { path?: string }).path))).not.toContain('_crowi-internal');
+  });
+
+  it('202 for an accepted creation; a resend of the same request is the same creation; resume by id returns an id-only receipt', async () => {
+    const path = `${PREFIX}pending`;
+    const first = await withPointerGateHeld(crowi, () => create(aliceToken, path));
+    expect(first.status).toBe(202);
+    expect(first.body).toEqual({ outcome: 'pending', pageId: expect.stringMatching(/^[0-9a-f]{24}$/) });
+    const pageId = first.body.pageId as string;
+    const [a, b] = await withPointerGateHeld(crowi, () => Promise.all([create(aliceToken, path), create(aliceToken, path)]));
+    expect([a.body, b.body]).toEqual([
+      { outcome: 'pending', pageId },
+      { outcome: 'pending', pageId },
+    ]);
+    expect(await crowi.model('Page').countDocuments({ 'creationReceipt.requestedPath': path })).toBe(1);
+
+    // Another user's id lookup is not found; the author's resume publishes once and replays as created.
+    expect((await resume(bobToken, pageId)).status).toBe(404);
+    expect((await resume(aliceToken, pageId)).body).toEqual({ outcome: 'created', pageId });
+    // An edit after publication does not make the receipt seed again.
+    const Page = crowi.model('Page');
+    const published = await Page.findById(pageId);
+    expect(published?.path).toBe(path);
+    expect((await resume(aliceToken, pageId)).body).toEqual({ outcome: 'created', pageId });
+    expect(String((await Page.findById(pageId))?.revision)).toBe(String(published?.revision));
+
+    // Resending the body after the ACK was lost is a new request, refused by the path rule, never the old receipt.
+    const resent = await create(aliceToken, path);
+    expect([200, 202]).not.toContain(resent.status);
+    expect(JSON.stringify(resent.body)).not.toContain(pageId);
+  });
+
+  it('409 PATH_CONFLICT when the path was taken while the creation waited; cancel then frees it for a new id', async () => {
+    const path = `${PREFIX}conflict`;
+    const pending = await withPointerGateHeld(crowi, () => create(aliceToken, path));
+    const pageId = pending.body.pageId as string;
+    expect((await create(bobToken, path)).status).toBe(200);
+    const conflict = await resume(aliceToken, pageId);
+    expect(conflict.status).toBe(409);
+    expect(conflict.body).toEqual({ error: { code: 'PATH_CONFLICT', message: expect.any(String), details: { pageId } } });
+    expect((await cancel(aliceToken, pageId)).body).toEqual({ outcome: 'cancelled', pageId });
+    const late = await resume(aliceToken, pageId);
+    expect(late.status).toBe(409);
+    expect(late.body.error.code).toBe('CREATION_CANCELLED');
+  });
+
+  it('a published creation cannot be cancelled', async () => {
+    const pending = await withPointerGateHeld(crowi, () => create(aliceToken, `${PREFIX}published`));
+    const pageId = pending.body.pageId as string;
+    await resume(aliceToken, pageId);
+    const refused = await cancel(aliceToken, pageId);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('CREATION_NOT_CANCELLABLE');
   });
 });

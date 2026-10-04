@@ -1,10 +1,23 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Types } from 'mongoose';
-import { clearCollections, collectionOf, hexOf, makeUser, newId } from 'src/test/authorization-fixtures';
+import { readPolicyByScope } from 'src/models/page-access-policy';
+import { enqueuePageSearchWork, readPageSearchWork } from 'src/models/page-search-work';
+import { acquirePointerOperationGate, readPointerOperationGate, releasePointerOperationGate } from 'src/models/pointer-operation-gate';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import { binding, clearCollections, collectionOf, hexOf, makeUser, newId, pageUnder, resetNonRootPolicies } from 'src/test/authorization-fixtures';
 import { expireLease } from 'src/test/authorization-operation-fixtures';
+import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import { createAdminAuthorizationDispatcher, runRoleWrite } from './admin-operations';
 import { decodeAuthorizationSweepCursor, encodeAuthorizationSweepCursor, runAdminAuthorizationSweep } from './admin-sweep';
-import { type AuthorizationSweepCursorV1, AuthorizationSweepCursorError, AUTHORIZATION_OPERATION_KINDS } from './authorization-operations';
+import { readPageAccessPolicyState, writePageAccessPolicyCommand } from './anchor-ops';
+import type { AuthorizationOperationResumer } from './authorization-operations';
+import * as operationsModule from './authorization-operations';
+import { AUTHORIZATION_OPERATION_KINDS, AuthorizationSweepCursorError, type AuthorizationSweepCursorV1 } from './authorization-operations';
+import { CreationNotPublishedError } from './hierarchy-creation';
+import { registerPageAccessOperationResumers } from './operation-registration';
+import { setPageAccessTransition } from './page-transition';
 
 const operations = () => collectionOf('authorizationoperations');
 
@@ -129,5 +142,274 @@ describe('admin sweep', () => {
 
     // Out-of-range batch sizes are refused.
     await expect(runAdminAuthorizationSweep(crowi, dispatcher, { batchSize: 101 })).rejects.toBeInstanceOf(AuthorizationSweepCursorError);
+  });
+});
+
+describe('admin sweep — creations, page policy operations and search work (AC-9)', () => {
+  const pages = () => collectionOf('pages');
+  const dispatcher = () => createAdminAuthorizationDispatcher(crowi, { invalidationPublisher: async () => undefined });
+
+  beforeEach(async () => {
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+  });
+
+  afterEach(async () => {
+    await crowi.drainSideEffects();
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections('pages', 'authorizationoperations');
+    await collectionOf('pointeroperationgates' as never).deleteMany({});
+    await collectionOf('pagesearchworks' as never).deleteMany({});
+    await resetNonRootPolicies();
+  });
+
+  async function pendingCreation(path: string, actorId: Types.ObjectId): Promise<Types.ObjectId> {
+    const holder = newId();
+    const held = await acquirePointerOperationGate(crowi, { operationId: holder });
+    if (held.kind !== 'acquired') throw new Error('gate busy');
+    try {
+      await crowi.model('Page').createPage(path, 'body', await crowi.model('User').findById(actorId), { creation: { kind: 'user', actorId } });
+    } catch (err) {
+      if (err instanceof CreationNotPublishedError) return err.pageId;
+      throw err;
+    } finally {
+      await releasePointerOperationGate(crowi, { operationId: holder, epoch: held.epoch });
+    }
+    throw new Error('expected a pending creation');
+  }
+
+  it('publishes prepared creations in bounded batches on their own cursor, and skips them when that cursor is done', async () => {
+    const actor = await makeUser(crowi);
+    const first = await pendingCreation('/sweep9/a', actor._id);
+    const second = await pendingCreation('/sweep9/b', actor._id);
+
+    const skipped = await runAdminAuthorizationSweep(crowi, dispatcher(), { creationCursor: { done: true }, searchWorkCursor: { done: true } });
+    expect(skipped.creations).toEqual({ published: 0, issues: [], nextCursor: { done: true } });
+    expect((await pages().findOne({ _id: first }))?.creationReceipt?.state).toBe('prepared');
+
+    const batch = await runAdminAuthorizationSweep(crowi, dispatcher(), {
+      batchSize: 1,
+      creationCursor: { done: false, after: null },
+      searchWorkCursor: { done: true },
+    });
+    expect(batch.creations).toEqual({ published: 1, issues: [], nextCursor: { done: false, after: hexOf(first) } });
+    const rest = await runAdminAuthorizationSweep(crowi, dispatcher(), {
+      batchSize: 1,
+      creationCursor: batch.creations.nextCursor,
+      searchWorkCursor: { done: true },
+    });
+    expect(rest.creations.published).toBe(1);
+    for (const pageId of [first, second]) expect((await pages().findOne({ _id: pageId }))?.creationReceipt?.state).toBe('published');
+  });
+
+  it('resumes a page policy install whose lease expired, through the page domain, to completion', async () => {
+    const actor = await makeUser(crowi);
+    const root = await readPolicyByScope(crowi, { kind: 'root' });
+    if (!root) throw new Error('no root');
+    const anchor = await pageUnder(root, { path: '/sweep9p', creator: actor._id });
+    const busy = await pageUnder(root, { path: '/sweep9p/busy' });
+    await pages().updateOne(
+      { _id: busy },
+      {
+        $set: {
+          accessPolicyTransition: { operationId: newId(), kind: 'visibility', fence: 'x', sourceDigestInputs: { sourceGeneration: 0 } },
+          accessGeneration: 1,
+        },
+      },
+    );
+    const pending = await writePageAccessPolicyCommand(crowi, {
+      pageId: anchor,
+      actorId: actor._id,
+      idempotencyKey: `sweep9-${Date.now()}`,
+      dispatcher: dispatcher(),
+      source: 'web',
+      action: {
+        kind: 'put',
+        bindings: [binding('user', actor._id, 'manage')],
+        expectedRevision: null,
+        expectedInheritedSource: { policyId: hexOf(root._id), headRevision: root.headRevision as string },
+      },
+    });
+    expect(pending).toMatchObject({ outcome: 'pending' });
+    const operationId = new Types.ObjectId((pending as { operationId: string }).operationId);
+    await pages().updateOne({ _id: busy }, { $set: { accessPolicyTransition: null, accessGeneration: 2 } });
+    await expireLease(operations(), operationId);
+
+    const swept = await runAdminAuthorizationSweep(crowi, dispatcher(), { creationCursor: { done: true }, searchWorkCursor: { done: true } });
+    expect(swept.counts.completed).toBeGreaterThanOrEqual(1);
+    expect((await operations().findOne({ _id: operationId }))?.state).toBe('succeeded');
+    expect(await pages().countDocuments({ 'accessPolicyTransition.operationId': operationId })).toBe(0);
+  });
+
+  it('drains owed search work on its own cursor and never releases a held owner', async () => {
+    const pageId = newId();
+    await enqueuePageSearchWork(crowi, pageId);
+    const report = await runAdminAuthorizationSweep(crowi, dispatcher(), { creationCursor: { done: true }, searchWorkCursor: { done: false, after: null } });
+    expect(report.searchWork.nextCursor).toEqual({ done: true });
+    const row = await readPageSearchWork(crowi, pageId);
+    expect(row?.ownerToken ?? null).toBeNull();
+  });
+});
+
+describe('admin sweep — dispatch, bounded resume and the terminal gate (AC-9)', () => {
+  const pages = () => collectionOf('pages');
+  const gates = () => collectionOf('pointeroperationgates' as never);
+  const dispatcher = () => createAdminAuthorizationDispatcher(crowi, { invalidationPublisher: async () => undefined });
+  let actor: { _id: Types.ObjectId };
+  let sequence = 0;
+
+  async function install(pageId: Types.ObjectId, key = `sweep9-install-${Date.now()}-${sequence++}`) {
+    const state = await readPageAccessPolicyState(crowi, pageId);
+    if (!state || state.kind !== 'inherited') throw new Error('not inherited');
+    return writePageAccessPolicyCommand(crowi, {
+      pageId,
+      actorId: actor._id,
+      idempotencyKey: key,
+      dispatcher: dispatcher(),
+      source: 'web',
+      action: {
+        kind: 'put',
+        bindings: [binding('user', actor._id, 'manage')],
+        expectedRevision: null,
+        expectedInheritedSource: { policyId: hexOf(state.effective._id), headRevision: state.effective.headRevision as string },
+      },
+    });
+  }
+
+  async function rootHead() {
+    const root = await readPolicyByScope(crowi, { kind: 'root' });
+    if (!root) throw new Error('no root');
+    return root;
+  }
+
+  beforeEach(async () => {
+    actor = await makeUser(crowi);
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections('pages', 'authorizationoperations');
+    await gates().deleteMany({});
+    await collectionOf('pagesearchworks' as never).deleteMany({});
+    await resetNonRootPolicies();
+  });
+
+  it('routes the root policy, the page policy and hierarchy, and the mutation leaf operations to their own resumers, and leaves an unknown mode pending', async () => {
+    const calls: string[] = [];
+    const recording = (name: string): AuthorizationOperationResumer => ({
+      inspectDurableIntentEvidence: async () => {
+        calls.push(name);
+        return { kind: 'absent' };
+      },
+      resume: async () => {
+        calls.push(name);
+        return 'completed';
+      },
+    });
+    const routed = registerPageAccessOperationResumers({
+      rootPolicyEdit: recording('root'),
+      visibility: recording('visibility'),
+      claimChange: recording('claim'),
+    });
+    const op = (kind: string, command: string, intent: Record<string, unknown>) =>
+      ({ _id: newId(), kind, command, intent, progress: {}, state: 'pending' }) as never;
+
+    await routed['policy-edit'].inspectDurableIntentEvidence(crowi, op('policy-edit', 'admin.access.root-policy.replace', {}));
+    await routed['page-transition'].inspectDurableIntentEvidence(crowi, op('page-transition', 'pages.visibility.put', { mode: 'visibility' }));
+    await routed['claim-change'].inspectDurableIntentEvidence(crowi, op('claim-change', 'pages.link-claim', {}));
+    expect(calls).toEqual(['root', 'visibility', 'claim']);
+
+    // A page policy install goes to the hierarchy resumer: a malformed one is judged by its own evidence, not passed on.
+    const install = await routed['page-transition'].inspectDurableIntentEvidence(crowi, op('page-transition', 'pages.access.policy.put', { mode: 'install' }));
+    expect(install).toEqual({ kind: 'indeterminate', code: 'corrupt-evidence' });
+    // A hierarchy extension nobody registered stays pending; it never falls back to a generic resumer.
+    const unknown = op('page-transition', 'pages.hierarchy.move', { mode: 'move-subtree', pointer: {} });
+    expect(await routed['page-transition'].resume(crowi, unknown, 'token')).toBe('pending');
+    expect(await routed['policy-edit'].resume(crowi, op('policy-edit', 'pages.unknown', {}), 'token')).toBe('pending');
+    expect(calls).toEqual(['root', 'visibility', 'claim']);
+  });
+
+  it('gives a stopped gate holder one bounded resume from the next topology request, which then proceeds', async () => {
+    const root = await rootHead();
+    const stalled = await pageUnder(root, { path: '/sweep9r', creator: actor._id });
+    const next = await pageUnder(root, { path: '/sweep9s', creator: actor._id });
+    const key = `sweep9-stalled-${Date.now()}`;
+    const actualAdvance = operationsModule.advanceOperationProgress;
+    jest.spyOn(operationsModule, 'advanceOperationProgress').mockImplementation(async (handle, patch) => {
+      const recorded = await actualAdvance(handle, patch);
+      if (patch.domainApplied === true) throw new Error('process stopped');
+      return recorded;
+    });
+    await expect(install(stalled, key)).rejects.toThrow('process stopped');
+    jest.restoreAllMocks();
+    const holder = await operations().findOne({ idempotencyKey: key });
+    expect(String((await readPointerOperationGate(crowi)).operationId)).toBe(String(holder?._id));
+
+    // While its lease lives the next request is busy and does not take it over.
+    expect(await install(next)).toMatchObject({ outcome: 'busy', operationId: hexOf(holder?._id as Types.ObjectId) });
+    await expireLease(operations(), holder?._id as Types.ObjectId);
+    expect(await install(next)).toMatchObject({ outcome: 'applied' });
+    expect((await operations().findOne({ _id: holder?._id }))?.state).toBe('succeeded');
+  });
+
+  it('releases a gate its succeeded holder still names once every obligation holds, and keeps one whose failed holder applied', async () => {
+    const root = await rootHead();
+    const anchor = await pageUnder(root, { path: '/sweep9t', creator: actor._id });
+    const done = await install(anchor);
+    expect(done).toMatchObject({ outcome: 'applied' });
+    const succeeded = await operations().findOne({ _id: new Types.ObjectId((done as { operationId: string }).operationId) });
+    if (!succeeded) throw new Error('no operation');
+
+    // A residual gate naming the terminal-applied holder: everything it owed holds, so the sweep hands it back.
+    const gate = await readPointerOperationGate(crowi);
+    await gates().updateOne({ _id: 'global' } as never, { $set: { epoch: gate.epoch + 1, operationId: succeeded._id } });
+    await runAdminAuthorizationSweep(crowi, dispatcher(), { creationCursor: { done: true }, searchWorkCursor: { done: true } });
+    expect(await readPointerOperationGate(crowi)).toEqual({ epoch: gate.epoch + 2, operationId: null });
+
+    // A failed holder that applied is diverged: the gate stays for the repair.
+    const diverged = { ...succeeded, _id: newId(), idempotencyKey: 'diverged', state: 'failed', progress: { domainApplied: true } };
+    await operations().insertOne(diverged);
+    await gates().updateOne({ _id: 'global' } as never, { $set: { epoch: gate.epoch + 3, operationId: diverged._id } });
+    await runAdminAuthorizationSweep(crowi, dispatcher(), { creationCursor: { done: true }, searchWorkCursor: { done: true } });
+    expect(String((await readPointerOperationGate(crowi)).operationId)).toBe(hexOf(diverged._id));
+  });
+
+  it('gives back the source markers of a failed holder that never applied, then releases its gate', async () => {
+    const root = await rootHead();
+    const anchor = await pageUnder(root, { path: '/sweep9u', creator: actor._id });
+    const member = await pageUnder(root, { path: '/sweep9u/a' });
+    const done = await install(anchor);
+    const template = await operations().findOne({ _id: new Types.ObjectId((done as { operationId: string }).operationId) });
+    if (!template) throw new Error('no operation');
+    const failed = { ...template, _id: newId(), idempotencyKey: 'never-applied', state: 'failed', progress: { applyStarted: true } };
+    await operations().insertOne(failed);
+    const targetDigest = (template.intent as { transition: { targetDigest: string } }).transition.targetDigest;
+    expect(await setPageAccessTransition(crowi, { operationId: failed._id, kind: 'pointer', targetDigest, pageId: member })).toMatchObject({ kind: 'set' });
+    const gate = await readPointerOperationGate(crowi);
+    await gates().updateOne({ _id: 'global' } as never, { $set: { epoch: gate.epoch + 1, operationId: failed._id } });
+
+    await runAdminAuthorizationSweep(crowi, dispatcher(), { creationCursor: { done: true }, searchWorkCursor: { done: true } });
+    expect((await readPointerOperationGate(crowi)).operationId).toBeNull();
+    expect((await pages().findOne({ _id: member }))?.accessPolicyTransition).toBeNull();
+  });
+
+  it('starts no common sweep at boot: the sweeps run only when an administrator or a request asks', () => {
+    const root = join(__dirname, '..', '..');
+    const boot = ['crowi/index.ts', 'crowi/boot-steps.ts'].map((file) => readFileSync(join(root, file), 'utf8')).join('\n');
+    for (const sweep of [
+      'sweepAuthorizationOperations',
+      'runAdminAuthorizationSweep',
+      'sweepHierarchyCreations',
+      'drainPageSearchWork',
+      'finalizeTerminalGateHolder',
+      'resumeExpiredHierarchyHolder',
+    ]) {
+      expect(boot).not.toContain(sweep);
+    }
   });
 });

@@ -1,7 +1,7 @@
 import type { Types } from 'mongoose';
-import { createRole } from 'src/models/role';
-import { canonicalizeBindings, type CanonicalPageAccessBinding, type LowercaseObjectIdHex } from 'src/models/page-access-canonical';
+import { type CanonicalPageAccessBinding, canonicalizeBindings, type LowercaseObjectIdHex } from 'src/models/page-access-canonical';
 import { insertHeadedPolicy, readPolicyByScope } from 'src/models/page-access-policy';
+import { createRole } from 'src/models/role';
 import { compareAndSetRoleIds, readUserAuthorizationState } from 'src/models/user-authorization-state';
 import {
   binding,
@@ -67,6 +67,16 @@ const snapshotInput = async (bindings: ReturnType<typeof binding>[], over: Recor
 const KEYS = { role: 'a'.repeat(24), user: 'b'.repeat(24) };
 
 describe('policy bindings', () => {
+  it('AC-5: a link claim may hold read, comment or edit, never manage — refused by index and fixed code', async () => {
+    const owner = await makeUser(crowi);
+    for (const level of ['read', 'comment', 'edit']) {
+      const ok = await validatePageAccessBindings(crowi, [binding('user', owner._id, 'manage'), binding('linkClaimant', '*', level)]);
+      expect({ level, kind: ok.kind }).toEqual({ level, kind: 'ok' });
+    }
+    const refused = await validatePageAccessBindings(crowi, [binding('user', owner._id, 'manage'), binding('linkClaimant', '*', 'manage')]);
+    expect(refused).toEqual({ kind: 'invalid', errors: [{ index: 1, code: 'link-claimant-manage-not-allowed' }] });
+  });
+
   afterEach(async () => {
     await clearCollections('userauthorizationstates');
     await collectionOf('roles').deleteMany({ normalizedName: { $ne: 'everyone' } });
@@ -134,6 +144,7 @@ describe('policy bindings', () => {
         ['none on a role', [good, binding('role', role, 'none')], 1, 'none-not-allowed'],
         ['none on linkClaimant', [good, binding('linkClaimant', '*', 'none')], 1, 'none-not-allowed'],
         ['linkClaimant id', [good, { principalType: 'linkClaimant', principalId: hexOf(role), level: 'read' }], 1, 'invalid-link-claimant-id'],
+        ['manage on linkClaimant', [good, binding('linkClaimant', '*', 'manage')], 1, 'link-claimant-manage-not-allowed'],
         ['duplicate principal', [good, binding('user', user._id, 'read')], 1, 'duplicate-principal'],
         ['suspended user', [good, binding('user', suspended._id, 'read')], 1, 'inactive-principal'],
         ['missing user', [good, binding('user', newId(), 'read')], 1, 'inactive-principal'],

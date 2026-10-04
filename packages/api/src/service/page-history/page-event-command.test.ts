@@ -1,16 +1,16 @@
 import mongoose, { Types } from 'mongoose';
-import { PAGE_WRITE_SITE_PROFILES } from 'src/models/page-write-site-keys';
 import { STATUS_DRAFT, STATUS_PUBLISHED } from 'src/models/page';
+import { PAGE_WRITE_SITE_PROFILES } from 'src/models/page-write-site-keys';
+import { creationFor, pushRevisionForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { crowi, Fixture } from 'src/test/setup';
 import { publishDraftPage } from './commands/publish-draft';
 import { changePageVisibility } from './commands/visibility';
 import * as contentSequenceModule from './content-sequence';
 import * as materializeModule from './materialize';
+import type { PageCommandPlan } from './page-event-command';
 import * as pageEventCommandModule from './page-event-command';
 import { runPageEventCommand } from './page-event-command';
-import type { PageCommandPlan } from './page-event-command';
 import { repairPendingEntries, scanUnsequencedRevisions } from './repair';
-import { creationFor, pushRevisionForTest, updatePageForTest } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0021 §6.2/§6.3 (Phase 2c-1) — `runPageEventCommand`/`changePageVisibility`/
@@ -182,6 +182,62 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
 
       // The marker-pinned predicate is a declared type only: nothing at run time names a fence or a marker-owning command.
       expect(Object.keys(pageEventCommandModule).sort()).toEqual(['runPageEventCommand', 'toPageHistoryEventSource']);
+    });
+  });
+
+  describe('clearMarker: the anchor history entry and the marker release in one write (AC-19)', () => {
+    const pinned = (operationId: Types.ObjectId, generation: number) => ({
+      'accessPolicyTransition.operationId': operationId,
+      'accessPolicyTransition.fence': 'f'.repeat(64),
+      'accessPolicyTransition.kind': 'pointer',
+      accessGeneration: generation,
+    });
+    const policyChangedPlan =
+      (operationId: Types.ObjectId): (() => PageCommandPlan) =>
+      () => ({
+        decision: 'write',
+        expected: { redirectTo: null },
+        set: {},
+        event: { kind: 'access_policy_changed', payload: { action: 'install', operationId: operationId.toHexString() } },
+      });
+
+    test('records the event and clears the marker together; a resend under the released marker writes neither again', async () => {
+      const page = await Page.createPage('/pec/clear-marker', 'v1', user, { creation: creationFor(user) });
+      const operationId = new Types.ObjectId();
+      await Page.collection.updateOne(
+        { _id: page._id },
+        { $set: { accessPolicyTransition: { operationId, kind: 'pointer', fence: 'f'.repeat(64), sourceDigestInputs: {} }, accessGeneration: 3 } },
+      );
+      const input = {
+        pageId: page._id,
+        actor: user._id,
+        source: 'web' as const,
+        operationId: operationId.toHexString(),
+        marker: pinned(operationId, 3),
+        clearMarker: true as const,
+        plan: policyChangedPlan(operationId),
+      };
+
+      expect((await runPageEventCommand(crowi, input)).status).toBe('committed');
+      const after = await Page.collection.findOne({ _id: page._id });
+      expect({ marker: after?.accessPolicyTransition, generation: after?.accessGeneration }).toEqual({ marker: null, generation: 4 });
+      expect(await PageHistoryEvent.countDocuments({ page: page._id, kind: 'access_policy_changed' })).toBe(1);
+
+      expect((await runPageEventCommand(crowi, input)).status).toBe('contended');
+      expect(await PageHistoryEvent.countDocuments({ page: page._id, kind: 'access_policy_changed' })).toBe(1);
+    });
+
+    test('refuses a release with no marker to pin', async () => {
+      const page = await Page.createPage('/pec/clear-without-marker', 'v1', user, { creation: creationFor(user) });
+      const outcome = await runPageEventCommand(crowi, {
+        pageId: page._id,
+        actor: user._id,
+        source: 'web',
+        clearMarker: true,
+        plan: policyChangedPlan(new Types.ObjectId()),
+      });
+      expect(outcome).toEqual({ status: 'rejected', reason: 'clear-without-marker' });
+      expect(await PageHistoryEvent.countDocuments({ page: page._id, kind: 'access_policy_changed' })).toBe(0);
     });
   });
 

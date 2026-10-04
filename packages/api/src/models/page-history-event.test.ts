@@ -35,8 +35,16 @@ describe('PageHistoryEvent (RFC-0021 §5.1/§5.2/§5.3, feature-page-history-pha
   });
 
   describe('AC-2b — envelope shape', () => {
-    test('kind is exactly the 6 page-scoped kinds — no hard-delete kind exists here', () => {
-      expect(PAGE_HISTORY_EVENT_KINDS).toEqual(['page_created', 'page_renamed', 'visibility_changed', 'page_trashed', 'page_restored', 'draft_published']);
+    test('kind is exactly the 7 page-scoped kinds — no hard-delete kind exists here', () => {
+      expect(PAGE_HISTORY_EVENT_KINDS).toEqual([
+        'page_created',
+        'page_renamed',
+        'visibility_changed',
+        'page_trashed',
+        'page_restored',
+        'draft_published',
+        'access_policy_changed',
+      ]);
       expect(PAGE_HISTORY_EVENT_KINDS).not.toContain('page_deleted');
       expect(PAGE_HISTORY_EVENT_KINDS).not.toContain('hard_deleted');
     });

@@ -24,12 +24,11 @@
 import type { UserDocument } from 'src/models/user';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
+import { creationFor } from 'src/test/page-write-helpers';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { createJwtUtil } from 'src/util/jwt';
 import request from 'supertest';
-
 import type { DispatchInit } from './dispatch';
-import { creationFor } from 'src/test/page-write-helpers';
 
 /**
  * Send a JSON-RPC request to `/api/mcp`. The `@hono/mcp` transport replies
@@ -790,6 +789,41 @@ describe('MCP server (/api/mcp)', () => {
         const afterPage = await crowi.model('Page').findById(target._id).lean();
         expect(String(afterPage?.revision)).toBe(String(beforePage?.revision));
         expect(afterPage?.grant).toBe(beforePage?.grant);
+      });
+
+      it('takes resumePageId / cancelCreationPageId alone: a mixed or incomplete create is refused before dispatch', async () => {
+        const id = '0123456789abcdef01234567';
+        const before = await counts();
+        for (const [rpcId, args] of [
+          [310, { resumePageId: id, cancelCreationPageId: id }],
+          [311, { resumePageId: id, path: `${PATH_PREFIX}d5a-mixed`, body: 'x' }],
+          [312, { cancelCreationPageId: id, grant: 4 }],
+          [313, { path: `${PATH_PREFIX}d5a-nobody` }],
+          [314, { resumePageId: 'not-an-id' }],
+        ] as const) {
+          const { result, dispatched } = await dispatchCount(() => call(rpcId, 'crowi_create_page', args as unknown as Record<string, unknown>));
+          expect({ rpcId, refused: isRefused(result), dispatched }).toEqual({ rpcId, refused: true, dispatched: 0 });
+        }
+        expect(await counts()).toEqual(before);
+      });
+
+      it('routes resumePageId and cancelCreationPageId to the creation endpoints, which answer an unknown creation as not found', async () => {
+        const id = '0123456789abcdef01234567';
+        for (const [rpcId, args] of [
+          [315, { resumePageId: id }],
+          [316, { cancelCreationPageId: id }],
+        ] as const) {
+          const { result, dispatched } = await dispatchCount(() => call(rpcId, 'crowi_create_page', args as unknown as Record<string, unknown>));
+          expect({ rpcId, refused: isRefused(result), dispatched }).toEqual({ rpcId, refused: true, dispatched: 1 });
+          expect(JSON.stringify(parseRpc(result).result)).toContain('404');
+        }
+      });
+
+      it('reports a created page with outcome created', async () => {
+        const path = `${PATH_PREFIX}d5a-outcome`;
+        const res = await call(317, 'crowi_create_page', { path, body: '# outcome' });
+        const structured = (parseRpc(res).result as { structuredContent?: Record<string, unknown> }).structuredContent;
+        expect(structured?.outcome).toBe('created');
       });
 
       it('still converts content_type into the header and updates the body normally', async () => {

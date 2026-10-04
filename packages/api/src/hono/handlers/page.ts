@@ -24,6 +24,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import {
   type ArtifactWriteRejection,
+  cancelPageCreationRoute,
   claimPageLinkAccessRoute,
   createPageRoute,
   deletePageRoute,
@@ -38,6 +39,7 @@ import {
   PageGrantEnum,
   renamePageRoute,
   renameSubtreeRoute,
+  resumePageCreationRoute,
   revertDeletedPageRoute,
   revertToRevisionRoute,
   seenPageRoute,
@@ -78,6 +80,8 @@ import type { PageHistoryOperationDocument } from 'src/models/page-history-opera
 import { DECISION_PAGE_FIELDS } from 'src/models/page-read-evidence';
 import type { SeenDocument } from 'src/models/seen';
 import type { UserDocument } from 'src/models/user';
+import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
+import { CreationNotPublishedError, cancelHierarchyCreation, finishHierarchyCreation } from 'src/service/page-access/hierarchy-creation';
 import { runLegacyVisibilityOperation } from 'src/service/page-access/mutation-operations';
 import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
 import { authorizePageRead, readViewer } from 'src/service/page-authorization-read';
@@ -100,6 +104,7 @@ import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
 import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
+import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from './page-creation-responses';
 
 const debug = Debug('crowi:hono:handlers:page');
 
@@ -416,6 +421,8 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
   applyScope(app, getWatchStatusRoute, 'pages:read');
   applyScope(app, seenPageRoute, 'pages:read');
   applyScope(app, createPageRoute, 'pages:write');
+  applyScope(app, resumePageCreationRoute, 'pages:write');
+  applyScope(app, cancelPageCreationRoute, 'pages:write');
   applyScope(app, updatePageRoute, 'pages:write');
   applyScope(app, setPageGrantRoute, 'pages:write');
   applyScope(app, likePageRoute, 'pages:write');
@@ -943,8 +950,18 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
           // M-2: the user creates as themself; the model checks the creation scope before the insert and again at the seed.
           const created = await Page.createPage(path, acceptedBody, user, { ...createOptions, creation: userPageCreation(user._id) });
+          if (getActivationSnapshot(crowi).arms['page-marker-producers']) {
+            // A hierarchy creation's response projects the Page only while the caller can read it now; otherwise the
+            // created receipt names the id and nothing else.
+            const readable = await Page.findPageByIdAndGrantedUser(created._id, user).catch(() => null);
+            if (!readable) return c.json(creationReceiptBody(created._id), 200);
+          }
           return c.json({ page: pageToResponse(await enrichOne(crowi, created, user)) }, 200);
         } catch (err) {
+          if (err instanceof CreationNotPublishedError) {
+            if (err.kind === 'pending') return c.json(creationPendingBody(err.pageId), 202);
+            return c.json(creationConflictBody(err.kind, err.pageId), 409);
+          }
           const classified = classifyArtifactModelError(err, 'creating page');
           if (classified) {
             return classified.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(classified.body, classified.httpStatus);
@@ -961,6 +978,55 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             return c.json(pageBadRequestBody('PAGE_EXISTS', 'Page exists'), 400);
           }
           return c.json(pageBadRequestBody('PAGE_CREATE_FAILED', error.message || 'Failed to create page'), 400);
+        }
+      })
+      // --------------------------------------------------------------
+      // POST /pages/{pageId}/creation/resume — publish the caller's own accepted creation (C-4a)
+      // --------------------------------------------------------------
+      .openapi(resumePageCreationRoute, async (c) => {
+        const user = c.get('user');
+        const { pageId } = c.req.valid('param');
+        try {
+          const outcome = await finishHierarchyCreation(crowi, { pageId: new Types.ObjectId(pageId), requester: { kind: 'author', actorId: user._id } });
+          switch (outcome.kind) {
+            case 'created':
+            case 'published':
+              return c.json(creationReceiptBody(outcome.pageId), 200);
+            case 'pending':
+              return c.json(creationPendingBody(outcome.pageId), 202);
+            case 'scope-changed':
+            case 'path-conflict':
+            case 'cancelled':
+              return c.json(creationConflictBody(outcome.kind, outcome.pageId), 409);
+            case 'denied':
+            case 'not-found':
+              return c.json(PAGE_NOT_FOUND_BODY, 404);
+          }
+        } catch (err) {
+          debug('resumePageCreation failed: %s', (err as Error).name);
+          return c.json(INTERNAL_ERROR_BODY, 500);
+        }
+      })
+      // --------------------------------------------------------------
+      // DELETE /pages/{pageId}/creation — cancel the caller's own accepted creation (C-4a)
+      // --------------------------------------------------------------
+      .openapi(cancelPageCreationRoute, async (c) => {
+        const user = c.get('user');
+        const { pageId } = c.req.valid('param');
+        try {
+          const outcome = await cancelHierarchyCreation(crowi, { pageId: new Types.ObjectId(pageId), requester: { kind: 'author', actorId: user._id } });
+          switch (outcome.kind) {
+            case 'cancelled':
+              return c.json(creationCancelledBody(outcome.pageId), 200);
+            case 'published':
+            case 'indeterminate':
+              return c.json(creationConflictBody('not-cancellable', outcome.pageId), 409);
+            case 'not-found':
+              return c.json(PAGE_NOT_FOUND_BODY, 404);
+          }
+        } catch (err) {
+          debug('cancelPageCreation failed: %s', (err as Error).name);
+          return c.json(INTERNAL_ERROR_BODY, 500);
         }
       })
       // --------------------------------------------------------------

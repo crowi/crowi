@@ -1,8 +1,8 @@
-import type { SearchDriver, SearchableDoc } from '@crowi/plugin-api';
+import type { SearchableDoc, SearchDriver } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import { failQueriesOf } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
-import { createTestUser, createPageViaApi } from 'src/test/test-helpers';
+import { createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import * as loggerModule from './logger';
 import { indexPageInSearch, indexPageInSearchById, indexPageInSearchByIdStrict, removePageFromSearch } from './page-search-index';
 
@@ -56,6 +56,22 @@ const withMockDriver = async (driver: SearchDriver | null, fn: () => Promise<voi
   }
 };
 
+/**
+ * A page created through the API, with the search request its own create event made already written: the event's
+ * worker writes the Page's current state through whatever driver was active, so a test that swaps in a mock driver
+ * waits for it first.
+ */
+const createSettledPage = async (accessToken: string, path: string, body: string) => {
+  const page = await createPageViaApi(accessToken, path, body);
+  await crowi.drainSideEffects();
+  return page;
+};
+
+/** Persist a status (the search work writes a Page's stored state, never an in-memory copy). */
+const persistStatus = async (id: string, status: string) => {
+  await crowi.model('Page').collection.updateOne({ _id: new Types.ObjectId(id) }, { $set: { status } });
+};
+
 describe('indexPageInSearchById', () => {
   const PATH_PREFIX = '/hono-page-search-index-test/';
   let accessToken: string;
@@ -77,14 +93,14 @@ describe('indexPageInSearchById', () => {
   });
 
   it('no-ops when no search driver is registered', async () => {
-    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}no-driver`, '# body');
+    const page = await createSettledPage(accessToken, `${PATH_PREFIX}no-driver`, '# body');
     await withMockDriver(null, async () => {
       await expect(indexPageInSearchById(crowi, page._id)).resolves.toBeUndefined();
     });
   });
 
   it('indexes the FRESH DB state (grantedUsers as of the read, not a stale in-memory snapshot)', async () => {
-    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}fresh`, '# body');
+    const page = await createSettledPage(accessToken, `${PATH_PREFIX}fresh`, '# body');
     const driver = buildMockDriver();
 
     await withMockDriver(driver, async () => {
@@ -108,7 +124,7 @@ describe('indexPageInSearchById', () => {
   });
 
   it('swallows a refetch error instead of rejecting (no unhandledRejection risk)', async () => {
-    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}refetch-throws`, '# body');
+    const page = await createSettledPage(accessToken, `${PATH_PREFIX}refetch-throws`, '# body');
     const Page = crowi.model('Page');
     const spy = jest.spyOn(Page, 'findById').mockImplementationOnce(() => {
       throw new Error('mongo blip');
@@ -136,7 +152,7 @@ describe('indexPageInSearchById', () => {
   });
 
   it('swallows a searcher.index error (delegated to indexPageInSearch, which already swallows internally)', async () => {
-    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}index-throws`, '# body');
+    const page = await createSettledPage(accessToken, `${PATH_PREFIX}index-throws`, '# body');
     const driver = buildMockDriver();
     driver.indexImpl = async () => {
       throw new Error('search cluster down');
@@ -166,10 +182,10 @@ describe('indexPageInSearch — index-side status exclusion (feature-restricted-
   });
 
   it.each(['wip', 'deprecated'] as const)('removes (does not index) a %s page', async (status) => {
-    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}${status}`, '# body');
+    const page = await createSettledPage(accessToken, `${PATH_PREFIX}${status}`, '# body');
     const Page = crowi.model('Page');
+    await persistStatus(page._id, status);
     const doc = await Page.findById(page._id).populate('revision').populate('creator');
-    doc.status = status;
 
     const driver = buildMockDriver();
     await withMockDriver(driver, async () => {
@@ -185,18 +201,18 @@ describe('indexPageInSearch — index-side status exclusion (feature-restricted-
     // otherwise be indexed under a path it may not keep. Because the exclusion
     // drives a `remove` rather than a skip, entering drops it and settling
     // re-indexes it — no separate bookkeeping.
-    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}renaming`, '# body');
+    const page = await createSettledPage(accessToken, `${PATH_PREFIX}renaming`, '# body');
     const Page = crowi.model('Page');
     const doc = await Page.findById(page._id).populate('revision').populate('creator');
 
     const driver = buildMockDriver();
     await withMockDriver(driver, async () => {
-      doc.status = 'renaming';
+      await persistStatus(page._id, 'renaming');
       await indexPageInSearch(crowi, doc);
       expect(driver.indexed).toHaveLength(0);
       expect(driver.removed).toContain(page._id);
 
-      doc.status = 'published';
+      await persistStatus(page._id, 'published');
       await indexPageInSearch(crowi, doc);
     });
 
@@ -208,7 +224,7 @@ describe('indexPageInSearch — index-side status exclusion (feature-restricted-
   // the Like relation collection (a single count fetch), never
   // `doc.liker` (removed).
   it('AC-9: projects like_count from a single Like.countByPageId fetch', async () => {
-    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}like-count`, '# liked');
+    const page = await createSettledPage(accessToken, `${PATH_PREFIX}like-count`, '# liked');
     const Like = crowi.model('Like');
     const Page = crowi.model('Page');
     await Like.add(new Types.ObjectId(page._id), new Types.ObjectId());
@@ -233,17 +249,17 @@ describe('indexPageInSearch — index-side status exclusion (feature-restricted-
   });
 
   it('re-indexes a page once its status returns to published', async () => {
-    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}republish`, '# body');
+    const page = await createSettledPage(accessToken, `${PATH_PREFIX}republish`, '# body');
     const Page = crowi.model('Page');
     const doc = await Page.findById(page._id).populate('revision').populate('creator');
 
     const driver = buildMockDriver();
     await withMockDriver(driver, async () => {
-      doc.status = 'wip';
+      await persistStatus(page._id, 'wip');
       await indexPageInSearch(crowi, doc);
       expect(driver.indexed).toHaveLength(0);
 
-      doc.status = 'published';
+      await persistStatus(page._id, 'published');
       await indexPageInSearch(crowi, doc);
     });
 
@@ -307,7 +323,7 @@ describe('indexPageInSearch — RFC-0020 artifact body exclusion (AC-CH-7)', () 
   });
 
   it('keeps indexing the body for a Markdown page (regression)', async () => {
-    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}markdown`, '# hello world');
+    const page = await createSettledPage(accessToken, `${PATH_PREFIX}markdown`, '# hello world');
     const Page = crowi.model('Page');
     const doc = await Page.findById(page._id).populate('revision').populate('creator');
 
@@ -531,7 +547,11 @@ describe('RFC-0026 search index contract (D-2 / S-1 / S-2 / N-1 / I-1)', () => {
     });
     expect(driver.removed).toEqual(nonTargets);
 
-    const reasonOf = async (setup: (d: MockSearchDriver) => { restore?: () => void } | undefined, id = target) => {
+    // Each case gets its own Page: a driver write that rejected keeps its Page's work owned until a maintenance repair
+    // (I-3), so a later case on the same Page would report that held owner instead of its own failure.
+    let caseNumber = 0;
+    const reasonOf = async (setup: (d: MockSearchDriver) => { restore?: () => void } | undefined, given?: string) => {
+      const id = given ?? (await seed(`i1-case-${caseNumber++}`));
       const d = buildMockDriver();
       const handle = setup(d);
       try {
@@ -571,12 +591,15 @@ describe('RFC-0026 search index contract (D-2 / S-1 / S-2 / N-1 / I-1)', () => {
       }),
     ).toEqual({ ok: false, reason: 'SEARCH_INDEX_WRITE_FAILED' });
     expect(
-      await reasonOf((d) => {
-        d.removeImpl = async () => {
-          throw new Error('es down');
-        };
-        return undefined;
-      }, nonTargets[0]),
+      await reasonOf(
+        (d) => {
+          d.removeImpl = async () => {
+            throw new Error('es down');
+          };
+          return undefined;
+        },
+        await seed('i1-remove-failure', { status: 'draft' }),
+      ),
     ).toEqual({ ok: false, reason: 'SEARCH_INDEX_REMOVE_FAILED' });
   });
 

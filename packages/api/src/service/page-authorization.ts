@@ -3,7 +3,7 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { PageAccessTransition } from 'src/models/access-components';
 import { AuthorizationModelError, sha256Hex } from 'src/models/authorization-model-support';
-import { objectIdHex as hex } from 'src/models/page-access-canonical';
+import { type CanonicalPageAccessBinding, objectIdHex as hex } from 'src/models/page-access-canonical';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
 import { type DecisionPageEvidence, isReadEvidenceValid, normalizeDecisionPageEvidence, normalizeReadPageEvidence } from 'src/models/page-read-evidence';
 import { isLegacyPageGrantedFor } from 'src/models/page-visibility';
@@ -12,6 +12,7 @@ import {
   buildLifecycleClause,
   decideByModel,
   decideModelPageLinkClaim,
+  decideModelPolicyLevel,
   decideModelRevisionPage,
   decisionEvidenceKey,
   describeModelHandle,
@@ -22,11 +23,11 @@ import {
   type ModelAccessHandle,
   modelHandleRestsOnEvidence,
   PageEvidenceMalformedError,
+  type PageVersionEvidence,
   readActiveUserPrimary,
   readRequestAuthority,
   readsThroughTransitionalStatus,
   resolveModelAccessContext,
-  type PageVersionEvidence,
 } from './page-authorization-evaluator';
 
 export type { RawFieldEvidence } from 'src/models/access-components';
@@ -153,6 +154,12 @@ export interface PageAuthorizationService {
    * link-claimant binding the claim would make reach `read`.
    */
   decidePageLinkClaim(page: Readonly<PageVersionEvidence>, context: AccessContext): Promise<'claim-eligible' | 'ineligible'>;
+  /**
+   * The structural decision about a policy itself: whether the context's actor holds `level` under these verified
+   * bindings. Model authority only — it answers `deny-hidden` for a legacy context, whose structural rule is the
+   * legacy ACL of each Page and is decided by the caller with `isLegacyPageGrantedFor`.
+   */
+  decidePolicyLevel(bindings: readonly CanonicalPageAccessBinding[], context: AccessContext, level: PagePermissionLevel): Promise<Decision>;
   /** Decide a Revision reader's Page on the version evidence the reader loaded, and on nothing read afterwards. */
   decideRevisionPage(
     evidence: Readonly<PageVersionEvidence>,
@@ -408,6 +415,12 @@ class Service implements PageAuthorizationService {
       return level === 'none' ? 'deny-forbidden' : 'allow';
     }
     return this.decide(scope, context, level);
+  }
+
+  async decidePolicyLevel(bindings: readonly CanonicalPageAccessBinding[], context: AccessContext, level: PagePermissionLevel): Promise<Decision> {
+    const record = this.recordOf(context);
+    if (record.mode !== 'model' || !record.handle) return 'deny-hidden';
+    return decideModelPolicyLevel(record.handle, bindings, level);
   }
 
   async decideRevisionPage(

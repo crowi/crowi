@@ -2,33 +2,49 @@ import { type PageContentType, PageContentTypeSchema } from '@crowi/api-contract
 import { Types } from 'mongoose';
 import { ArtifactInternalError } from 'src/artifact/ingest';
 import type Crowi from 'src/crowi';
+import type { CreationReceiptScope } from 'src/models/access-components';
+import { parseCreationReceipt } from 'src/models/access-components';
 import { AuthorizationModelOperationalError, guarded, isObjectId } from 'src/models/authorization-model-support';
+import { readRawPageRowForAuthorization } from 'src/models/page';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
 import type { RevisionDocument } from 'src/models/revision';
 import { getActivationSnapshot } from './page-access/activation-snapshot';
+import { readVerifiedBindings, resolveNearestAnchor } from './page-access/anchor-resolver';
 import type { PageContentCommandId } from './page-access/page-write-registry';
 import {
   beginProtectedPageWrite,
   buildContentCommandSet,
+  buildCreationPublicationCommandSet,
   buildCreationSeedCommandSet,
   buildLifecycleOwnerCommandSet,
+  type CreationPublicationIdentity,
   commitCreationPageSeed,
+  commitCreationPublication,
   commitProtectedPageUpdate,
+  getCreationPublicationIdentity,
   getProtectedPageWriteBaseEvidence,
   ProtectedPageWriteConflictError,
   type ProtectedWriteBaseEvidence,
   type ProtectedWritePageInput,
   type RevisionStageAttemptIdentity,
   revalidateCreationPageWrite,
+  revalidateCreationPublicationWrite,
   revalidateMaintenancePageWrite,
   revalidateProtectedPageWrite,
   revisionStageDigest,
 } from './page-access/protected-page-write';
 import { requireRevisionReaderSnapshot, revisionReachabilityClause } from './page-access/revision-reachability';
-import { classifyPageCasReadback, publishProtectedBaseRevisions, publishProtectedRevision, stageProtectedRevision } from './page-access/revision-staging';
+import {
+  classifyPageCasReadback,
+  loadStagedCreationSeed,
+  publishProtectedBaseRevisions,
+  publishProtectedRevision,
+  stageProtectedRevision,
+} from './page-access/revision-staging';
 import type { AccessVector, AuthorizationPageSnapshot, AuthorizePageReadOptions, Decision } from './page-authorization';
 import { AuthorizationUnstableError, getPageAuthorizationService } from './page-authorization';
 import type { PageVersionEvidence } from './page-authorization-evaluator';
+import { readRequestAuthority } from './page-authorization-evaluator';
 import { authorizePageRead } from './page-authorization-read';
 
 /**
@@ -60,16 +76,70 @@ export async function authorizePageMutation(
 }
 
 /**
- * Whether `actorId` may create a Page at `path`: `edit` on the place it would join. Until the hierarchy leaf
- * resolves the longest existing ancestor and the root policy, the scope is the unresolved root: legacy authority
- * allows any active actor, and model authority hides it rather than allowing a creation nothing authorized.
+ * Whether `actorId` may create a Page at `path`: `edit` on the place it would join. Legacy authority keeps its
+ * answer (any active actor). Model authority resolves the parent scope (R-1) and decides `edit` on that policy's
+ * verified bindings; a parent scope that cannot be resolved hides the creation rather than allowing it.
  */
-export async function authorizeCreateScope(crowi: Crowi, _path: string, actorId: Types.ObjectId): Promise<Decision> {
+export async function authorizeCreateScope(crowi: Crowi, path: string, actorId: Types.ObjectId): Promise<Decision> {
+  return (await authorizeHierarchyCreateScope(crowi, path, actorId)).decision;
+}
+
+export type HierarchyCreateScopeDecision = { decision: Decision; scope: CreationReceiptScope | null };
+
+const LEGACY_CREATION_SCOPE: CreationReceiptScope = Object.freeze({
+  authority: 'legacy',
+  anchorPageId: null,
+  policyId: null,
+  headRevision: null,
+  authorizationEpoch: null,
+  manifestDigest: null,
+});
+
+/**
+ * The creation scope a hierarchy creation is accepted under, with the decision that accepted it: for model
+ * authority the parent anchor (or the root) and its policy head, epoch and manifest digest, which the publication
+ * compares against again; for legacy authority only the authority itself.
+ */
+export async function authorizeHierarchyCreateScope(crowi: Crowi, path: string, actorId: Types.ObjectId): Promise<HierarchyCreateScopeDecision> {
   const service = getPageAuthorizationService(crowi);
-  const resolved = await service.resolveAccessContext(actorId, { kind: 'query' });
+  if (readRequestAuthority(crowi).mode === 'legacy') {
+    const resolved = await service.resolveAccessContext(actorId, { kind: 'query' });
+    if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
+    if (resolved.kind !== 'ok') return { decision: 'deny-hidden', scope: null };
+    return { decision: await service.decideScope(null, resolved.context, 'edit'), scope: LEGACY_CREATION_SCOPE };
+  }
+  const parent = await resolveNearestAnchor(crowi, path);
+  if (parent.kind !== 'ok') return { decision: 'deny-hidden', scope: null };
+  const bindings = await readVerifiedBindings(crowi, parent.anchor.policy);
+  if (!bindings) return { decision: 'deny-hidden', scope: null };
+  const resolved = await service.resolveAccessContext(actorId, { kind: 'page', pageIds: [] });
   if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
-  if (resolved.kind !== 'ok') return 'deny-hidden';
-  return service.decideScope(null, resolved.context, 'edit');
+  if (resolved.kind !== 'ok') return { decision: 'deny-hidden', scope: null };
+  const decision = await service.decidePolicyLevel(bindings, resolved.context, 'edit');
+  return {
+    decision,
+    scope: Object.freeze({
+      authority: 'model',
+      anchorPageId: parent.anchor.anchorPageId,
+      policyId: parent.anchor.policy._id,
+      headRevision: parent.anchor.policy.headRevision,
+      authorizationEpoch: parent.anchor.policy.authorizationEpoch,
+      manifestDigest: parent.anchor.manifestDigest,
+    }),
+  };
+}
+
+/** Whether two creation scopes name the same authority and, for model authority, the same anchor, policy, head, epoch and manifest. */
+export function sameCreationScope(a: CreationReceiptScope, b: CreationReceiptScope): boolean {
+  const sameId = (x: Types.ObjectId | null, y: Types.ObjectId | null) => (x === null || y === null ? x === y : x.equals(y));
+  return (
+    a.authority === b.authority &&
+    sameId(a.anchorPageId, b.anchorPageId) &&
+    sameId(a.policyId, b.policyId) &&
+    a.headRevision === b.headRevision &&
+    a.authorizationEpoch === b.authorizationEpoch &&
+    a.manifestDigest === b.manifestDigest
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -77,7 +147,14 @@ export async function authorizeCreateScope(crowi: Crowi, _path: string, actorId:
 // ---------------------------------------------------------------------------------------------
 
 /** Where a new Page's creation is authorized from: an actor (re-checked at the seed) or a trusted system path. */
-export type PageCreationAuthority = Readonly<{ kind: 'user'; actorId: Types.ObjectId }> | Readonly<{ kind: 'system'; source: SystemPageCreationSource }>;
+export type PageCreationAuthority =
+  | Readonly<{ kind: 'user'; actorId: Types.ObjectId }>
+  | Readonly<{
+      kind: 'system';
+      source: SystemPageCreationSource;
+      /** A user's home Page names the activation it belongs to; a hierarchy creation is bound to it and re-checks it at publication. */
+      activation?: Readonly<{ activationId: Types.ObjectId; userId: Types.ObjectId }>;
+    }>;
 
 /**
  * The system paths that create Pages with no user decision behind them: a user's home Page on activation or
@@ -87,7 +164,11 @@ export type PageCreationAuthority = Readonly<{ kind: 'user'; actorId: Types.Obje
 export type SystemPageCreationSource = 'user-home-page' | 'registration' | 'redirect-stub';
 
 export const userPageCreation = (actorId: Types.ObjectId): PageCreationAuthority => Object.freeze({ kind: 'user', actorId });
-export const systemPageCreation = (source: SystemPageCreationSource): PageCreationAuthority => Object.freeze({ kind: 'system', source });
+export const systemPageCreation = (
+  source: SystemPageCreationSource,
+  activation?: { activationId: Types.ObjectId; userId: Types.ObjectId },
+): PageCreationAuthority =>
+  Object.freeze(activation ? { kind: 'system' as const, source, activation: Object.freeze({ ...activation }) } : { kind: 'system' as const, source });
 
 /** A user's content write, opened by `withPageWriteAuthorization`. */
 export type UserPageContentWrite = Readonly<{
@@ -124,8 +205,22 @@ export type CreationPageContentWrite = Readonly<{
   contentType: PageContentType;
 }>;
 
+/**
+ * The publication of a creation held at its internal path (C-2(e)): its seed was staged before the Page was inserted,
+ * so this context names no new Revision; it carries the pointer the publication writes and the C-2a re-check that
+ * runs immediately before the write.
+ */
+export type CreationPublicationContentWrite = Readonly<{
+  kind: 'creation-publication';
+  actorId: Types.ObjectId | null;
+  base: ProtectedWriteBaseEvidence;
+  contentType: PageContentType;
+  pointer: Readonly<{ effectiveAccessPolicyId: Types.ObjectId | null; authorizationPath: string | null }>;
+  reauthorize: () => Promise<boolean>;
+}>;
+
 /** The only way to name a content pointer write: the context says whose write it is and what it was derived from. */
-export type PageContentWriteContext = UserPageContentWrite | MaintenancePageContentWrite | CreationPageContentWrite;
+export type PageContentWriteContext = UserPageContentWrite | MaintenancePageContentWrite | CreationPageContentWrite | CreationPublicationContentWrite;
 
 const issuedContexts = new WeakSet<object>();
 
@@ -146,6 +241,12 @@ export function issueMaintenancePageContentWrite(input: Omit<MaintenancePageCont
 
 export function issueCreationPageContentWrite(input: Omit<CreationPageContentWrite, 'kind'>): CreationPageContentWrite {
   return issue({ kind: 'creation', ...input });
+}
+
+/** The only issuer of a publication context; its base must be a publication base. */
+export function issueCreationPublicationContentWrite(input: Omit<CreationPublicationContentWrite, 'kind'>): CreationPublicationContentWrite {
+  getCreationPublicationIdentity(input.base);
+  return issue({ kind: 'creation-publication', ...input });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -381,6 +482,7 @@ export interface CommittedContentPointerWrite {
 export async function commitContentPointerWrite(crowi: Crowi, input: ContentPointerWriteInput): Promise<CommittedContentPointerWrite> {
   const { context, revision } = input;
   if (!isIssuedPageContentWriteContext(context)) throw new ProtectedPageWriteDeniedError('deny-hidden');
+  if (context.kind === 'creation-publication') return commitCreationPublicationPointer(crowi, context, input);
   const evidence = getProtectedPageWriteBaseEvidence(context.base);
   const pageId = evidence.pageId;
   if (!revision.page || !revision.page.equals(pageId)) throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
@@ -471,4 +573,82 @@ export async function commitContentPointerWrite(crowi: Crowi, input: ContentPoin
   if (staging) await publishProtectedRevision(crowi, { revisionId: revision._id, pageId, stageId: identity.stageId });
 
   return Object.freeze({ pageId, revision, commandSet, base: context.base, previousEpoch: evidence.collabLifecycleVersion });
+}
+
+// ---------------------------------------------------------------------------------------------
+// The publication of a creation
+// ---------------------------------------------------------------------------------------------
+
+/** Where a publication whose answer was lost stands, from the primary: the receipt and the pointer are judged together. */
+async function classifyCreationPublicationReadback(
+  crowi: Crowi,
+  identity: CreationPublicationIdentity,
+): Promise<'accepted' | 'not-applied' | 'lost' | 'unknown'> {
+  let row: Record<string, unknown> | null;
+  try {
+    row = (await readRawPageRowForAuthorization(crowi, identity.pageId)) as Record<string, unknown> | null;
+  } catch {
+    return 'unknown';
+  }
+  if (!row) return 'unknown';
+  const receipt = parseCreationReceipt(row);
+  if (receipt === 'malformed' || receipt === null || !receipt.creationId.equals(identity.creationId)) return 'unknown';
+  if (receipt.state === 'published') {
+    const outcome = await classifyPageCasReadback(crowi, {
+      pageId: identity.pageId,
+      base: { revision: null, currentRevision: null, collabLifecycleVersion: 0 },
+      target: { revision: identity.seedRevisionId, currentRevision: null, collabLifecycleVersion: null },
+      candidate: { revisionId: identity.seedRevisionId, stageId: identity.seedStageId },
+    });
+    return outcome.kind === 'accepted' ? 'accepted' : 'unknown';
+  }
+  if (receipt.state === 'prepared' && row.accessGeneration === identity.generation && (row.revision === undefined || row.revision === null))
+    return 'not-applied';
+  return 'lost';
+}
+
+/**
+ * C-2(e): publish a creation. The seed is the one staged before the insert under the receipt's fixed ids — it is
+ * never staged again here, and a stage that is not this creation's own refuses the publish. Then the C-2a re-check,
+ * the one exact compare-and-set, the readback of a lost answer from the primary, and the publish of the seed.
+ */
+async function commitCreationPublicationPointer(
+  crowi: Crowi,
+  context: CreationPublicationContentWrite,
+  input: ContentPointerWriteInput,
+): Promise<CommittedContentPointerWrite> {
+  const identity = getCreationPublicationIdentity(context.base);
+  const revision = input.revision;
+  const pageId = identity.pageId;
+  if (!revision._id.equals(identity.seedRevisionId) || !revision.page || !revision.page.equals(pageId)) {
+    throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
+  }
+  if (!getActivationSnapshot(crowi).arms['revision-staging']) throw new ProtectedPageWriteDeniedError('deny-hidden');
+
+  const staged = await loadStagedCreationSeed(crowi, { revisionId: identity.seedRevisionId, pageId, stageId: identity.seedStageId });
+  if (staged.kind === 'unreadable') throw new PageWriteIndeterminateError();
+  if (staged.kind !== 'ok') throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
+
+  const validation = await revalidateCreationPublicationWrite(crowi, { base: context.base, reauthorize: context.reauthorize });
+  if (validation.kind === 'denied') throw new ProtectedPageWriteDeniedError('deny-hidden');
+  if (validation.kind === 'conflict') throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
+  const commandSet = buildCreationPublicationCommandSet(context.base, { pointer: context.pointer, actorId: context.actorId, updatedAt: new Date() });
+
+  try {
+    await commitCreationPublication(crowi, { validation, commandSet, write: input.write });
+  } catch (err) {
+    if (!(err instanceof AuthorizationModelOperationalError)) throw err;
+    const outcome = await classifyCreationPublicationReadback(crowi, identity);
+    if (outcome === 'not-applied' || outcome === 'lost') throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
+    if (outcome === 'unknown') throw new PageWriteIndeterminateError();
+  }
+
+  await publishProtectedRevision(crowi, { revisionId: identity.seedRevisionId, pageId, stageId: identity.seedStageId });
+  return Object.freeze({
+    pageId,
+    revision,
+    commandSet,
+    base: context.base,
+    previousEpoch: getProtectedPageWriteBaseEvidence(context.base).collabLifecycleVersion,
+  });
 }

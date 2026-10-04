@@ -41,8 +41,9 @@ import {
 } from '@crowi/api-contract';
 import { z } from 'zod';
 
-import type { ToolDescriptor } from '../server';
+import { ApiToolError } from '../dispatch';
 import { okResult, okResultWithBody } from '../result';
+import type { ToolDescriptor } from '../server';
 
 // --- local shapes for routes without an exported named request schema ---
 
@@ -110,6 +111,32 @@ const requestFromContentType: NonNullable<ToolDescriptor['requestFrom']> = (args
   return { headers: { 'X-Crowi-Page-Content-Type': contentType }, omitFromBody: ['content_type'] };
 };
 
+/**
+ * RFC-0026 C-4a — `crowi_create_page`'s two id-only variants: `resumePageId` finishes a creation this caller accepted
+ * earlier, `cancelCreationPageId` cancels one. Each takes the page id alone and is exclusive with a new create's
+ * fields: a resume never resends a body and a cancel never carries one.
+ */
+const CreationIdField = z.string().regex(/^[0-9a-f]{24}$/);
+const NEW_CREATE_FIELDS = ['path', 'body', 'grant', 'content_type'] as const;
+
+const creationVariantError = (message: string) => new ApiToolError(400, { error: { code: 'VALIDATION_ERROR', message } });
+
+const routeCreateVariant: NonNullable<ToolDescriptor['routeFrom']> = (args) => {
+  const resume = args.resumePageId;
+  const cancel = args.cancelCreationPageId;
+  if (resume === undefined && cancel === undefined) {
+    if (typeof args.path !== 'string' || typeof args.body !== 'string') throw creationVariantError('A new page needs `path` and `body`.');
+    return undefined;
+  }
+  if (resume !== undefined && cancel !== undefined) throw creationVariantError('`resumePageId` and `cancelCreationPageId` cannot be combined.');
+  if (NEW_CREATE_FIELDS.some((field) => args[field] !== undefined)) {
+    throw creationVariantError('`resumePageId` / `cancelCreationPageId` take the page id only: no `path`, `body`, `grant` or `content_type`.');
+  }
+  return resume !== undefined
+    ? { method: 'POST', path: '/pages/{resumePageId}/creation/resume' }
+    : { method: 'DELETE', path: '/pages/{cancelCreationPageId}/creation' };
+};
+
 // --- result mappers (RFC-0011 §9) ----------------------------------------
 
 type Json = Record<string, unknown>;
@@ -120,6 +147,26 @@ type Json = Record<string, unknown>;
  * and `structuredContent.body` (RFC-0011 §9, `okResultWithBody`) — clients
  * that prefer `structuredContent` would otherwise lose it.
  */
+/**
+ * `crowi_create_page`'s result: a published page as usual (`outcome: 'created'`), an id-only created receipt, a
+ * cancelled creation, or a pending one — which is not a success and says how to finish it.
+ */
+const mapCreateResult = (body: unknown) => {
+  const outcome = (body as { outcome?: unknown }).outcome;
+  const pageId = (body as { pageId?: unknown }).pageId;
+  if (outcome === 'pending' && typeof pageId === 'string') {
+    return okResult(
+      `The page creation was accepted but is not published yet (page id ${pageId}). Call crowi_create_page with { resumePageId: "${pageId}" } to finish it, or { cancelCreationPageId: "${pageId}" } to cancel it.`,
+      { outcome: 'pending', page_id: pageId },
+    );
+  }
+  if (outcome === 'created' && typeof pageId === 'string') return okResult(`Created (page id ${pageId}).`, { outcome: 'created', page_id: pageId });
+  if (outcome === 'cancelled' && typeof pageId === 'string')
+    return okResult(`Cancelled the page creation ${pageId}.`, { outcome: 'cancelled', page_id: pageId });
+  const mapped = mapPageResult(body);
+  return { ...mapped, structuredContent: { ...(mapped.structuredContent ?? {}), outcome: 'created' } };
+};
+
 const mapPageResult = (body: unknown) => {
   const page = (body as { page?: Json }).page ?? {};
   const revision = (page.revision as Json | undefined) ?? {};
@@ -288,15 +335,23 @@ export const pageTools: ToolDescriptor[] = [
   // --------------------------------------------------------------- writes
   {
     name: 'crowi_create_page',
-    description: `Create a new wiki page at \`path\` with \`body\` (markdown by default; optional \`grant\` sets the new page's initial visibility: 1 public, 2 restricted, 3 specified, 4 owner). Fails if a page already exists at \`path\`. Paths are slash-separated hierarchies; date-based pages nest by slash, not hyphens — use \`/parent/YYYY/MM/DD/title\` (e.g. /crowi/qa/2026/06/08/mcp-server), not \`/parent/2026-06-08-title\`. ${ARTIFACT_DESCRIPTION_NOTE}`,
+    description: `Create a new wiki page at \`path\` with \`body\` (markdown by default; optional \`grant\` sets the new page's initial visibility: 1 public, 2 restricted, 3 specified, 4 owner). Fails if a page already exists at \`path\`. Paths are slash-separated hierarchies; date-based pages nest by slash, not hyphens — use \`/parent/YYYY/MM/DD/title\` (e.g. /crowi/qa/2026/06/08/mcp-server), not \`/parent/2026-06-08-title\`. The result's \`outcome\` is \`created\`, or \`pending\` when the server accepted the page but did not publish it yet: then call this tool again with only \`resumePageId\` (the returned page id) to finish it, or only \`cancelCreationPageId\` to cancel it — neither resends the body. ${ARTIFACT_DESCRIPTION_NOTE}`,
     method: 'POST',
     path: '/pages',
-    // The whole strict object, not its shape: an unknown key (a stray `revision_id`, a typo) is refused by the SDK.
-    schema: CreatePageRequestSchema.extend({ content_type: ContentTypeField }).strict(),
+    // The whole strict object, not its shape: an unknown key (a stray `revision_id`, a typo) is refused by the SDK. The
+    // new-create fields are optional only so the id-only variants can omit them; `routeFrom` requires them otherwise.
+    schema: CreatePageRequestSchema.partial({ path: true, body: true })
+      .extend({
+        content_type: ContentTypeField,
+        resumePageId: CreationIdField.optional().describe('Finish a creation this caller accepted earlier (a pending result). Pass it alone.'),
+        cancelCreationPageId: CreationIdField.optional().describe('Cancel a creation this caller accepted that has not published. Pass it alone.'),
+      })
+      .strict(),
     kind: 'body',
     scope: 'pages:write',
-    resultMapper: mapPageResult,
+    resultMapper: mapCreateResult,
     requestFrom: requestFromContentType,
+    routeFrom: routeCreateVariant,
   },
   {
     name: 'crowi_update_page',

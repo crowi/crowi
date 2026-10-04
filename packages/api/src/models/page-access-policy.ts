@@ -3,7 +3,7 @@ import { model, Schema } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { CompletePolicySnapshotRef } from 'src/service/page-access/policy-bindings';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
-import { ensureCollectionAndIndexes, guarded, resolveLimit, sameStringList, SnapshotIntegrityError } from './authorization-model-support';
+import { ensureCollectionAndIndexes, guarded, resolveLimit, SnapshotIntegrityError, sameStringList } from './authorization-model-support';
 import { type LowercaseObjectIdHex, objectIdHex, type PrincipalKey } from './page-access-canonical';
 import { readSnapshotManifest } from './page-access-snapshot-manifest';
 
@@ -245,5 +245,43 @@ export async function swapHead(
     if (result.matchedCount === 1) return 'ok' as const;
     const exists = await Policy.exists({ _id: policyId }).read('primary');
     return exists ? ('stale' as const) : ('missing' as const);
+  });
+}
+
+/**
+ * The page-scope policies whose anchor Page is one of `anchorPageIds`, from the primary. A policy row alone does not
+ * make its Page an anchor — the Page must also point at it — so the caller pairs these with the Pages it read.
+ */
+export async function readPageScopePoliciesByAnchors(crowi: Crowi, anchorPageIds: readonly Types.ObjectId[]): Promise<readonly PolicySnapshotHead[]> {
+  if (anchorPageIds.length === 0) return Object.freeze([]);
+  return guarded(MODULE, async () => {
+    const rows = await compilePageAccessPolicy(crowi)
+      .find({ scopeKey: { $in: anchorPageIds.map((id) => `page:${objectIdHex(id)}`) } })
+      .read('primary')
+      .lean<PolicyRow[]>()
+      .exec();
+    return Object.freeze(rows.map(toHead));
+  });
+}
+
+/** Every page-scope policy, from the primary in `_id` order with an exclusive cursor: the anchor candidates a region scan pairs with its Pages. */
+export async function scanPageScopePolicies(
+  crowi: Crowi,
+  input: { after?: Types.ObjectId; limit?: number } = {},
+): Promise<{ items: readonly PolicySnapshotHead[]; next: Types.ObjectId | null }> {
+  const limit = resolveLimit(MODULE, input.limit, { fallback: INVENTORY_PAGE_MAX, max: POLICY_PAGE_LIMIT });
+  return guarded(MODULE, async () => {
+    const filter: Record<string, unknown> = { scopeKey: { $regex: '^page:' } };
+    if (input.after) filter._id = { $gt: input.after };
+    const rows = await compilePageAccessPolicy(crowi)
+      .find(filter)
+      .sort({ _id: 1 })
+      .limit(limit + 1)
+      .read('primary')
+      .lean<PolicyRow[]>()
+      .exec();
+    const page = rows.slice(0, limit);
+    const next = rows.length > limit ? page[page.length - 1]._id : null;
+    return Object.freeze({ items: Object.freeze(page.map(toHead)), next });
   });
 }

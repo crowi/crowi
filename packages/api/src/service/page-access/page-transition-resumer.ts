@@ -5,7 +5,7 @@ import { guarded } from 'src/models/authorization-model-support';
 import { type AuthorizationOperationDocument, readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { loadRawPageVersionEvidence, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
-import { escapeRegExp } from 'src/util/regex';
+import { segmentRegex } from './anchor-resolver';
 import type { AuthorizationOperationPorts, DurableIntentEvidence, DurableIntentEvidenceInspector } from './authorization-operation-types';
 import {
   type AuthorizationOperationResumer,
@@ -14,16 +14,16 @@ import {
   createDefaultAuthorizationPorts,
   createOperationHandle,
   type DispatchContext,
+  type FreshStartPermit,
   failAuthorizationOperationAfterConflict,
   failAuthorizationOperationBeforeStart,
   failAuthorizationOperationInvalidIntent,
-  type FreshStartPermit,
   type OperationHandle,
   parseCommonIntent,
+  type ResumeOutcome,
   readOperationProgress,
   renewOperation,
   requireRecovery,
-  type ResumeOutcome,
   runAuditObligation,
   runInvalidationObligation,
   settleOperationFromEvidence,
@@ -100,12 +100,13 @@ async function loadMarkedPages(crowi: Crowi, operationId: Types.ObjectId): Promi
   }
 }
 
-async function listRegionPageIds(crowi: Crowi, intent: PageTransitionIntent, after: Types.ObjectId | null): Promise<Types.ObjectId[]> {
+export async function listRegionPageIds(crowi: Crowi, intent: PageTransitionIntent, after: Types.ObjectId | null): Promise<Types.ObjectId[]> {
   if (intent.region.kind === 'pages') {
     const ids = [...intent.region.pageIds].sort().map((id) => new Types.ObjectId(id));
     return after ? ids.filter((id) => objectIdHex(id) > objectIdHex(after)).slice(0, REGION_BATCH) : ids.slice(0, REGION_BATCH);
   }
-  return findPageIdBatch(crowi, { path: { $regex: `^${escapeRegExp(intent.region.prefix)}` }, redirectTo: null }, after);
+  // A region is a segment: `/a/b`, its portal twin `/a/b/` and what lies below `/a/b/`, never `/a/bc`.
+  return findPageIdBatch(crowi, { path: { $regex: segmentRegex(intent.region.prefix) }, redirectTo: null }, after);
 }
 
 /** Every Page of the region, in `_id` order, batch by batch. */

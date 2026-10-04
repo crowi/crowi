@@ -1,4 +1,5 @@
 import mongoose, { Types } from 'mongoose';
+import { AuthorizationModelOperationalError } from 'src/models/authorization-model-support';
 import * as authorizationOperationModel from 'src/models/authorization-operation';
 import { readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
 import * as pageLinkClaimModule from 'src/models/page-link-claim';
@@ -13,7 +14,7 @@ import {
   reservePageLinkClaimSlot,
 } from 'src/models/user-authorization-state';
 import * as visibilityCommand from 'src/service/page-history/commands/visibility';
-import { binding, failNativeCalls, insertRawPage, makeUser, newDriverFailure, publishPolicy } from 'src/test/authorization-fixtures';
+import { binding, failNativeCalls, insertRawPage, makeUser, newDriverFailure, publishPolicy, withPointerGateHeld } from 'src/test/authorization-fixtures';
 import { createRecordingPorts, expireLease } from 'src/test/authorization-operation-fixtures';
 import { creationFor, enableArmsForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
@@ -23,8 +24,10 @@ import { createAdminAuthorizationDispatcher } from './page-access/admin-operatio
 import { runAdminAuthorizationSweep } from './page-access/admin-sweep';
 import * as authorizationOperations from './page-access/authorization-operations';
 import { readOperationProgress, sweepAuthorizationOperations } from './page-access/authorization-operations';
+import { CreationNotPublishedError, finishHierarchyCreation } from './page-access/hierarchy-creation';
 import { runClaimChangeOperation, runLegacyVisibilityOperation } from './page-access/mutation-operations';
 import { areUserPinnedWritersInterlocked, isMutationWriteClosureReady } from './page-access/mutation-write-readiness';
+import * as protectedPageWrite from './page-access/protected-page-write';
 import { getProtectedPageWriteBaseEvidence } from './page-access/protected-page-write';
 import { findReachableRevision, findReachableRevisions } from './page-access/revision-reachability';
 import { stageProtectedRevision, sweepStagedRevisions } from './page-access/revision-staging';
@@ -200,8 +203,10 @@ describe('page-authorization-write (test plan)', () => {
 
       // The creation scope: the unresolved root allows any active actor under legacy authority and nothing under model authority.
       expect(await authorizeCreateScope(crowi, '/anything', owner._id)).toBe('allow');
+      // Model authority decides the place a Page would join: with no anchor on the path that is the root policy,
+      // whose `everyone: manage` gives the actor `edit`.
       setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
-      expect(await authorizeCreateScope(crowi, '/anything', owner._id)).toBe('deny-hidden');
+      expect(await authorizeCreateScope(crowi, '/anything', owner._id)).toBe('allow');
       setRequestAuthorityForTests(crowi, null);
 
       // A context is genuine only when this module issued it.
@@ -1347,6 +1352,79 @@ describe('page-authorization-write (test plan)', () => {
       expect(await areUserPinnedWritersInterlocked()).toBe(false);
       expect(activationReadinessGate.assertActivationReady).toBe(assertActivationReady);
       expect((await assertActivationReady(crowi, 'page-marker-producers')).ok).toBe(false);
+    });
+  });
+});
+
+describe('creation publication pointer write (RFC-0026 C-2(e), AC-24)', () => {
+  const pages = () => crowi.model('Page').collection;
+  let actor: Awaited<ReturnType<typeof makeUser>>;
+
+  beforeEach(async () => {
+    actor = await makeUser(crowi);
+    await enableArmsForTest('page-marker-producers');
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await resetArmsForTest();
+    await pages().deleteMany({ $or: [{ path: { $regex: '^/ac24w/' } }, { 'creationReceipt.requestedPath': { $regex: '^/ac24w/' } }] });
+  });
+
+  const user = async () => crowi.model('User').findById(actor._id);
+  const create = async (path: string) => crowi.model('Page').createPage(path, 'body', await user(), { creation: creationFor(actor as never) });
+
+  async function pending(path: string): Promise<Types.ObjectId> {
+    try {
+      await withPointerGateHeld(crowi, () => create(path));
+    } catch (err) {
+      if (err instanceof CreationNotPublishedError) return err.pageId;
+      throw err;
+    }
+    throw new Error('expected a pending creation');
+  }
+
+  it('reuses the fixed stage of a prepared creation on resend: no second seed is staged', async () => {
+    const pageId = await pending('/ac24w/reuse');
+    const before = await pages().findOne({ _id: pageId });
+    const again = await pending('/ac24w/reuse');
+    expect(again.equals(pageId)).toBe(true);
+    const after = await pages().findOne({ _id: pageId });
+    expect(String(after?.creationReceipt?.seedStageId)).toBe(String(before?.creationReceipt?.seedStageId));
+    expect(await crowi.model('Revision').countDocuments({ page: pageId })).toBe(1);
+  });
+
+  it('a creation whose own staged seed is gone does not publish', async () => {
+    const pageId = await pending('/ac24w/no-seed');
+    await crowi.model('Revision').collection.deleteMany({ page: pageId });
+    expect(await finishHierarchyCreation(crowi, { pageId, requester: { kind: 'internal' } })).toEqual({ kind: 'pending', pageId, code: 'seed-missing' });
+    expect((await pages().findOne({ _id: pageId }))?.creationReceipt?.state).toBe('prepared');
+  });
+
+  it('a lost reply to the publication is decided by reading the receipt back', async () => {
+    const pageId = await pending('/ac24w/lost-reply');
+    const actual = protectedPageWrite.commitCreationPublication;
+    jest.spyOn(protectedPageWrite, 'commitCreationPublication').mockImplementationOnce(async (c, input) => {
+      await actual(c, input);
+      throw new AuthorizationModelOperationalError('protected-page-write');
+    });
+    const finished = await finishHierarchyCreation(crowi, { pageId, requester: { kind: 'internal' } });
+    expect(finished.kind).toBe('created');
+    expect((await pages().findOne({ _id: pageId }))?.creationReceipt?.state).toBe('published');
+  });
+
+  it('with the marker arm off, and for a redirect stub, the ordinary seed runs and no receipt is written', async () => {
+    const stub = await crowi
+      .model('Page')
+      .createPage('/ac24w/stub', 'redirect /ac24w/elsewhere', await user(), { creation: creationFor(actor as never), redirectTo: '/ac24w/elsewhere' });
+    expect((await pages().findOne({ _id: stub._id }))?.creationReceipt ?? null).toBeNull();
+    await resetArmsForTest();
+    const plain = await create('/ac24w/arm-off');
+    const row = await pages().findOne({ _id: plain._id });
+    expect({ path: row?.path, receipt: row?.creationReceipt ?? null, marker: row?.accessPolicyTransition ?? null }).toEqual({
+      path: '/ac24w/arm-off',
+      receipt: null,
+      marker: null,
     });
   });
 });

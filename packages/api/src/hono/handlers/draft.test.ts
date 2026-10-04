@@ -1,8 +1,11 @@
 import mongoose, { Types } from 'mongoose';
+import * as protectedPageWrite from 'src/service/page-access/protected-page-write';
+import { getProtectedPageWriteBaseEvidence } from 'src/service/page-access/protected-page-write';
+import { withPointerGateHeld } from 'src/test/authorization-fixtures';
+import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import request from 'supertest';
-import { getProtectedPageWriteBaseEvidence } from 'src/service/page-access/protected-page-write';
 
 /**
  * RFC-0004 Phase 3 — drafts endpoints
@@ -361,6 +364,83 @@ describe('Routes /api/pages/drafts (Hono draft)', () => {
         // Watcher cleanup still ran (best-effort, independent of Backlink).
         expect(await Watcher.countDocuments({ targetModel: 'Page', target: seededObjectId })).toBe(0);
       });
+    });
+  });
+
+  describe('lease-less creation under the marker arm (RFC-0026 C-4, AC-13)', () => {
+    beforeEach(async () => {
+      await enableArmsForTest('page-marker-producers');
+    });
+    afterEach(async () => {
+      await resetArmsForTest();
+      await crowi.model('Page').deleteMany({ path: { $regex: '^/_crowi-internal/creation/' } });
+      await crowi.model('Page').db.collection('pointeroperationgates').deleteMany({});
+    });
+
+    const postDraft = (token: string, path: string) => request(app).post('/api/pages/drafts').set(authHeaders(token)).send({ path });
+
+    it('201 publishes the draft through the creation protocol', async () => {
+      const res = await postDraft(aliceToken, `${PATH_PREFIX}c4-201`);
+      expect(res.status).toBe(201);
+      const row = await crowi.model('Page').collection.findOne({ _id: new Types.ObjectId(res.body.pageId) });
+      expect({ path: row?.path, status: row?.status, receipt: row?.creationReceipt?.state, marker: row?.accessPolicyTransition }).toEqual({
+        path: `${PATH_PREFIX}c4-201`,
+        status: 'draft',
+        receipt: 'published',
+        marker: null,
+      });
+    });
+
+    it('202 when accepted but not published: the id alone resumes it for its author, never for another user, and never leaks the internal path', async () => {
+      const path = `${PATH_PREFIX}c4-202`;
+      const pending = await withPointerGateHeld(crowi, () => postDraft(aliceToken, path));
+      expect(pending.status).toBe(202);
+      expect(pending.body).toEqual({ outcome: 'pending', pageId: expect.stringMatching(/^[0-9a-f]{24}$/) });
+      expect(JSON.stringify(pending.body)).not.toContain('_crowi-internal');
+      const pageId = pending.body.pageId as string;
+
+      // The same author re-entering the same draft while it is still pending is the same creation.
+      const again = await withPointerGateHeld(crowi, () => postDraft(aliceToken, path));
+      expect(again.body).toEqual({ outcome: 'pending', pageId });
+
+      expect((await request(app).post(`/api/pages/${pageId}/creation/resume`).set(authHeaders(bobToken))).status).toBe(404);
+      const resumed = await request(app).post(`/api/pages/${pageId}/creation/resume`).set(authHeaders(aliceToken));
+      expect(resumed.status).toBe(200);
+      expect(resumed.body).toEqual({ outcome: 'created', pageId });
+      expect((await crowi.model('Page').collection.findOne({ _id: new Types.ObjectId(pageId) }))?.path).toBe(path);
+    });
+
+    it('cancels a pending draft by id; a resume after that is 409 CREATION_CANCELLED', async () => {
+      const pending = await withPointerGateHeld(crowi, () => postDraft(aliceToken, `${PATH_PREFIX}c4-cancel`));
+      const pageId = pending.body.pageId as string;
+      const cancelled = await request(app).delete(`/api/pages/${pageId}/creation`).set(authHeaders(aliceToken));
+      expect(cancelled.status).toBe(200);
+      expect(cancelled.body).toEqual({ outcome: 'cancelled', pageId });
+      const resumed = await request(app).post(`/api/pages/${pageId}/creation/resume`).set(authHeaders(aliceToken));
+      expect(resumed.status).toBe(409);
+      expect(resumed.body.error.code).toBe('CREATION_CANCELLED');
+    });
+
+    it('refuses a draft in the internal creation namespace', async () => {
+      const res = await postDraft(aliceToken, `/_crowi-internal/creation/${new Types.ObjectId().toHexString()}`);
+      expect(res.status).toBe(400);
+    });
+
+    it('keeps the inserted Page when its publication fails: the creation stays prepared for its id, nothing is deleted', async () => {
+      const path = `${PATH_PREFIX}c4-publish-fail`;
+      const spy = jest.spyOn(protectedPageWrite, 'commitCreationPublication').mockRejectedValueOnce(new Error('connection lost'));
+      try {
+        const res = await postDraft(aliceToken, path);
+        expect([201, 202]).not.toContain(res.status);
+      } finally {
+        spy.mockRestore();
+      }
+      const row = await crowi.model('Page').collection.findOne({ 'creationReceipt.requestedPath': path });
+      expect(row?.creationReceipt?.state).toBe('prepared');
+      const resumed = await request(app)
+        .post(`/api/pages/${String(row?._id)}/creation/resume`)
+        .set(authHeaders(aliceToken));
+      expect(resumed.body).toEqual({ outcome: 'created', pageId: String(row?._id) });
     });
   });
 

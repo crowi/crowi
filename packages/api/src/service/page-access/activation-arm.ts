@@ -1,8 +1,9 @@
 import type Crowi from 'src/crowi';
 import type { AuthorizationActivationState } from 'src/models/authorization-activation-state';
 import { readActivationState } from 'src/models/authorization-activation-state';
-import { getActivationSnapshot, setActivationSnapshot } from './activation-snapshot';
 import { isPageWriteBoundaryViewInstalled } from 'src/models/page-write-boundary';
+import { getActivationSnapshot, setActivationSnapshot } from './activation-snapshot';
+import { isHierarchyCreationReady } from './hierarchy-readiness';
 import {
   type ActivationArm,
   type ActivationClosure,
@@ -41,7 +42,8 @@ export const ACTIVATION_CLOSURE_CHECKS: Record<ActivationClosure, ActivationClos
     if (plugins === null) return false;
     return assertPluginModelAccessReady(plugins).ok;
   },
-  'creation-protocol': notConnected,
+  // The hierarchy creation protocol and every adapter landed, and spec-b's redirect stub port is registered.
+  'creation-protocol': async () => isHierarchyCreationReady(),
   'recovery-repair-resumer': notConnected,
   // The read predicate excludes `accessPolicyTransition` holders on every read surface, and the read-surface
   // tests (`page-authorization-read`) pin that predicate, so this holds in every build that passed CI.

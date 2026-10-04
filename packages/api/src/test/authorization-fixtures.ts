@@ -6,10 +6,11 @@
 import mongoose, { type Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { AuthorizationModelOperationalError } from 'src/models/authorization-model-support';
-import type { PolicySnapshotHead, PolicyScopeInput } from 'src/models/page-access-policy';
-import { insertHeadedPolicy } from 'src/models/page-access-policy';
 import { canonicalizeBindings, type LowercaseObjectIdHex } from 'src/models/page-access-canonical';
-import { createSnapshot, validatePageAccessBindings, type UnvalidatedBinding } from 'src/service/page-access/policy-bindings';
+import type { PolicyScopeInput, PolicySnapshotHead } from 'src/models/page-access-policy';
+import { insertHeadedPolicy } from 'src/models/page-access-policy';
+import { acquirePointerOperationGate, releasePointerOperationGate } from 'src/models/pointer-operation-gate';
+import { createSnapshot, type UnvalidatedBinding, validatePageAccessBindings } from 'src/service/page-access/policy-bindings';
 import { Fixture } from './setup';
 
 const ObjectId = mongoose.Types.ObjectId;
@@ -320,4 +321,34 @@ export async function deactivateRoleAs(crowi: Crowi, roleId: Types.ObjectId, ope
   const reserved = await reserveRoleAdminWrite(crowi, { roleId, operationId });
   if (reserved !== 'reserved') return reserved;
   return (await deactivateRole(crowi, { permit: preflight.permit, operationId })).kind;
+}
+
+/**
+ * A complete page policy written straight through the driver, skipping the bindings validator: for evaluator cases
+ * about stored data the validator no longer accepts (a link-claimant `manage` binding written before the cap).
+ */
+export async function publishRawPolicy(
+  crowi: Crowi,
+  bindings: readonly { principalType: 'role' | 'user' | 'linkClaimant'; principalId: string; level: string }[],
+): Promise<PolicySnapshotHead> {
+  const { readCurrentPolicy } = await import('src/models/page-access-policy');
+  const [id] = await insertBulkPolicies(1, bindings);
+  const head = await readCurrentPolicy(crowi, id);
+  if (!head) throw new Error('raw policy fixture: not readable');
+  return head;
+}
+
+/**
+ * Run `fn` while another topology holds the pointer gate, so a Page creation under the marker arm is accepted but
+ * left pending. The gate is handed back however `fn` ends.
+ */
+export async function withPointerGateHeld<T>(crowi: Crowi, fn: () => Promise<T>): Promise<T> {
+  const holder = newId();
+  const held = await acquirePointerOperationGate(crowi, { operationId: holder });
+  if (held.kind !== 'acquired') throw new Error('pointer gate already held');
+  try {
+    return await fn();
+  } finally {
+    await releasePointerOperationGate(crowi, { operationId: holder, epoch: held.epoch });
+  }
 }

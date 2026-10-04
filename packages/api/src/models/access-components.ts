@@ -78,3 +78,157 @@ export const pageAccessTransitionSchema = new Schema(
   },
   { _id: false },
 );
+
+/**
+ * The marker kind a Page carries between the insert of a creation and its publication. A Page holding it lives at
+ * an internal path and is never a member of a topology, so nothing generic (the transition sweep, the terminal
+ * repair) may act on it: only the creation's own publish, fence and cancel do.
+ */
+export const CREATION_MARKER_KIND = 'creation';
+
+/** Where creation Pages wait for their publication. Not creatable through any public name check (it starts with `/_`). */
+export const CREATION_INTERNAL_PATH_PREFIX = '/_crowi-internal/creation/';
+
+export const creationInternalPath = (pageId: Types.ObjectId): string => `${CREATION_INTERNAL_PATH_PREFIX}${pageId.toHexString().toLowerCase()}`;
+
+export type CreationCommand = 'pages.create' | 'drafts.create' | 'user-home';
+export type CreationReceiptState = 'prepared' | 'published' | 'cancelled';
+
+/** The scope a creation was accepted under; the publication refuses when the scope it resolves now differs. */
+export interface CreationReceiptScope {
+  authority: 'legacy' | 'model';
+  anchorPageId: Types.ObjectId | null;
+  policyId: Types.ObjectId | null;
+  headRevision: string | null;
+  authorizationEpoch: number | null;
+  manifestDigest: string | null;
+}
+
+/**
+ * The private receipt of a creation. It names who asked (`actorKey`), for what (`command`, `requestedPath`, the
+ * request `fingerprint`), the fixed seed identities and the initial visibility, and the scope it was accepted
+ * under. It never carries the body. Only the hierarchy creation writers set or advance it, and no Page serializer
+ * returns it.
+ */
+export interface CreationReceipt {
+  creationId: Types.ObjectId;
+  actorKey: string;
+  command: CreationCommand;
+  requestedPath: string;
+  fingerprint: string;
+  seedRevisionId: Types.ObjectId;
+  seedStageId: Types.ObjectId;
+  initialGrant: number;
+  initialGrantedUsers: Types.ObjectId[];
+  contentType: 'markdown' | 'artifact';
+  scope: CreationReceiptScope;
+  state: CreationReceiptState;
+  lastFencedBy: Types.ObjectId | null;
+}
+
+const creationScopeSchema = new Schema(
+  {
+    authority: { type: String, enum: ['legacy', 'model'], required: true },
+    anchorPageId: { type: Schema.Types.ObjectId, default: null },
+    policyId: { type: Schema.Types.ObjectId, default: null },
+    headRevision: { type: String, default: null },
+    authorizationEpoch: { type: Number, default: null },
+    manifestDigest: { type: String, default: null },
+  },
+  { _id: false },
+);
+
+/** Runtime sub-schema of `Page.creationReceipt`, exported for `page.ts` alone like the marker schema. */
+export const creationReceiptSchema = new Schema(
+  {
+    creationId: { type: Schema.Types.ObjectId, required: true },
+    actorKey: { type: String, required: true },
+    command: { type: String, enum: ['pages.create', 'drafts.create', 'user-home'], required: true },
+    requestedPath: { type: String, required: true },
+    fingerprint: { type: String, required: true },
+    seedRevisionId: { type: Schema.Types.ObjectId, required: true },
+    seedStageId: { type: Schema.Types.ObjectId, required: true },
+    initialGrant: { type: Number, required: true },
+    initialGrantedUsers: { type: [Schema.Types.ObjectId], default: undefined },
+    contentType: { type: String, enum: ['markdown', 'artifact'], required: true },
+    scope: { type: creationScopeSchema, required: true },
+    state: { type: String, enum: ['prepared', 'published', 'cancelled'], required: true },
+    lastFencedBy: { type: Schema.Types.ObjectId, default: null },
+  },
+  { _id: false },
+);
+
+const isId = (value: unknown): value is Types.ObjectId =>
+  typeof value === 'object' && value !== null && (value as { _bsontype?: unknown })._bsontype === 'ObjectId';
+const isRecordValue = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const CREATION_COMMANDS: readonly CreationCommand[] = ['pages.create', 'drafts.create', 'user-home'];
+const CREATION_STATES: readonly CreationReceiptState[] = ['prepared', 'published', 'cancelled'];
+
+/**
+ * The receipt a raw Page row carries: `null` when the row has none, `'malformed'` when it has one that cannot be
+ * read. Every identity field must be present and typed — an incomplete identity is never treated as a receipt.
+ */
+export function parseCreationReceipt(row: Record<string, unknown>): CreationReceipt | null | 'malformed' {
+  const raw = row.creationReceipt;
+  if (raw === undefined || raw === null) return null;
+  if (!isRecordValue(raw)) return 'malformed';
+  const scope = raw.scope;
+  if (!isRecordValue(scope)) return 'malformed';
+  const nullableId = (value: unknown): Types.ObjectId | null | 'bad' => (value === null || value === undefined ? null : isId(value) ? value : 'bad');
+  const nullableString = (value: unknown): string | null | 'bad' => (value === null || value === undefined ? null : typeof value === 'string' ? value : 'bad');
+  const anchorPageId = nullableId(scope.anchorPageId);
+  const policyId = nullableId(scope.policyId);
+  const headRevision = nullableString(scope.headRevision);
+  const manifestDigest = nullableString(scope.manifestDigest);
+  const epoch = scope.authorizationEpoch ?? null;
+  const lastFencedBy = nullableId(raw.lastFencedBy);
+  const users = raw.initialGrantedUsers ?? [];
+  if (
+    !isId(raw.creationId) ||
+    typeof raw.actorKey !== 'string' ||
+    raw.actorKey.length === 0 ||
+    !CREATION_COMMANDS.includes(raw.command as CreationCommand) ||
+    typeof raw.requestedPath !== 'string' ||
+    !raw.requestedPath.startsWith('/') ||
+    typeof raw.fingerprint !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(raw.fingerprint) ||
+    !isId(raw.seedRevisionId) ||
+    !isId(raw.seedStageId) ||
+    typeof raw.initialGrant !== 'number' ||
+    !Array.isArray(users) ||
+    !users.every(isId) ||
+    (raw.contentType !== 'markdown' && raw.contentType !== 'artifact') ||
+    !CREATION_STATES.includes(raw.state as CreationReceiptState) ||
+    (scope.authority !== 'legacy' && scope.authority !== 'model') ||
+    anchorPageId === 'bad' ||
+    policyId === 'bad' ||
+    headRevision === 'bad' ||
+    manifestDigest === 'bad' ||
+    lastFencedBy === 'bad' ||
+    (epoch !== null && typeof epoch !== 'number')
+  ) {
+    return 'malformed';
+  }
+  return {
+    creationId: raw.creationId,
+    actorKey: raw.actorKey,
+    command: raw.command as CreationCommand,
+    requestedPath: raw.requestedPath,
+    fingerprint: raw.fingerprint,
+    seedRevisionId: raw.seedRevisionId,
+    seedStageId: raw.seedStageId,
+    initialGrant: raw.initialGrant,
+    initialGrantedUsers: users as Types.ObjectId[],
+    contentType: raw.contentType,
+    scope: {
+      authority: scope.authority,
+      anchorPageId,
+      policyId,
+      headRevision,
+      authorizationEpoch: epoch as number | null,
+      manifestDigest,
+    },
+    state: raw.state as CreationReceiptState,
+    lastFencedBy,
+  };
+}

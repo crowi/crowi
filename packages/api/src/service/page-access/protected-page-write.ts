@@ -1,7 +1,14 @@
 import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
-import { nullOrValue, type RawFieldEvidence } from 'src/models/access-components';
-import { AuthorizationModelOperationalError, sameIdOrValue, sameObjectIdList, sha256Hex } from 'src/models/authorization-model-support';
+import {
+  CREATION_MARKER_KIND,
+  type CreationReceipt,
+  creationInternalPath,
+  nullOrValue,
+  parseCreationReceipt,
+  type RawFieldEvidence,
+} from 'src/models/access-components';
+import { AuthorizationModelOperationalError, mongoErrorCode, sameIdOrValue, sameObjectIdList, sha256Hex } from 'src/models/authorization-model-support';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { readCurrentPolicy } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
@@ -18,6 +25,7 @@ import {
 } from '../page-authorization';
 import {
   decisionEvidenceKey,
+  loadRawCreationWriteSnapshot,
   loadRawPageVersionEvidence,
   loadRawPageWriteSnapshot,
   PageEvidenceMalformedError,
@@ -26,7 +34,7 @@ import {
   readActiveUserPrimary,
   readRequestAuthority,
 } from '../page-authorization-evaluator';
-import { PAGE_CONTENT_COMMAND_PROFILES, PAGE_CREATION_SEED_PROFILE, type PageContentCommandId } from './page-write-registry';
+import { PAGE_CONTENT_COMMAND_PROFILES, PAGE_CREATION_PUBLICATION_PROFILE, PAGE_CREATION_SEED_PROFILE, type PageContentCommandId } from './page-write-registry';
 
 /**
  * The write protocol every Page content writer goes through: begin from one snapshot of the Page,
@@ -62,7 +70,7 @@ declare const protectedWriteBaseBrand: unique symbol;
  */
 export type ProtectedWriteBaseEvidence = { readonly [protectedWriteBaseBrand]: true };
 
-export type ProtectedWriteBaseKind = 'user' | 'maintenance' | 'creation';
+export type ProtectedWriteBaseKind = 'user' | 'maintenance' | 'creation' | 'creation-publication';
 
 /** The fields an inserted Page was created with; its seed is pinned to exactly these. */
 export type CreationRowIdentity = Readonly<{
@@ -87,6 +95,7 @@ interface BaseState {
   projection: Readonly<Record<string, unknown>>;
   pendingHistoryEntry: unknown;
   creation: CreationRowIdentity | null;
+  publication: CreationPublicationIdentity | null;
 }
 
 const bases = new WeakMap<object, BaseState>();
@@ -96,7 +105,12 @@ const freezeEvidence = (evidence: PageVersionEvidence): Readonly<PageVersionEvid
   return Object.freeze(evidence);
 };
 
-function mintBase(kind: ProtectedWriteBaseKind, snapshot: RawPageWriteSnapshot, creation: CreationRowIdentity | null = null): ProtectedWriteBaseEvidence {
+function mintBase(
+  kind: ProtectedWriteBaseKind,
+  snapshot: RawPageWriteSnapshot,
+  creation: CreationRowIdentity | null = null,
+  publication: CreationPublicationIdentity | null = null,
+): ProtectedWriteBaseEvidence {
   const evidence = freezeEvidence(snapshot.evidence);
   const base = Object.freeze({}) as ProtectedWriteBaseEvidence;
   bases.set(base, {
@@ -110,6 +124,7 @@ function mintBase(kind: ProtectedWriteBaseKind, snapshot: RawPageWriteSnapshot, 
     projection: snapshot.projection,
     pendingHistoryEntry: snapshot.pendingHistoryEntry,
     creation,
+    publication,
   });
   return base;
 }
@@ -633,6 +648,249 @@ export async function commitCreationPageSeed(_crowi: Crowi, input: CommitCreatio
   try {
     matched = (await input.write(input.validation.predicate, { $set: { ...input.commandSet, grantedUsers: [...input.commandSet.grantedUsers] } })).matchedCount;
   } catch {
+    throw new AuthorizationModelOperationalError('protected-page-write');
+  }
+  if (matched === 0) throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
+}
+
+// ---------------------------------------------------------------------------------------------
+// The publication of a creation held at its internal path
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * What the publication of one creation is pinned to: the Page id, the creation's own marker (its id, fence and the
+ * generation the publish was captured at) and the fixed seed and initial visibility its receipt names. Captured once
+ * by `beginCreationPublicationWrite`; the commit compares against these and never against a fresher read.
+ */
+export type CreationPublicationIdentity = Readonly<{
+  pageId: Types.ObjectId;
+  creationId: Types.ObjectId;
+  fence: string;
+  generation: number;
+  internalPath: string;
+  requestedPath: string;
+  seedRevisionId: Types.ObjectId;
+  seedStageId: Types.ObjectId;
+  initialGrant: number;
+  initialGrantedUsers: readonly Types.ObjectId[];
+  contentType: 'markdown' | 'artifact';
+  receipt: Readonly<CreationReceipt>;
+}>;
+
+/** The digest the staged seed of a creation carries: derived from the Page and the creation, never from an actor vector. */
+export function creationStageDigest(pageId: Types.ObjectId, creationId: Types.ObjectId): string {
+  return sha256Hex(JSON.stringify(['creation-stage-v1', objectIdHex(pageId), objectIdHex(creationId)]));
+}
+
+/** The publish's own unique-path loss: another Page holds the requested path. The creation stays prepared. */
+export class CreationPathConflictError extends Error {
+  readonly code = 'creation-path-conflict';
+
+  constructor() {
+    super('creation path conflict');
+    this.name = 'CreationPathConflictError';
+  }
+}
+
+type CreationRowRead =
+  | { kind: 'ok'; snapshot: RawPageWriteSnapshot; receipt: CreationReceipt }
+  | { kind: 'missing' }
+  | { kind: 'malformed' }
+  | { kind: 'not-prepared'; receipt: CreationReceipt | null };
+
+/** One primary read of the row, and the receipt and the write snapshot both derived from that one read. */
+async function readCreationRow(crowi: Crowi, pageId: Types.ObjectId): Promise<CreationRowRead> {
+  let loaded: Awaited<ReturnType<typeof loadRawCreationWriteSnapshot>>;
+  try {
+    loaded = await loadRawCreationWriteSnapshot(crowi, pageId);
+  } catch (err) {
+    if (err instanceof PageEvidenceMalformedError) return { kind: 'malformed' };
+    throw err;
+  }
+  if (!loaded) return { kind: 'missing' };
+  const receipt = parseCreationReceipt({ creationReceipt: loaded.receipt });
+  if (receipt === 'malformed') return { kind: 'malformed' };
+  const snapshot = loaded.snapshot;
+  if (!receipt || receipt.state !== 'prepared') return { kind: 'not-prepared', receipt };
+  return { kind: 'ok', snapshot, receipt };
+}
+
+/** Whether a row is still a prepared creation held by its own marker, with no content pointer, no redirect and no history transition. */
+function isHeldCreation(evidence: PageVersionEvidence, receipt: CreationReceipt): boolean {
+  const marker = evidence.accessPolicyTransition;
+  return (
+    marker !== null &&
+    marker.kind === CREATION_MARKER_KIND &&
+    marker.operationId.equals(receipt.creationId) &&
+    evidence.revision === null &&
+    evidence.currentRevision === null &&
+    evidence.redirectTo === null &&
+    evidence.historyTransition === null &&
+    evidence.path === creationInternalPath(evidence.pageId)
+  );
+}
+
+export type BeginCreationPublicationWriteResult =
+  | { kind: 'ok'; base: ProtectedWriteBaseEvidence; identity: CreationPublicationIdentity }
+  | { kind: 'missing' }
+  | { kind: 'malformed' }
+  | { kind: 'not-prepared'; state: CreationReceipt['state'] | null }
+  | { kind: 'conflict' };
+
+/**
+ * C-2(a): capture the creation as it stands — its marker, its generation and its receipt — from one read. Only a
+ * row that is still a prepared creation under its own marker, with no content pointer, opens a publication base.
+ */
+export async function beginCreationPublicationWrite(crowi: Crowi, pageId: Types.ObjectId): Promise<BeginCreationPublicationWriteResult> {
+  const read = await readCreationRow(crowi, pageId);
+  if (read.kind === 'missing' || read.kind === 'malformed') return { kind: read.kind };
+  if (read.kind === 'not-prepared') return { kind: 'not-prepared', state: read.receipt?.state ?? null };
+  const evidence = read.snapshot.evidence;
+  if (!isHeldCreation(evidence, read.receipt)) return { kind: 'conflict' };
+  const marker = evidence.accessPolicyTransition as NonNullable<PageVersionEvidence['accessPolicyTransition']>;
+  const identity: CreationPublicationIdentity = Object.freeze({
+    pageId,
+    creationId: read.receipt.creationId,
+    fence: marker.fence,
+    generation: evidence.accessGeneration,
+    internalPath: evidence.path,
+    requestedPath: read.receipt.requestedPath,
+    seedRevisionId: read.receipt.seedRevisionId,
+    seedStageId: read.receipt.seedStageId,
+    initialGrant: read.receipt.initialGrant,
+    initialGrantedUsers: Object.freeze([...read.receipt.initialGrantedUsers]),
+    contentType: read.receipt.contentType,
+    receipt: Object.freeze({ ...read.receipt }),
+  });
+  return { kind: 'ok', base: mintBase('creation-publication', read.snapshot, null, identity), identity };
+}
+
+/** The identity a publication base was opened for. */
+export function getCreationPublicationIdentity(base: ProtectedWriteBaseEvidence): CreationPublicationIdentity {
+  const state = baseState(base);
+  if (state.kind !== 'creation-publication' || !state.publication) throw new ProtectedPageWriteInputError();
+  return state.publication;
+}
+
+export interface RevalidateCreationPublicationWriteInput {
+  base: ProtectedWriteBaseEvidence;
+  /** C-2a: the creation's authority decided again on fresh owners immediately before the publish. A refusal publishes nothing. */
+  reauthorize: () => Promise<boolean>;
+}
+
+export type CreationPublicationValidation =
+  | { kind: 'ok'; predicate: Record<string, unknown>; base: ProtectedWriteBaseEvidence }
+  | { kind: 'denied' }
+  | { kind: 'conflict'; reason: 'content-base-changed' };
+
+/**
+ * The publication's filter pins only what C-2(e) names: the id, the creation's marker id, kind and fence, the
+ * captured generation, a prepared receipt of this creation and the absence of a content pointer — never a
+ * comparison of the initial field contents. A fence (C-3), a cancel or another publish moves one of those, so the
+ * write matches nothing. `accessPolicyTransition: null` is deliberately not required: the marker is the creation's own.
+ */
+export async function revalidateCreationPublicationWrite(crowi: Crowi, input: RevalidateCreationPublicationWriteInput): Promise<CreationPublicationValidation> {
+  const state = baseState(input.base);
+  if (state.kind !== 'creation-publication' || !state.publication) throw new ProtectedPageWriteInputError();
+  const identity = state.publication;
+  if (!(await input.reauthorize())) return { kind: 'denied' };
+  const read = await readCreationRow(crowi, identity.pageId);
+  if (read.kind !== 'ok' || !isHeldCreation(read.snapshot.evidence, read.receipt)) return { kind: 'conflict', reason: 'content-base-changed' };
+  const evidence = read.snapshot.evidence;
+  const marker = evidence.accessPolicyTransition as NonNullable<PageVersionEvidence['accessPolicyTransition']>;
+  if (!read.receipt.creationId.equals(identity.creationId) || marker.fence !== identity.fence || evidence.accessGeneration !== identity.generation) {
+    return { kind: 'conflict', reason: 'content-base-changed' };
+  }
+  const predicate: Record<string, unknown> = {
+    _id: identity.pageId,
+    path: identity.internalPath,
+    redirectTo: null,
+    revision: null,
+    currentRevision: null,
+    historyTransition: null,
+    'accessPolicyTransition.operationId': identity.creationId,
+    'accessPolicyTransition.kind': CREATION_MARKER_KIND,
+    'accessPolicyTransition.fence': identity.fence,
+    accessGeneration: identity.generation,
+    'creationReceipt.creationId': identity.creationId,
+    'creationReceipt.state': 'prepared',
+  };
+  return { kind: 'ok', predicate, base: input.base };
+}
+
+/** What a publication sets. Its visibility and seed come from the receipt; only the pointer is the caller's, resolved for the scope it was accepted under. */
+export type CreationPublicationCommandSet = Readonly<{
+  path: string;
+  effectiveAccessPolicyId: Types.ObjectId | null;
+  authorizationPath: string | null;
+  revision: Types.ObjectId;
+  contentType: 'markdown' | 'artifact';
+  grant: number;
+  grantedUsers: readonly Types.ObjectId[];
+  lastUpdateUser: Types.ObjectId | null;
+  updatedAt: Date;
+  accessGeneration: number;
+  accessPolicyTransition: null;
+  'creationReceipt.state': 'published';
+}>;
+
+export function buildCreationPublicationCommandSet(
+  base: ProtectedWriteBaseEvidence,
+  input: { pointer: { effectiveAccessPolicyId: Types.ObjectId | null; authorizationPath: string | null }; actorId: Types.ObjectId | null; updatedAt: Date },
+): CreationPublicationCommandSet {
+  const identity = getCreationPublicationIdentity(base);
+  return Object.freeze({
+    path: identity.requestedPath,
+    effectiveAccessPolicyId: input.pointer.effectiveAccessPolicyId,
+    authorizationPath: input.pointer.authorizationPath,
+    revision: identity.seedRevisionId,
+    contentType: identity.contentType,
+    grant: identity.initialGrant,
+    grantedUsers: Object.freeze([...identity.initialGrantedUsers]),
+    lastUpdateUser: input.actorId,
+    updatedAt: input.updatedAt,
+    accessGeneration: identity.generation + 1,
+    accessPolicyTransition: null,
+    'creationReceipt.state': 'published' as const,
+  });
+}
+
+export interface CommitCreationPublicationInput {
+  validation: Extract<CreationPublicationValidation, { kind: 'ok' }>;
+  commandSet: CreationPublicationCommandSet;
+  write: (filter: Record<string, unknown>, update: { $set: Record<string, unknown> }) => Promise<{ matchedCount: number }>;
+}
+
+/**
+ * Write the publication once. The set must be exactly the publication profile's keys and carry the receipt's own
+ * path, seed, visibility and the next generation — a publication cannot be used to change who may read the Page.
+ * Zero matches is the conflict; a lost unique path is `CreationPathConflictError`; any other driver failure is the
+ * sanitized operational error.
+ */
+export async function commitCreationPublication(_crowi: Crowi, input: CommitCreationPublicationInput): Promise<void> {
+  const identity = getCreationPublicationIdentity(input.validation.base);
+  const keys = Object.keys(input.commandSet).sort();
+  const expected = [...PAGE_CREATION_PUBLICATION_PROFILE].sort();
+  if (keys.length !== expected.length || !expected.every((key, i) => key === keys[i])) throw new ProtectedPageWriteInputError();
+  const set = input.commandSet;
+  if (
+    set.grant !== identity.initialGrant ||
+    !sameObjectIdList(set.grantedUsers, identity.initialGrantedUsers) ||
+    set.path !== identity.requestedPath ||
+    !set.revision.equals(identity.seedRevisionId) ||
+    set.contentType !== identity.contentType ||
+    set.accessGeneration !== identity.generation + 1 ||
+    set.accessPolicyTransition !== null ||
+    set['creationReceipt.state'] !== 'published'
+  ) {
+    throw new ProtectedPageWriteInputError();
+  }
+
+  let matched: number;
+  try {
+    matched = (await input.write(input.validation.predicate, { $set: { ...set, grantedUsers: [...set.grantedUsers] } })).matchedCount;
+  } catch (err) {
+    if (mongoErrorCode(err) === 11000) throw new CreationPathConflictError();
     throw new AuthorizationModelOperationalError('protected-page-write');
   }
   if (matched === 0) throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });

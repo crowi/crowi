@@ -1,7 +1,7 @@
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
-import type { PageAccessTransition } from 'src/models/access-components';
-import { guarded, SnapshotIntegrityError } from 'src/models/authorization-model-support';
+import { CREATION_MARKER_KIND, type PageAccessTransition } from 'src/models/access-components';
+import { guarded, isObjectId, SnapshotIntegrityError } from 'src/models/authorization-model-support';
 import {
   type AuthorizationOperationDocument,
   findExpiredPendingOperations,
@@ -12,10 +12,13 @@ import {
 import { isLowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
 import { countGrantsForHead, readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { readCurrentPolicy, scanPolicyHeadsForInventory } from 'src/models/page-access-policy';
+import { listHeldPageSearchWork } from 'src/models/page-search-work';
+import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError } from 'src/service/page-authorization-evaluator';
 import { AUTHORIZATION_OPERATION_KINDS, readOperationProgress } from './authorization-operations';
 import { markerFenceMatches, markerOwnedBy, readPageTransitionIntent } from './page-transition';
 import { computeActionableManagers } from './policy-bindings';
+import { loadStagedCreationSeed } from './revision-staging';
 
 /**
  * The administrators' recovery listing: what is broken or stuck in the authorization state, named by
@@ -56,6 +59,12 @@ export type RecoveryReport = {
       userId?: string;
       roleId?: string;
     }>;
+    /** Accepted creations still at their internal path (C-5): resumed or cancelled by id, never published by the listing. */
+    'pending-creation': RecoveryCategory<{ pageId: string; code: string }>;
+    /** Search work whose owner reached the driver and could not show the write did not apply (I-3): resolved only in a maintenance stop. */
+    'held-search-work': RecoveryCategory<{ pageId: string; ticket: number; code: string }>;
+    /** The topology gate's holder, while one holds it (O-5). */
+    'pointer-gate': RecoveryCategory<{ operationId: string; code: string }>;
   };
   healthIssues: RecoveryCategory<{ policyId: string; headRevision: string | null; code: string }>;
 };
@@ -94,7 +103,10 @@ export async function scanRecoveryPages(
 ): Promise<{ items: readonly PageRow[]; next: Types.ObjectId | null }> {
   const limit = Math.min(input.limit ?? PAGE_BATCH, PAGE_BATCH);
   const filter: Record<string, unknown> =
-    input.kind === 'pointer' ? { effectiveAccessPolicyId: { $ne: null }, redirectTo: null } : { 'accessPolicyTransition.operationId': { $exists: true } };
+    input.kind === 'pointer'
+      ? { effectiveAccessPolicyId: { $ne: null }, redirectTo: null }
+      : // A creation marker names its creation, which the pending-creation category lists; it is never a stale operation marker.
+        { 'accessPolicyTransition.operationId': { $exists: true }, 'accessPolicyTransition.kind': { $ne: CREATION_MARKER_KIND } };
   if (input.after) filter._id = { $gt: input.after };
   const projection = input.kind === 'pointer' ? { _id: 1, effectiveAccessPolicyId: 1 } : { _id: 1 };
   const rows = (await guarded('page', () =>
@@ -258,6 +270,58 @@ async function collectRecoveryRequired(
   } while (after);
 }
 
+/** A prepared creation whose staged seed is gone can never publish; it is reported apart so the operator cancels it. */
+async function pendingCreationCode(
+  crowi: Crowi,
+  pageId: Types.ObjectId,
+  receipt: { lastFencedBy?: unknown; seedRevisionId?: unknown; seedStageId?: unknown },
+): Promise<string> {
+  if (!isObjectId(receipt.seedRevisionId) || !isObjectId(receipt.seedStageId)) return 'creation-seed-missing';
+  const seed = await loadStagedCreationSeed(crowi, { revisionId: receipt.seedRevisionId, pageId, stageId: receipt.seedStageId });
+  if (seed.kind === 'missing' || seed.kind === 'other') return 'creation-seed-missing';
+  return receipt.lastFencedBy ? 'creation-fenced' : 'creation-prepared';
+}
+
+async function collectPendingCreations(crowi: Crowi, pending: Collector<ItemOf<'pending-creation'>>): Promise<void> {
+  let after: Types.ObjectId | null = null;
+  do {
+    const filter: Record<string, unknown> = { 'creationReceipt.state': 'prepared' };
+    if (after) filter._id = { $gt: after };
+    const rows = (await guarded('page', () =>
+      crowi
+        .model('Page')
+        .collection.find(filter, {
+          projection: { _id: 1, 'creationReceipt.lastFencedBy': 1, 'creationReceipt.seedRevisionId': 1, 'creationReceipt.seedStageId': 1 },
+          sort: { 'creationReceipt.state': 1, _id: 1 },
+          limit: PAGE_BATCH + 1,
+          readPreference: 'primary',
+        })
+        .toArray(),
+    )) as unknown as { _id: Types.ObjectId; creationReceipt?: { lastFencedBy?: unknown; seedRevisionId?: unknown; seedStageId?: unknown } }[];
+    const items = rows.slice(0, PAGE_BATCH);
+    for (const row of items) pending.add({ pageId: objectIdHex(row._id), code: await pendingCreationCode(crowi, row._id, row.creationReceipt ?? {}) });
+    after = rows.length > PAGE_BATCH ? items[items.length - 1]._id : null;
+  } while (after);
+}
+
+async function collectHeldSearchWork(crowi: Crowi, held: Collector<ItemOf<'held-search-work'>>): Promise<void> {
+  let after: Types.ObjectId | null = null;
+  for (;;) {
+    const rows = await listHeldPageSearchWork(crowi, { after, limit: OPERATION_BATCH });
+    for (const row of rows) held.add({ pageId: objectIdHex(row.pageId), ticket: row.ownerTicket ?? row.requested, code: sanitizedCode(row.blockedCode) });
+    if (rows.length < OPERATION_BATCH) return;
+    after = rows[rows.length - 1]._id;
+  }
+}
+
+async function collectGateHolder(crowi: Crowi, gate: Collector<ItemOf<'pointer-gate'>>): Promise<void> {
+  const state = await readPointerOperationGate(crowi);
+  if (!state.operationId) return;
+  const holder = await readAuthorizationOperationPrimary(crowi, state.operationId);
+  const code = !holder ? 'gate-holder-missing' : holder.state !== 'pending' ? 'gate-holder-terminal' : 'gate-held';
+  gate.add({ operationId: objectIdHex(state.operationId), code });
+}
+
 /**
  * Build the whole listing. A policy whose scope pair is not canonical cannot be captured and fails the
  * listing as a whole: no partial categories and no totals are returned for a walk that could not finish.
@@ -271,6 +335,9 @@ export async function buildRecoveryReport(crowi: Crowi): Promise<RecoveryReport>
   const diverged = collector<ItemOf<'marker-value-diverged'>>();
   const required = collector<ItemOf<'recovery-required-operation'>>();
   const health = collector<HealthItem>();
+  const pendingCreations = collector<ItemOf<'pending-creation'>>();
+  const heldSearchWork = collector<ItemOf<'held-search-work'>>();
+  const gate = collector<ItemOf<'pointer-gate'>>();
   const cache: OperationCache = new Map();
 
   await collectPolicies(crowi, { headWithoutRows, managerLess, health });
@@ -278,6 +345,9 @@ export async function buildRecoveryReport(crowi: Crowi): Promise<RecoveryReport>
   await collectStaleMarkers(crowi, cache, stale);
   await collectExpiredOperations(crowi, expired);
   await collectRecoveryRequired(crowi, required, diverged);
+  await collectPendingCreations(crowi, pendingCreations);
+  await collectHeldSearchWork(crowi, heldSearchWork);
+  await collectGateHolder(crowi, gate);
 
   return {
     categories: {
@@ -288,6 +358,9 @@ export async function buildRecoveryReport(crowi: Crowi): Promise<RecoveryReport>
       'expired-operation': expired.done(),
       'marker-value-diverged': diverged.done(),
       'recovery-required-operation': required.done(),
+      'pending-creation': pendingCreations.done(),
+      'held-search-work': heldSearchWork.done(),
+      'pointer-gate': gate.done(),
     },
     healthIssues: health.done(),
   };

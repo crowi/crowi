@@ -3,13 +3,13 @@ import { Types } from 'mongoose';
 
 import Crowi from 'src/crowi';
 import type { PageDocument, PendingHistoryEntry } from 'src/models/page';
-import { acquirePageWriteSite } from 'src/models/page-write-site';
 import {
   PAGE_HISTORY_EVENT_SOURCES,
   type PageHistoryEventKind,
   type PageHistoryEventSource,
   type PageHistoryPayloadByKind,
 } from 'src/models/page-history-event';
+import { acquirePageWriteSite } from 'src/models/page-write-site';
 import { materializePendingEntry } from './materialize';
 
 /**
@@ -119,6 +119,12 @@ export interface PageEventCommandInput {
    * of `accessPolicyTransition: null`. Absent, the command requires that no marker holds the Page.
    */
   marker?: MarkerPinnedPageEventExpected;
+  /**
+   * With `marker`: the same terminal write also releases that marker — `accessPolicyTransition: null` and the
+   * generation N + 1 → N + 2 — so the anchor's history entry and the end of its own operation's hold land together,
+   * never one without the other. The marker's generation is the one `marker.accessGeneration` pins.
+   */
+  clearMarker?: true;
 }
 
 /**
@@ -191,7 +197,12 @@ const markerClause = (marker: MarkerPinnedPageEventExpected | undefined): Record
       }
     : { accessPolicyTransition: null };
 
+/** The marker release a `clearMarker` command adds to its own terminal write, or nothing. */
+const markerReleaseSet = (input: PageEventCommandInput): Record<string, unknown> =>
+  input.clearMarker && input.marker ? { accessPolicyTransition: null, accessGeneration: input.marker.accessGeneration + 1 } : {};
+
 export async function runPageEventCommand(crowi: Crowi, input: PageEventCommandInput): Promise<PageEventCommandOutcome> {
+  if (input.clearMarker && !input.marker) return { status: 'rejected', reason: 'clear-without-marker' };
   try {
     const maxClaimAttempts = input.options?.maxClaimAttempts ?? DEFAULT_MAX_CLAIM_ATTEMPTS;
     const maxDrainAssists = input.options?.maxDrainAssists ?? DEFAULT_MAX_DRAIN_ASSISTS;
@@ -277,6 +288,7 @@ export async function runPageEventCommand(crowi: Crowi, input: PageEventCommandI
         const update = {
           $set: {
             ...result.set,
+            ...markerReleaseSet(input),
             historySequence: n + 1,
             pendingHistoryEntry: {
               entryId,
@@ -339,7 +351,12 @@ export async function runPageEventCommand(crowi: Crowi, input: PageEventCommandI
       claimAttemptsUsed += 1;
 
       const noEventFilter: Record<string, unknown> = { _id: input.pageId, ...result.expected, ...trackingFilter, ...markerClause(input.marker) };
-      const after = await noEventWriter.findOneAndUpdate(crowi, noEventFilter, { $set: { ...result.set } }, { returnDocument: 'after' });
+      const after = await noEventWriter.findOneAndUpdate(
+        crowi,
+        noEventFilter,
+        { $set: { ...result.set, ...markerReleaseSet(input) } },
+        { returnDocument: 'after' },
+      );
       if (after == null) {
         // Lost the race, or the tracking state moved between our read and
         // this write (e.g. a concurrent content save promoted the Page to

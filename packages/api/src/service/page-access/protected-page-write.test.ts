@@ -1,13 +1,14 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import mongoose, { type Types } from 'mongoose';
-import * as policyModel from 'src/models/page-access-policy';
-import type { LowercaseObjectIdHex } from 'src/models/page-access-canonical';
-import * as actorStateModel from 'src/models/user-authorization-state';
 import { AuthorizationModelOperationalError } from 'src/models/authorization-model-support';
-import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
-import * as evaluator from 'src/service/page-authorization-evaluator';
+import type { LowercaseObjectIdHex } from 'src/models/page-access-canonical';
+import * as policyModel from 'src/models/page-access-policy';
+import type { UserDocument } from 'src/models/user';
+import * as actorStateModel from 'src/models/user-authorization-state';
 import { AuthorizationUnstableError, getPageAuthorizationService } from 'src/service/page-authorization';
+import * as evaluator from 'src/service/page-authorization-evaluator';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import {
   binding,
   clearCollections,
@@ -22,28 +23,36 @@ import {
   pageUnder,
   publishPolicy,
   resetNonRootPolicies,
+  withPointerGateHeld,
 } from 'src/test/authorization-fixtures';
+import { creationFor, enableArmsForTest, pushRevisionForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { assertRevisionReadRegistryBijection, createFixtureProgram, scanRevisionReadSites } from 'src/test/page-write-source-scan';
 import { crowi, Fixture } from 'src/test/setup';
 import { createAuthorizationOperationDispatcher, freshSweepCursor } from './authorization-operations';
+import { CreationNotPublishedError } from './hierarchy-creation';
 import { ACTIVATION_REQUIRED_CLOSURES, assertModelAuthorityWriteReady, evaluateModelAuthorityWriteReadiness } from './model-authority-readiness';
+import { createPageTransitionResumer } from './page-transition-resumer';
 import {
+  markerProducerInterlockSites,
   PAGE_CONTENT_COMMAND_PROFILES,
   PAGE_WRITE_COMMANDS,
   PAGE_WRITE_SITES,
-  markerProducerInterlockSites,
   REVISION_HELPER_TOMBSTONES,
   REVISION_READ_SITES,
   type RevisionReadSite,
 } from './page-write-registry';
-import { createPageTransitionResumer } from './page-transition-resumer';
+import { type UnvalidatedBinding, validatePageAccessBindings } from './policy-bindings';
 import {
   assertProtectedWriteArmComplete,
+  beginCreationPageWrite,
+  beginCreationPublicationWrite,
   beginMaintenancePageWrite,
   beginProtectedPageWrite,
   buildContentCommandSet,
+  buildCreationPublicationCommandSet,
   buildLifecycleOwnerCommandSet,
   classifyRevisionStageBoundary,
+  commitCreationPublication,
   commitProtectedPageUpdate,
   getProtectedPageWriteBaseEvidence,
   getProtectedPageWriteBaseKind,
@@ -56,12 +65,11 @@ import {
   type RevisionStageBoundary,
   type RevisionStageBoundaryOutcome,
   type RevisionStageReadback,
+  revalidateCreationPublicationWrite,
   revalidateMaintenancePageWrite,
   revalidateProtectedPageWrite,
   runLineageCleanup,
 } from './protected-page-write';
-import { validatePageAccessBindings, type UnvalidatedBinding } from './policy-bindings';
-import { creationFor, pushRevisionForTest } from 'src/test/page-write-helpers';
 
 const pages = () => collectionOf('pages');
 const SRC = path.resolve(__dirname, '../..');
@@ -709,11 +717,12 @@ describe('protected Page write gateway', () => {
       // Nothing is green: the model authority is not write-ready, and the page-transition kind has no registered resumer.
       expect(assertModelAuthorityWriteReady(crowi)).toMatchObject({ ok: false });
       expect(createAuthorizationOperationDispatcher(crowi).isRegistered('page-transition')).toBe(false);
-      // No production caller: the marker install and the resumer are imported only by the operation service and the tests.
+      // The marker install is imported by the transition resumer and by the hierarchy leaf's topology coordinator alone;
+      // the coordinator runs only behind a model-authority page policy command and is registered in the admin dispatcher.
       const installers = productionSources().filter(
         (file) => /import\s*(type\s*)?\{[^}]*\bsetPageAccessTransition\b[^}]*\}\s*from/.test(readSource(file)) && !/page-transition-resumer\.ts$/.test(file),
       );
-      expect(installers).toEqual([]);
+      expect(installers).toEqual(['service/page-access/pointer-operation.ts']);
       // The visibility resumer hands the other transition kinds to the existing resumer; it is registered only in the
       // admin dispatcher that the HTTP re-entry and the sweep share.
       const resumerImporters = productionSources().filter(
@@ -1402,6 +1411,113 @@ describe('protected Page write gateway', () => {
         expect({ handler, gateway: /protected-page-write|ProtectedPageWrite/.test(readSource(handler)) }).toEqual({ handler, gateway: false });
       }
     });
+  });
+});
+describe('creation publication (RFC-0026 C-2(e), AC-24)', () => {
+  let actor: UserDocument;
+
+  beforeEach(async () => {
+    [actor] = (await Fixture.generate('User', [
+      { name: 'Publication Actor', username: `pub-${hexOf(newId())}`, email: `pub-${hexOf(newId())}@example.com` },
+    ])) as UserDocument[];
+    await enableArmsForTest('page-marker-producers');
+  });
+
+  afterEach(async () => {
+    await resetArmsForTest();
+    await pages().deleteMany({ 'creationReceipt.requestedPath': { $regex: '^/ac24/' } });
+    await pages().deleteMany({ path: { $regex: '^/ac24/' } });
+  });
+
+  async function prepared(path: string): Promise<Types.ObjectId> {
+    try {
+      await withPointerGateHeld(crowi, () => crowi.model('Page').createPage(path, 'body', actor, { creation: creationFor(actor) }));
+    } catch (err) {
+      if (err instanceof CreationNotPublishedError) return err.pageId;
+      throw err;
+    }
+    throw new Error('expected a pending creation');
+  }
+
+  const write = (filter: Record<string, unknown>, update: { $set: Record<string, unknown> }) => crowi.model('Page').collection.updateOne(filter, update);
+
+  async function validated(pageId: Types.ObjectId) {
+    const begun = await beginCreationPublicationWrite(crowi, pageId);
+    if (begun.kind !== 'ok') throw new Error(`not ok: ${begun.kind}`);
+    return { begun, base: begun.base };
+  }
+
+  it('opens only a row carrying its own creation marker and a prepared receipt', async () => {
+    const pageId = await prepared('/ac24/own');
+    expect((await beginCreationPublicationWrite(crowi, pageId)).kind).toBe('ok');
+    expect(await beginCreationPublicationWrite(crowi, newId())).toEqual({ kind: 'missing' });
+    // A row without a receipt is not a creation; one whose marker is another operation's is a conflict.
+    const plain = await crowi
+      .model('Page')
+      .createPage('/ac24/plain', 'body', actor, { creation: creationFor(actor) })
+      .catch(() => null);
+    if (plain) expect((await beginCreationPublicationWrite(crowi, plain._id)).kind).toBe('not-prepared');
+    await pages().updateOne({ _id: pageId }, { $set: { 'accessPolicyTransition.operationId': newId() } });
+    expect((await beginCreationPublicationWrite(crowi, pageId)).kind).toBe('conflict');
+  });
+
+  it('matches nothing after the generation moved, the receipt was cancelled or a topology fenced it', async () => {
+    for (const [label, change] of [
+      ['generation', { $inc: { accessGeneration: 1 } }],
+      ['cancelled', { $set: { 'creationReceipt.state': 'cancelled' } }],
+      ['fenced', { $inc: { accessGeneration: 1 }, $set: { 'creationReceipt.lastFencedBy': newId() } }],
+    ] as const) {
+      const pageId = await prepared(`/ac24/moved-${label}`);
+      const { base } = await validated(pageId);
+      await pages().updateOne({ _id: pageId }, change as never);
+      const outcome = await revalidateCreationPublicationWrite(crowi, { base, reauthorize: async () => true });
+      expect({ label, kind: outcome.kind }).toEqual({ label, kind: 'conflict' });
+    }
+  });
+
+  it('refuses a command set outside the publication profile or one that changes the initial visibility', async () => {
+    const pageId = await prepared('/ac24/profile');
+    const { base } = await validated(pageId);
+    const validation = await revalidateCreationPublicationWrite(crowi, { base, reauthorize: async () => true });
+    if (validation.kind !== 'ok') throw new Error('not ok');
+    const commandSet = buildCreationPublicationCommandSet(base, {
+      pointer: { effectiveAccessPolicyId: null, authorizationPath: '/ac24/profile' },
+      actorId: actor._id,
+      updatedAt: new Date(),
+    });
+    await expect(commitCreationPublication(crowi, { validation, commandSet: { ...commandSet, status: 'deprecated' } as never, write })).rejects.toBeInstanceOf(
+      ProtectedPageWriteInputError,
+    );
+    await expect(
+      commitCreationPublication(crowi, { validation, commandSet: { ...commandSet, grant: commandSet.grant === 4 ? 1 : 4 } as never, write }),
+    ).rejects.toBeInstanceOf(ProtectedPageWriteInputError);
+    await expect(
+      commitCreationPublication(crowi, { validation, commandSet: { ...commandSet, grantedUsers: [newId()] } as never, write }),
+    ).rejects.toBeInstanceOf(ProtectedPageWriteInputError);
+    expect((await pages().findOne({ _id: pageId }))?.creationReceipt?.state).toBe('prepared');
+    await commitCreationPublication(crowi, { validation, commandSet, write });
+    const row = await pages().findOne({ _id: pageId });
+    expect({ path: row?.path, state: row?.creationReceipt?.state, marker: row?.accessPolicyTransition }).toEqual({
+      path: '/ac24/profile',
+      state: 'published',
+      marker: null,
+    });
+  });
+
+  it('the marker-null seed of an ordinary creation refuses a creation-marker row', async () => {
+    const pageId = await prepared('/ac24/seed');
+    const row = await pages().findOne({ _id: pageId });
+    const opened = await beginCreationPageWrite(crowi, {
+      pageId,
+      path: row?.path as string,
+      creator: row?.creator ?? null,
+      status: row?.status ?? null,
+      grant: row?.grant ?? null,
+      grantedUsers: row?.grantedUsers ?? [],
+      redirectTo: null,
+      collabLifecycleVersion: row?.collabLifecycleVersion ?? 0,
+    });
+    expect(opened).toEqual({ kind: 'conflict' });
   });
 });
 void Fixture;

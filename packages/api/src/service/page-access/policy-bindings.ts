@@ -4,9 +4,9 @@ import {
   type CanonicalBindingDigest,
   type CanonicalPageAccessBinding,
   canonicalizeBindings,
+  objectIdHex as hex,
   isLowercaseObjectIdHex,
   type LowercaseObjectIdHex,
-  objectIdHex as hex,
   type PrincipalKey,
   principalKeyOf,
   type ValidatedPageAccessBindings,
@@ -16,8 +16,8 @@ import { type PolicyScopeInput, readCurrentPolicy, readPolicyByScope } from 'src
 import { claimSnapshotManifest, completeSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import { compareLevel, isPagePermissionLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
 import { readActiveRoles, readEveryoneRole } from 'src/models/role';
-import { findActiveEveryoneManageWitness, findActiveRoleManageWitness } from 'src/models/user-authorization-state';
 import { findActiveUserIdsPrimary } from 'src/models/user';
+import { findActiveEveryoneManageWitness, findActiveRoleManageWitness } from 'src/models/user-authorization-state';
 
 export type { CanonicalBindingDigest, CanonicalPageAccessBinding, LowercaseObjectIdHex, PrincipalKey, ValidatedPageAccessBindings };
 
@@ -31,6 +31,7 @@ export type BindingValidationErrorCode =
   | 'invalid-level'
   | 'none-not-allowed'
   | 'invalid-link-claimant-id'
+  | 'link-claimant-manage-not-allowed'
   | 'duplicate-principal'
   | 'inactive-principal'
   | 'everyone-invalid';
@@ -128,8 +129,8 @@ export async function computeActionableManagers(
  * The single validation entrance for every producer of policy bindings. It checks every input, keeping
  * the caller's indexes in its errors and nothing else — never a name, id or path — and only on success
  * sorts the bindings into canonical order and computes the digest. Role and user principals must be
- * active, `none` is a user-override level only, `linkClaimant` is spelled `*`, and `everyone` must be the
- * protected implicit-all Role.
+ * active, `none` is a user-override level only, `linkClaimant` is spelled `*` and reaches at most `edit`, and
+ * `everyone` must be the protected implicit-all Role.
  */
 export async function validatePageAccessBindings(crowi: Crowi, input: readonly UnvalidatedBinding[]): Promise<ValidateBindingsResult> {
   if (input.length > MAX_BINDINGS_PER_POLICY) return { kind: 'limit-exceeded', limit: MAX_BINDINGS_PER_POLICY };
@@ -148,6 +149,8 @@ export async function validatePageAccessBindings(crowi: Crowi, input: readonly U
     if (principalType === 'linkClaimant') {
       if (principalId !== '*') return push('invalid-link-claimant-id');
       if (level === 'none') return push('none-not-allowed');
+      // A link claim reaches one exact Page; it never confers authority over a policy, and no confirmation changes that.
+      if (level === 'manage') return push('link-claimant-manage-not-allowed');
     } else {
       if (!isLowercaseObjectIdHex(principalId)) return push('invalid-principal-id');
       if (principalType === 'role' && level === 'none') return push('none-not-allowed');

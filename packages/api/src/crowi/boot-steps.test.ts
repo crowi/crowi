@@ -1,9 +1,9 @@
 import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import * as fs from 'node:fs';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import mongoose from 'mongoose';
 import type Crowi from 'src/crowi';
-import * as fs from 'node:fs';
 import { AuthorizationIndexError } from 'src/models/authorization-model-support';
 import * as operationModel from 'src/models/authorization-operation';
 import * as grantModule from 'src/models/page-access-grant';
@@ -327,6 +327,8 @@ describe('accessPolicyBootstrap boot step (RFC-0026)', () => {
       'authorizationoperations',
       'authorizationauditevents',
       'roleexternalkeywritestates',
+      'pointeroperationgates',
+      'pagesearchworks',
       'pages',
     ]);
     // Model compile alone never builds anything: every schema has both automatic behaviors off.

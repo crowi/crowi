@@ -126,6 +126,12 @@ export interface ToolDescriptor {
    * correspondence.
    */
   requestFrom?: (args: Record<string, unknown>) => Readonly<{ headers: Record<string, string>; omitFromBody: readonly string[] }> | undefined;
+  /**
+   * A tool with request variants (a create that may instead resume or cancel an accepted creation by id) picks the
+   * route from its validated input. `undefined` keeps `method` / `path`; a variant's `path` may carry `{param}`
+   * placeholders, filled from the input like `path`. A variant that the input does not form throws an `ApiToolError`.
+   */
+  routeFrom?: (args: Record<string, unknown>) => Readonly<{ method: ToolDescriptor['method']; path: string }> | undefined;
 }
 
 /** Names of `{param}` placeholders in a path template. */
@@ -172,7 +178,8 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
     // index signature, so we cast at the registration boundary.
     const handler = async (args: Record<string, unknown>): Promise<McpToolResult> =>
       runTool(async () => {
-        const { path, rest } = splicePathParams(tool.path, args ?? {});
+        const route = tool.routeFrom?.(args ?? {});
+        const { path, rest } = splicePathParams(route?.path ?? tool.path, args ?? {});
         const requestInfo = tool.requestFrom?.(args ?? {});
         if (requestInfo) {
           for (const key of requestInfo.omitFromBody) {
@@ -183,7 +190,7 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
         if (requestInfo) {
           init.headers = requestInfo.headers;
         }
-        const body = await ctx.dispatch(tool.method, path, init);
+        const body = await ctx.dispatch(route?.method ?? tool.method, path, route ? (tool.kind === 'query' ? init : { ...init, json: undefined }) : init);
         return tool.resultMapper(body);
       });
 

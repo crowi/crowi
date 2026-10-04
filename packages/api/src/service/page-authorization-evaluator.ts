@@ -2,11 +2,11 @@ import { type QueryFilter, Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { PageAccessTransition, RawFieldEvidence } from 'src/models/access-components';
 import { AuthorizationModelError, guarded, SnapshotIntegrityError } from 'src/models/authorization-model-support';
+import { type PageDocument, type PageHistoryTransition, readRawPageRowForAuthorization } from 'src/models/page';
 import { type CanonicalPageAccessBinding, objectIdHex as hex, principalKeyOf } from 'src/models/page-access-canonical';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
 import { compareLevel, maxLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
-import { type PageDocument, type PageHistoryTransition, readRawPageRowForAuthorization } from 'src/models/page';
 import {
   buildReadEvidenceClause,
   DECISION_PAGE_FIELDS,
@@ -195,7 +195,27 @@ export type RawPageWriteSnapshot = Readonly<{
 export async function loadRawPageWriteSnapshot(crowi: Crowi, pageId: Types.ObjectId): Promise<RawPageWriteSnapshot | null> {
   const row = await readRawPageRowForAuthorization(crowi, pageId);
   if (!row) return null;
+  return buildRawPageWriteSnapshot(row as Record<string, unknown>);
+}
+
+/**
+ * The write snapshot of a Page together with its stored creation receipt, both from one primary read. A creation's
+ * publication is pinned to its own receipt and marker, so the two must never come from different states of the row.
+ * The receipt is handed over raw: its owner module parses it.
+ */
+export async function loadRawCreationWriteSnapshot(crowi: Crowi, pageId: Types.ObjectId): Promise<{ snapshot: RawPageWriteSnapshot; receipt: unknown } | null> {
+  const row = await readRawPageRowForAuthorization(crowi, pageId);
+  if (!row) return null;
   const record = row as Record<string, unknown>;
+  return { snapshot: buildRawPageWriteSnapshot(record), receipt: record.creationReceipt };
+}
+
+/**
+ * The write snapshot of a raw row the caller already read from the primary. A caller that also needs a field the
+ * snapshot does not carry (a creation receipt) reads the row once and derives both from it, so the two can never
+ * come from different states of the Page.
+ */
+export function buildRawPageWriteSnapshot(record: Record<string, unknown>): RawPageWriteSnapshot {
   const evidence = normalizeRawPageVersionEvidence(record);
   const projection: Record<string, unknown> = {};
   for (const field of RESPONSE_PROJECTION_FIELDS) {
@@ -814,3 +834,17 @@ export function modelHandleRestsOnEvidence(handle: ModelAccessHandle, pageId: Ty
 
 /** Marker check used to drop every recipient without resolving a single actor. */
 export const hasTransitionMarker = (evidence: DecisionPageEvidence): boolean => evidence.accessPolicyTransition !== null;
+
+/**
+ * Whether the actor of a resolved handle holds `level` under a policy's verified bindings, decided on the handle's
+ * own principals (its active Roles, `everyone`, and an exact user binding that overrides them). A structural
+ * decision about the policy itself: no Page lifecycle, no draft rule and never a link claim — a claim reaches one
+ * exact Page and cannot stand in for authority over a policy.
+ */
+export function decideModelPolicyLevel(handle: ModelAccessHandle, bindings: readonly CanonicalPageAccessBinding[], level: PagePermissionLevel): Decision {
+  const data = dataOf(handle);
+  if (level === 'none' || data.broken) return 'deny-hidden';
+  const effective = effectiveLevel(data, bindings, null);
+  if (compareLevel(effective, 'read') < 0) return 'deny-hidden';
+  return compareLevel(effective, level) >= 0 ? 'allow' : 'deny-forbidden';
+}

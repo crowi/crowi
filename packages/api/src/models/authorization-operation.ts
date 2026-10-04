@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { Model, Types } from 'mongoose';
-import { mongo, model, Schema } from 'mongoose';
+import { model, mongo, Schema } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import {
@@ -447,6 +447,27 @@ export async function findExpiredPendingOperations(
     const last = items[items.length - 1];
     const next = rows.length > input.limit && last?.lease ? { until: last.lease.until, id: last._id } : null;
     return { items: Object.freeze(items), next };
+  });
+}
+
+/**
+ * The region prefixes of pending operations that move pointers over a path prefix, from the primary in `_id`
+ * order and bounded: the overlap check a new topology makes before it begins (O-4).
+ */
+export async function listPendingPathPrefixOperations(crowi: Crowi, input: { limit: number }): Promise<readonly { id: Types.ObjectId; prefix: string }[]> {
+  return guarded(MODULE, async () => {
+    const rows = (await compileAuthorizationOperation(crowi)
+      .collection.find(
+        { state: 'pending', 'intent.transition.region.kind': 'path-prefix' },
+        { readPreference: 'primary', sort: { _id: 1 }, limit: input.limit, projection: { _id: 1, 'intent.transition.region.prefix': 1 } },
+      )
+      .toArray()) as unknown as { _id: Types.ObjectId; intent?: { transition?: { region?: { prefix?: unknown } } } }[];
+    const out: { id: Types.ObjectId; prefix: string }[] = [];
+    for (const row of rows) {
+      const prefix = row.intent?.transition?.region?.prefix;
+      if (typeof prefix === 'string') out.push({ id: row._id, prefix });
+    }
+    return Object.freeze(out);
   });
 }
 

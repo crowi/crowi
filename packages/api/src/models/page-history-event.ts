@@ -30,7 +30,15 @@ export type { PageHistoryPayloadByKind } from '@crowi/api-contract';
  * `service/page-history/materialize.ts` (idempotent upsert-by-`_id` from a
  * Page outbox entry) and its tests.
  */
-export const PAGE_HISTORY_EVENT_KINDS = ['page_created', 'page_renamed', 'visibility_changed', 'page_trashed', 'page_restored', 'draft_published'] as const;
+export const PAGE_HISTORY_EVENT_KINDS = [
+  'page_created',
+  'page_renamed',
+  'visibility_changed',
+  'page_trashed',
+  'page_restored',
+  'draft_published',
+  'access_policy_changed',
+] as const;
 export type PageHistoryEventKind = (typeof PAGE_HISTORY_EVENT_KINDS)[number];
 
 export const PAGE_HISTORY_EVENT_SOURCES = ['web', 'oauth', 'pat', 'collab', 'system'] as const;
@@ -53,6 +61,7 @@ const PAYLOAD_FIELDS_BY_KIND: Record<PageHistoryEventKind, readonly string[]> = 
   page_trashed: ['fromPath', 'toPath'],
   page_restored: ['fromPath', 'toPath'],
   draft_published: ['fromStatus', 'toStatus'],
+  access_policy_changed: ['action', 'operationId'],
 };
 
 /** Every field name that appears in ANY kind's payload — the superset the nested `payload` schema declares. */
@@ -89,6 +98,9 @@ const invalidPayloadField = (kind: PageHistoryEventKind, payload: unknown): stri
     case 'draft_published':
       if (payload.fromStatus !== 'draft') return 'fromStatus';
       return payload.toStatus === 'published' ? null : 'toStatus';
+    case 'access_policy_changed':
+      if (payload.action !== 'install' && payload.action !== 'replace' && payload.action !== 'remove') return 'action';
+      return typeof payload.operationId === 'string' && /^[0-9a-f]{24}$/.test(payload.operationId) ? null : 'operationId';
   }
 };
 
@@ -152,6 +164,8 @@ export const pageHistoryEventPayloadSchema = new Schema(
     toGrant: { type: Number, enum: GRANTS },
     fromStatus: { type: String, enum: ['draft'] },
     toStatus: { type: String, enum: ['published'] },
+    action: { type: String, enum: ['install', 'replace', 'remove'] },
+    operationId: { type: String },
   },
   { _id: false, strict: 'throw' },
 );

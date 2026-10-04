@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import * as path from 'node:path';
-import type * as ts from 'typescript';
 import { PAGE_WRITE_SITE_PROFILES, type PluginMetadataSiteKey } from 'src/models/page-write-site-keys';
 import {
   assertPageWriteRegistryBijection,
@@ -10,24 +9,26 @@ import {
   derivePinnedFlag,
   listScanFiles,
   listSourceRoots,
-  scanDeadSymbolCallers,
   scanCapabilityReferences,
+  scanDeadSymbolCallers,
   scanPageWriteSites,
   scanPointerDerivedReadArguments,
   scanRevisionReadSites,
 } from 'src/test/page-write-source-scan';
-import { evaluateMutationWriteClosure, evaluateUserPinnedWritersInterlocked } from './mutation-write-readiness';
+import type * as ts from 'typescript';
 import { ACTIVATION_REQUIRED_CLOSURES } from './model-authority-readiness';
+import { evaluateMutationWriteClosure, evaluateUserPinnedWritersInterlocked } from './mutation-write-readiness';
 import {
   markerProducerInterlockSites,
+  PAGE_CREATION_PUBLICATION_PROFILE,
   PAGE_WRITE_COMMANDS,
   PAGE_WRITE_DELEGATES,
   PAGE_WRITE_SITES,
+  type PageWriteSite,
   PINNED_PAGE_FIELDS,
   PLUGIN_MODEL_ACCESS_ALLOWLIST,
   PROTECTED_CONTENT_WRITER_CLOSURES,
   REVISION_READ_SITES,
-  type PageWriteSite,
 } from './page-write-registry';
 
 /**
@@ -762,10 +763,16 @@ describe('Page write and Revision read registry gate', () => {
     // Landed writers of pinned fields: the phase 1 sanctioned writers and this leaf's protected content / claim writers,
     // every one of them interlocked.
     const landed = interlock.filter((site) => site.landed);
-    expect(landed.every((site) => ['feature-rbac-phase1-authorization-operations', 'feature-rbac-phase3-mutation-levels'].includes(site.ownerLeaf))).toBe(true);
-    // The one landed writer that is not interlocked is the draft insert: a creation is interlocked by the hierarchy
-    // leaf's creation marker, so the condition stays red until that lands.
-    expect(landed.filter((site) => !site.interlocked).map((site) => site.key)).toEqual(['packages/api/src/models/page.ts#createDraftPage:create']);
+    expect(
+      landed.every((site) =>
+        ['feature-rbac-phase1-authorization-operations', 'feature-rbac-phase3-mutation-levels', 'feature-rbac-phase4-hierarchy-operations'].includes(
+          site.ownerLeaf,
+        ),
+      ),
+    ).toBe(true);
+    // Every landed writer is interlocked: the draft and Page inserts by the hierarchy creation's own marker. What keeps the
+    // condition red is the writers still owed (the moves' lifecycle writers and the realtime leaf's collab writers).
+    expect(landed.filter((site) => !site.interlocked).map((site) => site.key)).toEqual([]);
     expect(ACTIVATION_REQUIRED_CLOSURES['page-marker-producers']).toEqual(
       expect.arrayContaining(['creation-protocol', 'recovery-repair-resumer', 'marker-hidden-read-closure', 'user-pinned-writers-interlocked']),
     );
@@ -990,5 +997,36 @@ describe('Page write and Revision read registry gate', () => {
       expect(evaluateUserPinnedWritersInterlocked(PAGE_WRITE_SITES)).toBe(false);
       expect(evaluateMutationWriteClosure({ sites: PAGE_WRITE_SITES, commands: PAGE_WRITE_COMMANDS, writers: PROTECTED_CONTENT_WRITER_CLOSURES })).toBe(false);
     });
+  });
+});
+
+describe('creation publication registry (RFC-0026 C-2(e), AC-20)', () => {
+  it('declares the exact publication profile', () => {
+    expect([...PAGE_CREATION_PUBLICATION_PROFILE].sort()).toEqual(
+      [
+        'path',
+        'effectiveAccessPolicyId',
+        'authorizationPath',
+        'revision',
+        'contentType',
+        'grant',
+        'grantedUsers',
+        'lastUpdateUser',
+        'updatedAt',
+        'accessGeneration',
+        'accessPolicyTransition',
+        'creationReceipt.state',
+      ].sort(),
+    );
+  });
+
+  it('turns user-pinned-writers-interlocked green through the Page and draft creations, and red when either is missing', () => {
+    const creationKeys = ['packages/api/src/models/page.ts#createPage:create', 'packages/api/src/models/page.ts#createDraftPage:create'];
+    const allOthersReady = PAGE_WRITE_SITES.map((site) => (creationKeys.includes(site.key) ? site : { ...site, landed: true, interlocked: true }));
+    expect(evaluateUserPinnedWritersInterlocked(allOthersReady)).toBe(true);
+    for (const key of creationKeys) {
+      const missing = allOthersReady.map((site) => (site.key === key ? { ...site, interlocked: false } : site));
+      expect({ key, ready: evaluateUserPinnedWritersInterlocked(missing) }).toEqual({ key, ready: false });
+    }
   });
 });
