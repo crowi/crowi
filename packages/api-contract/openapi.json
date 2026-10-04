@@ -8529,7 +8529,8 @@
               "membership.remove",
               "external-key.set",
               "external-key.unset",
-              "root-policy.replace"
+              "root-policy.replace",
+              "recovery.repair"
             ]
           },
           "target": {
@@ -8544,6 +8545,14 @@
                 "pattern": "^[0-9a-f]{24}$"
               },
               "policyId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$"
+              },
+              "pageId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$"
+              },
+              "operationId": {
                 "type": "string",
                 "pattern": "^[0-9a-f]{24}$"
               },
@@ -8611,17 +8620,77 @@
                           ]
                         },
                         "repairAvailable": {
-                          "type": "boolean",
-                          "enum": [
-                            false
-                          ]
+                          "type": "boolean"
+                        },
+                        "repairActions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "add-manager",
+                                  "repoint-page",
+                                  "resume-operation",
+                                  "repair-marker",
+                                  "adopt-marker",
+                                  "close-unproven-operation",
+                                  "reconcile-relations",
+                                  "retry-obligations",
+                                  "resume-repair",
+                                  "creation-resume",
+                                  "creation-cancel",
+                                  "search-work-repair"
+                                ]
+                              },
+                              "mode": {
+                                "type": "string",
+                                "enum": [
+                                  "online",
+                                  "maintenance"
+                                ]
+                              },
+                              "available": {
+                                "type": "boolean"
+                              },
+                              "repairOperationId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "code": {
+                                "type": "string",
+                                "enum": [
+                                  "REPAIR_PREVIEW_STALE",
+                                  "REPAIR_BUSY",
+                                  "REPAIR_TARGET_MISSING",
+                                  "REPAIR_RESOLVER_UNAVAILABLE",
+                                  "REPAIR_ARM_REQUIRED",
+                                  "SNAPSHOT_REPAIR_REQUIRED",
+                                  "RESTORE_METADATA_REQUIRED",
+                                  "REPAIR_MAINTENANCE_REQUIRED",
+                                  "REPAIR_EVIDENCE_UNPROVEN",
+                                  "REPAIR_CHILD_PENDING",
+                                  "REPAIR_AUDIT_CONFLICT",
+                                  "REPAIR_INCOMPLETE",
+                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "mode",
+                              "available"
+                            ]
+                          }
                         }
                       },
                       "required": [
                         "pageId",
                         "policyId",
                         "repairOwner",
-                        "repairAvailable"
+                        "repairAvailable",
+                        "repairActions"
                       ]
                     }
                   },
@@ -8668,10 +8737,69 @@
                           ]
                         },
                         "repairAvailable": {
-                          "type": "boolean",
-                          "enum": [
-                            false
-                          ]
+                          "type": "boolean"
+                        },
+                        "repairActions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "add-manager",
+                                  "repoint-page",
+                                  "resume-operation",
+                                  "repair-marker",
+                                  "adopt-marker",
+                                  "close-unproven-operation",
+                                  "reconcile-relations",
+                                  "retry-obligations",
+                                  "resume-repair",
+                                  "creation-resume",
+                                  "creation-cancel",
+                                  "search-work-repair"
+                                ]
+                              },
+                              "mode": {
+                                "type": "string",
+                                "enum": [
+                                  "online",
+                                  "maintenance"
+                                ]
+                              },
+                              "available": {
+                                "type": "boolean"
+                              },
+                              "repairOperationId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "code": {
+                                "type": "string",
+                                "enum": [
+                                  "REPAIR_PREVIEW_STALE",
+                                  "REPAIR_BUSY",
+                                  "REPAIR_TARGET_MISSING",
+                                  "REPAIR_RESOLVER_UNAVAILABLE",
+                                  "REPAIR_ARM_REQUIRED",
+                                  "SNAPSHOT_REPAIR_REQUIRED",
+                                  "RESTORE_METADATA_REQUIRED",
+                                  "REPAIR_MAINTENANCE_REQUIRED",
+                                  "REPAIR_EVIDENCE_UNPROVEN",
+                                  "REPAIR_CHILD_PENDING",
+                                  "REPAIR_AUDIT_CONFLICT",
+                                  "REPAIR_INCOMPLETE",
+                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "mode",
+                              "available"
+                            ]
+                          }
                         }
                       },
                       "required": [
@@ -8679,7 +8807,8 @@
                         "anchorPageId",
                         "headRevision",
                         "repairOwner",
-                        "repairAvailable"
+                        "repairAvailable",
+                        "repairActions"
                       ]
                     }
                   },
@@ -8726,10 +8855,69 @@
                           ]
                         },
                         "repairAvailable": {
-                          "type": "boolean",
-                          "enum": [
-                            false
-                          ]
+                          "type": "boolean"
+                        },
+                        "repairActions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "add-manager",
+                                  "repoint-page",
+                                  "resume-operation",
+                                  "repair-marker",
+                                  "adopt-marker",
+                                  "close-unproven-operation",
+                                  "reconcile-relations",
+                                  "retry-obligations",
+                                  "resume-repair",
+                                  "creation-resume",
+                                  "creation-cancel",
+                                  "search-work-repair"
+                                ]
+                              },
+                              "mode": {
+                                "type": "string",
+                                "enum": [
+                                  "online",
+                                  "maintenance"
+                                ]
+                              },
+                              "available": {
+                                "type": "boolean"
+                              },
+                              "repairOperationId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "code": {
+                                "type": "string",
+                                "enum": [
+                                  "REPAIR_PREVIEW_STALE",
+                                  "REPAIR_BUSY",
+                                  "REPAIR_TARGET_MISSING",
+                                  "REPAIR_RESOLVER_UNAVAILABLE",
+                                  "REPAIR_ARM_REQUIRED",
+                                  "SNAPSHOT_REPAIR_REQUIRED",
+                                  "RESTORE_METADATA_REQUIRED",
+                                  "REPAIR_MAINTENANCE_REQUIRED",
+                                  "REPAIR_EVIDENCE_UNPROVEN",
+                                  "REPAIR_CHILD_PENDING",
+                                  "REPAIR_AUDIT_CONFLICT",
+                                  "REPAIR_INCOMPLETE",
+                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "mode",
+                              "available"
+                            ]
+                          }
                         }
                       },
                       "required": [
@@ -8737,7 +8925,8 @@
                         "anchorPageId",
                         "headRevision",
                         "repairOwner",
-                        "repairAvailable"
+                        "repairAvailable",
+                        "repairActions"
                       ]
                     }
                   },
@@ -8780,10 +8969,69 @@
                           ]
                         },
                         "repairAvailable": {
-                          "type": "boolean",
-                          "enum": [
-                            false
-                          ]
+                          "type": "boolean"
+                        },
+                        "repairActions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "add-manager",
+                                  "repoint-page",
+                                  "resume-operation",
+                                  "repair-marker",
+                                  "adopt-marker",
+                                  "close-unproven-operation",
+                                  "reconcile-relations",
+                                  "retry-obligations",
+                                  "resume-repair",
+                                  "creation-resume",
+                                  "creation-cancel",
+                                  "search-work-repair"
+                                ]
+                              },
+                              "mode": {
+                                "type": "string",
+                                "enum": [
+                                  "online",
+                                  "maintenance"
+                                ]
+                              },
+                              "available": {
+                                "type": "boolean"
+                              },
+                              "repairOperationId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "code": {
+                                "type": "string",
+                                "enum": [
+                                  "REPAIR_PREVIEW_STALE",
+                                  "REPAIR_BUSY",
+                                  "REPAIR_TARGET_MISSING",
+                                  "REPAIR_RESOLVER_UNAVAILABLE",
+                                  "REPAIR_ARM_REQUIRED",
+                                  "SNAPSHOT_REPAIR_REQUIRED",
+                                  "RESTORE_METADATA_REQUIRED",
+                                  "REPAIR_MAINTENANCE_REQUIRED",
+                                  "REPAIR_EVIDENCE_UNPROVEN",
+                                  "REPAIR_CHILD_PENDING",
+                                  "REPAIR_AUDIT_CONFLICT",
+                                  "REPAIR_INCOMPLETE",
+                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "mode",
+                              "available"
+                            ]
+                          }
                         }
                       },
                       "required": [
@@ -8791,7 +9039,8 @@
                         "operationId",
                         "code",
                         "repairOwner",
-                        "repairAvailable"
+                        "repairAvailable",
+                        "repairActions"
                       ]
                     }
                   },
@@ -8843,10 +9092,69 @@
                           ]
                         },
                         "repairAvailable": {
-                          "type": "boolean",
-                          "enum": [
-                            false
-                          ]
+                          "type": "boolean"
+                        },
+                        "repairActions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "add-manager",
+                                  "repoint-page",
+                                  "resume-operation",
+                                  "repair-marker",
+                                  "adopt-marker",
+                                  "close-unproven-operation",
+                                  "reconcile-relations",
+                                  "retry-obligations",
+                                  "resume-repair",
+                                  "creation-resume",
+                                  "creation-cancel",
+                                  "search-work-repair"
+                                ]
+                              },
+                              "mode": {
+                                "type": "string",
+                                "enum": [
+                                  "online",
+                                  "maintenance"
+                                ]
+                              },
+                              "available": {
+                                "type": "boolean"
+                              },
+                              "repairOperationId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "code": {
+                                "type": "string",
+                                "enum": [
+                                  "REPAIR_PREVIEW_STALE",
+                                  "REPAIR_BUSY",
+                                  "REPAIR_TARGET_MISSING",
+                                  "REPAIR_RESOLVER_UNAVAILABLE",
+                                  "REPAIR_ARM_REQUIRED",
+                                  "SNAPSHOT_REPAIR_REQUIRED",
+                                  "RESTORE_METADATA_REQUIRED",
+                                  "REPAIR_MAINTENANCE_REQUIRED",
+                                  "REPAIR_EVIDENCE_UNPROVEN",
+                                  "REPAIR_CHILD_PENDING",
+                                  "REPAIR_AUDIT_CONFLICT",
+                                  "REPAIR_INCOMPLETE",
+                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "mode",
+                              "available"
+                            ]
+                          }
                         }
                       },
                       "required": [
@@ -8854,7 +9162,8 @@
                         "kind",
                         "code",
                         "repairOwner",
-                        "repairAvailable"
+                        "repairAvailable",
+                        "repairActions"
                       ]
                     }
                   },
@@ -8894,17 +9203,77 @@
                           ]
                         },
                         "repairAvailable": {
-                          "type": "boolean",
-                          "enum": [
-                            false
-                          ]
+                          "type": "boolean"
+                        },
+                        "repairActions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "add-manager",
+                                  "repoint-page",
+                                  "resume-operation",
+                                  "repair-marker",
+                                  "adopt-marker",
+                                  "close-unproven-operation",
+                                  "reconcile-relations",
+                                  "retry-obligations",
+                                  "resume-repair",
+                                  "creation-resume",
+                                  "creation-cancel",
+                                  "search-work-repair"
+                                ]
+                              },
+                              "mode": {
+                                "type": "string",
+                                "enum": [
+                                  "online",
+                                  "maintenance"
+                                ]
+                              },
+                              "available": {
+                                "type": "boolean"
+                              },
+                              "repairOperationId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "code": {
+                                "type": "string",
+                                "enum": [
+                                  "REPAIR_PREVIEW_STALE",
+                                  "REPAIR_BUSY",
+                                  "REPAIR_TARGET_MISSING",
+                                  "REPAIR_RESOLVER_UNAVAILABLE",
+                                  "REPAIR_ARM_REQUIRED",
+                                  "SNAPSHOT_REPAIR_REQUIRED",
+                                  "RESTORE_METADATA_REQUIRED",
+                                  "REPAIR_MAINTENANCE_REQUIRED",
+                                  "REPAIR_EVIDENCE_UNPROVEN",
+                                  "REPAIR_CHILD_PENDING",
+                                  "REPAIR_AUDIT_CONFLICT",
+                                  "REPAIR_INCOMPLETE",
+                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "mode",
+                              "available"
+                            ]
+                          }
                         }
                       },
                       "required": [
                         "operationId",
                         "pageId",
                         "repairOwner",
-                        "repairAvailable"
+                        "repairAvailable",
+                        "repairActions"
                       ]
                     }
                   },
@@ -8972,10 +9341,69 @@
                           ]
                         },
                         "repairAvailable": {
-                          "type": "boolean",
-                          "enum": [
-                            false
-                          ]
+                          "type": "boolean"
+                        },
+                        "repairActions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "add-manager",
+                                  "repoint-page",
+                                  "resume-operation",
+                                  "repair-marker",
+                                  "adopt-marker",
+                                  "close-unproven-operation",
+                                  "reconcile-relations",
+                                  "retry-obligations",
+                                  "resume-repair",
+                                  "creation-resume",
+                                  "creation-cancel",
+                                  "search-work-repair"
+                                ]
+                              },
+                              "mode": {
+                                "type": "string",
+                                "enum": [
+                                  "online",
+                                  "maintenance"
+                                ]
+                              },
+                              "available": {
+                                "type": "boolean"
+                              },
+                              "repairOperationId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "code": {
+                                "type": "string",
+                                "enum": [
+                                  "REPAIR_PREVIEW_STALE",
+                                  "REPAIR_BUSY",
+                                  "REPAIR_TARGET_MISSING",
+                                  "REPAIR_RESOLVER_UNAVAILABLE",
+                                  "REPAIR_ARM_REQUIRED",
+                                  "SNAPSHOT_REPAIR_REQUIRED",
+                                  "RESTORE_METADATA_REQUIRED",
+                                  "REPAIR_MAINTENANCE_REQUIRED",
+                                  "REPAIR_EVIDENCE_UNPROVEN",
+                                  "REPAIR_CHILD_PENDING",
+                                  "REPAIR_AUDIT_CONFLICT",
+                                  "REPAIR_INCOMPLETE",
+                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "mode",
+                              "available"
+                            ]
+                          }
                         }
                       },
                       "required": [
@@ -8983,7 +9411,8 @@
                         "kind",
                         "code",
                         "repairOwner",
-                        "repairAvailable"
+                        "repairAvailable",
+                        "repairActions"
                       ]
                     }
                   },
@@ -9022,17 +9451,77 @@
                           ]
                         },
                         "repairAvailable": {
-                          "type": "boolean",
-                          "enum": [
-                            false
-                          ]
+                          "type": "boolean"
+                        },
+                        "repairActions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "add-manager",
+                                  "repoint-page",
+                                  "resume-operation",
+                                  "repair-marker",
+                                  "adopt-marker",
+                                  "close-unproven-operation",
+                                  "reconcile-relations",
+                                  "retry-obligations",
+                                  "resume-repair",
+                                  "creation-resume",
+                                  "creation-cancel",
+                                  "search-work-repair"
+                                ]
+                              },
+                              "mode": {
+                                "type": "string",
+                                "enum": [
+                                  "online",
+                                  "maintenance"
+                                ]
+                              },
+                              "available": {
+                                "type": "boolean"
+                              },
+                              "repairOperationId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "code": {
+                                "type": "string",
+                                "enum": [
+                                  "REPAIR_PREVIEW_STALE",
+                                  "REPAIR_BUSY",
+                                  "REPAIR_TARGET_MISSING",
+                                  "REPAIR_RESOLVER_UNAVAILABLE",
+                                  "REPAIR_ARM_REQUIRED",
+                                  "SNAPSHOT_REPAIR_REQUIRED",
+                                  "RESTORE_METADATA_REQUIRED",
+                                  "REPAIR_MAINTENANCE_REQUIRED",
+                                  "REPAIR_EVIDENCE_UNPROVEN",
+                                  "REPAIR_CHILD_PENDING",
+                                  "REPAIR_AUDIT_CONFLICT",
+                                  "REPAIR_INCOMPLETE",
+                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "mode",
+                              "available"
+                            ]
+                          }
                         }
                       },
                       "required": [
                         "pageId",
                         "code",
                         "repairOwner",
-                        "repairAvailable"
+                        "repairAvailable",
+                        "repairActions"
                       ]
                     }
                   },
@@ -9074,10 +9563,69 @@
                           ]
                         },
                         "repairAvailable": {
-                          "type": "boolean",
-                          "enum": [
-                            false
-                          ]
+                          "type": "boolean"
+                        },
+                        "repairActions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "add-manager",
+                                  "repoint-page",
+                                  "resume-operation",
+                                  "repair-marker",
+                                  "adopt-marker",
+                                  "close-unproven-operation",
+                                  "reconcile-relations",
+                                  "retry-obligations",
+                                  "resume-repair",
+                                  "creation-resume",
+                                  "creation-cancel",
+                                  "search-work-repair"
+                                ]
+                              },
+                              "mode": {
+                                "type": "string",
+                                "enum": [
+                                  "online",
+                                  "maintenance"
+                                ]
+                              },
+                              "available": {
+                                "type": "boolean"
+                              },
+                              "repairOperationId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "code": {
+                                "type": "string",
+                                "enum": [
+                                  "REPAIR_PREVIEW_STALE",
+                                  "REPAIR_BUSY",
+                                  "REPAIR_TARGET_MISSING",
+                                  "REPAIR_RESOLVER_UNAVAILABLE",
+                                  "REPAIR_ARM_REQUIRED",
+                                  "SNAPSHOT_REPAIR_REQUIRED",
+                                  "RESTORE_METADATA_REQUIRED",
+                                  "REPAIR_MAINTENANCE_REQUIRED",
+                                  "REPAIR_EVIDENCE_UNPROVEN",
+                                  "REPAIR_CHILD_PENDING",
+                                  "REPAIR_AUDIT_CONFLICT",
+                                  "REPAIR_INCOMPLETE",
+                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "mode",
+                              "available"
+                            ]
+                          }
                         }
                       },
                       "required": [
@@ -9085,7 +9633,8 @@
                         "ticket",
                         "code",
                         "repairOwner",
-                        "repairAvailable"
+                        "repairAvailable",
+                        "repairActions"
                       ]
                     }
                   },
@@ -9124,17 +9673,193 @@
                           ]
                         },
                         "repairAvailable": {
-                          "type": "boolean",
-                          "enum": [
-                            false
-                          ]
+                          "type": "boolean"
+                        },
+                        "repairActions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "add-manager",
+                                  "repoint-page",
+                                  "resume-operation",
+                                  "repair-marker",
+                                  "adopt-marker",
+                                  "close-unproven-operation",
+                                  "reconcile-relations",
+                                  "retry-obligations",
+                                  "resume-repair",
+                                  "creation-resume",
+                                  "creation-cancel",
+                                  "search-work-repair"
+                                ]
+                              },
+                              "mode": {
+                                "type": "string",
+                                "enum": [
+                                  "online",
+                                  "maintenance"
+                                ]
+                              },
+                              "available": {
+                                "type": "boolean"
+                              },
+                              "repairOperationId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "code": {
+                                "type": "string",
+                                "enum": [
+                                  "REPAIR_PREVIEW_STALE",
+                                  "REPAIR_BUSY",
+                                  "REPAIR_TARGET_MISSING",
+                                  "REPAIR_RESOLVER_UNAVAILABLE",
+                                  "REPAIR_ARM_REQUIRED",
+                                  "SNAPSHOT_REPAIR_REQUIRED",
+                                  "RESTORE_METADATA_REQUIRED",
+                                  "REPAIR_MAINTENANCE_REQUIRED",
+                                  "REPAIR_EVIDENCE_UNPROVEN",
+                                  "REPAIR_CHILD_PENDING",
+                                  "REPAIR_AUDIT_CONFLICT",
+                                  "REPAIR_INCOMPLETE",
+                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "mode",
+                              "available"
+                            ]
+                          }
                         }
                       },
                       "required": [
                         "operationId",
                         "code",
                         "repairOwner",
-                        "repairAvailable"
+                        "repairAvailable",
+                        "repairActions"
+                      ]
+                    }
+                  },
+                  "total": {
+                    "type": "integer"
+                  },
+                  "truncated": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "items",
+                  "total",
+                  "truncated"
+                ]
+              },
+              "malformed-marker-evidence": {
+                "type": "object",
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "pageId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "RESTORE_METADATA_REQUIRED"
+                          ]
+                        },
+                        "repairOwner": {
+                          "type": "string",
+                          "enum": [
+                            "feature-rbac-phase5-recovery-repair"
+                          ]
+                        },
+                        "repairAvailable": {
+                          "type": "boolean"
+                        },
+                        "repairActions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "add-manager",
+                                  "repoint-page",
+                                  "resume-operation",
+                                  "repair-marker",
+                                  "adopt-marker",
+                                  "close-unproven-operation",
+                                  "reconcile-relations",
+                                  "retry-obligations",
+                                  "resume-repair",
+                                  "creation-resume",
+                                  "creation-cancel",
+                                  "search-work-repair"
+                                ]
+                              },
+                              "mode": {
+                                "type": "string",
+                                "enum": [
+                                  "online",
+                                  "maintenance"
+                                ]
+                              },
+                              "available": {
+                                "type": "boolean"
+                              },
+                              "repairOperationId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "code": {
+                                "type": "string",
+                                "enum": [
+                                  "REPAIR_PREVIEW_STALE",
+                                  "REPAIR_BUSY",
+                                  "REPAIR_TARGET_MISSING",
+                                  "REPAIR_RESOLVER_UNAVAILABLE",
+                                  "REPAIR_ARM_REQUIRED",
+                                  "SNAPSHOT_REPAIR_REQUIRED",
+                                  "RESTORE_METADATA_REQUIRED",
+                                  "REPAIR_MAINTENANCE_REQUIRED",
+                                  "REPAIR_EVIDENCE_UNPROVEN",
+                                  "REPAIR_CHILD_PENDING",
+                                  "REPAIR_AUDIT_CONFLICT",
+                                  "REPAIR_INCOMPLETE",
+                                  "AUTHORIZATION_INVALIDATION_PENDING"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "mode",
+                              "available"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "pageId",
+                        "code",
+                        "repairOwner",
+                        "repairAvailable",
+                        "repairActions"
                       ]
                     }
                   },
@@ -9162,7 +9887,8 @@
               "recovery-required-operation",
               "pending-creation",
               "held-search-work",
-              "pointer-gate"
+              "pointer-gate",
+              "malformed-marker-evidence"
             ]
           },
           "healthIssues": {
@@ -9194,10 +9920,69 @@
                       ]
                     },
                     "repairAvailable": {
-                      "type": "boolean",
-                      "enum": [
-                        false
-                      ]
+                      "type": "boolean"
+                    },
+                    "repairActions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "add-manager",
+                              "repoint-page",
+                              "resume-operation",
+                              "repair-marker",
+                              "adopt-marker",
+                              "close-unproven-operation",
+                              "reconcile-relations",
+                              "retry-obligations",
+                              "resume-repair",
+                              "creation-resume",
+                              "creation-cancel",
+                              "search-work-repair"
+                            ]
+                          },
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "online",
+                              "maintenance"
+                            ]
+                          },
+                          "available": {
+                            "type": "boolean"
+                          },
+                          "repairOperationId": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{24}$"
+                          },
+                          "code": {
+                            "type": "string",
+                            "enum": [
+                              "REPAIR_PREVIEW_STALE",
+                              "REPAIR_BUSY",
+                              "REPAIR_TARGET_MISSING",
+                              "REPAIR_RESOLVER_UNAVAILABLE",
+                              "REPAIR_ARM_REQUIRED",
+                              "SNAPSHOT_REPAIR_REQUIRED",
+                              "RESTORE_METADATA_REQUIRED",
+                              "REPAIR_MAINTENANCE_REQUIRED",
+                              "REPAIR_EVIDENCE_UNPROVEN",
+                              "REPAIR_CHILD_PENDING",
+                              "REPAIR_AUDIT_CONFLICT",
+                              "REPAIR_INCOMPLETE",
+                              "AUTHORIZATION_INVALIDATION_PENDING"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "mode",
+                          "available"
+                        ]
+                      }
                     }
                   },
                   "required": [
@@ -9205,7 +9990,8 @@
                     "headRevision",
                     "code",
                     "repairOwner",
-                    "repairAvailable"
+                    "repairAvailable",
+                    "repairActions"
                   ]
                 }
               },
@@ -67973,7 +68759,8 @@
                               "membership.remove",
                               "external-key.set",
                               "external-key.unset",
-                              "root-policy.replace"
+                              "root-policy.replace",
+                              "recovery.repair"
                             ]
                           },
                           "target": {
@@ -67988,6 +68775,14 @@
                                 "pattern": "^[0-9a-f]{24}$"
                               },
                               "policyId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "pageId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "operationId": {
                                 "type": "string",
                                 "pattern": "^[0-9a-f]{24}$"
                               },
@@ -68349,17 +69144,77 @@
                                     ]
                                   },
                                   "repairAvailable": {
-                                    "type": "boolean",
-                                    "enum": [
-                                      false
-                                    ]
+                                    "type": "boolean"
+                                  },
+                                  "repairActions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "add-manager",
+                                            "repoint-page",
+                                            "resume-operation",
+                                            "repair-marker",
+                                            "adopt-marker",
+                                            "close-unproven-operation",
+                                            "reconcile-relations",
+                                            "retry-obligations",
+                                            "resume-repair",
+                                            "creation-resume",
+                                            "creation-cancel",
+                                            "search-work-repair"
+                                          ]
+                                        },
+                                        "mode": {
+                                          "type": "string",
+                                          "enum": [
+                                            "online",
+                                            "maintenance"
+                                          ]
+                                        },
+                                        "available": {
+                                          "type": "boolean"
+                                        },
+                                        "repairOperationId": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{24}$"
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "enum": [
+                                            "REPAIR_PREVIEW_STALE",
+                                            "REPAIR_BUSY",
+                                            "REPAIR_TARGET_MISSING",
+                                            "REPAIR_RESOLVER_UNAVAILABLE",
+                                            "REPAIR_ARM_REQUIRED",
+                                            "SNAPSHOT_REPAIR_REQUIRED",
+                                            "RESTORE_METADATA_REQUIRED",
+                                            "REPAIR_MAINTENANCE_REQUIRED",
+                                            "REPAIR_EVIDENCE_UNPROVEN",
+                                            "REPAIR_CHILD_PENDING",
+                                            "REPAIR_AUDIT_CONFLICT",
+                                            "REPAIR_INCOMPLETE",
+                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "mode",
+                                        "available"
+                                      ]
+                                    }
                                   }
                                 },
                                 "required": [
                                   "pageId",
                                   "policyId",
                                   "repairOwner",
-                                  "repairAvailable"
+                                  "repairAvailable",
+                                  "repairActions"
                                 ]
                               }
                             },
@@ -68406,10 +69261,69 @@
                                     ]
                                   },
                                   "repairAvailable": {
-                                    "type": "boolean",
-                                    "enum": [
-                                      false
-                                    ]
+                                    "type": "boolean"
+                                  },
+                                  "repairActions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "add-manager",
+                                            "repoint-page",
+                                            "resume-operation",
+                                            "repair-marker",
+                                            "adopt-marker",
+                                            "close-unproven-operation",
+                                            "reconcile-relations",
+                                            "retry-obligations",
+                                            "resume-repair",
+                                            "creation-resume",
+                                            "creation-cancel",
+                                            "search-work-repair"
+                                          ]
+                                        },
+                                        "mode": {
+                                          "type": "string",
+                                          "enum": [
+                                            "online",
+                                            "maintenance"
+                                          ]
+                                        },
+                                        "available": {
+                                          "type": "boolean"
+                                        },
+                                        "repairOperationId": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{24}$"
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "enum": [
+                                            "REPAIR_PREVIEW_STALE",
+                                            "REPAIR_BUSY",
+                                            "REPAIR_TARGET_MISSING",
+                                            "REPAIR_RESOLVER_UNAVAILABLE",
+                                            "REPAIR_ARM_REQUIRED",
+                                            "SNAPSHOT_REPAIR_REQUIRED",
+                                            "RESTORE_METADATA_REQUIRED",
+                                            "REPAIR_MAINTENANCE_REQUIRED",
+                                            "REPAIR_EVIDENCE_UNPROVEN",
+                                            "REPAIR_CHILD_PENDING",
+                                            "REPAIR_AUDIT_CONFLICT",
+                                            "REPAIR_INCOMPLETE",
+                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "mode",
+                                        "available"
+                                      ]
+                                    }
                                   }
                                 },
                                 "required": [
@@ -68417,7 +69331,8 @@
                                   "anchorPageId",
                                   "headRevision",
                                   "repairOwner",
-                                  "repairAvailable"
+                                  "repairAvailable",
+                                  "repairActions"
                                 ]
                               }
                             },
@@ -68464,10 +69379,69 @@
                                     ]
                                   },
                                   "repairAvailable": {
-                                    "type": "boolean",
-                                    "enum": [
-                                      false
-                                    ]
+                                    "type": "boolean"
+                                  },
+                                  "repairActions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "add-manager",
+                                            "repoint-page",
+                                            "resume-operation",
+                                            "repair-marker",
+                                            "adopt-marker",
+                                            "close-unproven-operation",
+                                            "reconcile-relations",
+                                            "retry-obligations",
+                                            "resume-repair",
+                                            "creation-resume",
+                                            "creation-cancel",
+                                            "search-work-repair"
+                                          ]
+                                        },
+                                        "mode": {
+                                          "type": "string",
+                                          "enum": [
+                                            "online",
+                                            "maintenance"
+                                          ]
+                                        },
+                                        "available": {
+                                          "type": "boolean"
+                                        },
+                                        "repairOperationId": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{24}$"
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "enum": [
+                                            "REPAIR_PREVIEW_STALE",
+                                            "REPAIR_BUSY",
+                                            "REPAIR_TARGET_MISSING",
+                                            "REPAIR_RESOLVER_UNAVAILABLE",
+                                            "REPAIR_ARM_REQUIRED",
+                                            "SNAPSHOT_REPAIR_REQUIRED",
+                                            "RESTORE_METADATA_REQUIRED",
+                                            "REPAIR_MAINTENANCE_REQUIRED",
+                                            "REPAIR_EVIDENCE_UNPROVEN",
+                                            "REPAIR_CHILD_PENDING",
+                                            "REPAIR_AUDIT_CONFLICT",
+                                            "REPAIR_INCOMPLETE",
+                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "mode",
+                                        "available"
+                                      ]
+                                    }
                                   }
                                 },
                                 "required": [
@@ -68475,7 +69449,8 @@
                                   "anchorPageId",
                                   "headRevision",
                                   "repairOwner",
-                                  "repairAvailable"
+                                  "repairAvailable",
+                                  "repairActions"
                                 ]
                               }
                             },
@@ -68518,10 +69493,69 @@
                                     ]
                                   },
                                   "repairAvailable": {
-                                    "type": "boolean",
-                                    "enum": [
-                                      false
-                                    ]
+                                    "type": "boolean"
+                                  },
+                                  "repairActions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "add-manager",
+                                            "repoint-page",
+                                            "resume-operation",
+                                            "repair-marker",
+                                            "adopt-marker",
+                                            "close-unproven-operation",
+                                            "reconcile-relations",
+                                            "retry-obligations",
+                                            "resume-repair",
+                                            "creation-resume",
+                                            "creation-cancel",
+                                            "search-work-repair"
+                                          ]
+                                        },
+                                        "mode": {
+                                          "type": "string",
+                                          "enum": [
+                                            "online",
+                                            "maintenance"
+                                          ]
+                                        },
+                                        "available": {
+                                          "type": "boolean"
+                                        },
+                                        "repairOperationId": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{24}$"
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "enum": [
+                                            "REPAIR_PREVIEW_STALE",
+                                            "REPAIR_BUSY",
+                                            "REPAIR_TARGET_MISSING",
+                                            "REPAIR_RESOLVER_UNAVAILABLE",
+                                            "REPAIR_ARM_REQUIRED",
+                                            "SNAPSHOT_REPAIR_REQUIRED",
+                                            "RESTORE_METADATA_REQUIRED",
+                                            "REPAIR_MAINTENANCE_REQUIRED",
+                                            "REPAIR_EVIDENCE_UNPROVEN",
+                                            "REPAIR_CHILD_PENDING",
+                                            "REPAIR_AUDIT_CONFLICT",
+                                            "REPAIR_INCOMPLETE",
+                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "mode",
+                                        "available"
+                                      ]
+                                    }
                                   }
                                 },
                                 "required": [
@@ -68529,7 +69563,8 @@
                                   "operationId",
                                   "code",
                                   "repairOwner",
-                                  "repairAvailable"
+                                  "repairAvailable",
+                                  "repairActions"
                                 ]
                               }
                             },
@@ -68581,10 +69616,69 @@
                                     ]
                                   },
                                   "repairAvailable": {
-                                    "type": "boolean",
-                                    "enum": [
-                                      false
-                                    ]
+                                    "type": "boolean"
+                                  },
+                                  "repairActions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "add-manager",
+                                            "repoint-page",
+                                            "resume-operation",
+                                            "repair-marker",
+                                            "adopt-marker",
+                                            "close-unproven-operation",
+                                            "reconcile-relations",
+                                            "retry-obligations",
+                                            "resume-repair",
+                                            "creation-resume",
+                                            "creation-cancel",
+                                            "search-work-repair"
+                                          ]
+                                        },
+                                        "mode": {
+                                          "type": "string",
+                                          "enum": [
+                                            "online",
+                                            "maintenance"
+                                          ]
+                                        },
+                                        "available": {
+                                          "type": "boolean"
+                                        },
+                                        "repairOperationId": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{24}$"
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "enum": [
+                                            "REPAIR_PREVIEW_STALE",
+                                            "REPAIR_BUSY",
+                                            "REPAIR_TARGET_MISSING",
+                                            "REPAIR_RESOLVER_UNAVAILABLE",
+                                            "REPAIR_ARM_REQUIRED",
+                                            "SNAPSHOT_REPAIR_REQUIRED",
+                                            "RESTORE_METADATA_REQUIRED",
+                                            "REPAIR_MAINTENANCE_REQUIRED",
+                                            "REPAIR_EVIDENCE_UNPROVEN",
+                                            "REPAIR_CHILD_PENDING",
+                                            "REPAIR_AUDIT_CONFLICT",
+                                            "REPAIR_INCOMPLETE",
+                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "mode",
+                                        "available"
+                                      ]
+                                    }
                                   }
                                 },
                                 "required": [
@@ -68592,7 +69686,8 @@
                                   "kind",
                                   "code",
                                   "repairOwner",
-                                  "repairAvailable"
+                                  "repairAvailable",
+                                  "repairActions"
                                 ]
                               }
                             },
@@ -68632,17 +69727,77 @@
                                     ]
                                   },
                                   "repairAvailable": {
-                                    "type": "boolean",
-                                    "enum": [
-                                      false
-                                    ]
+                                    "type": "boolean"
+                                  },
+                                  "repairActions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "add-manager",
+                                            "repoint-page",
+                                            "resume-operation",
+                                            "repair-marker",
+                                            "adopt-marker",
+                                            "close-unproven-operation",
+                                            "reconcile-relations",
+                                            "retry-obligations",
+                                            "resume-repair",
+                                            "creation-resume",
+                                            "creation-cancel",
+                                            "search-work-repair"
+                                          ]
+                                        },
+                                        "mode": {
+                                          "type": "string",
+                                          "enum": [
+                                            "online",
+                                            "maintenance"
+                                          ]
+                                        },
+                                        "available": {
+                                          "type": "boolean"
+                                        },
+                                        "repairOperationId": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{24}$"
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "enum": [
+                                            "REPAIR_PREVIEW_STALE",
+                                            "REPAIR_BUSY",
+                                            "REPAIR_TARGET_MISSING",
+                                            "REPAIR_RESOLVER_UNAVAILABLE",
+                                            "REPAIR_ARM_REQUIRED",
+                                            "SNAPSHOT_REPAIR_REQUIRED",
+                                            "RESTORE_METADATA_REQUIRED",
+                                            "REPAIR_MAINTENANCE_REQUIRED",
+                                            "REPAIR_EVIDENCE_UNPROVEN",
+                                            "REPAIR_CHILD_PENDING",
+                                            "REPAIR_AUDIT_CONFLICT",
+                                            "REPAIR_INCOMPLETE",
+                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "mode",
+                                        "available"
+                                      ]
+                                    }
                                   }
                                 },
                                 "required": [
                                   "operationId",
                                   "pageId",
                                   "repairOwner",
-                                  "repairAvailable"
+                                  "repairAvailable",
+                                  "repairActions"
                                 ]
                               }
                             },
@@ -68710,10 +69865,69 @@
                                     ]
                                   },
                                   "repairAvailable": {
-                                    "type": "boolean",
-                                    "enum": [
-                                      false
-                                    ]
+                                    "type": "boolean"
+                                  },
+                                  "repairActions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "add-manager",
+                                            "repoint-page",
+                                            "resume-operation",
+                                            "repair-marker",
+                                            "adopt-marker",
+                                            "close-unproven-operation",
+                                            "reconcile-relations",
+                                            "retry-obligations",
+                                            "resume-repair",
+                                            "creation-resume",
+                                            "creation-cancel",
+                                            "search-work-repair"
+                                          ]
+                                        },
+                                        "mode": {
+                                          "type": "string",
+                                          "enum": [
+                                            "online",
+                                            "maintenance"
+                                          ]
+                                        },
+                                        "available": {
+                                          "type": "boolean"
+                                        },
+                                        "repairOperationId": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{24}$"
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "enum": [
+                                            "REPAIR_PREVIEW_STALE",
+                                            "REPAIR_BUSY",
+                                            "REPAIR_TARGET_MISSING",
+                                            "REPAIR_RESOLVER_UNAVAILABLE",
+                                            "REPAIR_ARM_REQUIRED",
+                                            "SNAPSHOT_REPAIR_REQUIRED",
+                                            "RESTORE_METADATA_REQUIRED",
+                                            "REPAIR_MAINTENANCE_REQUIRED",
+                                            "REPAIR_EVIDENCE_UNPROVEN",
+                                            "REPAIR_CHILD_PENDING",
+                                            "REPAIR_AUDIT_CONFLICT",
+                                            "REPAIR_INCOMPLETE",
+                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "mode",
+                                        "available"
+                                      ]
+                                    }
                                   }
                                 },
                                 "required": [
@@ -68721,7 +69935,8 @@
                                   "kind",
                                   "code",
                                   "repairOwner",
-                                  "repairAvailable"
+                                  "repairAvailable",
+                                  "repairActions"
                                 ]
                               }
                             },
@@ -68760,17 +69975,77 @@
                                     ]
                                   },
                                   "repairAvailable": {
-                                    "type": "boolean",
-                                    "enum": [
-                                      false
-                                    ]
+                                    "type": "boolean"
+                                  },
+                                  "repairActions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "add-manager",
+                                            "repoint-page",
+                                            "resume-operation",
+                                            "repair-marker",
+                                            "adopt-marker",
+                                            "close-unproven-operation",
+                                            "reconcile-relations",
+                                            "retry-obligations",
+                                            "resume-repair",
+                                            "creation-resume",
+                                            "creation-cancel",
+                                            "search-work-repair"
+                                          ]
+                                        },
+                                        "mode": {
+                                          "type": "string",
+                                          "enum": [
+                                            "online",
+                                            "maintenance"
+                                          ]
+                                        },
+                                        "available": {
+                                          "type": "boolean"
+                                        },
+                                        "repairOperationId": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{24}$"
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "enum": [
+                                            "REPAIR_PREVIEW_STALE",
+                                            "REPAIR_BUSY",
+                                            "REPAIR_TARGET_MISSING",
+                                            "REPAIR_RESOLVER_UNAVAILABLE",
+                                            "REPAIR_ARM_REQUIRED",
+                                            "SNAPSHOT_REPAIR_REQUIRED",
+                                            "RESTORE_METADATA_REQUIRED",
+                                            "REPAIR_MAINTENANCE_REQUIRED",
+                                            "REPAIR_EVIDENCE_UNPROVEN",
+                                            "REPAIR_CHILD_PENDING",
+                                            "REPAIR_AUDIT_CONFLICT",
+                                            "REPAIR_INCOMPLETE",
+                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "mode",
+                                        "available"
+                                      ]
+                                    }
                                   }
                                 },
                                 "required": [
                                   "pageId",
                                   "code",
                                   "repairOwner",
-                                  "repairAvailable"
+                                  "repairAvailable",
+                                  "repairActions"
                                 ]
                               }
                             },
@@ -68812,10 +70087,69 @@
                                     ]
                                   },
                                   "repairAvailable": {
-                                    "type": "boolean",
-                                    "enum": [
-                                      false
-                                    ]
+                                    "type": "boolean"
+                                  },
+                                  "repairActions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "add-manager",
+                                            "repoint-page",
+                                            "resume-operation",
+                                            "repair-marker",
+                                            "adopt-marker",
+                                            "close-unproven-operation",
+                                            "reconcile-relations",
+                                            "retry-obligations",
+                                            "resume-repair",
+                                            "creation-resume",
+                                            "creation-cancel",
+                                            "search-work-repair"
+                                          ]
+                                        },
+                                        "mode": {
+                                          "type": "string",
+                                          "enum": [
+                                            "online",
+                                            "maintenance"
+                                          ]
+                                        },
+                                        "available": {
+                                          "type": "boolean"
+                                        },
+                                        "repairOperationId": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{24}$"
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "enum": [
+                                            "REPAIR_PREVIEW_STALE",
+                                            "REPAIR_BUSY",
+                                            "REPAIR_TARGET_MISSING",
+                                            "REPAIR_RESOLVER_UNAVAILABLE",
+                                            "REPAIR_ARM_REQUIRED",
+                                            "SNAPSHOT_REPAIR_REQUIRED",
+                                            "RESTORE_METADATA_REQUIRED",
+                                            "REPAIR_MAINTENANCE_REQUIRED",
+                                            "REPAIR_EVIDENCE_UNPROVEN",
+                                            "REPAIR_CHILD_PENDING",
+                                            "REPAIR_AUDIT_CONFLICT",
+                                            "REPAIR_INCOMPLETE",
+                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "mode",
+                                        "available"
+                                      ]
+                                    }
                                   }
                                 },
                                 "required": [
@@ -68823,7 +70157,8 @@
                                   "ticket",
                                   "code",
                                   "repairOwner",
-                                  "repairAvailable"
+                                  "repairAvailable",
+                                  "repairActions"
                                 ]
                               }
                             },
@@ -68862,17 +70197,193 @@
                                     ]
                                   },
                                   "repairAvailable": {
-                                    "type": "boolean",
-                                    "enum": [
-                                      false
-                                    ]
+                                    "type": "boolean"
+                                  },
+                                  "repairActions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "add-manager",
+                                            "repoint-page",
+                                            "resume-operation",
+                                            "repair-marker",
+                                            "adopt-marker",
+                                            "close-unproven-operation",
+                                            "reconcile-relations",
+                                            "retry-obligations",
+                                            "resume-repair",
+                                            "creation-resume",
+                                            "creation-cancel",
+                                            "search-work-repair"
+                                          ]
+                                        },
+                                        "mode": {
+                                          "type": "string",
+                                          "enum": [
+                                            "online",
+                                            "maintenance"
+                                          ]
+                                        },
+                                        "available": {
+                                          "type": "boolean"
+                                        },
+                                        "repairOperationId": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{24}$"
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "enum": [
+                                            "REPAIR_PREVIEW_STALE",
+                                            "REPAIR_BUSY",
+                                            "REPAIR_TARGET_MISSING",
+                                            "REPAIR_RESOLVER_UNAVAILABLE",
+                                            "REPAIR_ARM_REQUIRED",
+                                            "SNAPSHOT_REPAIR_REQUIRED",
+                                            "RESTORE_METADATA_REQUIRED",
+                                            "REPAIR_MAINTENANCE_REQUIRED",
+                                            "REPAIR_EVIDENCE_UNPROVEN",
+                                            "REPAIR_CHILD_PENDING",
+                                            "REPAIR_AUDIT_CONFLICT",
+                                            "REPAIR_INCOMPLETE",
+                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "mode",
+                                        "available"
+                                      ]
+                                    }
                                   }
                                 },
                                 "required": [
                                   "operationId",
                                   "code",
                                   "repairOwner",
-                                  "repairAvailable"
+                                  "repairAvailable",
+                                  "repairActions"
+                                ]
+                              }
+                            },
+                            "total": {
+                              "type": "integer"
+                            },
+                            "truncated": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "items",
+                            "total",
+                            "truncated"
+                          ]
+                        },
+                        "malformed-marker-evidence": {
+                          "type": "object",
+                          "properties": {
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "pageId": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{24}$"
+                                  },
+                                  "operationId": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{24}$"
+                                  },
+                                  "code": {
+                                    "type": "string",
+                                    "enum": [
+                                      "RESTORE_METADATA_REQUIRED"
+                                    ]
+                                  },
+                                  "repairOwner": {
+                                    "type": "string",
+                                    "enum": [
+                                      "feature-rbac-phase5-recovery-repair"
+                                    ]
+                                  },
+                                  "repairAvailable": {
+                                    "type": "boolean"
+                                  },
+                                  "repairActions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "add-manager",
+                                            "repoint-page",
+                                            "resume-operation",
+                                            "repair-marker",
+                                            "adopt-marker",
+                                            "close-unproven-operation",
+                                            "reconcile-relations",
+                                            "retry-obligations",
+                                            "resume-repair",
+                                            "creation-resume",
+                                            "creation-cancel",
+                                            "search-work-repair"
+                                          ]
+                                        },
+                                        "mode": {
+                                          "type": "string",
+                                          "enum": [
+                                            "online",
+                                            "maintenance"
+                                          ]
+                                        },
+                                        "available": {
+                                          "type": "boolean"
+                                        },
+                                        "repairOperationId": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{24}$"
+                                        },
+                                        "code": {
+                                          "type": "string",
+                                          "enum": [
+                                            "REPAIR_PREVIEW_STALE",
+                                            "REPAIR_BUSY",
+                                            "REPAIR_TARGET_MISSING",
+                                            "REPAIR_RESOLVER_UNAVAILABLE",
+                                            "REPAIR_ARM_REQUIRED",
+                                            "SNAPSHOT_REPAIR_REQUIRED",
+                                            "RESTORE_METADATA_REQUIRED",
+                                            "REPAIR_MAINTENANCE_REQUIRED",
+                                            "REPAIR_EVIDENCE_UNPROVEN",
+                                            "REPAIR_CHILD_PENDING",
+                                            "REPAIR_AUDIT_CONFLICT",
+                                            "REPAIR_INCOMPLETE",
+                                            "AUTHORIZATION_INVALIDATION_PENDING"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "mode",
+                                        "available"
+                                      ]
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "pageId",
+                                  "code",
+                                  "repairOwner",
+                                  "repairAvailable",
+                                  "repairActions"
                                 ]
                               }
                             },
@@ -68900,7 +70411,8 @@
                         "recovery-required-operation",
                         "pending-creation",
                         "held-search-work",
-                        "pointer-gate"
+                        "pointer-gate",
+                        "malformed-marker-evidence"
                       ]
                     },
                     "healthIssues": {
@@ -68932,10 +70444,69 @@
                                 ]
                               },
                               "repairAvailable": {
-                                "type": "boolean",
-                                "enum": [
-                                  false
-                                ]
+                                "type": "boolean"
+                              },
+                              "repairActions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "add-manager",
+                                        "repoint-page",
+                                        "resume-operation",
+                                        "repair-marker",
+                                        "adopt-marker",
+                                        "close-unproven-operation",
+                                        "reconcile-relations",
+                                        "retry-obligations",
+                                        "resume-repair",
+                                        "creation-resume",
+                                        "creation-cancel",
+                                        "search-work-repair"
+                                      ]
+                                    },
+                                    "mode": {
+                                      "type": "string",
+                                      "enum": [
+                                        "online",
+                                        "maintenance"
+                                      ]
+                                    },
+                                    "available": {
+                                      "type": "boolean"
+                                    },
+                                    "repairOperationId": {
+                                      "type": "string",
+                                      "pattern": "^[0-9a-f]{24}$"
+                                    },
+                                    "code": {
+                                      "type": "string",
+                                      "enum": [
+                                        "REPAIR_PREVIEW_STALE",
+                                        "REPAIR_BUSY",
+                                        "REPAIR_TARGET_MISSING",
+                                        "REPAIR_RESOLVER_UNAVAILABLE",
+                                        "REPAIR_ARM_REQUIRED",
+                                        "SNAPSHOT_REPAIR_REQUIRED",
+                                        "RESTORE_METADATA_REQUIRED",
+                                        "REPAIR_MAINTENANCE_REQUIRED",
+                                        "REPAIR_EVIDENCE_UNPROVEN",
+                                        "REPAIR_CHILD_PENDING",
+                                        "REPAIR_AUDIT_CONFLICT",
+                                        "REPAIR_INCOMPLETE",
+                                        "AUTHORIZATION_INVALIDATION_PENDING"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "mode",
+                                    "available"
+                                  ]
+                                }
                               }
                             },
                             "required": [
@@ -68943,7 +70514,8 @@
                               "headRevision",
                               "code",
                               "repairOwner",
-                              "repairAvailable"
+                              "repairAvailable",
+                              "repairActions"
                             ]
                           }
                         },
@@ -70106,6 +71678,992 @@
                         },
                         "redirectTo": {
                           "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/access/recovery/operations/{operationId}": {
+      "get": {
+        "tags": [
+          "admin.access"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The stored result of a recovery repair, by operation id (read-only)",
+        "description": "Repairs are applied only by the maintenance CLI (`crowi-admin access-repair`) while every API replica is stopped. This reads the result or progress code a repair stored; it never repairs anything.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$"
+            },
+            "required": true,
+            "name": "operationId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The repair finished: repaired, or stopped as REPAIR_INCOMPLETE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "repaired"
+                          ]
+                        },
+                        "targetOperationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "resolution": {
+                          "type": "string",
+                          "enum": [
+                            "applied",
+                            "applied-then-superseded",
+                            "never-applied",
+                            "closed-unproven",
+                            "relations-reconciled"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "operationId",
+                        "outcome",
+                        "resolution"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "pending"
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "REPAIR_PREVIEW_STALE",
+                            "REPAIR_BUSY",
+                            "REPAIR_TARGET_MISSING",
+                            "REPAIR_RESOLVER_UNAVAILABLE",
+                            "REPAIR_ARM_REQUIRED",
+                            "SNAPSHOT_REPAIR_REQUIRED",
+                            "RESTORE_METADATA_REQUIRED",
+                            "REPAIR_MAINTENANCE_REQUIRED",
+                            "REPAIR_EVIDENCE_UNPROVEN",
+                            "REPAIR_CHILD_PENDING",
+                            "REPAIR_AUDIT_CONFLICT",
+                            "REPAIR_INCOMPLETE",
+                            "AUTHORIZATION_INVALIDATION_PENDING"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "operationId",
+                        "outcome",
+                        "code"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "failed"
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "REPAIR_INCOMPLETE"
+                          ]
+                        },
+                        "partial": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "operationId",
+                        "outcome",
+                        "code",
+                        "partial"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The repair is pending: its obligations, or a maintenance step, are still owed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "repaired"
+                          ]
+                        },
+                        "targetOperationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "resolution": {
+                          "type": "string",
+                          "enum": [
+                            "applied",
+                            "applied-then-superseded",
+                            "never-applied",
+                            "closed-unproven",
+                            "relations-reconciled"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "operationId",
+                        "outcome",
+                        "resolution"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "pending"
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "REPAIR_PREVIEW_STALE",
+                            "REPAIR_BUSY",
+                            "REPAIR_TARGET_MISSING",
+                            "REPAIR_RESOLVER_UNAVAILABLE",
+                            "REPAIR_ARM_REQUIRED",
+                            "SNAPSHOT_REPAIR_REQUIRED",
+                            "RESTORE_METADATA_REQUIRED",
+                            "REPAIR_MAINTENANCE_REQUIRED",
+                            "REPAIR_EVIDENCE_UNPROVEN",
+                            "REPAIR_CHILD_PENDING",
+                            "REPAIR_AUDIT_CONFLICT",
+                            "REPAIR_INCOMPLETE",
+                            "AUTHORIZATION_INVALIDATION_PENDING"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "operationId",
+                        "outcome",
+                        "code"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "failed"
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "REPAIR_INCOMPLETE"
+                          ]
+                        },
+                        "partial": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "operationId",
+                        "outcome",
+                        "code",
+                        "partial"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "REPAIR_PREVIEW_STALE",
+                                "REPAIR_BUSY",
+                                "REPAIR_TARGET_MISSING",
+                                "REPAIR_RESOLVER_UNAVAILABLE",
+                                "REPAIR_ARM_REQUIRED",
+                                "SNAPSHOT_REPAIR_REQUIRED",
+                                "RESTORE_METADATA_REQUIRED",
+                                "REPAIR_MAINTENANCE_REQUIRED",
+                                "REPAIR_EVIDENCE_UNPROVEN",
+                                "REPAIR_CHILD_PENDING",
+                                "REPAIR_AUDIT_CONFLICT",
+                                "REPAIR_INCOMPLETE",
+                                "AUTHORIZATION_INVALIDATION_PENDING"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "VALIDATION_ERROR",
+                                "NOT_FOUND"
+                              ]
+                            }
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin web session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Admin permission required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No recovery repair with this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "REPAIR_PREVIEW_STALE",
+                                "REPAIR_BUSY",
+                                "REPAIR_TARGET_MISSING",
+                                "REPAIR_RESOLVER_UNAVAILABLE",
+                                "REPAIR_ARM_REQUIRED",
+                                "SNAPSHOT_REPAIR_REQUIRED",
+                                "RESTORE_METADATA_REQUIRED",
+                                "REPAIR_MAINTENANCE_REQUIRED",
+                                "REPAIR_EVIDENCE_UNPROVEN",
+                                "REPAIR_CHILD_PENDING",
+                                "REPAIR_AUDIT_CONFLICT",
+                                "REPAIR_INCOMPLETE",
+                                "AUTHORIZATION_INVALIDATION_PENDING"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "VALIDATION_ERROR",
+                                "NOT_FOUND"
+                              ]
+                            }
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/access/recovery/operations/{operationId}/resume": {
+      "post": {
+        "tags": [
+          "admin.access"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Retry the audit and invalidation a recovery repair still owes for the result it already stored",
+        "description": "Takes a strict empty body. It never runs a domain repair: a repair whose domain work is not finished answers 202 REPAIR_MAINTENANCE_REQUIRED and needs the maintenance CLI.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$"
+            },
+            "required": true,
+            "name": "operationId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The repair finished: repaired, or stopped as REPAIR_INCOMPLETE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "repaired"
+                          ]
+                        },
+                        "targetOperationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "resolution": {
+                          "type": "string",
+                          "enum": [
+                            "applied",
+                            "applied-then-superseded",
+                            "never-applied",
+                            "closed-unproven",
+                            "relations-reconciled"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "operationId",
+                        "outcome",
+                        "resolution"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "pending"
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "REPAIR_PREVIEW_STALE",
+                            "REPAIR_BUSY",
+                            "REPAIR_TARGET_MISSING",
+                            "REPAIR_RESOLVER_UNAVAILABLE",
+                            "REPAIR_ARM_REQUIRED",
+                            "SNAPSHOT_REPAIR_REQUIRED",
+                            "RESTORE_METADATA_REQUIRED",
+                            "REPAIR_MAINTENANCE_REQUIRED",
+                            "REPAIR_EVIDENCE_UNPROVEN",
+                            "REPAIR_CHILD_PENDING",
+                            "REPAIR_AUDIT_CONFLICT",
+                            "REPAIR_INCOMPLETE",
+                            "AUTHORIZATION_INVALIDATION_PENDING"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "operationId",
+                        "outcome",
+                        "code"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "failed"
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "REPAIR_INCOMPLETE"
+                          ]
+                        },
+                        "partial": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "operationId",
+                        "outcome",
+                        "code",
+                        "partial"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Obligations still pending, or the maintenance CLI is required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "repaired"
+                          ]
+                        },
+                        "targetOperationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "resolution": {
+                          "type": "string",
+                          "enum": [
+                            "applied",
+                            "applied-then-superseded",
+                            "never-applied",
+                            "closed-unproven",
+                            "relations-reconciled"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "operationId",
+                        "outcome",
+                        "resolution"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "pending"
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "REPAIR_PREVIEW_STALE",
+                            "REPAIR_BUSY",
+                            "REPAIR_TARGET_MISSING",
+                            "REPAIR_RESOLVER_UNAVAILABLE",
+                            "REPAIR_ARM_REQUIRED",
+                            "SNAPSHOT_REPAIR_REQUIRED",
+                            "RESTORE_METADATA_REQUIRED",
+                            "REPAIR_MAINTENANCE_REQUIRED",
+                            "REPAIR_EVIDENCE_UNPROVEN",
+                            "REPAIR_CHILD_PENDING",
+                            "REPAIR_AUDIT_CONFLICT",
+                            "REPAIR_INCOMPLETE",
+                            "AUTHORIZATION_INVALIDATION_PENDING"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "operationId",
+                        "outcome",
+                        "code"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "failed"
+                          ]
+                        },
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "REPAIR_INCOMPLETE"
+                          ]
+                        },
+                        "partial": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "operationId",
+                        "outcome",
+                        "code",
+                        "partial"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "REPAIR_PREVIEW_STALE",
+                                "REPAIR_BUSY",
+                                "REPAIR_TARGET_MISSING",
+                                "REPAIR_RESOLVER_UNAVAILABLE",
+                                "REPAIR_ARM_REQUIRED",
+                                "SNAPSHOT_REPAIR_REQUIRED",
+                                "RESTORE_METADATA_REQUIRED",
+                                "REPAIR_MAINTENANCE_REQUIRED",
+                                "REPAIR_EVIDENCE_UNPROVEN",
+                                "REPAIR_CHILD_PENDING",
+                                "REPAIR_AUDIT_CONFLICT",
+                                "REPAIR_INCOMPLETE",
+                                "AUTHORIZATION_INVALIDATION_PENDING"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "VALIDATION_ERROR",
+                                "NOT_FOUND"
+                              ]
+                            }
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin web session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Admin permission required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No recovery repair with this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "REPAIR_PREVIEW_STALE",
+                                "REPAIR_BUSY",
+                                "REPAIR_TARGET_MISSING",
+                                "REPAIR_RESOLVER_UNAVAILABLE",
+                                "REPAIR_ARM_REQUIRED",
+                                "SNAPSHOT_REPAIR_REQUIRED",
+                                "RESTORE_METADATA_REQUIRED",
+                                "REPAIR_MAINTENANCE_REQUIRED",
+                                "REPAIR_EVIDENCE_UNPROVEN",
+                                "REPAIR_CHILD_PENDING",
+                                "REPAIR_AUDIT_CONFLICT",
+                                "REPAIR_INCOMPLETE",
+                                "AUTHORIZATION_INVALIDATION_PENDING"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "VALIDATION_ERROR",
+                                "NOT_FOUND"
+                              ]
+                            }
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
                         }
                       },
                       "required": [

@@ -22087,11 +22087,13 @@ export interface paths {
                                 at: string;
                                 actorId: string;
                                 /** @enum {string} */
-                                kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace";
+                                kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace" | "recovery.repair";
                                 target: {
                                     roleId?: string;
                                     userId?: string;
                                     policyId?: string;
+                                    pageId?: string;
+                                    operationId?: string;
                                     provider?: string;
                                 };
                                 operationId: string;
@@ -22233,8 +22235,17 @@ export interface paths {
                                         policyId: string;
                                         /** @enum {string} */
                                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                                        /** @enum {boolean} */
-                                        repairAvailable: false;
+                                        repairAvailable: boolean;
+                                        repairActions: {
+                                            /** @enum {string} */
+                                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                                            /** @enum {string} */
+                                            mode: "online" | "maintenance";
+                                            available: boolean;
+                                            repairOperationId?: string;
+                                            /** @enum {string} */
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                        }[];
                                     }[];
                                     total: number;
                                     truncated: boolean;
@@ -22246,8 +22257,17 @@ export interface paths {
                                         headRevision: string;
                                         /** @enum {string} */
                                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                                        /** @enum {boolean} */
-                                        repairAvailable: false;
+                                        repairAvailable: boolean;
+                                        repairActions: {
+                                            /** @enum {string} */
+                                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                                            /** @enum {string} */
+                                            mode: "online" | "maintenance";
+                                            available: boolean;
+                                            repairOperationId?: string;
+                                            /** @enum {string} */
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                        }[];
                                     }[];
                                     total: number;
                                     truncated: boolean;
@@ -22259,8 +22279,17 @@ export interface paths {
                                         headRevision: string;
                                         /** @enum {string} */
                                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                                        /** @enum {boolean} */
-                                        repairAvailable: false;
+                                        repairAvailable: boolean;
+                                        repairActions: {
+                                            /** @enum {string} */
+                                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                                            /** @enum {string} */
+                                            mode: "online" | "maintenance";
+                                            available: boolean;
+                                            repairOperationId?: string;
+                                            /** @enum {string} */
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                        }[];
                                     }[];
                                     total: number;
                                     truncated: boolean;
@@ -22272,8 +22301,17 @@ export interface paths {
                                         code: string;
                                         /** @enum {string} */
                                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                                        /** @enum {boolean} */
-                                        repairAvailable: false;
+                                        repairAvailable: boolean;
+                                        repairActions: {
+                                            /** @enum {string} */
+                                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                                            /** @enum {string} */
+                                            mode: "online" | "maintenance";
+                                            available: boolean;
+                                            repairOperationId?: string;
+                                            /** @enum {string} */
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                        }[];
                                     }[];
                                     total: number;
                                     truncated: boolean;
@@ -22286,8 +22324,17 @@ export interface paths {
                                         code: string;
                                         /** @enum {string} */
                                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                                        /** @enum {boolean} */
-                                        repairAvailable: false;
+                                        repairAvailable: boolean;
+                                        repairActions: {
+                                            /** @enum {string} */
+                                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                                            /** @enum {string} */
+                                            mode: "online" | "maintenance";
+                                            available: boolean;
+                                            repairOperationId?: string;
+                                            /** @enum {string} */
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                        }[];
                                     }[];
                                     total: number;
                                     truncated: boolean;
@@ -22298,8 +22345,17 @@ export interface paths {
                                         pageId: string;
                                         /** @enum {string} */
                                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                                        /** @enum {boolean} */
-                                        repairAvailable: false;
+                                        repairAvailable: boolean;
+                                        repairActions: {
+                                            /** @enum {string} */
+                                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                                            /** @enum {string} */
+                                            mode: "online" | "maintenance";
+                                            available: boolean;
+                                            repairOperationId?: string;
+                                            /** @enum {string} */
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                        }[];
                                     }[];
                                     total: number;
                                     truncated: boolean;
@@ -22316,8 +22372,17 @@ export interface paths {
                                         roleId?: string;
                                         /** @enum {string} */
                                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                                        /** @enum {boolean} */
-                                        repairAvailable: false;
+                                        repairAvailable: boolean;
+                                        repairActions: {
+                                            /** @enum {string} */
+                                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                                            /** @enum {string} */
+                                            mode: "online" | "maintenance";
+                                            available: boolean;
+                                            repairOperationId?: string;
+                                            /** @enum {string} */
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                        }[];
                                     }[];
                                     total: number;
                                     truncated: boolean;
@@ -22328,8 +22393,17 @@ export interface paths {
                                         code: string;
                                         /** @enum {string} */
                                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                                        /** @enum {boolean} */
-                                        repairAvailable: false;
+                                        repairAvailable: boolean;
+                                        repairActions: {
+                                            /** @enum {string} */
+                                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                                            /** @enum {string} */
+                                            mode: "online" | "maintenance";
+                                            available: boolean;
+                                            repairOperationId?: string;
+                                            /** @enum {string} */
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                        }[];
                                     }[];
                                     total: number;
                                     truncated: boolean;
@@ -22341,8 +22415,17 @@ export interface paths {
                                         code: string;
                                         /** @enum {string} */
                                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                                        /** @enum {boolean} */
-                                        repairAvailable: false;
+                                        repairAvailable: boolean;
+                                        repairActions: {
+                                            /** @enum {string} */
+                                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                                            /** @enum {string} */
+                                            mode: "online" | "maintenance";
+                                            available: boolean;
+                                            repairOperationId?: string;
+                                            /** @enum {string} */
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                        }[];
                                     }[];
                                     total: number;
                                     truncated: boolean;
@@ -22353,8 +22436,40 @@ export interface paths {
                                         code: string;
                                         /** @enum {string} */
                                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                                        /** @enum {boolean} */
-                                        repairAvailable: false;
+                                        repairAvailable: boolean;
+                                        repairActions: {
+                                            /** @enum {string} */
+                                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                                            /** @enum {string} */
+                                            mode: "online" | "maintenance";
+                                            available: boolean;
+                                            repairOperationId?: string;
+                                            /** @enum {string} */
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                        }[];
+                                    }[];
+                                    total: number;
+                                    truncated: boolean;
+                                };
+                                "malformed-marker-evidence": {
+                                    items: {
+                                        pageId: string;
+                                        operationId?: string;
+                                        /** @enum {string} */
+                                        code: "RESTORE_METADATA_REQUIRED";
+                                        /** @enum {string} */
+                                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                                        repairAvailable: boolean;
+                                        repairActions: {
+                                            /** @enum {string} */
+                                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                                            /** @enum {string} */
+                                            mode: "online" | "maintenance";
+                                            available: boolean;
+                                            repairOperationId?: string;
+                                            /** @enum {string} */
+                                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                        }[];
                                     }[];
                                     total: number;
                                     truncated: boolean;
@@ -22367,8 +22482,17 @@ export interface paths {
                                     code: string;
                                     /** @enum {string} */
                                     repairOwner: "feature-rbac-phase5-recovery-repair";
-                                    /** @enum {boolean} */
-                                    repairAvailable: false;
+                                    repairAvailable: boolean;
+                                    repairActions: {
+                                        /** @enum {string} */
+                                        kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                                        /** @enum {string} */
+                                        mode: "online" | "maintenance";
+                                        available: boolean;
+                                        repairOperationId?: string;
+                                        /** @enum {string} */
+                                        code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                                    }[];
                                 }[];
                                 total: number;
                                 truncated: boolean;
@@ -22714,6 +22838,350 @@ export interface paths {
                                 /** @enum {string} */
                                 message: "Admin permission required";
                                 redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/access/recovery/operations/{operationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The stored result of a recovery repair, by operation id (read-only)
+         * @description Repairs are applied only by the maintenance CLI (`crowi-admin access-repair`) while every API replica is stopped. This reads the result or progress code a repair stored; it never repairs anything.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    operationId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The repair finished: repaired, or stopped as REPAIR_INCOMPLETE */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "repaired";
+                            targetOperationId?: string;
+                            /** @enum {string} */
+                            resolution: "applied" | "applied-then-superseded" | "never-applied" | "closed-unproven" | "relations-reconciled";
+                        } | {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "pending";
+                            /** @enum {string} */
+                            code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        } | {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "failed";
+                            /** @enum {string} */
+                            code: "REPAIR_INCOMPLETE";
+                            partial: boolean;
+                        };
+                    };
+                };
+                /** @description The repair is pending: its obligations, or a maintenance step, are still owed */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "repaired";
+                            targetOperationId?: string;
+                            /** @enum {string} */
+                            resolution: "applied" | "applied-then-superseded" | "never-applied" | "closed-unproven" | "relations-reconciled";
+                        } | {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "pending";
+                            /** @enum {string} */
+                            code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        } | {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "failed";
+                            /** @enum {string} */
+                            code: "REPAIR_INCOMPLETE";
+                            partial: boolean;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: ("REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING") | ("VALIDATION_ERROR" | "NOT_FOUND");
+                                message: string;
+                                operationId?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description No recovery repair with this id */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: ("REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING") | ("VALIDATION_ERROR" | "NOT_FOUND");
+                                message: string;
+                                operationId?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/access/recovery/operations/{operationId}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry the audit and invalidation a recovery repair still owes for the result it already stored
+         * @description Takes a strict empty body. It never runs a domain repair: a repair whose domain work is not finished answers 202 REPAIR_MAINTENANCE_REQUIRED and needs the maintenance CLI.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    operationId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            responses: {
+                /** @description The repair finished: repaired, or stopped as REPAIR_INCOMPLETE */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "repaired";
+                            targetOperationId?: string;
+                            /** @enum {string} */
+                            resolution: "applied" | "applied-then-superseded" | "never-applied" | "closed-unproven" | "relations-reconciled";
+                        } | {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "pending";
+                            /** @enum {string} */
+                            code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        } | {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "failed";
+                            /** @enum {string} */
+                            code: "REPAIR_INCOMPLETE";
+                            partial: boolean;
+                        };
+                    };
+                };
+                /** @description Obligations still pending, or the maintenance CLI is required */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "repaired";
+                            targetOperationId?: string;
+                            /** @enum {string} */
+                            resolution: "applied" | "applied-then-superseded" | "never-applied" | "closed-unproven" | "relations-reconciled";
+                        } | {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "pending";
+                            /** @enum {string} */
+                            code: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        } | {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "failed";
+                            /** @enum {string} */
+                            code: "REPAIR_INCOMPLETE";
+                            partial: boolean;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: ("REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING") | ("VALIDATION_ERROR" | "NOT_FOUND");
+                                message: string;
+                                operationId?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description No recovery repair with this id */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: ("REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING") | ("VALIDATION_ERROR" | "NOT_FOUND");
+                                message: string;
+                                operationId?: string;
                             };
                         };
                     };
@@ -25220,11 +25688,13 @@ export interface components {
             at: string;
             actorId: string;
             /** @enum {string} */
-            kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace";
+            kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace" | "recovery.repair";
             target: {
                 roleId?: string;
                 userId?: string;
                 policyId?: string;
+                pageId?: string;
+                operationId?: string;
                 provider?: string;
             };
             operationId: string;
@@ -25240,8 +25710,17 @@ export interface components {
                         policyId: string;
                         /** @enum {string} */
                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                        /** @enum {boolean} */
-                        repairAvailable: false;
+                        repairAvailable: boolean;
+                        repairActions: {
+                            /** @enum {string} */
+                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                            /** @enum {string} */
+                            mode: "online" | "maintenance";
+                            available: boolean;
+                            repairOperationId?: string;
+                            /** @enum {string} */
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        }[];
                     }[];
                     total: number;
                     truncated: boolean;
@@ -25253,8 +25732,17 @@ export interface components {
                         headRevision: string;
                         /** @enum {string} */
                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                        /** @enum {boolean} */
-                        repairAvailable: false;
+                        repairAvailable: boolean;
+                        repairActions: {
+                            /** @enum {string} */
+                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                            /** @enum {string} */
+                            mode: "online" | "maintenance";
+                            available: boolean;
+                            repairOperationId?: string;
+                            /** @enum {string} */
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        }[];
                     }[];
                     total: number;
                     truncated: boolean;
@@ -25266,8 +25754,17 @@ export interface components {
                         headRevision: string;
                         /** @enum {string} */
                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                        /** @enum {boolean} */
-                        repairAvailable: false;
+                        repairAvailable: boolean;
+                        repairActions: {
+                            /** @enum {string} */
+                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                            /** @enum {string} */
+                            mode: "online" | "maintenance";
+                            available: boolean;
+                            repairOperationId?: string;
+                            /** @enum {string} */
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        }[];
                     }[];
                     total: number;
                     truncated: boolean;
@@ -25279,8 +25776,17 @@ export interface components {
                         code: string;
                         /** @enum {string} */
                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                        /** @enum {boolean} */
-                        repairAvailable: false;
+                        repairAvailable: boolean;
+                        repairActions: {
+                            /** @enum {string} */
+                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                            /** @enum {string} */
+                            mode: "online" | "maintenance";
+                            available: boolean;
+                            repairOperationId?: string;
+                            /** @enum {string} */
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        }[];
                     }[];
                     total: number;
                     truncated: boolean;
@@ -25293,8 +25799,17 @@ export interface components {
                         code: string;
                         /** @enum {string} */
                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                        /** @enum {boolean} */
-                        repairAvailable: false;
+                        repairAvailable: boolean;
+                        repairActions: {
+                            /** @enum {string} */
+                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                            /** @enum {string} */
+                            mode: "online" | "maintenance";
+                            available: boolean;
+                            repairOperationId?: string;
+                            /** @enum {string} */
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        }[];
                     }[];
                     total: number;
                     truncated: boolean;
@@ -25305,8 +25820,17 @@ export interface components {
                         pageId: string;
                         /** @enum {string} */
                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                        /** @enum {boolean} */
-                        repairAvailable: false;
+                        repairAvailable: boolean;
+                        repairActions: {
+                            /** @enum {string} */
+                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                            /** @enum {string} */
+                            mode: "online" | "maintenance";
+                            available: boolean;
+                            repairOperationId?: string;
+                            /** @enum {string} */
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        }[];
                     }[];
                     total: number;
                     truncated: boolean;
@@ -25323,8 +25847,17 @@ export interface components {
                         roleId?: string;
                         /** @enum {string} */
                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                        /** @enum {boolean} */
-                        repairAvailable: false;
+                        repairAvailable: boolean;
+                        repairActions: {
+                            /** @enum {string} */
+                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                            /** @enum {string} */
+                            mode: "online" | "maintenance";
+                            available: boolean;
+                            repairOperationId?: string;
+                            /** @enum {string} */
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        }[];
                     }[];
                     total: number;
                     truncated: boolean;
@@ -25335,8 +25868,17 @@ export interface components {
                         code: string;
                         /** @enum {string} */
                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                        /** @enum {boolean} */
-                        repairAvailable: false;
+                        repairAvailable: boolean;
+                        repairActions: {
+                            /** @enum {string} */
+                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                            /** @enum {string} */
+                            mode: "online" | "maintenance";
+                            available: boolean;
+                            repairOperationId?: string;
+                            /** @enum {string} */
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        }[];
                     }[];
                     total: number;
                     truncated: boolean;
@@ -25348,8 +25890,17 @@ export interface components {
                         code: string;
                         /** @enum {string} */
                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                        /** @enum {boolean} */
-                        repairAvailable: false;
+                        repairAvailable: boolean;
+                        repairActions: {
+                            /** @enum {string} */
+                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                            /** @enum {string} */
+                            mode: "online" | "maintenance";
+                            available: boolean;
+                            repairOperationId?: string;
+                            /** @enum {string} */
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        }[];
                     }[];
                     total: number;
                     truncated: boolean;
@@ -25360,8 +25911,40 @@ export interface components {
                         code: string;
                         /** @enum {string} */
                         repairOwner: "feature-rbac-phase5-recovery-repair";
-                        /** @enum {boolean} */
-                        repairAvailable: false;
+                        repairAvailable: boolean;
+                        repairActions: {
+                            /** @enum {string} */
+                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                            /** @enum {string} */
+                            mode: "online" | "maintenance";
+                            available: boolean;
+                            repairOperationId?: string;
+                            /** @enum {string} */
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        }[];
+                    }[];
+                    total: number;
+                    truncated: boolean;
+                };
+                "malformed-marker-evidence": {
+                    items: {
+                        pageId: string;
+                        operationId?: string;
+                        /** @enum {string} */
+                        code: "RESTORE_METADATA_REQUIRED";
+                        /** @enum {string} */
+                        repairOwner: "feature-rbac-phase5-recovery-repair";
+                        repairAvailable: boolean;
+                        repairActions: {
+                            /** @enum {string} */
+                            kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                            /** @enum {string} */
+                            mode: "online" | "maintenance";
+                            available: boolean;
+                            repairOperationId?: string;
+                            /** @enum {string} */
+                            code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                        }[];
                     }[];
                     total: number;
                     truncated: boolean;
@@ -25374,8 +25957,17 @@ export interface components {
                     code: string;
                     /** @enum {string} */
                     repairOwner: "feature-rbac-phase5-recovery-repair";
-                    /** @enum {boolean} */
-                    repairAvailable: false;
+                    repairAvailable: boolean;
+                    repairActions: {
+                        /** @enum {string} */
+                        kind: "add-manager" | "repoint-page" | "resume-operation" | "repair-marker" | "adopt-marker" | "close-unproven-operation" | "reconcile-relations" | "retry-obligations" | "resume-repair" | "creation-resume" | "creation-cancel" | "search-work-repair";
+                        /** @enum {string} */
+                        mode: "online" | "maintenance";
+                        available: boolean;
+                        repairOperationId?: string;
+                        /** @enum {string} */
+                        code?: "REPAIR_PREVIEW_STALE" | "REPAIR_BUSY" | "REPAIR_TARGET_MISSING" | "REPAIR_RESOLVER_UNAVAILABLE" | "REPAIR_ARM_REQUIRED" | "SNAPSHOT_REPAIR_REQUIRED" | "RESTORE_METADATA_REQUIRED" | "REPAIR_MAINTENANCE_REQUIRED" | "REPAIR_EVIDENCE_UNPROVEN" | "REPAIR_CHILD_PENDING" | "REPAIR_AUDIT_CONFLICT" | "REPAIR_INCOMPLETE" | "AUTHORIZATION_INVALIDATION_PENDING";
+                    }[];
                 }[];
                 total: number;
                 truncated: boolean;
