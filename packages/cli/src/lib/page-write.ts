@@ -115,14 +115,13 @@ export async function fetchCurrentPage(profile: Profile, pathOrId: string): Prom
  */
 export async function putPage(
   profile: Profile,
-  args: { pageId: string; body: string; revisionId?: string; grant?: number; contentType?: PageContentType },
+  args: { pageId: string; body: string; revisionId?: string; contentType?: PageContentType },
 ): Promise<SaveResult> {
-  const parsed = UpdatePageRequestSchema.safeParse({
-    page_id: args.pageId,
-    body: args.body,
-    revision_id: args.revisionId,
-    grant: args.grant,
-  });
+  // A body update never carries visibility: the request schema is strict, and an existing Page's grant
+  // changes only through `PUT /pages/grant`. An absent revision id is left out rather than sent as undefined.
+  const request: { page_id: string; body: string; revision_id?: string } = { page_id: args.pageId, body: args.body };
+  if (args.revisionId !== undefined) request.revision_id = args.revisionId;
+  const parsed = UpdatePageRequestSchema.safeParse(request);
   if (!parsed.success) {
     throw new CliError(`invalid update: ${parsed.error.issues.map((i) => i.message).join('; ')}`, { exitCode: EXIT.INVALID });
   }

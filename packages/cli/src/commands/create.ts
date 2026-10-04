@@ -23,8 +23,9 @@ function parseGrant(raw: string | undefined): number | undefined {
  * (`pages:write`, in the default login scope). The body comes from
  * `--message` / `--file` / `--stdin`, or from `$EDITOR` when none is given
  * (an empty editor buffer aborts so an accidental run never creates a blank
- * page). `--grant` sets visibility (1=public 2=restricted 3=specified
- * 4=owner). `--type` declares the page kind (RFC-0020) — omit it to create
+ * page). `--grant` sets the new page's initial visibility (1=public
+ * 2=restricted 3=specified 4=owner), written with the first insert; an
+ * existing page's visibility changes only through `PUT /pages/grant`. `--type` declares the page kind (RFC-0020) — omit it to create
  * an ordinary markdown page; pass `--type artifact` only when `body` is a
  * single self-contained HTML document (no external script/stylesheet/
  * image/module references, no relative paths — embed any binary asset as a
@@ -39,7 +40,10 @@ export function registerCreate(program: Command): void {
     .option('-f, --file <path>', 'read the page body from a local file')
     .option('--stdin', 'read the page body from standard input')
     .option('--editor <bin>', 'editor to open when no body source is given (overrides $EDITOR)')
-    .option('--grant <n>', 'visibility: 1=public 2=restricted 3=specified 4=owner')
+    .option(
+      '--grant <n>',
+      'initial visibility of the new page: 1=public 2=restricted 3=specified 4=owner (an existing page changes it through PUT /pages/grant)',
+    )
     .option(
       '--type <kind>',
       'page kind: "markdown" (default) or "artifact" (body must be a single self-contained HTML document, no external references, data: URIs for binaries)',

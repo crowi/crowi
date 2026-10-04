@@ -279,6 +279,39 @@ describe('RFC-0020 §7 — content_type / --type (create, update, edit, get)', (
     expect(findCommand(program, 'update').helpInformation()).toContain('--type <kind>');
   });
 
+  describe('D-5 の create --grant 4 がPOSTまで値を維持、省略時既定、invalid grant拒否とhelpの整合', () => {
+    describe('D-5 create --grant is the initial visibility', () => {
+      it('keeps --grant 4 all the way into the POST body', async () => {
+        fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/a', revision: { _id: 'r1' } } }));
+        await build().parseAsync(['create', '/a', '--grant', '4', '-m', 'secret'], { from: 'user' });
+        const [, init] = fetchMock.mock.calls[0];
+        expect(init.method).toBe('POST');
+        expect(JSON.parse(init.body as string)).toEqual({ path: '/a', body: 'secret', grant: 4 });
+      });
+
+      it('sends no grant when --grant is omitted, leaving the server default', async () => {
+        fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/a', revision: { _id: 'r1' } } }));
+        await build().parseAsync(['create', '/a', '-m', 'open'], { from: 'user' });
+        expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ path: '/a', body: 'open' });
+      });
+
+      it('rejects a non-numeric --grant with EXIT.INVALID before any request', async () => {
+        const caught = await build()
+          .parseAsync(['create', '/a', '--grant', 'secret', '-m', 'x'], { from: 'user' })
+          .catch((err: unknown) => err);
+        expect(caught).toBeInstanceOf(CliError);
+        expect((caught as CliError).exitCode).toBe(EXIT.INVALID);
+        expect(fetchMock).not.toHaveBeenCalled();
+      });
+
+      it('describes --grant as the new page initial visibility and offers no grant on update', () => {
+        const program = build();
+        expect(findCommand(program, 'create').helpInformation()).toContain('initial visibility of the new page');
+        expect(findCommand(program, 'update').helpInformation()).not.toContain('--grant');
+      });
+    });
+  });
+
   describe('create --type / update --type validation (AC-CL-5)', () => {
     it.each(['create', 'update'])('%s --type bogus fails with EXIT.INVALID before any request', async (cmd) => {
       const args = cmd === 'create' ? ['create', '/a', '--type', 'bogus', '-m', 'x'] : ['update', '/a', '--type', 'bogus', '-m', 'x'];

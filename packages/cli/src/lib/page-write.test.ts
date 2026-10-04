@@ -84,6 +84,36 @@ describe('putPage validation (v2 floor)', () => {
   });
 });
 
+describe('D-5 の postPage grant=4を保持してPOST、putPageはgrant/undefined keyを送らず、通常create/edit成功', () => {
+  describe('D-5 create keeps its initial grant, update never carries one', () => {
+    it('POSTs grant=4 unchanged as the new page initial visibility', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p4', path: '/secret', revision: { _id: 'r1' } } }));
+      const result = await postPage(PROFILE, { path: '/secret', body: 'hidden', grant: 4 });
+      expect(result).toEqual({ pageId: 'p4', path: '/secret', revisionId: 'r1', created: true });
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ path: '/secret', body: 'hidden', grant: 4 });
+    });
+
+    it('PUTs only page_id, body and a present revision_id: no grant key, no undefined key', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/x', revision: { _id: 'rev2' } } }));
+      await putPage(PROFILE, { pageId: 'p1', body: 'new', revisionId: 'rev1' });
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ page_id: 'p1', body: 'new', revision_id: 'rev1' });
+
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/x', revision: { _id: 'rev3' } } }));
+      const result = await putPage(PROFILE, { pageId: 'p1', body: 'newer' });
+      const sent = JSON.parse(fetchMock.mock.calls[1][1].body as string);
+      expect(sent).toEqual({ page_id: 'p1', body: 'newer' });
+      expect(Object.keys(sent)).toEqual(['page_id', 'body']);
+      expect(result).toEqual({ pageId: 'p1', path: '/x', revisionId: 'rev3', created: false });
+    });
+
+    it('never copies a cast-in grant into the update request', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/x', revision: { _id: 'rev2' } } }));
+      await putPage(PROFILE, { pageId: 'p1', body: 'x', grant: 4 } as unknown as Parameters<typeof putPage>[1]);
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).not.toHaveProperty('grant');
+    });
+  });
+});
+
 describe('postPage validation (v2 floor)', () => {
   it('rejects a non-string body via the request schema before any request', async () => {
     await expect(postPage(PROFILE, { path: '/n', body: 42 as unknown as string })).rejects.toMatchObject({
