@@ -158,20 +158,14 @@ export function useUpdatePage() {
       }
       throw new Error(m['errors.update_failed']());
     },
-    onSuccess: (_data, variables) => {
+    onSuccess: () => {
       // Refresh the page detail AND the list/portal family — editing a
       // portal returns to its `usePageList` view, which would otherwise
       // keep serving the pre-edit revision. Also covers page history
-      // (new revision) + drafts (a first save publishes a draft).
+      // (new revision) + drafts (a first save publishes a draft). A body
+      // save never changes visibility (that is `useSetPageGrant`), so the
+      // /user/<username>/ subpages listing is left alone.
       invalidatePageContentQueries(queryClient);
-      // A body-only save never changes /user/<username>/ subpages
-      // membership — but `useUpdatePage` doubles as the `grant` change
-      // path too (`variables.grant !== undefined`), and grant DOES change
-      // subpages visibility. Only invalidate in that case so an ordinary
-      // body save doesn't pay for a refetch it doesn't need.
-      if (variables.grant !== undefined) {
-        invalidateUserSubpagesQueries(queryClient);
-      }
     },
   });
 }

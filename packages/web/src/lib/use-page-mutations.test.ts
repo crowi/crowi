@@ -120,39 +120,62 @@ describe('useUpdatePage', () => {
     expect(keys).toContainEqual(PAGE_LIST_FAMILY_ROOT);
   });
 
-  // feature-user-page-subpages-tab — `useUpdatePage` doubles as the `grant`
-  // change path (body save + `PUT /pages` also accepts an optional `grant`).
-  // Only THAT case should touch the subpages cache; an ordinary body-only
-  // save must not pay for a refetch that can't possibly change membership.
-  it('invalidates the subpages cache when the mutation variables include `grant`', async () => {
-    putPage.mockResolvedValue({ ok: true, json: async () => ({ page: { _id: 'p1', path: '/some-page' } }) });
-    const { invalidateSpy, wrapper } = makeMutationContext();
+  describe('D-5 の useUpdatePage payload と専用 useSetPageGrant', () => {
+    it('sends exactly the body-update request (no grant key) and leaves the subpages cache alone', async () => {
+      putPage.mockResolvedValue({ ok: true, json: async () => ({ page: { _id: 'p1', path: '/some-page' } }) });
+      const { invalidateSpy, wrapper } = makeMutationContext();
 
-    const { result } = renderHook(() => useUpdatePage(), { wrapper });
-    await act(async () => {
-      await result.current.mutateAsync({ page_id: 'p1', body: '# updated', grant: 2 });
+      const { result } = renderHook(() => useUpdatePage(), { wrapper });
+      await act(async () => {
+        await result.current.mutateAsync({ page_id: 'p1', body: '# updated', revision_id: 'r1' });
+      });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+      expect(putPage).toHaveBeenCalledTimes(1);
+      const sent = putPage.mock.calls[0][0] as { json: Record<string, unknown> };
+      expect(sent.json).toEqual({ page_id: 'p1', body: '# updated', revision_id: 'r1' });
+      expect(Object.keys(sent.json)).not.toContain('grant');
+      expect(wasSubpagesInvalidated(invalidateSpy)).toBe(false);
+      expect(putGrant).not.toHaveBeenCalled();
     });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-
-    expect(wasSubpagesInvalidated(invalidateSpy)).toBe(true);
-    expect(wasQueryKeyInvalidated(invalidateSpy, pageHistoryKeys.all)).toBe(true);
   });
 
-  it('does NOT invalidate the subpages cache for a body-only save (no `grant` in variables)', async () => {
-    putPage.mockResolvedValue({ ok: true, json: async () => ({ page: { _id: 'p1', path: '/some-page' } }) });
-    const { invalidateSpy, wrapper } = makeMutationContext();
+  it('changes visibility only through the dedicated grant endpoint', async () => {
+    putGrant.mockResolvedValue({ ok: true, json: async () => ({ page: { _id: 'p1', path: '/some-page', grant: 2 } }) });
+    const { wrapper } = makeMutationContext();
 
-    const { result } = renderHook(() => useUpdatePage(), { wrapper });
+    const { result } = renderHook(() => useSetPageGrant(), { wrapper });
     await act(async () => {
-      await result.current.mutateAsync({ page_id: 'p1', body: '# updated' });
+      await result.current.mutateAsync({ page_id: 'p1', grant: 2 });
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
-    expect(wasSubpagesInvalidated(invalidateSpy)).toBe(false);
+    expect(putGrant).toHaveBeenCalledWith({ json: { page_id: 'p1', grant: 2 } });
+    expect(putPage).not.toHaveBeenCalled();
   });
 });
 
 describe('useSetPageGrant — subpages invalidation (feature-user-page-subpages-tab)', () => {
+  describe('D-6 の適用済み200で useSetPageGrant が返却Pageと既存 query invalidationを維持', () => {
+    it('returns the applied Page of a 200 and keeps the existing query invalidation', async () => {
+      const applied = { _id: 'p1', path: '/some-page', grant: 4, grantedUsers: ['u1'] };
+      putGrant.mockResolvedValue({ ok: true, json: async () => ({ page: applied }) });
+      const { invalidateSpy, wrapper } = makeMutationContext();
+
+      const { result } = renderHook(() => useSetPageGrant(), { wrapper });
+      let returned: unknown;
+      await act(async () => {
+        returned = await result.current.mutateAsync({ page_id: 'p1', grant: 4 });
+      });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+      expect(returned).toEqual(applied);
+      expect(wasQueryKeyInvalidated(invalidateSpy, pageKeys.all)).toBe(true);
+      expect(wasQueryKeyInvalidated(invalidateSpy, pageHistoryKeys.all)).toBe(true);
+      expect(wasSubpagesInvalidated(invalidateSpy)).toBe(true);
+    });
+  });
+
   it('invalidates the subpages cache on success (visibility is exactly what grant controls)', async () => {
     putGrant.mockResolvedValue({ ok: true, json: async () => ({ page: { _id: 'p1', path: '/some-page' } }) });
     const { invalidateSpy, wrapper } = makeMutationContext();
