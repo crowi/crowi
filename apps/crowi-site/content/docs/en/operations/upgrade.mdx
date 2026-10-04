@@ -92,6 +92,65 @@ Each migration checks that the previous stage is enabled and that the prerequisi
 
 Run one CLI at a time. With `--dry-run`, you can see the result of the checks without writing anything.
 
+### Before enabling page-marker-producers
+
+With page-marker-producers enabled, creating pages and setting or removing a page's own permissions run through a new procedure. After stopping every replica in step 2, and before applying the migration, clear any page move that was left unfinished, using a CLI from the same build, plugin set and database settings:
+
+```bash
+crowi-admin page-history repair --transitions
+```
+
+Do not switch the stage while an unfinished page move remains. Once the repair is done, continue with step 4 onward (`migrate plan` → `migrate apply` → `migrate status` → start). Running old and new builds side by side by skipping these steps leaves problems that only the procedure itself avoids.
+
+One of this stage's checks, the creation prerequisite (`creation-protocol`), holds only once moving, trashing, restoring and permanently deleting pages also run on the new procedure. The current build therefore cannot enable page-marker-producers yet; `crowi-admin migrate plan` shows the reason.
+
+### Pages waiting to be created
+
+With page-marker-producers enabled, creating a page or a draft happens in two steps: accepting it, and publishing it. An accepted page is kept in an internal place and is visible to nobody until it is published. Publishing checks that the permissions of the parent are still the ones it was accepted under.
+
+- The create APIs return 200 (201 for a draft) when the page was published, and 202 with `{ "outcome": "pending", "pageId": "..." }` when it was accepted but not published. A 202 is not a success.
+- The user who created it resumes publishing with `POST /api/pages/{pageId}/creation/resume` and cancels it with `DELETE /api/pages/{pageId}/creation`. Neither resends the body. In the CLI these are `crowi create --resume <pageId>` and `crowi create --cancel <pageId>`.
+- When the parent's permissions changed after the page was accepted, the answer is 409 `CREATION_SCOPE_CHANGED` and the page is not published automatically. Cancel it and create it again.
+- Administrators see pages left accepted in the recovery listing (`pending-creation` in `GET /api/admin/access/recovery`), and can resume or cancel them with `POST /api/admin/access/creations/{pageId}/resume` and `DELETE /api/admin/access/creations/{pageId}`. A resume is still decided on the permissions of the user who created the page and the place it was accepted under; administrator rights never publish it in their place.
+
+### When a permission change stays pending
+
+Setting or removing a page's own permissions first hides the page and the pages under it, and shows them again only after the pages under it are reflected in search. An operation that stopped part-way is resumed by resending the same request, by the next permission change, or by the administrator's sweep (`POST /api/admin/access/recovery/sweep`). Nothing resumes it at startup or on a timer.
+
+A permission change on a page whose range overlaps a pending operation (an ancestor of it, or a page under it) is refused with 409 until that operation finishes. Permission changes on pages outside that range, and page creation, go ahead. When an operation that has already ended still holds the gate, the sweep releases the gate once it has confirmed that the operation's cleanup is complete.
+
+When a permission change keeps answering 409 as pending, check `pointer-gate` and `recovery-required-operation` in the recovery listing and run the sweep. If it is pending because search could not be updated, recover search with the steps in the next section first, then run the sweep.
+
+### The search work queue
+
+Reflecting a page in search goes through a per-page work queue. When a write to the search engine fails or times out so its outcome is unknown, that page's work stays held, and time alone never releases it: the write whose outcome is unknown may still land later. Held pages are listed as `held-search-work` in the recovery listing.
+
+Release them only during a maintenance stop:
+
+1. Stop every api replica and automatic restarts.
+2. On the search engine, confirm that no request is still in flight. If you cannot, build a new index, switch to it, and confirm that no earlier request can reach the new index.
+3. Inspect the held work:
+
+   ```bash
+   crowi-admin rebuild search-work
+   ```
+
+4. Rewrite each held page from its current content, one page at a time, releasing only the pages whose rewrite succeeded. Pass `--drained` when you confirmed in step 2 that nothing is in flight, or `--isolated-index` when you switched to a new index:
+
+   ```bash
+   crowi-admin rebuild search-work --repair --drained
+   ```
+
+5. Start every replica and restore automatic restarts.
+
+`--repair` without `--drained` or `--isolated-index` does nothing. Rebuilding the whole index with `crowi-admin rebuild search` does not release held work either; release it page by page in step 4. When work has only piled up without being held, `crowi-admin rebuild search-work --retry` processes it the ordinary way.
+
+### Preparing user pages
+
+Activating an account and preparing that user's page (`/user/<username>`) are handled separately. An account becomes active, and its user can sign in, even when the user page could not be prepared yet. The state of the user page is shown in the user list of the admin screens, and a pending or failed one can be run again with "Retry user page".
+
+When a page already holds the user page's path and that user cannot read it, or it is a redirect, preparation stops with `HOME_PATH_OCCUPIED`. Fix the permissions or the path of the existing page, then retry. An existing page is never renamed automatically.
+
 ### When it fails
 
 When a prerequisite does not hold or the previous stage is not enabled, the migration fails without writing anything. Fix the reason it reports and run the same ID again. Stages that already succeeded stay enabled; a re-run never changes them.
