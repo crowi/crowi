@@ -1,7 +1,9 @@
 /**
  * `admin.access` — the root policy, the administrators' audit trail, the recovery listing and the explicit
  * authorization sweep. The listing only reads; the sweep is the one route here that resumes operations,
- * and it runs the existing sweep with the admin dispatcher rather than any repair of its own.
+ * and it runs the existing sweep with the admin dispatcher rather than any repair of its own. A recovery repair is
+ * applied only by the stopped-maintenance CLI: here it is read by id, and the audit and invalidation it still owes for
+ * a result it already stored are retried — never its domain.
  *
  * Auth: `createJwtAdminRequired(crowi)` on `/admin/access/*` and the bare `/admin/access` — web-session admins only.
  */
@@ -24,6 +26,7 @@ import { runAdminAuthorizationSweep } from 'src/service/page-access/admin-sweep'
 import { type AuthorizationOperationDispatcher, AuthorizationSweepCursorError } from 'src/service/page-access/authorization-operations';
 import { cancelHierarchyCreation, finishHierarchyCreation } from 'src/service/page-access/hierarchy-creation';
 import { buildRecoveryReport } from 'src/service/page-access/recovery-inventory';
+import { readRecoveryRepairResult, resumeRecoveryRepair } from 'src/service/page-access/recovery-repair';
 import { createLogger } from 'src/util/logger';
 import type { CrowiHonoBindings } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
@@ -55,6 +58,8 @@ const auditToWire = (entry: AuthorizationAuditEventEntry) => ({
     ...(entry.target.roleId ? { roleId: objectIdHex(entry.target.roleId) } : {}),
     ...(entry.target.userId ? { userId: objectIdHex(entry.target.userId) } : {}),
     ...(entry.target.policyId ? { policyId: objectIdHex(entry.target.policyId) } : {}),
+    ...(entry.target.pageId ? { pageId: objectIdHex(entry.target.pageId) } : {}),
+    ...(entry.target.operationId ? { operationId: objectIdHex(entry.target.operationId) } : {}),
     ...(entry.target.provider !== undefined ? { provider: entry.target.provider } : {}),
   },
   operationId: entry.operationId,
@@ -175,6 +180,24 @@ export const registerAdminAccessRoutes = <E extends OpenAPIHono<CrowiHonoBinding
           case 'not-found':
             return reply(c, PAGE_NOT_FOUND_BODY, 404);
         }
+      }),
+    )
+    .openapi(adminAccessRoutes.getRecoveryRepairRoute, async (c) =>
+      guard(c, async () => {
+        const { operationId } = c.req.valid('param');
+        const result = await readRecoveryRepairResult(crowi, new Types.ObjectId(operationId));
+        if (!result) return reply(c, errorBody('NOT_FOUND'), 404);
+        return reply(c, result, result.outcome === 'pending' ? 202 : 200);
+      }),
+    )
+    .openapi(adminAccessRoutes.resumeRecoveryRepairRoute, async (c) =>
+      guard(c, async () => {
+        const { operationId } = c.req.valid('param');
+        // The strict empty body is the whole input: no command, mode or confirmation is ever taken here.
+        c.req.valid('json');
+        const result = await resumeRecoveryRepair(crowi, { ports: dispatcher.ports }, new Types.ObjectId(operationId));
+        if (!result) return reply(c, errorBody('NOT_FOUND'), 404);
+        return reply(c, result, result.outcome === 'pending' ? 202 : 200);
       }),
     )
     .openapi(adminAccessRoutes.runAuthorizationSweepRoute, async (c) =>

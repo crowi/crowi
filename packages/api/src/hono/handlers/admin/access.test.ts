@@ -439,7 +439,12 @@ describe('Routes /api/admin/access (Hono)', () => {
     expect(categories['dangling-pointer'].items).toHaveLength(200);
     const rows = [...Object.values(categories).flatMap((c) => c.items), ...(listed.body.healthIssues as { items: Record<string, unknown>[] }).items];
     expect(rows.length).toBeGreaterThan(200);
-    for (const row of rows) expect(row).toMatchObject({ repairOwner: 'feature-rbac-phase5-recovery-repair', repairAvailable: false });
+    for (const row of rows) {
+      expect(row).toMatchObject({ repairOwner: 'feature-rbac-phase5-recovery-repair' });
+      // Available exactly when one of its actions is: a guide to the maintenance CLI, never a permission.
+      const actions = row.repairActions as { available: boolean }[];
+      expect(row.repairAvailable).toBe(actions.some((action) => action.available));
+    }
   });
 
   it('D-1 / F-4 の sweep 専用経路と400 mapping、一覧に修復 action なし', async () => {
@@ -473,9 +478,9 @@ describe('Routes /api/admin/access (Hono)', () => {
     // A continuation cursor round-trips.
     const cursor = { version: 1, operations: { done: true }, markers: { done: false, after: null }, revisions: { done: true } };
     expect((await call('POST', '/admin/access/recovery/sweep', { body: { cursor, batchSize: 5 } })).status).toBe(200);
-    // The listing offers no repair: no row is actionable, and no repair route exists.
+    // An empty listing names nothing to do, and no HTTP route applies a repair.
     const listed = await recovery();
-    expect(JSON.stringify(listed.body)).not.toMatch(/"repairAvailable":true|repairUrl|action/);
+    expect(JSON.stringify(listed.body)).not.toMatch(/"repairAvailable":true|repairUrl/);
     const repair = await hono.request('/admin/access/recovery/repair', { method: 'POST', headers: authHeaders(adminToken), body: '{}' });
     expect(repair.status).toBe(404);
   });
@@ -743,5 +748,330 @@ describe('Routes /api/admin/access/creations (RFC-0026 C-4a, AC-12)', () => {
     const userToken = (await createTestUser({ name: 'Creation Plain', username: 'creationPlain', email: 'creation-plain@example.com' })).accessToken;
     const res = await hono.request(`/admin/access/creations/${pageId}/resume`, { method: 'POST', headers: authHeaders(userToken) });
     expect(res.status).toBe(403);
+  });
+});
+
+describe('Routes /api/admin/access/recovery/operations (RFC-0026 §9 recovery repair)', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const maintenance = require('src/service/page-access/recovery-repair-maintenance') as typeof import('src/service/page-access/recovery-repair-maintenance');
+  const repairModule = require('src/service/page-access/recovery-repair') as typeof import('src/service/page-access/recovery-repair');
+  const inventory = require('src/service/page-access/recovery-inventory') as typeof import('src/service/page-access/recovery-inventory');
+  const loggerModule = require('src/util/logger') as typeof import('src/util/logger');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  let adminToken: string;
+  let admin: { _id: Types.ObjectId };
+  let userToken: string;
+  const pages = () => collectionOf('pages');
+  const capability = () => maintenance.openRecoveryMaintenance({ maintenance: true, confirmQuiesced: true });
+
+  beforeAll(async () => {
+    const created = await createTestUser({ name: 'Repair Admin', username: 'repairAdmin', email: 'repair-admin@example.com', admin: true });
+    adminToken = created.accessToken;
+    admin = created.user as unknown as { _id: Types.ObjectId };
+    userToken = (await createTestUser({ name: 'Repair User', username: 'repairUser', email: 'repair-user@example.com', admin: false })).accessToken;
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await resetArmsForTest();
+    await clearCollections('authorizationoperations', 'authorizationauditevents', 'pageaccesspolicies', 'pageaccessgrants', 'pageaccesssnapshotmanifests');
+    await collectionOf('pages').deleteMany({});
+    await collectionOf('pointeroperationgates' as never).deleteMany({});
+    await ensureAccessPolicyBootstrap(crowi);
+  });
+
+  const route = (id: Types.ObjectId | string) => `/api/admin/access/recovery/operations/${String(id)}`;
+
+  /** A repair whose outcome the maintenance run stored while no invalidation port existed: it owes its notification. */
+  async function owingRepair(): Promise<Types.ObjectId> {
+    const head = await publishPolicy(crowi, [binding('user', admin._id, 'read')]);
+    const command = { kind: 'add-manager' as const, policyId: hexOf(head._id), principalType: 'user' as const, principalId: hexOf(admin._id) };
+    const preview = await repairModule.previewRecoveryRepair(crowi, command);
+    const outcome = await maintenance.runMaintenanceRecoveryRepair(
+      crowi,
+      {
+        actorId: admin._id,
+        idempotencyKey: key(),
+        // The CLI process has no invalidation runtime, whatever this test process holds.
+        dispatcher: createAdminAuthorizationDispatcher(crowi, {
+          invalidationPublisher: async () => {
+            throw new opsModule.PortNotRegisteredError('invalidation');
+          },
+        }),
+      },
+      { command, expected: preview.expected, confirmationDigest: preview.confirmationDigest, confirm: true },
+      capability(),
+    );
+    if (outcome.kind !== 'result' || outcome.result.outcome !== 'pending') throw new Error(`setup: ${JSON.stringify(outcome)}`);
+    const id = new Types.ObjectId(outcome.result.operationId);
+    await expireLease(operations(), id);
+    return id;
+  }
+
+  describe('status/義務resumeの2 route、HTTP apply/preview不存在、command body拒否', () => {
+    it('reads a repair by id and retries its obligations, and has no route that applies or previews a repair', async () => {
+      const id = await owingRepair();
+      const status = await request(app).get(route(id)).set(authHeaders(adminToken));
+      expect([status.status, status.body]).toEqual([202, { operationId: hexOf(id), outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' }]);
+      expect((await request(app).get(route(newId())).set(authHeaders(adminToken))).status).toBe(404);
+      expect((await request(app).get(route('not-an-id')).set(authHeaders(adminToken))).status).toBe(400);
+      // Only the strict empty body: a command, a mode or anything else is refused before anything runs.
+      for (const body of [{ command: { kind: 'resume-operation', operationId: hexOf(newId()) } }, { mode: 'maintenance' }, { confirm: true }]) {
+        const res = await request(app)
+          .post(`${route(id)}/resume`)
+          .set(authHeaders(adminToken))
+          .send(body);
+        expect([JSON.stringify(body), res.status]).toEqual([JSON.stringify(body), 400]);
+      }
+      for (const path of [
+        '/api/admin/access/recovery/repair',
+        '/api/admin/access/recovery/preview',
+        '/api/admin/access/recovery/apply',
+        `${route(id)}/apply`,
+      ]) {
+        expect([path, (await request(app).post(path).set(authHeaders(adminToken)).send({})).status]).toEqual([path, 404]);
+      }
+    });
+  });
+
+  describe('未認証/非admin/PAT/OAuth、管理者の不可読Page、payload/logに秘密sentinel無し', () => {
+    it('refuses every caller but a web-session admin, and never echoes a stored value', async () => {
+      const id = await owingRepair();
+      const PersonalAccessToken = crowi.model('PersonalAccessToken');
+      const { token: pat, tokenHash } = PersonalAccessToken.generateToken();
+      await PersonalAccessToken.create({ tokenHash, userId: admin._id, name: 'repair-pat', scopes: ['read', 'write'] });
+      const oauth = createJwtUtil(crowi).signOauthAccessToken({ user: admin as never, scopes: ['read', 'write'], clientId: 'crowi-cli' });
+      for (const [method, path] of [
+        ['get', route(id)],
+        ['post', `${route(id)}/resume`],
+      ] as const) {
+        expect((await request(app)[method](path).send({})).status).toBe(401);
+        for (const headers of [authHeaders(userToken), { Authorization: `Bearer ${pat}` }, { Authorization: `Bearer ${oauth}` }]) {
+          const res = await request(app)[method](path).set(headers).send({});
+          expect([path, res.status, res.body.error?.code]).toEqual([path, 403, 'ADMIN_REQUIRED']);
+        }
+      }
+      // A stored intent's secret-looking value never reaches a response or a log line.
+      const sentinel = 'repair-secret-sentinel-0123';
+      await operations().updateOne({ _id: id }, { $set: { 'intent.repair.secret': sentinel, 'progress.note': sentinel } });
+      const warn = jest.fn();
+      jest.spyOn(loggerModule, 'createLogger').mockReturnValue({ warn, info: jest.fn(), error: jest.fn(), debug: jest.fn() } as never);
+      const read = await request(app).get(route(id)).set(authHeaders(adminToken));
+      const retried = await request(app)
+        .post(`${route(id)}/resume`)
+        .set(authHeaders(adminToken))
+        .send({});
+      expect(JSON.stringify([read.body, retried.body, warn.mock.calls])).not.toContain(sentinel);
+      // The repair never reads a Page the administrator cannot read: a hidden Page's id is all the listing shows.
+      await enableArmsForTest('page-marker-producers');
+      const hidden = await insertRawPage({
+        status: 'published',
+        grant: 4,
+        creator: newId(),
+        redirectTo: null,
+        effectiveAccessPolicyId: newId(),
+        path: '/authz-hidden-body',
+      });
+      const listed = await request(app).get('/api/admin/access/recovery').set(authHeaders(adminToken));
+      expect(JSON.stringify(listed.body)).toContain(hexOf(hidden));
+      expect(JSON.stringify(listed.body)).not.toContain('/authz-hidden-body');
+    });
+  });
+
+  describe('11カテゴリ/healthIssues/creation/search、status/grant/redirectTo/generation破損でもPage ID表示、不正/欠落operationId、Y marker、重複/200行truncation', () => {
+    it("lists a malformed Page by id with its restore code, never twice, and points a repair's own marker at that repair", async () => {
+      await enableArmsForTest('page-marker-producers');
+      const marker = (operationId: unknown) => ({
+        operationId,
+        kind: 'pointer',
+        fence: 'f'.repeat(64),
+        sourceDigestInputs: { sourceGeneration: 0, path: '/x' },
+      });
+      const broken: Types.ObjectId[] = [];
+      for (const fields of [{ status: 'unknown-status' }, { grant: 99 }, { redirectTo: 42 }, { accessGeneration: -3 }]) {
+        broken.push(
+          await insertRawPage({ status: 'published', grant: 1, redirectTo: null, accessGeneration: 1, ...fields, accessPolicyTransition: marker(newId()) }),
+        );
+      }
+      const badId = await insertRawPage({ status: 'published', grant: 1, redirectTo: null, accessGeneration: 1, accessPolicyTransition: marker('not-an-id') });
+      const noId = await insertRawPage({ status: 'published', grant: 1, redirectTo: null, accessGeneration: 1, accessPolicyTransition: { kind: 'pointer' } });
+      const malformedMarker = await insertRawPage({
+        status: 'published',
+        grant: 1,
+        redirectTo: null,
+        accessGeneration: 1,
+        accessPolicyTransition: { operationId: newId(), kind: 7 },
+      });
+      const report = await inventory.buildRecoveryReport(crowi);
+      expect(Object.keys(report.categories)).toHaveLength(11);
+      const malformed = report.categories['malformed-marker-evidence'].items;
+      for (const pageId of [...broken, badId, noId]) {
+        const rows = malformed.filter((row) => row.pageId === hexOf(pageId));
+        expect([hexOf(pageId), rows.length]).toEqual([hexOf(pageId), 1]);
+        expect(rows[0]).toMatchObject({ code: 'RESTORE_METADATA_REQUIRED', repairAvailable: false, repairActions: [] });
+      }
+      // An unreadable operation id is never shown or looked up; a readable one is.
+      expect(malformed.find((row) => row.pageId === hexOf(badId))?.operationId).toBeUndefined();
+      expect(malformed.find((row) => row.pageId === hexOf(broken[0]))?.operationId).toMatch(/^[0-9a-f]{24}$/);
+      // A marker broken on its own is a stale marker the adoption takes, not a restore.
+      expect(report.categories['stale-marker'].items).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            pageId: hexOf(malformedMarker),
+            code: 'marker-malformed',
+            repairActions: [{ kind: 'adopt-marker', mode: 'maintenance', available: true }],
+          }),
+        ]),
+      );
+      expect(report.categories['stale-marker'].items.some((row) => broken.map(hexOf).includes(row.pageId))).toBe(false);
+
+      // A repair's own marker points at that repair, never at another command.
+      const repairId = newId();
+      const target = await insertRawPage({ status: 'published', grant: 1, redirectTo: null, accessGeneration: 1 });
+      const digest = 'r'.repeat(64);
+      await operations().insertOne({
+        _id: repairId,
+        kind: 'recovery-repair',
+        state: 'pending',
+        actorKey: hexOf(admin._id),
+        command: 'recovery.adopt-marker',
+        idempotencyKey: `y-${hexOf(repairId)}`,
+        requestFingerprint: 'f'.repeat(64),
+        intent: {
+          repair: {},
+          audit: null,
+          invalidation: { kind: 'page', pageId: hexOf(target) },
+          transition: { kind: 'pointer', targetDigest: digest, region: { kind: 'pages', pageIds: [hexOf(target)] } },
+        },
+        progress: { firstDurableStep: true },
+        result: null,
+        lease: { owner: 'w', until: new Date(Date.now() - 1000), token: 't' },
+      });
+      await setPageAccessTransition(crowi, { operationId: repairId, kind: 'pointer', targetDigest: digest, pageId: target });
+      const second = await inventory.buildRecoveryReport(crowi);
+      const own = second.categories['stale-marker'].items.find((row) => row.pageId === hexOf(target));
+      expect(own).toMatchObject({ code: 'repair-owned' });
+      expect(own?.repairActions.map((action) => action.kind)).toEqual(['resume-repair', 'retry-obligations']);
+      expect(own?.repairActions.every((action) => action.repairOperationId === hexOf(repairId))).toBe(true);
+    });
+
+    it('keeps its first 200 rows of a category and counts the rest', async () => {
+      await enableArmsForTest('page-marker-producers');
+      const rows = Array.from({ length: 205 }, () => ({
+        _id: newId(),
+        path: `/authz-many-${hexOf(newId())}`,
+        status: 'published',
+        grant: 1,
+        redirectTo: null,
+        accessGeneration: 1,
+        accessPolicyTransition: { operationId: newId(), kind: 'pointer', fence: 'f', sourceDigestInputs: { sourceGeneration: 0, path: '/x' } },
+      }));
+      await collectionOf('pages').insertMany(rows);
+      const report = await inventory.buildRecoveryReport(crowi);
+      expect(report.categories['stale-marker']).toMatchObject({ total: 205, truncated: true });
+      expect(report.categories['stale-marker'].items).toHaveLength(200);
+    });
+  });
+
+  describe('`buildHonoApp` の共有instanceからY resumeとsweepを呼び、production invalidation portへ到達、`recovery-repair` slotが登録済みで既存admin/visibility/claim/hierarchy slotを保持', () => {
+    it("finishes a repair's obligations through the production port from the HTTP route and from the sweep", async () => {
+      const ready = createAuthorizationInvalidationRuntime({ redis: null, redisUrl: null });
+      await ready.start();
+      const published = jest.spyOn(ready, 'publish');
+      crowi.authorizationInvalidation = ready;
+      try {
+        const viaHttp = await owingRepair();
+        const res = await request(app)
+          .post(`${route(viaHttp)}/resume`)
+          .set(authHeaders(adminToken))
+          .send({});
+        expect([res.status, res.body]).toEqual([200, { operationId: hexOf(viaHttp), outcome: 'repaired', resolution: 'applied' }]);
+        expect(published).toHaveBeenCalled();
+
+        const viaSweep = await owingRepair();
+        const swept = await request(app).post('/api/admin/access/recovery/sweep').set(authHeaders(adminToken)).send({});
+        expect(swept.status).toBe(200);
+        expect(await operations().findOne({ _id: viaSweep })).toMatchObject({ state: 'succeeded', result: { kind: 'repaired' } });
+      } finally {
+        await crowi.authorizationInvalidation?.shutdown();
+        crowi.authorizationInvalidation = null;
+      }
+      const dispatcher = createAdminAuthorizationDispatcher(crowi);
+      for (const kind of ['role-write', 'role-delete', 'membership-change', 'policy-edit', 'page-transition', 'claim-change', 'recovery-repair']) {
+        expect([kind, dispatcher.isRegistered(kind)]).toEqual([kind, true]);
+      }
+    });
+  });
+
+  describe('mode/command body拒否、domain未完YのHTTP/sweepはdomain write/claim/X terminalゼロ、保存候補付きXは義務のみ', () => {
+    it("reaches no domain from the HTTP retry or the sweep while the repair is undecided, and finishes only the candidate's obligations", async () => {
+      // An undecided repair: its target holds a fixed candidate this repair stored, and the maintenance run is still owed.
+      const target = newId();
+      const repairId = newId();
+      const pageId = await insertRawPage({ status: 'published', grant: 1, redirectTo: null, accessGeneration: 1 });
+      const expired = { owner: 'w', until: new Date(Date.now() - 1000), token: 't' };
+      await operations().insertMany([
+        {
+          _id: repairId,
+          kind: 'recovery-repair',
+          state: 'pending',
+          actorKey: hexOf(admin._id),
+          command: 'recovery.resume-operation',
+          idempotencyKey: `y-${hexOf(repairId)}`,
+          requestFingerprint: 'f'.repeat(64),
+          intent: { repair: {}, audit: null, invalidation: { kind: 'page-transition-operation', operationId: hexOf(target) } },
+          progress: { firstDurableStep: true, targetOperationId: hexOf(target) },
+          result: null,
+          lease: expired,
+        },
+        {
+          _id: target,
+          kind: 'page-transition',
+          state: 'pending',
+          actorKey: 'a',
+          command: 'test.lifecycle',
+          idempotencyKey: `x-${hexOf(target)}`,
+          requestFingerprint: 'f'.repeat(64),
+          intent: {
+            transition: { kind: 'lifecycle', status: 'deprecated', targetDigest: TARGET, region: { kind: 'pages', pageIds: [hexOf(pageId)] } },
+            audit: null,
+            invalidation: { kind: 'page', pageId: hexOf(pageId) },
+          },
+          progress: {
+            firstDurableStep: true,
+            repairOperationId: repairId,
+            repairMode: 'maintenance',
+            repairObligationCandidate: {
+              version: 1,
+              repairOperationId: hexOf(repairId),
+              result: { kind: 'applied' },
+              audit: null,
+              invalidation: { kind: 'page', pageId: hexOf(pageId) },
+            },
+          },
+          result: null,
+          lease: expired,
+        },
+      ]);
+      const pageBefore = await pages().findOne({ _id: pageId });
+      const hono = finishing();
+      const res = await hono.request(`/admin/access/recovery/operations/${hexOf(repairId)}/resume`, {
+        method: 'POST',
+        headers: authHeaders(adminToken),
+        body: '{}',
+      });
+      expect([res.status, await res.json()]).toEqual([202, { operationId: hexOf(repairId), outcome: 'pending', code: 'REPAIR_MAINTENANCE_REQUIRED' }]);
+      // The candidate's invalidation went out; the target stays pending, uncorrelated from nothing, its domain untouched.
+      const after = await operations().findOne({ _id: target });
+      expect(after).toMatchObject({ state: 'pending', progress: { repairOperationId: repairId, invalidation: { accepted: true } } });
+      expect(await pages().findOne({ _id: pageId })).toEqual(pageBefore);
+      // The sweep reaches the same driver and still ends nothing.
+      await expireLease(operations(), repairId);
+      await expireLease(operations(), target);
+      await opsModule.sweepAuthorizationOperations(crowi, createAdminAuthorizationDispatcher(crowi, { invalidationPublisher: async () => undefined }));
+      expect(await operations().findOne({ _id: target })).toMatchObject({ state: 'pending' });
+      expect(await operations().findOne({ _id: repairId })).toMatchObject({ state: 'pending' });
+      expect(await pages().findOne({ _id: pageId })).toEqual(pageBefore);
+    });
   });
 });
