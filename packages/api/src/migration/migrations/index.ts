@@ -1,5 +1,6 @@
 import type { MigrationDefinition } from '../types';
 import { enableModelAuthority, enablePageMarkerProducers, enableRevisionStaging } from './authorization-activation';
+import { authorizationBackfill, authorizationCompare, authorizationCutover, authorizationFreeze, authorizationPrepareCutover } from './authorization-cutover';
 import { collabLifecycleVersion } from './collab-lifecycle-version';
 import { filesUrlToAttachments } from './files-url-to-attachments';
 import { pageLikerSeenUsersToRelations } from './page-liker-seenusers-to-relations';
@@ -35,4 +36,9 @@ export const allMigrations: MigrationDefinition[] = [
   enableRevisionStaging, // feature-rbac activation gate (preflight, explicit --id only)
   enablePageMarkerProducers, // feature-rbac activation gate (preflight, explicit --id only)
   enableModelAuthority, // feature-rbac activation gate (preflight, explicit --id only)
+  authorizationBackfill, // feature-rbac cutover (preflight, explicit --id only)
+  authorizationCompare, // feature-rbac cutover (preflight, explicit --id only)
+  authorizationFreeze, // feature-rbac cutover (preflight, explicit --id only)
+  authorizationPrepareCutover, // feature-rbac cutover (preflight, explicit --id only)
+  authorizationCutover, // feature-rbac cutover (preflight, explicit --id only)
 ];

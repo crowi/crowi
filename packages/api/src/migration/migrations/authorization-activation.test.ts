@@ -5,7 +5,11 @@ import { ACTIVATION_CLOSURE_CHECKS, loadActivationSnapshot } from 'src/service/p
 import * as readinessModule from 'src/service/page-access/model-authority-readiness';
 import type { ActivationClosure } from 'src/service/page-access/model-authority-readiness';
 import { clearCollections, collectionOf } from 'src/test/authorization-fixtures';
+import { ARM_IDS, CUTOVER_IDS, applyById, driveToFrozenEvidence, resetCutover } from 'src/test/cutover-fixtures';
 import { crowi } from 'src/test/setup';
+import { readCutoverState } from 'src/models/authorization-activation-state';
+import { installPageWriteBoundary, setPageWriteBoundaryMode } from 'src/models/page-write-boundary';
+import { deriveLiveCommandStatics } from 'src/service/page-access/page-write-registry';
 
 import { MigrationCliApi } from '../cli-api';
 import { createRegistry, MigrationRegistry } from '../registry';
@@ -76,14 +80,18 @@ describe('migration/authorization-activation', () => {
         .map((def) => def.id)
         .filter((id) => IDS.includes(id));
       expect(ordered).toEqual(IDS);
-      // No other registered migration is explicit-only.
-      expect(allMigrations.filter((def) => def.layer === 'preflight' && def.explicitOnly).map((def) => def.id)).toEqual(IDS);
+      // The only other explicit-only migrations are the cutover's.
+      expect(allMigrations.filter((def) => def.layer === 'preflight' && def.explicitOnly).map((def) => def.id)).toEqual([
+        ...IDS,
+        ...Object.values(CUTOVER_IDS),
+      ]);
     });
 
     it('lists them through the CLI facade with the explicitOnly mark and leaves other summaries unmarked', () => {
       const listed = new MigrationCliApi(crowi).list();
       for (const id of IDS) expect(listed.find((row) => row.id === id)).toMatchObject({ id, layer: 'preflight', severity: 'blocking', explicitOnly: true });
-      for (const row of listed.filter((r) => !IDS.includes(r.id))) expect('explicitOnly' in row).toBe(false);
+      const cutoverIds: string[] = Object.values(CUTOVER_IDS);
+      for (const row of listed.filter((r) => !IDS.includes(r.id) && !cutoverIds.includes(r.id))) expect('explicitOnly' in row).toBe(false);
     });
   });
 
@@ -116,11 +124,15 @@ describe('migration/authorization-activation', () => {
     // Case: D-2 の `detect` が未適用・有効済みの arm の両方で前提の判定結果を報告し、何も書かない
     it('detect reports the arm state and its prerequisite verdicts for disabled and enabled arms and writes nothing', async () => {
       const runner = new MigrationRunner(crowi);
+      jest.spyOn(ACTIVATION_CLOSURE_CHECKS, 'revision-reader-closure').mockResolvedValue(false);
       const disabled = await runner.detect(enableRevisionStaging);
       expect(disabled?.summary).toMatch(/^arm revision-staging is disabled; prerequisites do not hold \(closures not ready: .*revision-reader-closure/);
       expect(disabled?.counts).toMatchObject({ enabled: 0, prerequisitesReady: 0 });
+      jest.restoreAllMocks();
+      // The closures and the write readiness hold in this build; the cutover's own prerequisites do not until the
+      // cutover recorded its evidence.
       const authority = await runner.detect(enableModelAuthority);
-      expect(authority?.summary).toMatch(/write readiness: [a-z-]+; cutover prerequisites not ready\)$/);
+      expect(authority?.summary).toMatch(/prerequisites do not hold \(cutover prerequisites not ready\)$/);
       expect(await activationCollectionExists()).toBe(false);
 
       await enableActivationArm(crowi, 'revision-staging');
@@ -133,6 +145,7 @@ describe('migration/authorization-activation', () => {
       });
       jest.restoreAllMocks();
       // After a later build or plugin change the same report shows the prerequisite no longer holds.
+      jest.spyOn(ACTIVATION_CLOSURE_CHECKS, 'plugin-inventory').mockResolvedValue(false);
       expect((await runner.detect(enableRevisionStaging))?.summary).toMatch(/^arm revision-staging is enabled; prerequisites do not hold/);
       expect(await rows().findOne({})).toEqual(before);
     });
@@ -222,9 +235,9 @@ describe('migration/authorization-activation', () => {
     });
 
     it('stops at the first closure that does not hold and names only that one', async () => {
-      // Unconnected by default: the first required closure of revision-staging that this build does not satisfy (the
-      // readers a later leaf still owes); every closure after it is never evaluated.
+      // A required closure of revision-staging that does not hold; every closure after it is never evaluated.
       const required = readinessModule.ACTIVATION_REQUIRED_CLOSURES['revision-staging'];
+      jest.spyOn(ACTIVATION_CLOSURE_CHECKS, 'revision-reader-closure').mockResolvedValue(false);
       const later = required.slice(required.indexOf('revision-reader-closure') + 1);
       const spies = later.map((closure) => jest.spyOn(ACTIVATION_CLOSURE_CHECKS, closure).mockResolvedValue(false));
       const error = await rejection(() => assertArmMigrationReady(crowi, 'revision-staging'));
@@ -278,7 +291,7 @@ describe('migration/authorization-activation', () => {
       }
 
       jest.spyOn(readinessModule, 'assertModelAuthorityWriteReady').mockReturnValue({ ok: true });
-      // The cutover leaf has not connected its check: the default refuses.
+      // The real cutover check refuses while the cutover is not frozen with its complete evidence.
       expect(await rejection(() => assertArmMigrationReady(crowi, 'model-authority'))).toMatchObject({
         reason: 'required-closure-not-ready',
         closures: [],
@@ -293,7 +306,9 @@ describe('migration/authorization-activation', () => {
       const before = await rows().findOne({});
       const api = new MigrationCliApi(crowi, new MigrationRegistry([...ACTIVATION]));
 
+      jest.spyOn(ACTIVATION_CLOSURE_CHECKS, 'creation-protocol').mockResolvedValue(false);
       await expect(api.apply({ id: IDS[1] })).rejects.toBeInstanceOf(ActivationMigrationError);
+      jest.restoreAllMocks();
       expect(await rows().findOne({})).toEqual(before);
       const failed = await MigrationApplication().latestFor(IDS[1]);
       expect(failed?.result).toBe('failed');
@@ -364,6 +379,84 @@ describe('migration/authorization-activation', () => {
       const runner = new MigrationRunner(crowi, { dryRun: true });
       expect(await enableRevisionStaging.stages[0].fn(runner.context)).toEqual({ name: 'enable-revision-staging', transformed: 0 });
       expect(await activationCollectionExists()).toBe(false);
+    });
+  });
+
+  // Case: AC-17 — the real cutover readiness and this build's real closures, in order.
+  describe('real CUTOVER_READINESSのfalse/true、本buildの実closureでarm100→101→102が順に成功、先行arm/registry/reader/plugin/boundary不足と各closureのspy=falseで当該armと後続arm/cutoverを拒否、closedをreadiness入力にしない', () => {
+    afterEach(async () => {
+      jest.restoreAllMocks();
+      setPageWriteBoundaryMode(crowi, 'compatibility');
+      await resetCutover(crowi);
+      await loadActivationSnapshot(crowi);
+    });
+
+    it('enables 100, 101 and 102 in order on the real closures once the cutover is frozen with complete evidence, with no spy', async () => {
+      expect(await CUTOVER_READINESS.check(crowi)).toBe(false);
+      expect(await applyById(crowi, ARM_IDS.revisionStaging)).toBe('applied');
+      expect(await applyById(crowi, ARM_IDS.pageMarkerProducers)).toBe('applied');
+      // Before the evidence the gate refuses on the cutover readiness alone.
+      await expect(applyById(crowi, ARM_IDS.modelAuthority)).rejects.toMatchObject({ reason: 'required-closure-not-ready', closures: [] });
+
+      await driveToFrozenEvidence(crowi);
+      expect((await readCutoverState(crowi)).mode).toBe('frozen');
+      expect(await CUTOVER_READINESS.check(crowi)).toBe(true);
+      expect(await applyById(crowi, ARM_IDS.modelAuthority)).toBe('applied');
+      expect((await readActivationState(crowi)).arms).toEqual({ 'revision-staging': true, 'page-marker-producers': true, 'model-authority': true });
+      expect(await applyById(crowi, CUTOVER_IDS.cutover)).toBe('applied');
+      expect((await readCutoverState(crowi)).mode).toBe('model');
+    });
+
+    it('refuses an arm and every later arm and the cutover while an earlier arm, a closure or the boundary view is missing', async () => {
+      // No earlier arm: 101 and 102 refuse.
+      await expect(applyById(crowi, ARM_IDS.pageMarkerProducers)).rejects.toBeInstanceOf(ActivationMigrationError);
+      await expect(applyById(crowi, ARM_IDS.modelAuthority)).rejects.toBeInstanceOf(ActivationMigrationError);
+
+      // Each closure one at a time: its arm refuses, and nothing after it can be enabled.
+      for (const closure of Object.keys(ACTIVATION_CLOSURE_CHECKS) as ActivationClosure[]) {
+        const spy = jest.spyOn(ACTIVATION_CLOSURE_CHECKS, closure).mockResolvedValue(false);
+        const arm = (['revision-staging', 'page-marker-producers', 'model-authority'] as const).find((candidate) =>
+          readinessModule.ACTIVATION_REQUIRED_CLOSURES[candidate].includes(closure),
+        );
+        if (arm === 'revision-staging') await expect(applyById(crowi, ARM_IDS.revisionStaging)).rejects.toMatchObject({ closures: [closure] });
+        spy.mockRestore();
+      }
+      await applyById(crowi, ARM_IDS.revisionStaging);
+      jest.spyOn(ACTIVATION_CLOSURE_CHECKS, 'user-pinned-writers-interlocked').mockResolvedValue(false);
+      await expect(applyById(crowi, ARM_IDS.pageMarkerProducers)).rejects.toMatchObject({ closures: ['user-pinned-writers-interlocked'] });
+      await expect(applyById(crowi, ARM_IDS.modelAuthority)).rejects.toBeInstanceOf(ActivationMigrationError);
+      jest.restoreAllMocks();
+      await applyById(crowi, ARM_IDS.pageMarkerProducers);
+      await driveToFrozenEvidence(crowi);
+
+      // A registry entry, a reader, the plugin inventory or the boundary view taken away refuses 102, and the cutover with it.
+      for (const closure of ['all-page-write-sites-landed', 'plugin-inventory', 'boundary-view-installed'] as const) {
+        jest.spyOn(ACTIVATION_CLOSURE_CHECKS, closure).mockResolvedValue(false);
+        await expect(applyById(crowi, ARM_IDS.modelAuthority)).rejects.toMatchObject({ closures: [closure] });
+        await expect(applyById(crowi, CUTOVER_IDS.cutover)).rejects.toMatchObject({ code: 'cutover-order-invalid' });
+        jest.restoreAllMocks();
+      }
+      jest.spyOn(readinessModule, 'assertModelAuthorityWriteReady').mockReturnValue({ ok: false, reason: 'revision-readers-not-landed', keys: ['x'] });
+      await expect(applyById(crowi, ARM_IDS.modelAuthority)).rejects.toMatchObject({ reason: 'model-authority-write-not-ready' });
+      jest.restoreAllMocks();
+      expect((await readActivationState(crowi)).arms['model-authority']).toBe(false);
+    });
+
+    it('never reads the closed mode as a readiness input: a closed or an open view decides the same', async () => {
+      await applyById(crowi, ARM_IDS.revisionStaging);
+      await applyById(crowi, ARM_IDS.pageMarkerProducers);
+      await driveToFrozenEvidence(crowi);
+      const open = await CUTOVER_READINESS.check(crowi);
+      setPageWriteBoundaryMode(crowi, 'closed');
+      const closed = await CUTOVER_READINESS.check(crowi);
+      setPageWriteBoundaryMode(crowi, 'compatibility');
+      expect({ open, closed }).toEqual({ open: true, closed: true });
+      expect(readinessModule.ACTIVATION_REQUIRED_CLOSURES['model-authority'].some((closure) => /closed/.test(closure))).toBe(false);
+      // A separately installed view, closed or not, answers the boundary closure the same way.
+      const models: Record<string, unknown> = { Page: mongoose.model('Page') };
+      const own = { model: (name: string, value?: unknown) => (value ? (models[name] = value) : models[name]) } as never;
+      installPageWriteBoundary(own, { liveCommandStatics: deriveLiveCommandStatics() });
+      expect(await ACTIVATION_CLOSURE_CHECKS['boundary-view-installed'](own)).toBe(true);
     });
   });
 });

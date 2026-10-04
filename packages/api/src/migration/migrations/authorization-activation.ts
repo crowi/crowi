@@ -1,6 +1,7 @@
 import type Crowi from 'src/crowi';
 import { ActivationStateError, enableActivationArm, readActivationState } from 'src/models/authorization-activation-state';
 import { runActivationClosureCheck } from 'src/service/page-access/activation-arm';
+import { checkCutoverReadiness } from 'src/service/page-access/cutover-reconcile';
 import type { ActivationArm, ActivationClosure, ModelAuthorityWriteReadiness } from 'src/service/page-access/model-authority-readiness';
 import * as readiness from 'src/service/page-access/model-authority-readiness';
 
@@ -55,11 +56,12 @@ export class ActivationMigrationError extends Error {
 }
 
 /**
- * The prerequisites the migration-and-cutover leaf owns for `model-authority`. Not connected yet: it answers false
- * and the arm is refused. That leaf replaces `check`; tests swap it with `jest.spyOn`. Deliberately not frozen.
+ * The prerequisites the migration-and-cutover leaf owns for `model-authority`: the frozen cutover's complete evidence,
+ * a clean reconciliation that matches it and the search backend its barrier ran against (`checkCutoverReadiness`).
+ * Tests swap it with `jest.spyOn`. Deliberately not frozen.
  */
 export const CUTOVER_READINESS = {
-  check: async (_crowi: Crowi): Promise<boolean> => false,
+  check: (crowi: Crowi): Promise<boolean> => checkCutoverReadiness(crowi),
 };
 
 const migrationIdOf = (arm: ActivationArm): string => `authorization-enable-${arm}`;
