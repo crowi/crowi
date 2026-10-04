@@ -71,8 +71,54 @@ services:
 - **Clients are disconnected right after connecting** and the editor stays on "could not connect". `SECRET_TOKEN` usually differs between replicas, so a token minted on one fails verification on another — check the `SECRET_TOKEN` row in [Environment variables](../reference/env) and replace the replicas with the same value everywhere (drain-first, so old and new replicas are never live with different values at once).
 - **The proxy strips `Upgrade`.** Connections to `/collab` fail with 400 or 426 — check the proxy configuration in [Deployment topologies](./deployment).
 - **A page being edited collaboratively is updated through another route** (the API, an AI tool, the CLI). Clients editing it are prompted to reload and continue from the saved content; unsaved local edits can be recovered from a local buffer. That prompt only reaches clients connected to the api process that handled the update, though. **With several replicas, an editor on another replica can keep editing stale content until someone reloads by hand.**
-- **A page being edited collaboratively is renamed, deleted or restored.** Saves from a session that started before the change are always rejected, whichever replica performed it — write safety holds across replicas. The reload prompt, again, stays within one replica, so an editor elsewhere may only notice when its save is rejected.
+- **A page being edited collaboratively is renamed, deleted or restored.** Saves from a session that started before the change are always rejected, whichever replica performed it — write safety holds across replicas. Editors on the replica that performed it are prompted to reload at once. Editors on other replicas have their connection closed at the next re-check (within about 20 seconds), after which their edits are no longer accepted. Input typed just before the close can be recovered as "text before the connection changed" (see below).
 - **The api process dies.** Every client retries. Where a health check fails traffic over to another replica, clients reconnect automatically and the content is restored from MongoDB.
+
+## Permission changes and revoked connections
+
+A collaborative connection is not fixed to the permissions it had when it connected. When permissions, roles or a page's visibility change, or a page is renamed, deleted or restored, the affected connections are re-checked.
+
+- Re-checks run both on a change notification and every 15 seconds. A single check is cut off after 5 seconds.
+- A connection that loses read access, or an editing connection that loses edit access, is actually closed by the server. Edits sent after the close are not applied. A read-only connection stays open after an edit loss as long as read access remains.
+- When a check is slow, fails, or a permission change is still in progress, the last definite decision is kept. A brief database slowdown does not disconnect people who are editing. In exchange, revocation is delayed for as long as checks keep failing.
+- Notifications only make revocation faster. Edits accepted between the last successful check and the next one are kept.
+- The editor tells the user the connection was closed and reconnects with a fresh token on its own: editable if edit access remains, read-only if only read access does.
+
+### Notifications across replicas and Redis
+
+Permission-change notifications reach other replicas over the Redis channel `crowi:authorization:invalidate:v1`. A single replica without `REDIS_URL` delivers them in-process.
+
+If `REDIS_URL` is set but, at boot, Redis cannot be reached, the subscription fails, or it does not complete within 5 seconds, the api keeps starting but notifications stay *unready*. While they are:
+
+- A permission change (from the admin pages, for instance) is applied and then answered with HTTP 202 (`outcome: "pending"`, `code: "AUTHORIZATION_INVALIDATION_PENDING"`). The change is not rolled back, and it is not reported as a success either.
+- The 15-second re-check of every connection keeps running, so revocation still takes effect on that cycle without notifications.
+- The log records `authorization-invalidation-unavailable`. The Redis URL, credentials and error message text are never written.
+
+To recover, bring Redis back and **restart the api**. After the restart, the background sweep re-delivers the pending notifications as the same operations. If the connection to Redis drops while running, notifications return to ready on their own once the reconnect and resubscription are confirmed.
+
+## Upgrade by stopping every replica first
+
+This version changes the collaborative token format and how connections are re-checked. Running old and new versions side by side is not supported. To upgrade:
+
+1. Stop every api replica.
+2. Start the new version of the api.
+
+Tokens issued by the old version are refused by the new api. Open editors fetch a fresh token and reconnect on their own. If you skip this and run both versions at once, connections on old replicas are not re-checked.
+
+## Durability and sync limits
+
+- The synced state the editor shows means the server received and applied the edit, not that it is written to the database. If the server dies right after, the last few seconds of edits can be lost. Saving with the Save button writes to the database before it reports success.
+- Edits travel between replicas as a relay through Redis, not as delivery of deltas already written to the database. A replica may receive an edit before the replica that accepted it has written it.
+- Body updates through another route (the API, an AI tool, the CLI) do not reach editors outside the replica that handled them right away, as described under Failure modes above.
+
+## Recovering text from before the connection changed
+
+When a connection is closed, or the editor's document is swapped out by a token refresh or a page rename, and the user had unsaved input, the text from just before the swap is kept in the browser — an empty text included.
+
+- The kept text appears in the reload dialog, where it can be copied, downloaded or discarded. It is never written into the new document automatically.
+- It stays until the user discards it, or restores it and saves successfully. It is offered again after the tab is closed, and when the page is opened again more than 24 hours later.
+- If the browser refuses to store it (no space, private mode, and so on), it is held in that tab's memory only, and the page cannot be reloaded until the text is downloaded or discarded.
+- It does not survive the browser clearing its own data or the device failing. It only keeps text the browser had already received; it does not grant access to new content once access is lost.
 
 ## Tuning the editor cap
 
