@@ -501,6 +501,28 @@ describe('Routes /api/admin/access (Hono)', () => {
     expect(await operations().countDocuments({})).toBe(before);
   });
 
+  describe('R-5: rootPut に linkClaimant:manage を送ると確認の有無によらず bindingErrors の index/code、operation/snapshot/marker 増分ゼロで root head 不変', () => {
+    it('refuses a manage link holder on the root with its index and code, confirmed or not, and writes nothing', async () => {
+      const everyone = newIdFrom(await everyoneHex());
+      const bindings = [binding('role', everyone, 'manage'), binding('linkClaimant', '*', 'manage')];
+      const revision = await rootRevision();
+      const counts = async () => ({
+        operations: await operations().countDocuments({}),
+        manifests: await collectionOf('pageaccesssnapshotmanifests').countDocuments({}),
+        markers: await collectionOf('pages').countDocuments({ accessPolicyTransition: { $ne: null } }),
+      });
+      const before = await counts();
+      for (const extra of [{}, { confirmDestructive: true, confirmationDigest: TARGET, confirmationReason: 'root-everyone-lowered' }]) {
+        const res = await rootPut({ expectedRevision: revision, bindings, ...extra });
+        expect(res.status).toBe(400);
+        expect(res.body.error?.code).toBe('VALIDATION_ERROR');
+        expect(res.body.error?.details?.bindingErrors).toEqual([{ index: 1, code: 'link-claimant-manage-not-allowed' }]);
+      }
+      expect(await counts()).toEqual(before);
+      expect(await rootRevision()).toBe(revision);
+    });
+  });
+
   it('D-2 / E-1 の root PUT は未登録で202、port 登録後の sweep が既存 pending を完了し二重監査なし', async () => {
     const res = await request(app)
       .put('/api/admin/access/root-policy')

@@ -3,15 +3,20 @@ import type Crowi from 'src/crowi';
 import { AuthorizationModelError } from 'src/models/authorization-model-support';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import type { PageDocument } from 'src/models/page';
+import type { PolicySnapshotHead } from 'src/models/page-access-policy';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
-import { buildReadEvidenceClause } from 'src/models/page-read-evidence';
+import { buildReadEvidenceClause, type DecisionPageEvidence } from 'src/models/page-read-evidence';
 import { visiblePageGrantOr } from 'src/models/page-visibility';
 import { createLogger, type LogData } from 'src/util/logger';
 import {
   AuthorizationUnavailableError,
   buildModelReadPredicate,
   collectModelAuthorizationSets,
+  decideByModel,
+  describeModelHandle,
+  describeModelPage,
   loadRawPageVersionEvidence,
+  modelHandleRestsOnEvidence,
   PageEvidenceMalformedError,
   type PageVersionEvidence,
   readRequestAuthority,
@@ -224,4 +229,70 @@ export async function readSearchViewer(
     });
     return { viewer, authorization: unavailable };
   }
+}
+
+export type PageAccessViewAuthorization =
+  | { kind: 'denied'; decision: 'deny-hidden' | 'deny-forbidden' | 'pending' }
+  | {
+      kind: 'allowed';
+      /** The highest level the actor holds on the Page, decided on the same snapshot as the read. */
+      effectiveLevel: PagePermissionLevel;
+      canManage: boolean;
+      /** The policy head the decision rested on: a DTO built from it never mixes in a head read later. */
+      head: PolicySnapshotHead;
+      pageEvidence: DecisionPageEvidence;
+      actorId: Types.ObjectId;
+      actorGeneration: number;
+      authorityVersion: number;
+    };
+
+const VIEW_LEVELS_ABOVE_READ: readonly PagePermissionLevel[] = ['manage', 'edit', 'comment'];
+
+/**
+ * Model authority only: what the actor may see of a Page's access, decided on one request-local snapshot. READ
+ * comes first and is required; only then are the higher levels decided on the same snapshot, and the policy head
+ * and Page evidence that snapshot captured are handed back so the caller reads bindings from exactly that head.
+ * A higher level that is merely forbidden falls through to the next one; anything else hides the Page. The Page
+ * must be the persisted row the snapshot captured — a row that moved between the caller's read and the snapshot
+ * is hidden rather than decided on either version.
+ */
+export async function authorizePageAccessView(
+  crowi: Crowi,
+  page: Readonly<PageVersionEvidence>,
+  actorId: Types.ObjectId,
+): Promise<PageAccessViewAuthorization> {
+  const hidden = { kind: 'denied', decision: 'deny-hidden' } as const;
+  if (page.redirectTo !== null) return hidden;
+  const resolved = await resolveModelAccessContext(crowi, actorId, { kind: 'page', pageIds: [page.pageId] });
+  if (resolved.kind !== 'ok') return hidden;
+  const { handle } = resolved;
+  if (!modelHandleRestsOnEvidence(handle, page.pageId, page)) return hidden;
+
+  const read = decideByModel(page.pageId, handle, 'read', { readEntry: true, lifecycle: 'live', redirect: 'pair' });
+  if (read !== 'allow') return { kind: 'denied', decision: read };
+
+  let effectiveLevel: PagePermissionLevel = 'read';
+  let canManage = false;
+  for (const level of VIEW_LEVELS_ABOVE_READ) {
+    const decision = decideByModel(page.pageId, handle, level, { lifecycle: 'live', redirect: 'pair' });
+    if (decision === 'deny-forbidden') continue;
+    if (decision !== 'allow') return { kind: 'denied', decision };
+    effectiveLevel = level;
+    canManage = level === 'manage';
+    break;
+  }
+
+  const description = describeModelPage(handle, page.pageId);
+  if (description.kind !== 'ok') return hidden;
+  const facts = describeModelHandle(handle);
+  return {
+    kind: 'allowed',
+    effectiveLevel,
+    canManage,
+    head: description.head,
+    pageEvidence: description.pageEvidence,
+    actorId: facts.actorId,
+    actorGeneration: facts.actorGeneration,
+    authorityVersion: facts.authorityVersion,
+  };
 }

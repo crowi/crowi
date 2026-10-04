@@ -60,6 +60,7 @@ import { registerNotificationRoutes } from './handlers/notification';
 import { registerOAuthRoutes } from './handlers/oauth';
 import { registerOAuthSessionRoutes } from './handlers/oauth-session';
 import { registerPageRoutes } from './handlers/page';
+import { registerPageAccessRoutes } from './handlers/page-access';
 import { registerPageCollabRoutes } from './handlers/page-collab';
 import { registerPageHistoryRoutes } from './handlers/page-history';
 import { registerPagePreviewRoutes } from './handlers/page-preview';
@@ -253,7 +254,9 @@ export const buildHonoApp = (crowi: Crowi) => {
   // is matched before the bare `/pages` CRUD routes.
   const withPageHistory = registerPageHistoryRoutes(withRevision, crowi);
   const withPage = registerPageRoutes(withPageHistory, crowi);
-  const withPagePreview = registerPagePreviewRoutes(withPage, crowi);
+  // A Page's access policy rides on the same `/pages/*` JWT apply.
+  const withPageAccess = registerPageAccessRoutes(withPage, crowi);
+  const withPagePreview = registerPagePreviewRoutes(withPageAccess, crowi);
   // pageCollab (RFC-0003 wsToken) + presence (RFC-0005 token + likers)
   // both attach `/pages/{id}/<suffix>` endpoints under the shared
   // jwtAuth apply. presence depends on the same prefix as pageCollab

@@ -1,6 +1,7 @@
 import { ALL_CAPABILITIES, AppInfoResponseSchema, CapabilitySchema } from '@crowi/api-contract';
 import type { SearchDriver } from '@crowi/plugin-api';
 import request from 'supertest';
+import { readRequestAuthority, setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as readAdapter from 'src/service/page-authorization-read';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
@@ -322,6 +323,32 @@ describe('GET /api/app/info (Hono)', () => {
       const res = await request(app).get('/api/app/info');
       expect(res.status).toBe(200);
       expect(res.body.capabilities).not.toContain('link-card');
+    });
+  });
+  describe('U-4: app-info の authorityMode は両 mode で readRequestAuthority と一致し Page/policy 情報を含まない', () => {
+    afterEach(() => setRequestAuthorityForTests(crowi, null));
+
+    it.each(['legacy', 'model'] as const)('%s: reports the authority the server decides with and nothing about any Page or policy', async (mode) => {
+      if (mode === 'model') setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      const res = await request(app).get('/api/app/info');
+      expect(res.status).toBe(200);
+      expect(res.body.authorityMode).toBe(mode);
+      expect(res.body.authorityMode).toBe(readRequestAuthority(crowi).mode);
+      expect(Object.keys(res.body).sort()).toEqual(
+        [
+          'apiVersion',
+          'artifactDelivery',
+          'authorityMode',
+          'canSelfRegister',
+          'capabilities',
+          'confidential',
+          'rendererStylesheets',
+          'title',
+          'version',
+        ].sort(),
+      );
+      expect(JSON.stringify(res.body)).not.toMatch(/policy|pageId|bindings|everyone/i);
+      expect(() => AppInfoResponseSchema.parse(res.body)).not.toThrow();
     });
   });
 });

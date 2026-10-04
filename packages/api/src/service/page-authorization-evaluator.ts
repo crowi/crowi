@@ -767,6 +767,10 @@ export type ModelPageDescription =
       policyAuthorizationEpoch: number;
       status: DecisionPageEvidence['status'];
       creator: Types.ObjectId | null;
+      /** The policy head this handle decided the Page under — the captured one, never a later read. */
+      head: PolicySnapshotHead;
+      /** The Page decision evidence this handle captured. */
+      pageEvidence: DecisionPageEvidence;
     }
   | { kind: 'unversioned'; code: 'malformed-page-evidence' | 'unresolved-policy' };
 
@@ -787,6 +791,8 @@ export function describeModelPage(handle: ModelAccessHandle, pageId: Types.Objec
     policyAuthorizationEpoch: policy.head.authorizationEpoch,
     status: evidence.status,
     creator: evidence.creator,
+    head: policy.head,
+    pageEvidence: evidence,
   };
 }
 

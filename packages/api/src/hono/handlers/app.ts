@@ -17,6 +17,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 
 import { resolveArtifactPolicySnapshot } from 'src/artifact/policy';
 import type Crowi from 'src/crowi';
+import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { isLinkCardEnabled } from 'src/util/admin-config';
 
 import type { CrowiHonoBindings } from '../app';
@@ -120,6 +121,7 @@ export const registerAppRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app:
         canSelfRegister,
         rendererStylesheets,
         artifactDelivery,
+        authorityMode: readRequestAuthority(crowi).mode,
       } satisfies AppInfoResponse,
       200,
     );

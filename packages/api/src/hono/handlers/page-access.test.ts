@@ -1,0 +1,1131 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Types } from 'mongoose';
+import { canonicalizeBindings } from 'src/models/page-access-canonical';
+import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
+import * as roleModel from 'src/models/role';
+import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
+import * as anchorOps from 'src/service/page-access/anchor-ops';
+import * as anchorResolver from 'src/service/page-access/anchor-resolver';
+import * as operationsModule from 'src/service/page-access/authorization-operations';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import {
+  binding,
+  claimPageFor,
+  clearCollections,
+  collectionOf,
+  hexOf,
+  joinRole,
+  makeRole,
+  makeUser,
+  newDriverFailure,
+  newId,
+  pageUnder,
+  publishPolicy,
+} from 'src/test/authorization-fixtures';
+import { createRecordingPorts, expireLease, type RecordingPorts } from 'src/test/authorization-operation-fixtures';
+import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
+import { crowi } from 'src/test/setup';
+import { authHeaders, createTestUser } from 'src/test/test-helpers';
+import { createJwtUtil } from 'src/util/jwt';
+import { createHonoApp } from '../app';
+import { createJwtAuth } from '../middleware/auth';
+import { registerPageAccessRoutes } from './page-access';
+
+type Body = Record<string, unknown> & { error?: { code: string; message?: string; details?: Record<string, unknown>; operationId?: string; retryAt?: string } };
+type Call = { status: number; body: Body };
+type Actor = { _id: Types.ObjectId; token: string };
+
+const NOT_FOUND = { error: { code: 'PAGE_NOT_FOUND', message: 'Page not found' } };
+const NOT_GRANTED = { error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user' } };
+
+let seq = 0;
+const nextKey = () => `page-access-${Date.now()}-${seq++}`;
+const PREFIX = '/pa-';
+const operations = () => collectionOf('authorizationoperations');
+const manifests = () => collectionOf('pageaccesssnapshotmanifests');
+const pages = () => collectionOf('pages');
+
+const durableCounts = async () => ({
+  operations: await operations().countDocuments({}),
+  manifests: await manifests().countDocuments({}),
+  markers: await pages().countDocuments({ accessPolicyTransition: { $ne: null } }),
+});
+
+const pointerOf = async (pageId: Types.ObjectId): Promise<string | null> => {
+  const row = await pages().findOne({ _id: pageId });
+  return row?.effectiveAccessPolicyId ? String(row.effectiveAccessPolicyId) : null;
+};
+
+const headOf = async (policyId: Types.ObjectId | string): Promise<PolicySnapshotHead> => {
+  const head = await readCurrentPolicy(crowi, typeof policyId === 'string' ? new Types.ObjectId(policyId) : policyId);
+  if (!head) throw new Error('policy missing');
+  return head;
+};
+
+const suspend = async (userId: Types.ObjectId) => {
+  await collectionOf('users').updateOne({ _id: userId }, { $set: { status: 3 } });
+};
+
+const sourceOf = (head: PolicySnapshotHead) => ({ policyId: hexOf(head._id), headRevision: head.headRevision as string });
+
+async function makeActor(tag: string): Promise<Actor> {
+  const n = seq++;
+  const created = await createTestUser({
+    name: `PA ${tag} ${n}`,
+    username: `pa${tag}${n}${Date.now().toString(36)}`,
+    email: `pa-${tag}-${n}-${Date.now()}@example.com`,
+  });
+  return { _id: created.user._id as Types.ObjectId, token: created.accessToken };
+}
+
+/** Make a Page an anchor of its own policy directly, as a fixture (no operation, no marker). */
+async function anchorFixture(path: string, bindings: ReturnType<typeof binding>[], under: PolicySnapshotHead | null = null) {
+  const pageId = newId();
+  const head = await publishPolicy(crowi, bindings, { kind: 'page', anchorPageId: pageId });
+  await pageUnder(head, { _id: pageId, path });
+  return { pageId, head, under };
+}
+
+describe('Routes /api/pages/{pageId}/access (Hono)', () => {
+  let hono: ReturnType<typeof createHonoApp>;
+  let ports: RecordingPorts;
+  let root: PolicySnapshotHead;
+
+  const call = async (actor: Actor | string | null, method: string, path: string, options: { body?: unknown; key?: string | null } = {}): Promise<Call> => {
+    const headers: Record<string, string> =
+      actor === null ? { 'Content-Type': 'application/json' } : authHeaders(typeof actor === 'string' ? actor : actor.token);
+    if (options.key !== null && options.key !== undefined) headers['idempotency-key'] = options.key;
+    const res = await hono.request(path, { method, headers, body: options.body === undefined ? undefined : JSON.stringify(options.body) });
+    let body: Body = {};
+    try {
+      body = (await res.json()) as Body;
+    } catch {
+      body = {};
+    }
+    return { status: res.status, body };
+  };
+  const summary = (actor: Actor | string | null, pageId: Types.ObjectId | string) => call(actor, 'GET', `/pages/${String(pageId)}/access/summary`);
+  const policy = (actor: Actor | string | null, pageId: Types.ObjectId | string) => call(actor, 'GET', `/pages/${String(pageId)}/access/policy`);
+  const put = (actor: Actor | string | null, pageId: Types.ObjectId | string, body: unknown, key: string | null = nextKey()) =>
+    call(actor, 'PUT', `/pages/${String(pageId)}/access/policy`, { body, key });
+  const del = (actor: Actor | string | null, pageId: Types.ObjectId | string, body: unknown, key: string | null = nextKey()) =>
+    call(actor, 'DELETE', `/pages/${String(pageId)}/access/policy`, { body, key });
+
+  /** PUT an own policy onto an inherited Page from the source it inherits now. */
+  const install = async (actor: Actor, pageId: Types.ObjectId, bindings: unknown[], extra: Record<string, unknown> = {}, key?: string) => {
+    const state = await anchorOps.readPageAccessPolicyState(crowi, pageId);
+    if (!state || state.kind !== 'inherited') throw new Error('not inherited');
+    return put(actor, pageId, { expectedRevision: null, expectedInheritedSource: sourceOf(state.effective), bindings, ...extra }, key);
+  };
+  /** DELETE a Page's own policy onto the source it would land on now. */
+  const remove = async (actor: Actor, pageId: Types.ObjectId, extra: Record<string, unknown> = {}, key?: string) => {
+    const state = await anchorOps.readPageAccessPolicyState(crowi, pageId);
+    if (!state || state.kind !== 'explicit' || !state.inherited) throw new Error('not explicit');
+    return del(actor, pageId, { expectedRevision: state.own.headRevision, expectedInheritedSource: sourceOf(state.inherited.policy), ...extra }, key);
+  };
+  const ownRevision = async (pageId: Types.ObjectId) => {
+    const state = await anchorOps.readPageAccessPolicyState(crowi, pageId);
+    if (!state || state.kind !== 'explicit') throw new Error('not explicit');
+    return state.own.headRevision as string;
+  };
+
+  beforeAll(() => {
+    hono = createHonoApp();
+    hono.use('/pages/*', createJwtAuth(crowi));
+    registerPageAccessRoutes(hono, crowi);
+  });
+
+  beforeEach(async () => {
+    ports = createRecordingPorts();
+    jest.spyOn(operationsModule, 'createDefaultAuthorizationPorts').mockReturnValue(ports.ports);
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    root = (await readPolicyByScope(crowi, { kind: 'root' })) as PolicySnapshotHead;
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections(
+      'authorizationoperations',
+      'authorizationauditevents',
+      'userauthorizationstates',
+      'rolememberships',
+      'pageaccesspolicies',
+      'pageaccessgrants',
+      'pageaccesssnapshotmanifests',
+    );
+    await collectionOf('pagehistoryevents' as never).deleteMany({});
+    await collectionOf('pointeroperationgates' as never).deleteMany({});
+    await collectionOf('roles').deleteMany({ normalizedName: { $ne: 'everyone' } });
+    await pages().deleteMany({ path: /^\/pa-/ });
+    await ensureAccessPolicyBootstrap(crowi);
+  });
+
+  describe('R-2〜R-4 の JWT/scope、model 認可、hidden/forbidden/pending、DB 例外', () => {
+    it('answers 401 without a JWT and 403 INSUFFICIENT_SCOPE to a read-only token on the writes, before any read', async () => {
+      const alice = await makeActor('scope');
+      const page = await pageUnder(root, { path: `${PREFIX}scope` });
+      for (const res of [await summary(null, page), await policy(null, page), await put(null, page, {}), await del(null, page, {})]) {
+        expect(res.status).toBe(401);
+      }
+      const readOnly = createJwtUtil(crowi).signOauthAccessToken({ user: { _id: alice._id } as never, scopes: ['pages:read'], clientId: 'crowi-cli' });
+      expect((await summary(readOnly, page)).status).toBe(200);
+      expect((await policy(readOnly, page)).status).toBe(200);
+      const before = await durableCounts();
+      const putRes = await put(readOnly, page, {
+        expectedRevision: null,
+        expectedInheritedSource: sourceOf(root),
+        bindings: [binding('user', alice._id, 'manage')],
+      });
+      const delRes = await del(readOnly, page, { expectedRevision: hexOf(newId()), expectedInheritedSource: sourceOf(root) });
+      for (const res of [putRes, delRes]) expect([res.status, res.body.error?.code]).toEqual([403, 'INSUFFICIENT_SCOPE']);
+      expect(await durableCounts()).toEqual(before);
+    });
+
+    it('answers a model summary with the level, the inherited source and nothing that names a principal', async () => {
+      const alice = await makeActor('model');
+      const page = await pageUnder(root, { path: `${PREFIX}model` });
+      const res = await summary(alice, page);
+      expect(res).toEqual({
+        status: 200,
+        body: {
+          authorityMode: 'model',
+          effectiveLevel: 'manage',
+          canManage: true,
+          policyState: 'inherited',
+          inheritedFrom: { kind: 'root', path: null },
+          linkClaimantEnabled: false,
+        },
+      });
+    });
+
+    it('hides a Page the actor cannot read or that is in transition, and refuses the policy to a reader who cannot manage', async () => {
+      const alice = await makeActor('hidden');
+      const bob = await makeActor('hidden');
+      const carol = await makeActor('hidden');
+      const restricted = await publishPolicy(crowi, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
+      const page = await pageUnder(restricted, { path: `${PREFIX}hidden` });
+      expect(await summary(carol, page)).toEqual({ status: 404, body: NOT_FOUND });
+      expect(await policy(carol, page)).toEqual({ status: 404, body: NOT_FOUND });
+      expect((await summary(bob, page)).body).toMatchObject({ effectiveLevel: 'read', canManage: false });
+      expect(await policy(bob, page)).toEqual({ status: 403, body: NOT_GRANTED });
+      await pages().updateOne(
+        { _id: page },
+        { $set: { accessPolicyTransition: { operationId: newId(), kind: 'visibility', fence: 'x', sourceDigestInputs: { sourceGeneration: 0 } } } },
+      );
+      expect(await summary(alice, page)).toEqual({ status: 404, body: NOT_FOUND });
+      expect(await policy(alice, page)).toEqual({ status: 404, body: NOT_FOUND });
+    });
+
+    it('turns a database failure into a redacted 500, never a 404', async () => {
+      const alice = await makeActor('db');
+      const page = await pageUnder(root, { path: `${PREFIX}db` });
+      jest.spyOn(anchorOps, 'readPageAccessPolicyState').mockRejectedValue(newDriverFailure());
+      for (const res of [await summary(alice, page), await policy(alice, page)]) {
+        expect(res).toEqual({ status: 500, body: { error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } } });
+      }
+    });
+  });
+
+  describe('R-4: legacy の public reader と admin でも policy GET/PUT/DELETE は POLICY_MODEL_REQUIRED、principal 読取/command 呼出しなし。model でのみ到達', () => {
+    it('refuses every policy route under legacy authority before reading a principal or calling the command', async () => {
+      setRequestAuthorityForTests(crowi, null);
+      const reader = await makeActor('legacy');
+      const admin = await createTestUser({
+        name: 'PA Legacy Admin',
+        username: `paLegacyAdmin${seq++}`,
+        email: `pa-legacy-admin-${seq++}@example.com`,
+        admin: true,
+      });
+      const page = await pageUnder(root, { path: `${PREFIX}legacy`, grant: 1 });
+      const command = jest.spyOn(anchorOps, 'writePageAccessPolicyCommand');
+      const everyone = jest.spyOn(roleModel, 'readEveryoneRole');
+      for (const token of [reader.token, admin.accessToken]) {
+        expect((await policy(token, page)).body.error?.code).toBe('POLICY_MODEL_REQUIRED');
+        const putRes = await put(token, page, {
+          expectedRevision: null,
+          expectedInheritedSource: sourceOf(root),
+          bindings: [binding('user', reader._id, 'manage')],
+        });
+        expect([putRes.status, putRes.body.error?.code]).toEqual([409, 'POLICY_MODEL_REQUIRED']);
+        const delRes = await del(token, page, { expectedRevision: hexOf(newId()), expectedInheritedSource: sourceOf(root) });
+        expect([delRes.status, delRes.body.error?.code]).toEqual([409, 'POLICY_MODEL_REQUIRED']);
+        // The summary stays readable and says only that the legacy visibility applies.
+        expect(await summary(token, page)).toEqual({
+          status: 200,
+          body: { authorityMode: 'legacy', effectiveLevel: null, canManage: false, policyState: null, inheritedFrom: null, linkClaimantEnabled: null },
+        });
+      }
+      expect(command).not.toHaveBeenCalled();
+      expect(everyone).not.toHaveBeenCalled();
+      expect(await operations().countDocuments({})).toBe(0);
+
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      expect((await policy(reader, page)).status).toBe(200);
+    });
+  });
+
+  describe('I-4/I-5/E-1: PUT/DELETE の不存在・redirect・hidden・marker pending・不正 policy は status/body が同一 404、READ 可/MANAGE 不可は 403。拒否前後の operation/snapshot/marker 増分ゼロ、権限取得後の同じ key は新規成功', () => {
+    it('answers every hidden case with the same 404 and a read-only actor with 403, writing nothing, and treats a later request under the same key as new', async () => {
+      const alice = await makeActor('i4');
+      const bob = await makeActor('i4');
+      const carol = await makeActor('i4');
+      const restricted = await publishPolicy(crowi, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
+      const page = await pageUnder(restricted, { path: `${PREFIX}i4` });
+      const stub = await pageUnder(restricted, { path: `${PREFIX}i4-stub`, redirectTo: `${PREFIX}i4` });
+      const marked = await pageUnder(restricted, {
+        path: `${PREFIX}i4-marked`,
+        accessPolicyTransition: { operationId: newId(), kind: 'visibility', fence: 'x', sourceDigestInputs: { sourceGeneration: 0 } },
+      });
+      const dangling = await pageUnder(null, { path: `${PREFIX}i4-dangling`, effectiveAccessPolicyId: newId(), accessGeneration: 1 });
+      const body = { expectedRevision: null, expectedInheritedSource: sourceOf(restricted), bindings: [binding('user', alice._id, 'manage')] };
+      const delBody = { expectedRevision: hexOf(newId()), expectedInheritedSource: sourceOf(root) };
+      const before = await durableCounts();
+
+      for (const [actor, target] of [
+        [alice, newId()],
+        [alice, stub],
+        [carol, page],
+        [alice, marked],
+        [alice, dangling],
+      ] as const) {
+        expect(await put(actor, target, body)).toEqual({ status: 404, body: NOT_FOUND });
+        expect(await del(actor, target, delBody)).toEqual({ status: 404, body: NOT_FOUND });
+      }
+      const key = nextKey();
+      expect(await put(bob, page, body, key)).toEqual({ status: 403, body: NOT_GRANTED });
+      expect(await del(bob, page, delBody)).toEqual({ status: 403, body: NOT_GRANTED });
+      expect(await durableCounts()).toEqual(before);
+
+      // Bob gains MANAGE: the same key is a new request, authorized now.
+      const managed = await publishPolicy(crowi, [binding('user', bob._id, 'manage')]);
+      await pages().updateOne({ _id: page }, { $set: { effectiveAccessPolicyId: managed._id, accessGeneration: 2 } });
+      const again = await put(bob, page, { ...body, expectedInheritedSource: sourceOf(managed), bindings: [binding('user', bob._id, 'manage')] }, key);
+      expect(again.status).toBe(200);
+      expect(again.body).toMatchObject({ outcome: 'applied', action: 'put' });
+    });
+  });
+
+  describe('E-1: spy で返した pending/busy（他 operation の ID を含む）/idempotency-conflict/policy-snapshot-conflict/internal-error が admin と同じ wire の 202/409/500 になり、busy の operationId 以外の ID を付けない', () => {
+    it('maps each command outcome to the admin wire', async () => {
+      const alice = await makeActor('e1');
+      const page = await pageUnder(root, { path: `${PREFIX}e1` });
+      const command = jest.spyOn(anchorOps, 'writePageAccessPolicyCommand');
+      const body = { expectedRevision: hexOf(newId()), bindings: [binding('user', alice._id, 'manage')] };
+      const opId = hexOf(newId());
+      const other = hexOf(newId());
+
+      command.mockResolvedValueOnce({ outcome: 'pending', operationId: opId });
+      expect(await put(alice, page, body)).toEqual({
+        status: 202,
+        body: { operationId: opId, outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' },
+      });
+
+      command.mockResolvedValueOnce({ outcome: 'busy', operationId: other, retryAt: '2030-01-01T00:00:00.000Z' });
+      const busy = await put(alice, page, body);
+      expect(busy).toEqual({
+        status: 409,
+        body: { error: { code: 'AUTHORIZATION_OPERATION_IN_PROGRESS', message: expect.any(String), operationId: other, retryAt: '2030-01-01T00:00:00.000Z' } },
+      });
+      command.mockResolvedValueOnce({ outcome: 'busy', operationId: other });
+      expect((await put(alice, page, body)).body).toEqual({
+        error: { code: 'AUTHORIZATION_OPERATION_IN_PROGRESS', message: expect.any(String), operationId: other },
+      });
+      command.mockResolvedValueOnce({ outcome: 'busy' });
+      expect((await put(alice, page, body)).body).toEqual({ error: { code: 'AUTHORIZATION_OPERATION_IN_PROGRESS', message: expect.any(String) } });
+
+      command.mockResolvedValueOnce({ outcome: 'idempotency-conflict' });
+      expect(await put(alice, page, body)).toEqual({ status: 409, body: { error: { code: 'IDEMPOTENCY_KEY_CONFLICT', message: expect.any(String) } } });
+
+      command.mockResolvedValueOnce({ outcome: 'failed', code: 'policy-snapshot-conflict', replay: false });
+      expect(await put(alice, page, body)).toEqual({ status: 409, body: { error: { code: 'POLICY_SNAPSHOT_CONFLICT', message: expect.any(String) } } });
+
+      command.mockResolvedValueOnce({ outcome: 'failed', code: 'policy-model-required', replay: true });
+      expect((await put(alice, page, body)).body.error?.code).toBe('POLICY_MODEL_REQUIRED');
+
+      command.mockResolvedValueOnce({ outcome: 'internal-error' });
+      expect(await del(alice, page, { expectedRevision: hexOf(newId()), expectedInheritedSource: sourceOf(root) })).toEqual({
+        status: 500,
+        body: { error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } },
+      });
+
+      command.mockRejectedValueOnce(newDriverFailure());
+      const thrown = await put(alice, page, body);
+      expect(thrown.status).toBe(500);
+      expect(JSON.stringify(thrown.body)).not.toMatch(/MongoServerError|not authorized/);
+    });
+  });
+
+  describe('R-2: 複数行の未知 principalType/未知 level/不正 ID が command に元の順序で到達し bindingErrors の index/code を返す。非文字列だけは構造エラー', () => {
+    it('passes the bindings through in order and reports the command errors by index', async () => {
+      const alice = await makeActor('r2');
+      const page = await pageUnder(root, { path: `${PREFIX}r2` });
+      const command = jest.spyOn(anchorOps, 'writePageAccessPolicyCommand');
+      const bindings = [
+        binding('user', alice._id, 'manage'),
+        { principalType: 'group', principalId: hexOf(alice._id), level: 'read' },
+        { principalType: 'user', principalId: hexOf(alice._id), level: 'owner' },
+        { principalType: 'role', principalId: 'not-an-id', level: 'read' },
+      ];
+      const res = await install(alice, page, bindings);
+      expect(res.status).toBe(400);
+      expect(res.body.error?.code).toBe('VALIDATION_ERROR');
+      const errors = res.body.error?.details?.bindingErrors as { index: number; code: string }[];
+      expect(errors.map((e) => e.index)).toEqual([1, 2, 3]);
+      expect(errors.every((e) => typeof e.code === 'string' && e.code.length > 0)).toBe(true);
+      expect((command.mock.calls[0][1].action as { bindings: unknown[] }).bindings).toEqual(bindings);
+
+      command.mockClear();
+      const structural = await put(alice, page, {
+        expectedRevision: null,
+        expectedInheritedSource: sourceOf(root),
+        bindings: [{ principalType: 'user', principalId: 1, level: 'read' }],
+      });
+      expect([structural.status, structural.body.error?.code]).toEqual([400, 'VALIDATION_ERROR']);
+      expect(command).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('R-2 の重複/空/257 件/inactive/none 不正と I-5 の limit-exceeded（index 256）の変換', () => {
+    it('reports every semantic refusal as a binding error, writing nothing', async () => {
+      const alice = await makeActor('r2b');
+      const suspended = await makeUser(crowi, { status: 3 });
+      const inactiveRole = await makeRole(crowi, 'pa-inactive');
+      await collectionOf('roles').updateOne({ _id: inactiveRole }, { $set: { status: 'inactive' } });
+      const everyone = (await roleModel.readEveryoneRole(crowi)) as { _id: Types.ObjectId };
+      const page = await pageUnder(root, { path: `${PREFIX}r2b` });
+      const manage = binding('user', alice._id, 'manage');
+      const before = await durableCounts();
+      const cases: { bindings: unknown[]; index: number }[] = [
+        { bindings: [manage, manage], index: 1 },
+        { bindings: [manage, { principalType: 'user', principalId: '', level: 'read' }], index: 1 },
+        { bindings: [manage, binding('user', suspended._id, 'read')], index: 1 },
+        { bindings: [manage, binding('role', inactiveRole, 'read')], index: 1 },
+        { bindings: [manage, binding('role', everyone._id, 'none')], index: 1 },
+      ];
+      for (const entry of cases) {
+        const res = await install(alice, page, entry.bindings);
+        expect([res.status, res.body.error?.code]).toEqual([400, 'VALIDATION_ERROR']);
+        expect((res.body.error?.details?.bindingErrors as { index: number }[]).map((e) => e.index)).toContain(entry.index);
+      }
+      const empty = await install(alice, page, []);
+      expect([empty.status, empty.body.error?.code]).toEqual([400, 'VALIDATION_ERROR']);
+
+      const many = Array.from({ length: 257 }, () => binding('user', newId(), 'read'));
+      const tooMany = await install(alice, page, many);
+      expect(tooMany.status).toBe(400);
+      expect(tooMany.body.error?.details?.bindingErrors).toEqual([{ index: 256, code: 'limit-exceeded' }]);
+      expect(await durableCounts()).toEqual(before);
+    });
+  });
+
+  describe('R-2/U-3 の linkClaimant * の変更/除去と不正 principalId', () => {
+    it('enables, changes and removes the link holder row, and refuses a link holder that is not *', async () => {
+      const alice = await makeActor('lc');
+      const page = await pageUnder(root, { path: `${PREFIX}lc` });
+      const manage = binding('user', alice._id, 'manage');
+      expect((await install(alice, page, [manage, binding('linkClaimant', '*', 'read')])).status).toBe(200);
+      expect((await summary(alice, page)).body).toMatchObject({ policyState: 'explicit', linkClaimantEnabled: true });
+      expect((await put(alice, page, { expectedRevision: await ownRevision(page), bindings: [manage, binding('linkClaimant', '*', 'edit')] })).status).toBe(
+        200,
+      );
+      expect(((await policy(alice, page)).body.bindings as unknown[]).map((b) => b)).toContainEqual({
+        principalType: 'linkClaimant',
+        principalId: '*',
+        level: 'edit',
+      });
+      expect((await put(alice, page, { expectedRevision: await ownRevision(page), bindings: [manage] })).status).toBe(200);
+      expect((await summary(alice, page)).body).toMatchObject({ linkClaimantEnabled: false });
+
+      const invalid = await put(alice, page, {
+        expectedRevision: await ownRevision(page),
+        bindings: [manage, { principalType: 'linkClaimant', principalId: hexOf(alice._id), level: 'read' }],
+      });
+      expect(invalid.status).toBe(400);
+      expect((invalid.body.error?.details?.bindingErrors as { index: number }[])[0].index).toBe(1);
+    });
+  });
+
+  describe('R-5/I-4: install/reinstall/replace に linkClaimant:manage を送ると 400 の bindingErrors、確認付きでも拒否。operation/snapshot/marker 増分ゼロ、head/pointer/子孫不変', () => {
+    it('refuses a manage link holder on install, reinstall and replace, even confirmed, and changes nothing', async () => {
+      const alice = await makeActor('r5');
+      const page = await pageUnder(root, { path: `${PREFIX}r5` });
+      const child = await pageUnder(root, { path: `${PREFIX}r5/child` });
+      const bad = [binding('user', alice._id, 'manage'), binding('linkClaimant', '*', 'manage')];
+      const confirmed = { confirmDestructive: true, confirmationDigest: 'a'.repeat(64), confirmationReason: 'no-actionable-manager' };
+      const expectRefused = async (res: Call) => {
+        expect(res.status).toBe(400);
+        expect(res.body.error?.details?.bindingErrors).toEqual([{ index: 1, code: 'link-claimant-manage-not-allowed' }]);
+      };
+
+      let before = await durableCounts();
+      await expectRefused(await install(alice, page, bad));
+      await expectRefused(await install(alice, page, bad, confirmed));
+      expect(await durableCounts()).toEqual(before);
+      expect(await pointerOf(page)).toBe(hexOf(root._id));
+      expect(await pointerOf(child)).toBe(hexOf(root._id));
+
+      const installed = await install(alice, page, [binding('user', alice._id, 'manage')]);
+      const own = await headOf(installed.body.policyId as string);
+      before = await durableCounts();
+      await expectRefused(await put(alice, page, { expectedRevision: own.headRevision, bindings: bad, ...confirmed }));
+      expect(await durableCounts()).toEqual(before);
+      expect((await headOf(own._id)).headRevision).toBe(own.headRevision);
+
+      expect((await remove(alice, page)).status).toBe(200);
+      before = await durableCounts();
+      await expectRefused(await install(alice, page, bad, confirmed));
+      expect(await durableCounts()).toEqual(before);
+      expect(await pointerOf(child)).toBe(hexOf(root._id));
+    });
+  });
+
+  describe('R-5/I-4: page/root 由来の linkClaimant:edit だけを持つ actor は policy GET/PUT install/replace/DELETE が 403、operation/snapshot/marker 増分ゼロで子孫不変。別の Role/user MANAGE を持つ actor は通常の管理可能', () => {
+    it('refuses a link holder from a page policy and from the root, while another manager of the same Page proceeds', async () => {
+      const alice = await makeActor('lcedit');
+      const carol = await makeActor('lcedit');
+      const anchor = await anchorFixture(`${PREFIX}lcedit`, [binding('user', alice._id, 'manage'), binding('linkClaimant', '*', 'edit')]);
+      const child = await pageUnder(anchor.head, { path: `${PREFIX}lcedit/child` });
+      await claimPageFor(crowi, carol._id, anchor.pageId);
+      await claimPageFor(crowi, carol._id, child);
+      expect((await summary(carol, anchor.pageId)).body).toMatchObject({ effectiveLevel: 'edit', canManage: false });
+
+      const before = await durableCounts();
+      expect(await policy(carol, anchor.pageId)).toEqual({ status: 403, body: NOT_GRANTED });
+      expect(await put(carol, anchor.pageId, { expectedRevision: anchor.head.headRevision, bindings: [binding('user', carol._id, 'manage')] })).toEqual({
+        status: 403,
+        body: NOT_GRANTED,
+      });
+      expect(await del(carol, anchor.pageId, { expectedRevision: anchor.head.headRevision, expectedInheritedSource: sourceOf(root) })).toEqual({
+        status: 403,
+        body: NOT_GRANTED,
+      });
+      expect(
+        await put(carol, child, { expectedRevision: null, expectedInheritedSource: sourceOf(anchor.head), bindings: [binding('user', carol._id, 'manage')] }),
+      ).toEqual({
+        status: 403,
+        body: NOT_GRANTED,
+      });
+      expect(await durableCounts()).toEqual(before);
+      expect(await pointerOf(child)).toBe(hexOf(anchor.head._id));
+
+      // A manager through a user binding manages the same Page normally.
+      expect((await put(alice, anchor.pageId, { expectedRevision: anchor.head.headRevision, bindings: [binding('user', alice._id, 'manage')] })).status).toBe(
+        200,
+      );
+
+      // The root's link holder grants no more than the page one.
+      await clearCollections('pageaccesspolicies', 'pageaccessgrants', 'pageaccesssnapshotmanifests');
+      const dave = await makeActor('lcedit');
+      const managerRole = await makeRole(crowi, 'pa-root-managers');
+      await joinRole(crowi, managerRole, dave._id);
+      const rootHead = await publishPolicy(crowi, [binding('role', managerRole, 'manage'), binding('linkClaimant', '*', 'edit')], { kind: 'root' });
+      const underRoot = await pageUnder(rootHead, { path: `${PREFIX}lcroot` });
+      await claimPageFor(crowi, carol._id, underRoot);
+      const rootBefore = await durableCounts();
+      expect(await policy(carol, underRoot)).toEqual({ status: 403, body: NOT_GRANTED });
+      expect(
+        await put(carol, underRoot, { expectedRevision: null, expectedInheritedSource: sourceOf(rootHead), bindings: [binding('user', carol._id, 'manage')] }),
+      ).toEqual({
+        status: 403,
+        body: NOT_GRANTED,
+      });
+      expect(await durableCounts()).toEqual(rootBefore);
+      // A Role manager installs there.
+      expect(
+        (
+          await put(dave, underRoot, {
+            expectedRevision: null,
+            expectedInheritedSource: sourceOf(rootHead),
+            bindings: [binding('role', managerRole, 'manage')],
+          })
+        ).status,
+      ).toBe(200);
+    });
+  });
+
+  describe('I-2 の null / stale / retained policy の再設置、再送・pending・superseded、handler に直接 DB writer がない', () => {
+    it('installs, refuses a stale source, reinstalls the retained policy and replays a resend', async () => {
+      const alice = await makeActor('i2');
+      const page = await pageUnder(root, { path: `${PREFIX}i2` });
+      const bindings = [binding('user', alice._id, 'manage')];
+      const stale = await put(alice, page, {
+        expectedRevision: null,
+        expectedInheritedSource: { policyId: hexOf(root._id), headRevision: hexOf(newId()) },
+        bindings,
+      });
+      expect(stale).toEqual({ status: 409, body: { error: { code: 'POLICY_REVISION_STALE', message: expect.any(String) } } });
+
+      const key = nextKey();
+      const first = await install(alice, page, bindings, {}, key);
+      expect(first).toEqual({
+        status: 200,
+        body: { operationId: expect.any(String), outcome: 'applied', action: 'put', policyId: expect.any(String), policyRevision: expect.any(String) },
+      });
+      expect(await put(alice, page, { expectedRevision: null, expectedInheritedSource: sourceOf(root), bindings }, key)).toEqual(first);
+
+      const removed = await remove(alice, page);
+      expect(removed.body).toMatchObject({ outcome: 'applied', action: 'delete', policyId: hexOf(root._id), policyRevision: root.headRevision });
+      const reinstalled = await install(alice, page, bindings);
+      expect(reinstalled.body).toMatchObject({ outcome: 'applied', policyId: first.body.policyId });
+    });
+
+    it('answers 202 while the invalidation is not accepted, then resolves the same key, superseded when a later edit replaced it', async () => {
+      const alice = await makeActor('i2p');
+      const page = await pageUnder(root, { path: `${PREFIX}i2p` });
+      const installed = await install(alice, page, [binding('user', alice._id, 'manage')]);
+      const revision = await ownRevision(page);
+      ports.failInvalidations(1);
+      const key = nextKey();
+      const firstBody = { expectedRevision: revision, bindings: [binding('user', alice._id, 'manage'), binding('linkClaimant', '*', 'read')] };
+      const pending = await put(alice, page, firstBody, key);
+      expect(pending).toEqual({ status: 202, body: { operationId: expect.any(String), outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' } });
+      const later = await put(alice, page, { expectedRevision: await ownRevision(page), bindings: [binding('user', alice._id, 'manage')] });
+      expect(later.status).toBe(200);
+      await expireLease(operations(), new Types.ObjectId(pending.body.operationId as string));
+      const finished = await put(alice, page, firstBody, key);
+      expect(finished).toEqual({
+        status: 200,
+        body: {
+          operationId: pending.body.operationId,
+          outcome: 'applied-then-superseded',
+          action: 'put',
+          policyId: installed.body.policyId,
+          policyRevision: expect.any(String),
+        },
+      });
+      expect(finished.body.policyRevision).not.toBe(later.body.policyRevision);
+    });
+
+    it('holds no database writer of its own', () => {
+      const source = readFileSync(join(__dirname, 'page-access.ts'), 'utf8');
+      expect(source).not.toMatch(/\.(updateOne|updateMany|insertOne|insertMany|deleteOne|deleteMany|findOneAndUpdate|bulkWrite|create)\(/);
+      expect(source).not.toMatch(
+        /runPolicyHeadStep|createSnapshot|beginAuthorizationOperation|setPageAccessTransition|runRootPolicyEdit|installAnchorCommand|removeAnchorCommand/,
+      );
+    });
+  });
+
+  describe('I-2/I-4: inherited DTO 取得後の祖先 head 更新と policyId 変更を別々に起こし null PUT が stale、head/pointer 不変。source 一致で成功、source だけ異なる同 key は idempotency-conflict', () => {
+    it('refuses a source whose head or policy moved after the DTO was read, and conflicts a key reused with another source', async () => {
+      const alice = await makeActor('src');
+      const outer = await anchorFixture(`${PREFIX}src`, [binding('user', alice._id, 'manage')]);
+      const page = await pageUnder(outer.head, { path: `${PREFIX}src/page` });
+      const dto = (await policy(alice, page)).body;
+      expect(dto).toMatchObject({ policyState: 'inherited', policyId: hexOf(outer.head._id), expectedRevision: null, inheritedPolicy: null });
+      const bindings = [binding('user', alice._id, 'manage')];
+      const fromDto = { policyId: dto.policyId as string, headRevision: dto.headRevision as string };
+
+      // The ancestor head moves.
+      expect(
+        (await put(alice, outer.pageId, { expectedRevision: outer.head.headRevision, bindings: [...bindings, binding('linkClaimant', '*', 'read')] })).status,
+      ).toBe(200);
+      const before = await durableCounts();
+      const staleHead = await put(alice, page, { expectedRevision: null, expectedInheritedSource: fromDto, bindings });
+      expect([staleHead.status, staleHead.body.error?.code]).toEqual([409, 'POLICY_REVISION_STALE']);
+      expect(await durableCounts()).toEqual(before);
+      expect(await pointerOf(page)).toBe(hexOf(outer.head._id));
+
+      // The Page moves to another policy.
+      const fresh = (await policy(alice, page)).body;
+      const other = await publishPolicy(crowi, bindings);
+      await pages().updateOne({ _id: page }, { $set: { effectiveAccessPolicyId: other._id, accessGeneration: 5 } });
+      const stalePolicy = await put(alice, page, {
+        expectedRevision: null,
+        expectedInheritedSource: { policyId: fresh.policyId, headRevision: fresh.headRevision },
+        bindings,
+      });
+      expect([stalePolicy.status, stalePolicy.body.error?.code]).toEqual([409, 'POLICY_REVISION_STALE']);
+      expect(await pointerOf(page)).toBe(hexOf(other._id));
+
+      const key = nextKey();
+      expect((await put(alice, page, { expectedRevision: null, expectedInheritedSource: sourceOf(other), bindings }, key)).status).toBe(200);
+      const conflict = await put(
+        alice,
+        page,
+        { expectedRevision: null, expectedInheritedSource: { policyId: hexOf(other._id), headRevision: hexOf(newId()) }, bindings },
+        key,
+      );
+      expect([conflict.status, conflict.body.error?.code]).toEqual([409, 'IDEMPOTENCY_KEY_CONFLICT']);
+    });
+  });
+
+  describe('I-2/I-4: DELETE の source 欠落は構造400。preview 後に current explicit head・継承先 head・継承先 policyId を個別変更すると stale、確認付きでも head/pointer 不変。一致で成功、同 key で source/digest/reason だけの変更は idempotency-conflict', () => {
+    it('refuses a removal whose own head, source head or source policy moved, and conflicts a reused key', async () => {
+      const alice = await makeActor('rm');
+      const outer = await anchorFixture(`${PREFIX}rm`, [binding('user', alice._id, 'manage')]);
+      const page = await pageUnder(outer.head, { path: `${PREFIX}rm/page` });
+      expect((await install(alice, page, [binding('user', alice._id, 'manage')])).status).toBe(200);
+
+      const missing = await del(alice, page, { expectedRevision: await ownRevision(page) });
+      expect([missing.status, missing.body.error?.code]).toEqual([400, 'VALIDATION_ERROR']);
+
+      const confirmed = { confirmDestructive: true, confirmationDigest: 'b'.repeat(64), confirmationReason: 'no-actionable-manager' };
+      const preview = (await policy(alice, page)).body as { expectedRevision: string; inheritedPolicy: { policyId: string; headRevision: string } };
+      const reviewed = {
+        expectedRevision: preview.expectedRevision,
+        expectedInheritedSource: { policyId: preview.inheritedPolicy.policyId, headRevision: preview.inheritedPolicy.headRevision },
+      };
+
+      // The Page's own head moves.
+      expect(
+        (
+          await put(alice, page, {
+            expectedRevision: preview.expectedRevision,
+            bindings: [binding('user', alice._id, 'manage'), binding('linkClaimant', '*', 'read')],
+          })
+        ).status,
+      ).toBe(200);
+      const ownMoved = await del(alice, page, { ...reviewed, ...confirmed });
+      expect(ownMoved.body.error?.code).toBe('POLICY_REVISION_STALE');
+
+      // The source head moves.
+      const preview2 = (await policy(alice, page)).body as typeof preview;
+      expect(
+        (
+          await put(alice, outer.pageId, {
+            expectedRevision: outer.head.headRevision,
+            bindings: [binding('user', alice._id, 'manage'), binding('linkClaimant', '*', 'read')],
+          })
+        ).status,
+      ).toBe(200);
+      const sourceMoved = await del(alice, page, {
+        expectedRevision: preview2.expectedRevision,
+        expectedInheritedSource: { policyId: preview2.inheritedPolicy.policyId, headRevision: preview2.inheritedPolicy.headRevision },
+      });
+      expect(sourceMoved.body.error?.code).toBe('POLICY_REVISION_STALE');
+
+      // The source policy is another one.
+      const preview3 = (await policy(alice, page)).body as typeof preview;
+      const before = await durableCounts();
+      const otherPolicy = await del(alice, page, {
+        expectedRevision: preview3.expectedRevision,
+        expectedInheritedSource: { policyId: hexOf(root._id), headRevision: root.headRevision },
+        ...confirmed,
+      });
+      expect(otherPolicy.body.error?.code).toBe('POLICY_REVISION_STALE');
+      expect(await durableCounts()).toEqual(before);
+      expect(await pointerOf(page)).not.toBe(hexOf(outer.head._id));
+
+      const key = nextKey();
+      const exact = {
+        expectedRevision: preview3.expectedRevision,
+        expectedInheritedSource: { policyId: preview3.inheritedPolicy.policyId, headRevision: preview3.inheritedPolicy.headRevision },
+      };
+      expect((await del(alice, page, exact, key)).body).toMatchObject({ outcome: 'applied', action: 'delete', policyId: preview3.inheritedPolicy.policyId });
+      for (const changed of [
+        { ...exact, expectedInheritedSource: { ...exact.expectedInheritedSource, headRevision: hexOf(newId()) } },
+        { ...exact, ...confirmed },
+        { ...exact, confirmationReason: 'predecessor-unreadable' },
+      ]) {
+        expect((await del(alice, page, changed, key)).body.error?.code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+      }
+    });
+  });
+
+  describe('C-1/C-2 の空 Role、user override、linkClaimant:edit だけでは manager 不在、boolean のみ/別 digest/別 reason 拒否', () => {
+    it('asks to confirm when no actionable manager remains and accepts only the exact digest and reason', async () => {
+      const alice = await makeActor('c1');
+      const emptyRole = await makeRole(crowi, 'pa-empty');
+      const overriddenRole = await makeRole(crowi, 'pa-overridden');
+      await joinRole(crowi, overriddenRole, alice._id);
+      const page = await pageUnder(root, { path: `${PREFIX}c1` });
+      for (const bindings of [
+        [binding('role', emptyRole, 'manage'), binding('user', alice._id, 'read')],
+        [binding('role', overriddenRole, 'manage'), binding('user', alice._id, 'read')],
+        [binding('linkClaimant', '*', 'edit'), binding('user', alice._id, 'read')],
+      ]) {
+        const refused = await install(alice, page, bindings);
+        expect(refused.status).toBe(409);
+        expect(refused.body.error).toMatchObject({
+          code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED',
+          details: { digest: expect.stringMatching(/^[0-9a-f]{64}$/), reason: 'no-actionable-manager' },
+        });
+        const { digest } = refused.body.error?.details as { digest: string };
+        for (const wrong of [
+          { confirmDestructive: true },
+          { confirmDestructive: true, confirmationDigest: 'c'.repeat(64), confirmationReason: 'no-actionable-manager' },
+          { confirmDestructive: true, confirmationDigest: digest, confirmationReason: 'predecessor-unreadable' },
+        ]) {
+          expect((await install(alice, page, bindings, wrong)).body.error?.code).toBe('DESTRUCTIVE_CONFIRMATION_REQUIRED');
+        }
+        expect(await pointerOf(page)).toBe(hexOf(root._id));
+      }
+    });
+  });
+
+  describe('I-4/C-2: install/reinstall/replace の zero-manager 未確認 PUT が最初の marker 前に 409 と digest/reason、marker/head/pointer 不変、pending なし。同じ key の再送は code のみ。正しい確認と新 key で完了', () => {
+    it('refuses before any marker on install, replace and reinstall, replays the code alone, and completes under a new key with the exact confirmation', async () => {
+      const alice = await makeActor('c2');
+      const bob = await makeActor('c2');
+      const page = await pageUnder(root, { path: `${PREFIX}c2` });
+      const zero = [binding('user', bob._id, 'read')];
+      const confirmFlow = async (send: (extra: Record<string, unknown>, key: string) => Promise<Call>) => {
+        const key = nextKey();
+        const markers = await pages().countDocuments({ accessPolicyTransition: { $ne: null } });
+        const refused = await send({}, key);
+        expect(refused.status).toBe(409);
+        expect(refused.body.error?.details).toEqual({ digest: expect.any(String), reason: 'no-actionable-manager' });
+        expect(await pages().countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(markers);
+        expect(await operations().countDocuments({ state: 'pending' })).toBe(0);
+        expect(await send({}, key)).toEqual({ status: 409, body: { error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: expect.any(String) } } });
+        const { digest, reason } = refused.body.error?.details as { digest: string; reason: string };
+        return send({ confirmDestructive: true, confirmationDigest: digest, confirmationReason: reason }, nextKey());
+      };
+
+      // replace
+      const installed = await install(alice, page, [binding('user', alice._id, 'manage')]);
+      const revision = await ownRevision(page);
+      const replaced = await confirmFlow((extra, key) => put(alice, page, { expectedRevision: revision, bindings: zero, ...extra }, key));
+      expect(replaced.body).toMatchObject({ outcome: 'applied', action: 'put', policyId: installed.body.policyId });
+
+      // install on another Page
+      const other = await pageUnder(root, { path: `${PREFIX}c2-other` });
+      expect(await pointerOf(other)).toBe(hexOf(root._id));
+      const freshInstall = await confirmFlow((extra, key) => install(alice, other, zero, extra, key));
+      expect(freshInstall.status).toBe(200);
+
+      // reinstall a retained policy
+      const third = await pageUnder(root, { path: `${PREFIX}c2-third` });
+      expect((await install(alice, third, [binding('user', alice._id, 'manage')])).status).toBe(200);
+      expect((await remove(alice, third)).status).toBe(200);
+      const reinstalled = await confirmFlow((extra, key) => install(alice, third, zero, extra, key));
+      expect(reinstalled.status).toBe(200);
+    });
+  });
+
+  describe('C-5/I-4: DELETE の継承先が空 Role/停止 user/user override で manager 不在なら marker 前の終端409と digest/no-actionable-manager、snapshot/marker 増分ゼロで head/pointer 不変、pending なし。boolean のみ/別 digest/別 reason は拒否、正しい確認と新 key は成功。root 継承先も同じ判定、manager ありは破壊的確認不要', () => {
+    it('confirms a removal onto a source without an actionable manager against that source digest', async () => {
+      const alice = await makeActor('c5');
+      const emptyRole = await makeRole(crowi, 'pa-c5-empty');
+      const suspended = await makeUser(crowi);
+      const overriddenRole = await makeRole(crowi, 'pa-c5-override');
+      const carol = await makeActor('c5');
+      await joinRole(crowi, overriddenRole, carol._id);
+      const sources = [
+        [binding('role', emptyRole, 'manage'), binding('user', alice._id, 'read')],
+        [binding('user', suspended._id, 'manage'), binding('user', alice._id, 'read')],
+        [binding('role', overriddenRole, 'manage'), binding('user', carol._id, 'read'), binding('user', alice._id, 'read')],
+      ];
+      for (const [i, sourceBindings] of sources.entries()) {
+        const outerId = newId();
+        const outer = await publishPolicy(crowi, sourceBindings, { kind: 'page', anchorPageId: outerId });
+        if (i === 1) await suspend(suspended._id);
+        await pageUnder(outer, { _id: outerId, path: `${PREFIX}c5-${i}` });
+        const inner = await anchorFixture(`${PREFIX}c5-${i}/inner`, [binding('user', alice._id, 'manage')]);
+        const expectedDigest = canonicalizeBindings((await anchorResolver.readVerifiedBindings(crowi, outer)) as never).digest;
+        const before = await durableCounts();
+        const body = { expectedRevision: inner.head.headRevision, expectedInheritedSource: sourceOf(outer) };
+        const key = nextKey();
+        const refused = await del(alice, inner.pageId, body, key);
+        expect(refused).toEqual({
+          status: 409,
+          body: {
+            error: {
+              code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED',
+              message: expect.any(String),
+              details: { digest: expectedDigest, reason: 'no-actionable-manager' },
+            },
+          },
+        });
+        expect((await durableCounts()).manifests).toBe(before.manifests);
+        expect((await durableCounts()).markers).toBe(before.markers);
+        expect(await operations().countDocuments({ state: 'pending' })).toBe(0);
+        expect(await pointerOf(inner.pageId)).toBe(hexOf(inner.head._id));
+        expect((await del(alice, inner.pageId, body, key)).body.error).toEqual({ code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: expect.any(String) });
+        for (const wrong of [
+          { confirmDestructive: true },
+          { confirmDestructive: true, confirmationDigest: 'd'.repeat(64), confirmationReason: 'no-actionable-manager' },
+          { confirmDestructive: true, confirmationDigest: expectedDigest, confirmationReason: 'root-everyone-lowered' },
+        ]) {
+          expect((await del(alice, inner.pageId, { ...body, ...wrong })).body.error?.code).toBe('DESTRUCTIVE_CONFIRMATION_REQUIRED');
+        }
+        const done = await del(alice, inner.pageId, {
+          ...body,
+          confirmDestructive: true,
+          confirmationDigest: expectedDigest,
+          confirmationReason: 'no-actionable-manager',
+        });
+        expect(done.body).toMatchObject({ outcome: 'applied', action: 'delete', policyId: hexOf(outer._id) });
+      }
+    });
+
+    it('applies the same rule when the source is the root, and needs no confirmation while a manager remains', async () => {
+      const alice = await makeActor('c5root');
+      const plain = await anchorFixture(`${PREFIX}c5-plain`, [binding('user', alice._id, 'manage')]);
+      expect((await remove(alice, plain.pageId)).body).toMatchObject({ outcome: 'applied', policyId: hexOf(root._id) });
+
+      await clearCollections('pageaccesspolicies', 'pageaccessgrants', 'pageaccesssnapshotmanifests');
+      const keeper = await makeUser(crowi);
+      const rootHead = await publishPolicy(crowi, [binding('user', keeper._id, 'manage'), binding('user', alice._id, 'read')], { kind: 'root' });
+      await suspend(keeper._id);
+      const inner = await anchorFixture(`${PREFIX}c5-root`, [binding('user', alice._id, 'manage')]);
+      const refused = await remove(alice, inner.pageId);
+      expect(refused.body.error).toMatchObject({ code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', details: { reason: 'no-actionable-manager' } });
+      const { digest } = refused.body.error?.details as { digest: string };
+      const done = await remove(alice, inner.pageId, { confirmDestructive: true, confirmationDigest: digest, confirmationReason: 'no-actionable-manager' });
+      expect(done.body).toMatchObject({ outcome: 'applied', policyId: hexOf(rootHead._id) });
+    });
+  });
+
+  describe('R-3: model policy GET の manage allow/read hidden（creator evidence 不正を含む）で 404、read allow/manage forbidden で 403、両 allow のみ bindings、拒否時 policy DTO 用の bindings/everyoneRoleId 取得なし', () => {
+    it('returns the bindings only to a manager and reads neither bindings nor everyone for a refusal', async () => {
+      const alice = await makeActor('r3');
+      const bob = await makeActor('r3');
+      const restricted = await publishPolicy(crowi, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
+      const page = await pageUnder(restricted, { path: `${PREFIX}r3` });
+      const malformed = await pageUnder(restricted, { path: `${PREFIX}r3-malformed`, creator: 'not-an-object-id' });
+      const bindingsSpy = jest.spyOn(anchorResolver, 'readVerifiedBindings');
+      const everyoneSpy = jest.spyOn(roleModel, 'readEveryoneRole');
+
+      expect(await policy(bob, page)).toEqual({ status: 403, body: NOT_GRANTED });
+      expect(await policy(alice, malformed)).toEqual({ status: 404, body: NOT_FOUND });
+      expect(bindingsSpy).not.toHaveBeenCalled();
+      // The evaluator reads `everyone` to resolve the actor; the DTO's own read happens only after MANAGE.
+      const everyoneCallsAfterRefusals = everyoneSpy.mock.calls.length;
+
+      const res = await policy(alice, page);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        policyState: 'inherited',
+        policyId: hexOf(restricted._id),
+        headRevision: restricted.headRevision,
+        authorizationEpoch: restricted.authorizationEpoch,
+        bindings: expect.arrayContaining([
+          { principalType: 'user', principalId: hexOf(alice._id), level: 'manage' },
+          { principalType: 'user', principalId: hexOf(bob._id), level: 'read' },
+        ]),
+        everyoneRoleId: hexOf(((await roleModel.readEveryoneRole(crowi)) as { _id: Types.ObjectId })._id),
+        expectedRevision: null,
+        inheritedPolicy: null,
+      });
+      expect(bindingsSpy).toHaveBeenCalled();
+      expect(everyoneSpy.mock.calls.length).toBeGreaterThan(everyoneCallsAfterRefusals);
+    });
+  });
+
+  describe('R-3 の不可読/欠損/移行中 ancestor、pointer/head/manifest の不正それぞれが E-1 の不存在と同一 404、回復案内は C-4、summary identity 非公開。legacy の pointer 不在でも READ 済み summary は 200', () => {
+    it('names an unreadable, missing or transitional ancestor with path null and never its id', async () => {
+      const alice = await makeActor('anc');
+      const carol = await makeActor('anc');
+      const outer = await anchorFixture(`${PREFIX}anc`, [binding('user', carol._id, 'manage'), binding('user', alice._id, 'read')]);
+      const inner = await pageUnder(outer.head, { path: `${PREFIX}anc/inner` });
+      expect((await summary(alice, inner)).body).toMatchObject({ inheritedFrom: { kind: 'page', path: `${PREFIX}anc` } });
+
+      // Unreadable ancestor: alice loses READ on the anchor Page itself, though she still reads under its policy.
+      const hiddenFromAlice = await publishPolicy(crowi, [binding('user', carol._id, 'manage')]);
+      await pages().updateOne({ _id: outer.pageId }, { $set: { effectiveAccessPolicyId: hiddenFromAlice._id, accessGeneration: 2 } });
+      const unreadable = await summary(alice, inner);
+      expect(unreadable.body).toMatchObject({ inheritedFrom: { kind: 'page', path: null } });
+      expect(JSON.stringify(unreadable.body)).not.toContain(hexOf(outer.pageId));
+      expect(JSON.stringify(unreadable.body)).not.toContain(hexOf(outer.head._id));
+
+      // Transitional ancestor.
+      await pages().updateOne(
+        { _id: outer.pageId },
+        {
+          $set: {
+            effectiveAccessPolicyId: outer.head._id,
+            accessPolicyTransition: { operationId: newId(), kind: 'visibility', fence: 'x', sourceDigestInputs: { sourceGeneration: 0 } },
+          },
+        },
+      );
+      expect((await summary(alice, inner)).body).toMatchObject({ inheritedFrom: { kind: 'page', path: null } });
+
+      // Missing ancestor.
+      await pages().deleteOne({ _id: outer.pageId });
+      expect((await summary(alice, inner)).body).toMatchObject({ inheritedFrom: { kind: 'page', path: null } });
+    });
+
+    it('answers a dangling pointer, a null head and a broken manifest with the same 404 as a missing Page', async () => {
+      const alice = await makeActor('broken');
+      const dangling = await pageUnder(null, { path: `${PREFIX}broken-dangling`, effectiveAccessPolicyId: newId(), accessGeneration: 1 });
+      const nullHead = await publishPolicy(crowi, [binding('user', alice._id, 'manage')]);
+      await collectionOf('pageaccesspolicies').updateOne({ _id: nullHead._id }, { $set: { headRevision: null } });
+      const headless = await pageUnder(nullHead, { path: `${PREFIX}broken-head` });
+      const noManifest = await publishPolicy(crowi, [binding('user', alice._id, 'manage')]);
+      await manifests().deleteMany({ policyId: noManifest._id });
+      const manifestless = await pageUnder(noManifest, { path: `${PREFIX}broken-manifest` });
+      for (const page of [newId(), dangling, headless, manifestless]) {
+        expect(await summary(alice, page)).toEqual({ status: 404, body: NOT_FOUND });
+        expect(await policy(alice, page)).toEqual({ status: 404, body: NOT_FOUND });
+      }
+    });
+
+    it('answers a READ summary under legacy authority even without a pointer', async () => {
+      setRequestAuthorityForTests(crowi, null);
+      const alice = await makeActor('legacy-summary');
+      const page = await pageUnder(null, { path: `${PREFIX}legacy-nopointer`, grant: 1 });
+      expect((await summary(alice, page)).body).toEqual({
+        authorityMode: 'legacy',
+        effectiveLevel: null,
+        canManage: false,
+        policyState: null,
+        inheritedFrom: null,
+        linkClaimantEnabled: null,
+      });
+      const owned = await pageUnder(null, { path: `${PREFIX}legacy-owner`, grant: 4, creator: newId(), grantedUsers: [newId()] });
+      expect(await summary(alice, owned)).toEqual({ status: 404, body: NOT_FOUND });
+    });
+  });
+
+  describe('R-3: head A で READ/MANAGE allow → actor を失効させる head B publish → DTO 読取は 409、B の bindings を取得/返却しない。bindings 読取後の head 変更も 409。identity 一致では A の bindings/epoch、Page pointer/generation/marker 差も拒否', () => {
+    it('refuses a DTO when the head moved between the decision and the read, or after the bindings were read', async () => {
+      const alice = await makeActor('stale');
+      const bob = await makeActor('stale');
+      const page = await pageUnder(root, { path: `${PREFIX}stale` });
+      const installed = await install(alice, page, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'manage')]);
+      const headA = await headOf(installed.body.policyId as string);
+
+      // A: the identity matches and A's bindings and epoch come back.
+      const dto = await policy(bob, page);
+      expect(dto.body).toMatchObject({
+        headRevision: headA.headRevision,
+        authorizationEpoch: headA.authorizationEpoch,
+        policyState: 'explicit',
+        expectedRevision: headA.headRevision,
+      });
+
+      // B revokes bob after his decision: the DTO is refused and B's bindings are never read.
+      const realState = anchorOps.readPageAccessPolicyState;
+      const stateSpy = jest.spyOn(anchorOps, 'readPageAccessPolicyState').mockImplementationOnce(async (c, id) => {
+        const revoked = await anchorOps.writePageAccessPolicyCommand(crowi, {
+          pageId: page,
+          actorId: alice._id,
+          idempotencyKey: nextKey(),
+          action: { kind: 'put', bindings: [binding('user', alice._id, 'manage')], expectedRevision: headA.headRevision as string },
+        });
+        expect(revoked).toMatchObject({ outcome: 'applied' });
+        return realState(c, id);
+      });
+      const bindingsSpy = jest.spyOn(anchorResolver, 'readVerifiedBindings');
+      expect(await policy(bob, page)).toEqual({ status: 409, body: { error: { code: 'POLICY_REVISION_STALE', message: expect.any(String) } } });
+      expect(bindingsSpy).not.toHaveBeenCalled();
+      stateSpy.mockRestore();
+      bindingsSpy.mockRestore();
+
+      // The head moves after the bindings were read.
+      const headB = await headOf(installed.body.policyId as string);
+      const realBindings = anchorResolver.readVerifiedBindings;
+      jest.spyOn(anchorResolver, 'readVerifiedBindings').mockImplementationOnce(async (c, head) => {
+        const read = await realBindings(c, head);
+        await anchorOps.writePageAccessPolicyCommand(crowi, {
+          pageId: page,
+          actorId: alice._id,
+          idempotencyKey: nextKey(),
+          action: {
+            kind: 'put',
+            bindings: [binding('user', alice._id, 'manage'), binding('linkClaimant', '*', 'read')],
+            expectedRevision: headB.headRevision as string,
+          },
+        });
+        return read;
+      });
+      expect((await policy(alice, page)).body.error?.code).toBe('POLICY_REVISION_STALE');
+    });
+
+    it('refuses when the Page pointer, generation or marker differs from the snapshot', async () => {
+      const alice = await makeActor('stale-page');
+      const page = await pageUnder(root, { path: `${PREFIX}stale-page` });
+      const realState = anchorOps.readPageAccessPolicyState;
+      for (const change of [
+        { accessGeneration: 9 },
+        { accessPolicyTransition: { operationId: newId(), kind: 'visibility', fence: 'x', sourceDigestInputs: { sourceGeneration: 0 } } },
+      ]) {
+        jest.spyOn(anchorOps, 'readPageAccessPolicyState').mockImplementationOnce(async (c, id) => {
+          await pages().updateOne({ _id: page }, { $set: change });
+          return realState(c, id);
+        });
+        expect(await policy(alice, page)).toEqual({ status: 409, body: { error: { code: 'POLICY_REVISION_STALE', message: expect.any(String) } } });
+        await pages().updateOne({ _id: page }, { $set: { accessGeneration: 1, accessPolicyTransition: null } });
+      }
+      const other = await publishPolicy(crowi, [binding('user', alice._id, 'manage')]);
+      jest.spyOn(anchorOps, 'readPageAccessPolicyState').mockImplementationOnce(async (c, id) => {
+        await pages().updateOne({ _id: page }, { $set: { effectiveAccessPolicyId: other._id } });
+        return realState(c, id);
+      });
+      expect((await policy(alice, page)).body.error?.code).toBe('POLICY_REVISION_STALE');
+    });
+  });
+
+  describe('R-3: explicit policy GET の preview が自身を除外した最寄り anchor/root の head と、command が DELETE の digest に使うのと同じ検証済み bindings に固定される。不可読祖先 path は null、source head/policyId の途中変更は 409、解決不能・不正 head/manifest は 404', () => {
+    it('previews the nearest anchor above the Page, or the root, with the verified bindings a removal digests', async () => {
+      const alice = await makeActor('preview');
+      const carol = await makeActor('preview');
+      const top = await pageUnder(root, { path: `${PREFIX}preview` });
+      expect((await install(alice, top, [binding('user', alice._id, 'manage')])).status).toBe(200);
+      const rootPreview = (await policy(alice, top)).body;
+      expect(rootPreview.inheritedPolicy).toEqual({
+        policyId: hexOf(root._id),
+        headRevision: root.headRevision,
+        authorizationEpoch: root.authorizationEpoch,
+        inheritedFrom: { kind: 'root', path: null },
+        bindings: ((await anchorResolver.readVerifiedBindings(crowi, root)) ?? []).map((b) => ({ ...b })),
+      });
+
+      // The outer anchor's only manager is suspended, so a removal onto it asks to confirm and names its digest.
+      const keeper = await makeUser(crowi);
+      const outer = await anchorFixture(`${PREFIX}preview-outer`, [binding('user', keeper._id, 'manage'), binding('user', alice._id, 'read')]);
+      await suspend(keeper._id);
+      const inner = await anchorFixture(`${PREFIX}preview-outer/inner`, [binding('user', alice._id, 'manage')]);
+      const preview = (await policy(alice, inner.pageId)).body as {
+        inheritedPolicy: { policyId: string; headRevision: string; bindings: { principalType: string; principalId: string; level: string }[] };
+      };
+      expect(preview.inheritedPolicy).toMatchObject({
+        policyId: hexOf(outer.head._id),
+        headRevision: outer.head.headRevision,
+        inheritedFrom: { kind: 'page', path: `${PREFIX}preview-outer` },
+      });
+      // The digest a removal confirms is the one over these very bindings.
+      const refused = await del(alice, inner.pageId, {
+        expectedRevision: inner.head.headRevision,
+        expectedInheritedSource: { policyId: preview.inheritedPolicy.policyId, headRevision: preview.inheritedPolicy.headRevision },
+      });
+      expect(refused.body.error?.details?.digest).toBe(canonicalizeBindings(preview.inheritedPolicy.bindings as never).digest);
+
+      // An ancestor anchor alice cannot read: its path is withheld, and its id never leaves.
+      const closed = await anchorFixture(`${PREFIX}preview-closed`, [binding('user', carol._id, 'manage')]);
+      const below = await anchorFixture(`${PREFIX}preview-closed/inner`, [binding('user', alice._id, 'manage')]);
+      const closedPreview = (await policy(alice, below.pageId)).body;
+      expect((closedPreview.inheritedPolicy as { inheritedFrom: unknown }).inheritedFrom).toEqual({ kind: 'page', path: null });
+      expect(JSON.stringify(closedPreview)).not.toContain(hexOf(closed.pageId));
+    });
+
+    it('refuses a preview whose source moved while it was built, and hides an unresolvable source', async () => {
+      const alice = await makeActor('preview-stale');
+      const outer = await anchorFixture(`${PREFIX}pstale`, [binding('user', alice._id, 'manage')]);
+      const inner = await anchorFixture(`${PREFIX}pstale/inner`, [binding('user', alice._id, 'manage')]);
+      const realBindings = anchorResolver.readVerifiedBindings;
+      let calls = 0;
+      jest.spyOn(anchorResolver, 'readVerifiedBindings').mockImplementation(async (c, head) => {
+        calls++;
+        const read = await realBindings(c, head);
+        // After the source bindings are read, the source head moves.
+        if (calls === 2) {
+          await anchorOps.writePageAccessPolicyCommand(crowi, {
+            pageId: outer.pageId,
+            actorId: alice._id,
+            idempotencyKey: nextKey(),
+            action: {
+              kind: 'put',
+              bindings: [binding('user', alice._id, 'manage'), binding('linkClaimant', '*', 'read')],
+              expectedRevision: outer.head.headRevision as string,
+            },
+          });
+        }
+        return read;
+      });
+      expect((await policy(alice, inner.pageId)).body.error?.code).toBe('POLICY_REVISION_STALE');
+      jest.restoreAllMocks();
+      jest.spyOn(operationsModule, 'createDefaultAuthorizationPorts').mockReturnValue(ports.ports);
+
+      // The source's manifest is broken: the preview cannot be verified.
+      const currentOuter = await headOf(outer.head._id);
+      await manifests().deleteMany({ policyId: currentOuter._id });
+      expect(await policy(alice, inner.pageId)).toEqual({ status: 404, body: NOT_FOUND });
+    });
+  });
+});
