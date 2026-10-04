@@ -292,3 +292,83 @@ describe('createPluginContext — Page metadata under the plugin namespace (RFC-
     });
   });
 });
+
+describe('isReadableByEveryoneがlegacyはPUBLIC/live、modelはeveryone READ、OWNERのままeveryone READ付与でtrue、PUBLICのままREAD拒否でfalse、marker/pointer:nullはfalse', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const setup = require('src/test/setup') as typeof import('src/test/setup');
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const evaluator = require('src/service/page-authorization-evaluator') as typeof import('src/service/page-authorization-evaluator');
+  const reconcile = require('src/service/page-access/cutover-reconcile') as typeof import('src/service/page-access/cutover-reconcile');
+  const policies = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  const { Types } = require('mongoose') as typeof import('mongoose');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const PREFIX = '/ac32-everyone';
+  const plugin = stubPlugin({ name: '@crowi/plugin-slack' });
+
+  afterEach(async () => {
+    evaluator.setRequestAuthorityForTests(setup.crowi, null);
+    await fixtures.collectionOf('pages').deleteMany({ path: { $regex: `^${PREFIX}` } });
+    await fixtures.resetNonRootPolicies();
+  });
+
+  it('answers by the legacy grant under legacy authority and by the everyone READ binding of the policy under the model', async () => {
+    const crowi = setup.crowi;
+    const ctx = createPluginContext(plugin, crowi, noopLookup);
+    const creator = await fixtures.makeUser(crowi);
+    const everyone = new Types.ObjectId(await reconcile.readEveryoneHex(crowi));
+    const root = await policies.readPolicyByScope(crowi, { kind: 'root' });
+    const anchored = async (label: string, grant: number, bindings: ReturnType<typeof fixtures.binding>[]) => {
+      const id = fixtures.newId();
+      const head = await fixtures.publishPolicy(crowi, bindings, { kind: 'page', anchorPageId: id });
+      return fixtures.insertRawPage({
+        _id: id,
+        path: `${PREFIX}/${label}`,
+        grant,
+        creator: creator._id,
+        status: 'published',
+        redirectTo: null,
+        effectiveAccessPolicyId: head._id,
+      });
+    };
+    const ownerShared = await anchored('owner-shared', 4, [fixtures.binding('role', everyone, 'read'), fixtures.binding('user', creator._id, 'manage')]);
+    const publicClosed = await anchored('public-closed', 1, [fixtures.binding('user', creator._id, 'manage')]);
+    const publicRoot = await fixtures.insertRawPage({
+      path: `${PREFIX}/root`,
+      grant: 1,
+      status: 'published',
+      redirectTo: null,
+      effectiveAccessPolicyId: root?._id,
+    });
+    const marked = await fixtures.insertRawPage({
+      path: `${PREFIX}/marked`,
+      grant: 1,
+      status: 'published',
+      redirectTo: null,
+      effectiveAccessPolicyId: root?._id,
+      accessPolicyTransition: { operationId: fixtures.newId() },
+    });
+    const unpointed = await fixtures.insertRawPage({ path: `${PREFIX}/unpointed`, grant: 1, status: 'published', redirectTo: null });
+    const trashed = await fixtures.insertRawPage({
+      path: `/trash${PREFIX}/t`,
+      grant: 1,
+      status: 'deleted',
+      redirectTo: null,
+      effectiveAccessPolicyId: root?._id,
+    });
+    const read = async () =>
+      Object.fromEntries(
+        await Promise.all(
+          Object.entries({ ownerShared, publicClosed, publicRoot, marked, unpointed, trashed }).map(async ([name, id]) => [
+            name,
+            await ctx.pageAccess.isReadableByEveryone(String(id)),
+          ]),
+        ),
+      );
+
+    expect(await read()).toEqual({ ownerShared: false, publicClosed: true, publicRoot: true, marked: false, unpointed: true, trashed: false });
+    evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    expect(await read()).toEqual({ ownerShared: true, publicClosed: false, publicRoot: true, marked: false, unpointed: false, trashed: false });
+    expect(await ctx.pageAccess.isReadableByEveryone('not-an-id')).toBe(false);
+    expect(await ctx.pageAccess.isReadableByEveryone(String(fixtures.newId()))).toBe(false);
+  });
+});
