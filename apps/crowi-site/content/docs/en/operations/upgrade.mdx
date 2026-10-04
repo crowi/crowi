@@ -102,7 +102,7 @@ crowi-admin page-history repair --transitions
 
 Do not switch the stage while an unfinished page move remains. Once the repair is done, continue with step 4 onward (`migrate plan` → `migrate apply` → `migrate status` → start). Running old and new builds side by side by skipping these steps leaves problems that only the procedure itself avoids.
 
-One of this stage's checks, the creation prerequisite (`creation-protocol`), holds only once moving, trashing, restoring and permanently deleting pages also run on the new procedure. The current build therefore cannot enable page-marker-producers yet; `crowi-admin migrate plan` shows the reason.
+One of this stage's checks, the creation prerequisite (`creation-protocol`), now holds: moving, trashing, restoring and permanently deleting pages run on the new procedure. Another check (`user-pinned-writers-interlocked`) still does not hold until every write that touches page permissions does, so the current build cannot enable page-marker-producers yet; `crowi-admin migrate plan` shows the reason.
 
 ### Pages waiting to be created
 

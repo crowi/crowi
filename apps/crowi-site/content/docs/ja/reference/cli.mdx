@@ -37,8 +37,8 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `create <path>` | ページを作成する | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--editor <bin>` / `--grant <n>` / `--type <kind>` | `pages:write` |
 | `edit <path>` | エディタで対話編集する (artifact ページでも使え、`.html` の一時ファイルを開く) | `--editor <bin>` / `--force` | `pages:write` |
 | `update <path>` | 本文を非対話で置き換える | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--force` / `--type <kind>` | `pages:write` |
-| `mv <old> <new>` | ページを移動 / リネームする | `--no-redirect` / `--recursive` | `pages:write` |
-| `rm <path>` | ページを削除する | `--completely` / `--force` | `pages:write` |
+| `mv <old> <new>` | ページを移動 / リネームする | `--no-redirect` / `--recursive` / `--preview` / `--preview-token <token>` / `--strategy <strategy>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
+| `rm <path>` | ページを削除する | `--completely` / `--force` / `--preview` / `--preview-token <token>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
 | `watch status <path-or-id>` | ウォッチしているかを表示する | — | `pages:read` |
 | `watch subscribe <path-or-id>` | ウォッチを開始する | — | `pages:write` |
 | `watch unsubscribe <path-or-id>` | ウォッチをやめる | — | `pages:write` |
@@ -51,7 +51,28 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `bookmark add <path-or-id>` | ブックマークに追加する | — | `bookmarks:write` |
 | `bookmark remove <path-or-id>` | ブックマークから外す | — | `bookmarks:write` |
 
-`mv` と `rm` (`--completely` を除く) は、実行のたびに鍵を自動生成してリクエストに付け、通信の都合で同じリクエストがサーバへ二重に届いても 1 回しか適用されないようにします。利用者が鍵を意識したり指定したりする必要はありません。ただし、コマンドを自分でもう一度実行するのは別の操作として扱われ重複排除の対象にはなりません — `rm /some/page` を 2 回実行すれば削除も 2 回試みられます。`rm --completely` も鍵は送りますが、hard delete の経路はその鍵を読まないため、この保護の対象外です。
+`mv` と `rm` は、実行のたびに鍵 (Idempotency-Key) を生成してリクエストに付け、送信する前にその鍵を stderr に `Idempotency-Key: <key>` と出力します。通信の都合で同じリクエストがサーバへ二重に届いても 1 回しか適用されません。鍵を指定せずにコマンドをもう一度実行するのは別の操作として扱われます — `rm /some/page` を 2 回実行すれば削除も 2 回試みられます。続きを実行したいときは、同じ引数に `--idempotency-key <key>` を付けて実行します (下の「受け付けられたが完了していない操作」を参照)。
+
+### ページ権限の下での移動・削除
+
+ページごとの権限が有効なサーバでは、移動・ゴミ箱への移動の前に影響を確認します。`--preview` は何も変更せず、操作の影響 (表示できるページの件数、元の場所に残るページや移動先で権限が変わるページの件数) と、実行に必要な値を表示します。
+
+```bash
+crowi mv /team/a /team/b --preview
+crowi mv /team/a /team/b --preview-token <token> --confirm-scope-change <digest>
+```
+
+- `--preview` が出力した `--preview-token` と、権限の変わる移動なら `--confirm-scope-change` を付けて実行します。プレビューと実行には同じ `--no-redirect` (既定はリダイレクトを残す) と `--recursive` を渡してください。値が変わると別のリクエストになり、プレビューからやり直しになります。
+- 権限の範囲が変わる移動では、`--strategy adopt-destination` (移動先の権限に従う) か `--strategy keep-original` (今の権限を保つ) を選び、その strategy を付けてもう一度 `--preview` してから実行します。`keep-original` はフォルダ自体にページがない移動では選べません。
+- プレビューが破壊的な確認を求めた場合は、表示された `--confirm-destructive <digest> --confirmation-reason <reason>` も付けます。
+- `--force` は `rm` の編集競合で最新のリビジョンを取り直すだけで、確認の代わりにはなりません。
+- `rm --completely` (完全削除) にはプレビューがありません。鍵は省略できます。
+
+サーバが `PREVIEW_STALE` や `HIERARCHY_CONFIRMATION_REQUIRED` で拒否した場合は、プレビューからやり直します。ページごとの権限が有効でないサーバでは、プレビューや確認を付けずに従来どおり実行できます。
+
+### 受け付けられたが完了していない操作
+
+サーバが操作を受け付けたものの、そのリクエスト内で完了しなかった場合、`mv` / `rm` は完了した旨を表示せず、操作 ID と鍵を表示して終了コード `1` で終わります。同じコマンドを同じ引数と `--idempotency-key <key>` で実行すると、同じ操作の続きから再開します。それでも完了しない場合は管理者に修復を依頼してください。
 
 ## 出力フォーマット
 

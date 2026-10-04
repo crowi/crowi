@@ -102,7 +102,7 @@ crowi-admin page-history repair --transitions
 
 完了していないページ移動が残っている間は段階を切り替えないでください。片付けが終わったら、手順 4 以降 (`migrate plan` → `migrate apply` → `migrate status` → 起動) に進みます。手順を飛ばして新旧のビルドが混在した状態で動かした場合に生じる問題は、運用上の手順で避けるものとして残っています。
 
-この段階の判定のうち、作成の前提 (`creation-protocol`) は、ページの移動・ゴミ箱・復元・完全削除が新しい手順に移るまで満たされません。そのため、現在のビルドでは page-marker-producers を有効にできません。`crowi-admin migrate plan` が理由を表示します。
+この段階の判定のうち、作成の前提 (`creation-protocol`) は、ページの移動・ゴミ箱・復元・完全削除が新しい手順に移ったため満たされます。ただし、ページの権限に関わる書き込みのすべてが新しい手順に移るまでは、別の判定 (`user-pinned-writers-interlocked`) が満たされず、現在のビルドでは page-marker-producers を有効にできません。`crowi-admin migrate plan` が理由を表示します。
 
 ### 作成待ちのページ
 

@@ -37,8 +37,8 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `create <path>` | Create a page | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--editor <bin>` / `--grant <n>` / `--type <kind>` | `pages:write` |
 | `edit <path>` | Edit interactively in your editor (works on artifact pages too — opens an `.html` temp file) | `--editor <bin>` / `--force` | `pages:write` |
 | `update <path>` | Replace the body non-interactively | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--force` / `--type <kind>` | `pages:write` |
-| `mv <old> <new>` | Move or rename a page | `--no-redirect` / `--recursive` | `pages:write` |
-| `rm <path>` | Delete a page | `--completely` / `--force` | `pages:write` |
+| `mv <old> <new>` | Move or rename a page | `--no-redirect` / `--recursive` / `--preview` / `--preview-token <token>` / `--strategy <strategy>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
+| `rm <path>` | Delete a page | `--completely` / `--force` / `--preview` / `--preview-token <token>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
 | `watch status <path-or-id>` | Show whether you watch a page | — | `pages:read` |
 | `watch subscribe <path-or-id>` | Start watching a page | — | `pages:write` |
 | `watch unsubscribe <path-or-id>` | Stop watching a page | — | `pages:write` |
@@ -51,7 +51,28 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `bookmark add <path-or-id>` | Add a bookmark | — | `bookmarks:write` |
 | `bookmark remove <path-or-id>` | Remove a bookmark | — | `bookmarks:write` |
 
-`mv` and `rm` (other than with `--completely`) each generate a key automatically and attach it to the request, so that if the same request reaches the server twice over an unreliable connection it is only applied once — you never see or supply the key yourself. Running the command again yourself, however, is a separate operation and is not deduplicated: running `rm /some/page` twice attempts two deletes. `rm --completely` also sends a key, but the hard-delete path does not read it, so it is outside this protection.
+`mv` and `rm` generate a key (an Idempotency-Key) for each run, attach it to the request, and print it to stderr as `Idempotency-Key: <key>` before the request is sent. If the same request reaches the server twice over an unreliable connection it is only applied once. Running the command again without a key is a separate operation: running `rm /some/page` twice attempts two deletes. To continue an operation, run it again with the same arguments and `--idempotency-key <key>` (see "An operation that was accepted but not finished" below).
+
+### Moving and deleting under page-level permissions
+
+On a server where page-level permissions are in effect, a move or a move to the trash is reviewed first. `--preview` changes nothing: it shows what the operation would do (how many of the pages you can see it changes, how many it leaves at the original location or brings under new permissions at the destination) and the values an execute needs.
+
+```bash
+crowi mv /team/a /team/b --preview
+crowi mv /team/a /team/b --preview-token <token> --confirm-scope-change <digest>
+```
+
+- Execute with the `--preview-token` the preview printed and, for a move that changes permissions, `--confirm-scope-change`. Pass the preview and the execute the same `--no-redirect` (a redirect is left by default) and `--recursive`. A changed value is a different request and starts again from the preview.
+- A move into another permission scope needs a choice: `--strategy adopt-destination` (follow the destination's permissions) or `--strategy keep-original` (keep the current permissions). Preview again with that strategy, then execute. `keep-original` is not available for a folder that has no page of its own.
+- When the preview asks for a destructive confirmation, add the `--confirm-destructive <digest> --confirmation-reason <reason>` it printed.
+- `--force` on `rm` only re-reads the latest revision after an edit conflict; it never stands in for a confirmation.
+- `rm --completely` (a permanent delete) has no preview, and its key is optional.
+
+When the server refuses with `PREVIEW_STALE` or `HIERARCHY_CONFIRMATION_REQUIRED`, start again from the preview. On a server without page-level permissions, run the commands as before, with no preview or confirmation.
+
+### An operation that was accepted but not finished
+
+When the server accepts an operation but it does not finish within the request, `mv` / `rm` do not report it as done: they print the operation id and the key and exit with code `1`. Running the same command with the same arguments and `--idempotency-key <key>` continues the same operation. If it still does not finish, ask an administrator to run the repair.
 
 ## Output formats
 
