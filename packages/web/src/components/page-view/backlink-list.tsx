@@ -1,13 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Link2, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { UserAvatar } from '@/components/user-avatar';
 import { useBacklinks } from '@/lib/use-backlinks';
 import { pagePathToHref } from '@/lib/page-path';
-import { SCROLL_TARGETS } from '@/lib/scroll-to-section';
+import { SCROLL_TARGETS, scrollTargetRef } from '@/lib/scroll-to-section';
 import { m } from '@paraglide/messages.js';
 
 const INITIAL_LIMIT = 5;
@@ -30,6 +30,10 @@ interface BacklinkListProps {
  */
 export function BacklinkList({ pageId }: BacklinkListProps) {
   const [limit, setLimit] = useState(INITIAL_LIMIT);
+  // Reached by the backlink shortcut through the registered ref; the DOM
+  // id only ties the heading to its section label.
+  const headingId = useId();
+  const headingRef = useMemo(() => scrollTargetRef(SCROLL_TARGETS.BACKLINKS), []);
   const { data, isLoading, isFetching } = useBacklinks(pageId, { limit });
 
   const backlinks = data?.backlinks ?? [];
@@ -42,8 +46,8 @@ export function BacklinkList({ pageId }: BacklinkListProps) {
   if (backlinks.length === 0) return null;
 
   return (
-    <section id="backlinks" className="mt-6 pt-6 border-t" aria-labelledby={SCROLL_TARGETS.BACKLINKS}>
-      <h3 id={SCROLL_TARGETS.BACKLINKS} className="flex items-center gap-2 text-sm font-semibold text-muted-foreground mb-3 scroll-mt-4 outline-none">
+    <section className="mt-6 pt-6 border-t" aria-labelledby={headingId}>
+      <h3 id={headingId} ref={headingRef} className="flex items-center gap-2 text-sm font-semibold text-muted-foreground mb-3 scroll-mt-4 outline-none">
         <Link2 className="h-4 w-4" aria-hidden="true" />
         {m['page.backlinks_heading']()}
       </h3>

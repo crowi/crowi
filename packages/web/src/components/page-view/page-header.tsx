@@ -353,9 +353,15 @@ export function PageHeader({
 
   // Non-sticky hosts (deleted page / user cover): just the inline
   // expanded header, no compaction, no measurement consumers.
+  //
+  // The inline header sits in its own layer (`relative z-10`) above the
+  // page body, which forms a `z-0` isolated stacking context: nothing the
+  // body draws can paint over the header's controls. In the sticky form
+  // the layer goes on the measured inline header only — on the `<header>`
+  // root it would trap the fixed compact bar's `z-30` inside it.
   if (!sticky) {
     return (
-      <header data-compact="false">
+      <header data-compact="false" className="relative z-10">
         <div ref={measureRef}>{expandedHeader}</div>
       </header>
     );
@@ -388,7 +394,13 @@ export function PageHeader({
         portal to `document.body`, outside this subtree) — that is what
         each owner's own `forceClose={compact}` prop above handles.
       */}
-      <div ref={measureRef} data-testid="sticky-header-placeholder" aria-hidden={compact} inert={compact} className={cn(compact && 'invisible')}>
+      <div
+        ref={measureRef}
+        data-testid="sticky-header-placeholder"
+        aria-hidden={compact}
+        inert={compact}
+        className={cn('relative z-10', compact && 'invisible')}
+      >
         {expandedHeader}
       </div>
 

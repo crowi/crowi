@@ -372,6 +372,61 @@
  * heading is the URL fragment target. The heading itself keeps `id`,
  * which is what anchor jumps + the TOC scroll-spy resolve.
  */
+/* The page body's isolation boundary (RFC-0026 §13 B-1), applied by
+ * `PageContentBoundary` to every rendered body: page view, history,
+ * portal, user page, editor preview and enlarged tables / diagrams.
+ * `isolation` + `z-index: 0` give the body its own stacking context
+ * below the application chrome (page header `z-10`, compact header
+ * `z-30`, app header `z-40`, dialogs and sheets `z-50`), and paint
+ * containment clips anything the body draws to this box, so body
+ * content can neither cover nor visually extend into application
+ * controls. Size containment is deliberately not used: the box grows
+ * with the body. No custom property here is readable from the body —
+ * the body policy never lets `var()` through. */
+.crowi-content-boundary {
+  position: relative;
+  isolation: isolate;
+  contain: layout paint;
+  z-index: 0;
+  min-width: 0;
+  max-width: 100%;
+  display: flow-root;
+}
+
+/* An enlarged table or diagram: the boundary fills the dialog below the
+ * reserved close-button strip and its single child scrolls. Written here
+ * rather than as utilities because the unlayered `display` above would
+ * win over a layered `flex` utility. */
+.crowi-content-boundary[data-crowi-content-boundary="expanded"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+/* Display math (B-2): each display formula gets its own clipped,
+ * horizontally scrolling box. The block padding keeps the formula's
+ * normal ink (sub/superscripts, fraction bars) inside the box so it is
+ * not clipped. Inline math gets no wrapper — its line breaking and
+ * baseline stay exactly as KaTeX lays them out. */
+.crowi-math-boundary {
+  position: relative;
+  isolation: isolate;
+  contain: paint;
+  max-width: 100%;
+  display: block;
+  overflow-x: auto;
+  padding-block: 0.25em;
+}
+
+/* An inline SVG diagram is shown as an image (the body policy converts
+ * it); the image carries no prose margins or rounding of its own. */
+.crowi-prose .diagram-embed > img,
+.crowi-prose [data-crowi-renderer-presentation="diagram"] > img {
+  margin: 0;
+  border-radius: 0;
+}
+
 /* Long, hard-to-break tokens — commit SHAs in inline `<code>`, raw
  * URLs in body text, etc. — used to push the article wider than the
  * viewport, taking the header strip with them. `anywhere` is what we

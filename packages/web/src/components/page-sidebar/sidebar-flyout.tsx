@@ -6,7 +6,6 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { useMediaQuery } from '@/lib/use-media-query';
-import { MAIN_CONTENT_ID } from '@/lib/use-route-focus';
 import { cn } from '@/lib/utils';
 import { SIDEBAR_RAIL_QUERY, SidebarBody } from './sidebar-body';
 import { SIDEBAR_SCROLLER_ATTR } from './sidebar-scroll';
@@ -54,7 +53,18 @@ const SidebarFlyoutContext = createContext<SidebarFlyoutControls | null>(null);
  * sidebar the context is absent, and `SidebarFlyoutTrigger` renders nothing
  * rather than each caller having to repeat the condition.
  */
-export function SidebarFlyoutProvider({ path, enabled, children }: { path: string; enabled: boolean; children: React.ReactNode }) {
+export function SidebarFlyoutProvider({
+  path,
+  enabled,
+  mainRef,
+  children,
+}: {
+  path: string;
+  enabled: boolean;
+  /** The shell's `<main>` landmark; a route-change focus move onto it must not dismiss the panel. */
+  mainRef?: React.RefObject<HTMLElement | null>;
+  children: React.ReactNode;
+}) {
   const railVisible = useMediaQuery(SIDEBAR_RAIL_QUERY);
   const [mode, setMode] = useState<Mode>('closed');
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -166,10 +176,13 @@ export function SidebarFlyoutProvider({ path, enabled, children }: { path: strin
             }}
             // A link followed from the panel is someone navigating with it, so
             // the panel stays up over each page it lands on. The route change
-            // then focuses `#main-content` (`useRouteFocus`), which is outside
-            // this non-modal panel — without this, that focus dismisses it.
+            // then focuses the `<main>` landmark (`useRouteFocus`), which is
+            // outside this non-modal panel — without this, that focus
+            // dismisses it. Compared by element identity: a body element
+            // with a lookalike id is not the landmark.
             onFocusOutside={(event) => {
-              if ((event.target as HTMLElement | null)?.id === MAIN_CONTENT_ID) event.preventDefault();
+              const main = mainRef?.current;
+              if (main && event.target === main) event.preventDefault();
             }}
             onPointerDownOutside={(event) => {
               const target = event.target as Node | null;

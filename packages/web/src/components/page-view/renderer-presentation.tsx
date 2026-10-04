@@ -1,9 +1,10 @@
 'use client';
 
-import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 import { m } from '@paraglide/messages.js';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { PageContentBoundary, usePageContentOverlay } from '@/components/page-view/page-content-boundary';
 import { cn } from '@/lib/utils';
 
 const PRESENTATION_KEBAB = 'data-crowi-renderer-presentation';
@@ -120,6 +121,8 @@ interface RendererPresentationProps {
  */
 export const RendererPresentation = memo(function RendererPresentation({ children, className, presentationAttrs }: RendererPresentationProps) {
   const [open, setOpen] = useState(false);
+  const closeFromApplication = useCallback(() => setOpen(false), []);
+  const { onCloseAutoFocus } = usePageContentOverlay(open, closeFromApplication);
 
   return (
     <>
@@ -145,8 +148,15 @@ export const RendererPresentation = memo(function RendererPresentation({ childre
             fit the diagram into, so it has to claim the space before the
             diagram can be scaled up into it. A content-hugging box would stay
             exactly as tall as the inline diagram and only get wider. */}
-        <DialogContent className="flex h-[calc(100dvh-4rem)] w-full max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(100vw-4rem)]">
+        <DialogContent
+          layer="content"
+          onCloseAutoFocus={onCloseAutoFocus}
+          className="flex h-[calc(100dvh-4rem)] w-full max-w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(100vw-4rem)]"
+        >
           <DialogTitle className="sr-only">{m['page.diagram_zoom']()}</DialogTitle>
+          {/* Reserved strip for the built-in close button, outside the body
+              boundary so the enlarged diagram can never cover it. */}
+          <div className="h-12 shrink-0" aria-hidden="true" />
           {/* Remounted per open so the fit is measured against the current
               viewport rather than whatever it was on a previous open. */}
           {open && <DiagramLightboxBody>{children}</DiagramLightboxBody>}
@@ -210,12 +220,14 @@ function DiagramLightboxBody({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <div ref={boxRef} className="min-h-0 flex-1 overflow-auto bg-white p-4">
-      <div style={fit ? { width: fit.width, height: fit.height } : undefined}>
-        <div ref={contentRef} className="w-fit origin-top-left" style={fit ? { transform: `scale(${fit.scale})` } : undefined}>
-          {children}
+    <PageContentBoundary kind="expanded">
+      <div ref={boxRef} className="min-h-0 flex-1 overflow-auto bg-white p-4">
+        <div style={fit ? { width: fit.width, height: fit.height } : undefined}>
+          <div ref={contentRef} className="w-fit origin-top-left" style={fit ? { transform: `scale(${fit.scale})` } : undefined}>
+            {children}
+          </div>
         </div>
       </div>
-    </div>
+    </PageContentBoundary>
   );
 }

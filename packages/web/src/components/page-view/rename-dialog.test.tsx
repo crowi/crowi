@@ -20,6 +20,7 @@ vi.mock('@/lib/use-page-mutations', async () => {
   return { ...actual, useRenamePage, useRenameSubtree };
 });
 
+import { renderMdastToReactNode } from '@/components/editor/render-mdast';
 import { RenameDialog } from './rename-dialog';
 
 const page = {
@@ -56,5 +57,53 @@ describe('RenameDialog', () => {
     const firstKey = mutateAsync.mock.calls[0][0].idempotencyKey;
     const secondKey = mutateAsync.mock.calls[1][0].idempotencyKey;
     expect(firstKey).not.toBe(secondKey);
+  });
+});
+
+/**
+ * RFC-0026 §13 C-1 — a page body may already hold headings whose ids equal
+ * the dialog's old fixed field ids (or a generated `useId` value). Focus,
+ * selection and every label must still reach the dialog's own fields.
+ */
+describe('RenameDialog — field references survive lookalike body headings', () => {
+  /**
+   * The body goes through the real page pipeline: lookalike fixed names
+   * survive as heading ids (nothing looks them up any more), and every
+   * generated-id lookalike is removed by the body policy (H-5).
+   */
+  function mountLookalikeBody() {
+    const html =
+      '<h2 id="rename-new-path">body</h2><h2 id="rename-current-path">body</h2><h2 id="rename-include-descendants">body</h2>' +
+      Array.from({ length: 64 }, (_, i) => `<h2 id="_r_${i.toString(32)}_">g</h2><h2 id="_R_${i.toString(32)}_">G</h2>`).join('');
+    const node = renderMdastToReactNode({ type: 'root', children: [{ type: 'html', value: html }] }, { sectionWrap: false, components: {} });
+    const { container } = render(<div data-testid="body">{node}</div>);
+    expect(container.querySelectorAll('[id^="_r_"], [id^="_R_"]')).toHaveLength(0);
+    return container;
+  }
+
+  it('focuses the new-path input and selects only the leaf, even with a same-named body heading mounted first', async () => {
+    const body = mountLookalikeBody();
+    render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
+    expect(body.querySelector('[id="rename-new-path"]')).not.toBeNull();
+    const input = screen.getByLabelText(m['page.rename.new_path']()) as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect(input.selectionStart).toBe('/docs/'.length);
+    expect(input.selectionEnd).toBe('/docs/original'.length);
+  });
+
+  it('every label is tied to its own field, never to a body heading', () => {
+    const body = mountLookalikeBody();
+    usePageList.mockReturnValue({ data: { pages: [{ path: '/docs/original/child' }] } });
+    render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
+    const labels = Array.from(document.querySelectorAll('[role="dialog"] label')) as HTMLLabelElement[];
+    expect(labels.length).toBeGreaterThanOrEqual(3);
+    for (const label of labels) {
+      expect(label.control).not.toBeNull();
+      expect(label.control?.closest('[role="dialog"]')).not.toBeNull();
+      expect(body.contains(label.control)).toBe(false);
+      expect(label.htmlFor).not.toMatch(/^rename-/);
+    }
+    expect(screen.getByLabelText(m['page.rename.current_path']())).toHaveValue('/docs/original');
+    expect(screen.getByRole('switch', { name: m['page.rename.include_descendants']() })).toBeTruthy();
   });
 });

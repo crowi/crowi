@@ -6,6 +6,27 @@ import { Dialog as DialogPrimitive } from 'radix-ui';
 
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { useClosePageContentOverlays } from '@/components/page-view/page-content-boundary';
+
+/**
+ * Which layer a dialog belongs to. `application` (the default) is every
+ * dialog the application owns. `content` is only for a dialog that shows
+ * page body content enlarged (table fullscreen, diagram lightbox): it sits
+ * below every application dialog, and opening an application dialog closes
+ * it. The layer is chosen by the React component that renders the dialog;
+ * nothing from a page body can reach this prop.
+ */
+export type DialogLayer = 'application' | 'content';
+
+const OVERLAY_LAYER_CLASS: Record<DialogLayer, string> = {
+  application: 'z-50',
+  content: 'z-[44]',
+};
+
+const CONTENT_LAYER_CLASS: Record<DialogLayer, string> = {
+  application: 'z-50',
+  content: 'z-[45]',
+};
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
@@ -23,13 +44,14 @@ function DialogClose({ ...props }: React.ComponentProps<typeof DialogPrimitive.C
   return <DialogPrimitive.Close data-slot="dialog-close" {...props} />;
 }
 
-function DialogOverlay({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
+function DialogOverlay({ className, layer = 'application', ...props }: React.ComponentProps<typeof DialogPrimitive.Overlay> & { layer?: DialogLayer }) {
   return (
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-black/50 dark:bg-black/70',
+        'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 bg-black/50 dark:bg-black/70',
         className,
+        OVERLAY_LAYER_CLASS[layer],
       )}
       {...props}
     />
@@ -40,19 +62,34 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  layer = 'application',
+  onOpenAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
+  layer?: DialogLayer;
 }) {
+  const closeContentOverlays = useClosePageContentOverlays();
+  const handleOpenAutoFocus = React.useCallback(
+    (event: Event) => {
+      // An application dialog opening replaces any enlarged body content;
+      // a content-layer dialog never closes its siblings.
+      if (layer === 'application') closeContentOverlays('application-open');
+      onOpenAutoFocus?.(event);
+    },
+    [layer, closeContentOverlays, onOpenAutoFocus],
+  );
   return (
     <DialogPortal data-slot="dialog-portal">
-      <DialogOverlay />
+      <DialogOverlay layer={layer} />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          'bg-popover data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border border-border p-6 shadow-popover duration-200 outline-none sm:max-w-lg',
+          'bg-popover data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border border-border p-6 shadow-popover duration-200 outline-none sm:max-w-lg',
           className,
+          CONTENT_LAYER_CLASS[layer],
         )}
+        onOpenAutoFocus={handleOpenAutoFocus}
         {...props}
       >
         {children}

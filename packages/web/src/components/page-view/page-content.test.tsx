@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -7,6 +9,7 @@ import type { PageWithRevision } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { renderMdastToReactNode } from '@/components/editor/render-mdast';
 import { previewComponents } from '@/components/editor/markdown-preview';
+import { producerHtmlFixtures } from '@/components/editor/__fixtures__/page-html';
 import { PageContent } from './page-content';
 
 const expandTableLabel = m['page.table_fullscreen_open']();
@@ -287,16 +290,22 @@ describe('PageContent — RFC-0015 image display attributes (AC-B1, AC-B3, AC-X1
       children: [
         {
           type: 'html',
-          value: '<img src="/x.png" alt="raw img" class="user-class" style="border: 1px solid red" data-crowi-image-width="60%">',
+          value:
+            '<img src="/x.png" alt="raw img" class="crowi-link-card-image user-class" style="border-style: solid; border-color: red; margin: -99px" data-crowi-image-width="60%">',
         },
       ],
     };
     renderPage(pageWithAst(renderedAst));
     const img = screen.getByRole('img', { name: 'raw img' }) as HTMLImageElement;
-    // Base renderer classes + the raw `class` survive together, not one replacing the other.
-    expect(img.className.split(' ')).toEqual(expect.arrayContaining(['max-w-full', 'h-auto', 'rounded-lg', 'my-6', 'user-class']));
-    // The raw inline style and the re-validated display style both apply.
-    expect(img.style.border).toBe('1px solid red');
+    // Base renderer classes + the raw `class` survive together, not one
+    // replacing the other — limited to the closed class set (RFC-0026 §13 H-3).
+    expect(img.className.split(' ')).toEqual(expect.arrayContaining(['max-w-full', 'h-auto', 'rounded-lg', 'my-6', 'crowi-link-card-image']));
+    expect(img.className).not.toContain('user-class');
+    // The checked raw inline style and the re-validated display style both
+    // apply; a declaration outside the closed grammar (H-4) does not.
+    expect(img.style.borderStyle).toBe('solid');
+    expect(img.style.borderColor).toBe('red');
+    expect(img.style.margin).toBe('');
     expect(img.style.width).toBe('60%');
     expect(img.getAttribute('data-crowi-image-width')).toBeNull();
   });
@@ -307,7 +316,8 @@ describe('PageContent — RFC-0015 image display attributes (AC-B1, AC-B3, AC-X1
       children: [
         {
           type: 'html',
-          value: '<img src="/x.png" alt="raw img" class="user-class" style="border: 1px solid red" data-crowi-image-width="60%">',
+          value:
+            '<img src="/x.png" alt="raw img" class="crowi-link-card-image user-class" style="border-style: solid; border-color: red; margin: -99px" data-crowi-image-width="60%">',
         },
       ],
     };
@@ -317,8 +327,9 @@ describe('PageContent — RFC-0015 image display attributes (AC-B1, AC-B3, AC-X1
     });
     render(<>{previewNode}</>);
     const img = screen.getByRole('img', { name: 'raw img' }) as HTMLImageElement;
-    expect(img.className.split(' ')).toEqual(expect.arrayContaining(['max-w-full', 'h-auto', 'rounded-lg', 'my-6', 'user-class']));
-    expect(img.style.border).toBe('1px solid red');
+    expect(img.className.split(' ')).toEqual(expect.arrayContaining(['max-w-full', 'h-auto', 'rounded-lg', 'my-6', 'crowi-link-card-image']));
+    expect(img.style.borderStyle).toBe('solid');
+    expect(img.style.margin).toBe('');
     expect(img.style.width).toBe('60%');
   });
 });
@@ -433,25 +444,25 @@ describe('PageContent — forged-marker-safe figure gating (AC-B4)', () => {
     expect(figure.className).toBe('crowi-figure crowi-image-align-center');
   });
 
-  it('passes a marker-less raw <figure> through untouched', () => {
+  it('passes a marker-less raw <figure> through as a plain figure, without classes outside the closed set', () => {
     const renderedAst = {
       type: 'root',
       children: [{ type: 'html', value: '<figure class="user-class"><img src="/x.png" alt="pic"><figcaption>Caption</figcaption></figure>' }],
     };
     renderPage(pageWithAst(renderedAst));
     const figure = screen.getByRole('figure');
-    expect(figure.className).toBe('user-class');
+    expect(figure.className).toBe('');
     expect(screen.getByText('Caption')).toBeTruthy();
   });
 
-  it('preserves an inline style on a marker-less raw <figure> (ordinary passthrough — style is only ever dropped on a marker-bearing figure)', () => {
+  it('keeps a checked inline style on a marker-less raw <figure> (style is only ever dropped on a marker-bearing figure)', () => {
     const renderedAst = {
       type: 'root',
-      children: [{ type: 'html', value: '<figure class="user-class" style="border: 1px solid red"><img src="/x.png" alt="pic"></figure>' }],
+      children: [{ type: 'html', value: '<figure style="border-style: solid; border-color: red; position: fixed"><img src="/x.png" alt="pic"></figure>' }],
     };
     renderPage(pageWithAst(renderedAst));
     const figure = screen.getByRole('figure');
-    expect(figure.getAttribute('style')).toBe('border: 1px solid red;');
+    expect(figure.getAttribute('style')).toBe('border-style: solid; border-color: red;');
   });
 });
 
@@ -624,19 +635,14 @@ describe('PageContent — raw HTML <table> keeps its tag structure + .crowi-pros
 
     const th = screen.getByRole('columnheader');
     expect(th.tagName).toBe('TH');
-    // The raw `class` still lands on the DOM node (JSX spreads `...props`,
-    // including the raw `class`, after the component's base `className`) —
-    // deciding which wins at the *computed-style* level is the unlayered
-    // `.crowi-prose th, .crowi-prose td` CSS rule in `globals.css`, which
-    // jsdom does not load (see `vitest.config.ts`) and is therefore out of
-    // scope for this assertion; only the tag/structure survival is checked
-    // here.
-    expect(th.className).toContain('whitespace-normal');
+    // The author's utility classes never reach the DOM (RFC-0026 §13 H-3):
+    // only the component's own base classes remain.
+    expect(th.className).not.toContain('whitespace-normal');
 
     const td = screen.getByRole('cell');
     expect(td.tagName).toBe('TD');
-    expect(td.className).toContain('whitespace-normal');
-    expect(td.className).toContain('break-all');
+    expect(td.className).not.toContain('whitespace-normal');
+    expect(td.className).not.toContain('break-all');
     expect(td.textContent).toBe(LONG_TOKEN);
 
     // Fullscreen affordance is transparent to GFM vs. raw HTML — a raw
@@ -676,7 +682,7 @@ describe('PageContent — editor preview has no fullscreen affordance (page-view
   });
 });
 
-describe('PageContent — own-attribute affordance suppression for an author-hidden / contenteditable raw <table>', () => {
+describe('PageContent — author hidden / aria-hidden / contenteditable on a raw <table> are removed (RFC-0026 §13 H-2)', () => {
   const cases: Array<[string, string]> = [
     ['hidden', '<table hidden><tbody><tr><td>x</td></tr></tbody></table>'],
     ['hidden="until-found"', '<table hidden="until-found"><tbody><tr><td>x</td></tr></tbody></table>'],
@@ -687,14 +693,13 @@ describe('PageContent — own-attribute affordance suppression for an author-hid
     ['contenteditable="PLAINTEXT-ONLY"', '<table contenteditable="PLAINTEXT-ONLY"><tbody><tr><td>x</td></tr></tbody></table>'],
   ];
 
-  it.each(cases)('renders no expand button at all for <table %s> (own-attribute read only, no propagation to the wrapper)', (_label, html) => {
+  it.each(cases)('drops the attribute from <table %s>, so the table and its expand control are both live', (_label, html) => {
     const { container } = renderPage(pageWithAst({ type: 'root', children: [{ type: 'html', value: html }] }));
-    // `queryByRole('button')` alone would false-pass a broken implementation
-    // that propagates `aria-hidden` onto the wrapper instead of skipping
-    // the toolbar render (the button would still be in the DOM, just
-    // excluded from the accessibility tree) — use a role-independent DOM
-    // query instead.
-    expect(container.querySelector('button')).toBeNull();
+    const table = container.querySelector('table') as HTMLTableElement;
+    expect(table.hasAttribute('hidden')).toBe(false);
+    expect(table.hasAttribute('aria-hidden')).toBe(false);
+    expect(table.hasAttribute('contenteditable')).toBe(false);
+    expect(screen.getByRole('button', { name: expandTableLabel })).toBeTruthy();
   });
 });
 
@@ -749,10 +754,10 @@ describe('PageContent — expand button click interaction shows the table conten
 });
 
 describe('PageContent — single-mount id safety for raw HTML elements carrying an id', () => {
-  it('keeps exactly one element with a given id in the document, both closed and after opening the dialog', () => {
+  it('keeps exactly one element with a given heading id in the document, both closed and after opening the dialog', () => {
     const renderedAst = {
       type: 'root',
-      children: [{ type: 'html', value: '<table><tbody><tr><td id="pricing">42</td></tr></tbody></table>' }],
+      children: [{ type: 'html', value: '<table><tbody><tr><td><h4 id="pricing">42</h4></td></tr></tbody></table>' }],
     };
     renderPage(pageWithAst(renderedAst));
     expect(document.querySelectorAll('#pricing')).toHaveLength(1);
@@ -760,10 +765,21 @@ describe('PageContent — single-mount id safety for raw HTML elements carrying 
     fireEvent.click(screen.getByRole('button', { name: expandTableLabel }));
     expect(document.querySelectorAll('#pricing')).toHaveLength(1);
   });
+
+  it('drops an id on a non-heading element (RFC-0026 §13 H-5)', () => {
+    renderPage(pageWithAst({ type: 'root', children: [{ type: 'html', value: '<table><tbody><tr><td id="pricing">42</td></tr></tbody></table>' }] }));
+    expect(document.querySelectorAll('#pricing')).toHaveLength(0);
+  });
 });
 
-describe('PageContent — inline SVG url(#id) references survive the fullscreen Dialog (no subtree id-stripping)', () => {
-  it('keeps the gradient id and the fill="url(#id)" reference intact after opening the dialog', () => {
+describe('PageContent — inline SVG url(#id) references stay inside the image document (RFC-0026 §13 H-6)', () => {
+  /** The SVG document drawn by the first data-URL image in the page. */
+  const decodedSvg = () => {
+    const src = document.querySelector('img[src^="data:image/svg+xml;base64,"]')?.getAttribute('src') ?? '';
+    return Buffer.from(src.slice('data:image/svg+xml;base64,'.length), 'base64').toString('utf8');
+  };
+
+  it('keeps the gradient id and the fill="url(#id)" reference inside the image, before and after opening the dialog', () => {
     const svg =
       '<svg><defs><linearGradient id="g"><stop offset="0%" stop-color="red"></stop></linearGradient></defs>' +
       '<rect fill="url(#g)" width="10" height="10"></rect></svg>';
@@ -772,12 +788,14 @@ describe('PageContent — inline SVG url(#id) references survive the fullscreen 
       children: [{ type: 'html', value: `<table><tbody><tr><td>${svg}</td></tr></tbody></table>` }],
     };
     renderPage(pageWithAst(renderedAst));
-    expect(document.querySelector('rect')?.getAttribute('fill')).toBe('url(#g)');
-    expect(document.querySelectorAll('[id="g"]')).toHaveLength(1);
+    expect(document.querySelector('rect')).toBeNull();
+    expect(document.querySelectorAll('[id="g"]')).toHaveLength(0);
+    expect(decodedSvg()).toContain('id="g"');
+    expect(decodedSvg()).toContain('fill="url(#g)"');
 
     fireEvent.click(screen.getByRole('button', { name: expandTableLabel }));
-    expect(document.querySelector('rect')?.getAttribute('fill')).toBe('url(#g)');
-    expect(document.querySelectorAll('[id="g"]')).toHaveLength(1);
+    expect(decodedSvg()).toContain('fill="url(#g)"');
+    expect(document.querySelectorAll('[id="g"]')).toHaveLength(0);
   });
 });
 
@@ -865,10 +883,16 @@ describe('PageContent — diagram embeds reuse the shared DiagramEmbed wrapper (
     expect(img.getAttribute('height')).toBe('245');
   });
 
-  it('does NOT wrap a diagram error placeholder (class="fake-diagram-embed fake-diagram-error", no diagram-embed marker) — no zoom button, no dialog', () => {
+  it('does NOT wrap a diagram error placeholder (presentation="diagram" state="error") — status text, no zoom button, no dialog', () => {
     const renderedAst = {
       type: 'root',
-      children: [{ type: 'html', value: '<div class="fake-diagram-embed fake-diagram-error" role="status"><span>Diagram could not be rendered</span></div>' }],
+      children: [
+        {
+          type: 'html',
+          value:
+            '<div class="mermaid-embed mermaid-error" data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="error" role="status"><span>Diagram could not be rendered</span></div>',
+        },
+      ],
     };
     renderPage(pageWithAst(renderedAst));
 
@@ -876,7 +900,12 @@ describe('PageContent — diagram embeds reuse the shared DiagramEmbed wrapper (
     expect(screen.queryByRole('button', { name: zoomLabel })).toBeNull();
   });
 
-  it('wraps a different diagram producer\'s SVG success <div> (class="diagram-embed other-fake-diagram-embed") with the same wrapper', () => {
+  it('a role="status" outside the producer error shapes is dropped (RFC-0026 §13 H-5)', () => {
+    renderPage(pageWithAst({ type: 'root', children: [{ type: 'html', value: '<div class="fake-diagram-error" role="status">x</div>' }] }));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it("wraps a different diagram producer's SVG success <div> (legacy diagram-embed marker) with the same wrapper, drawing the SVG as an image", () => {
     const renderedAst = {
       type: 'root',
       children: [{ type: 'html', value: '<div class="diagram-embed other-fake-diagram-embed"><svg><rect width="10" height="10"/></svg></div>' }],
@@ -884,6 +913,150 @@ describe('PageContent — diagram embeds reuse the shared DiagramEmbed wrapper (
     renderPage(pageWithAst(renderedAst));
 
     expect(screen.getByRole('button', { name: zoomLabel })).toBeTruthy();
-    expect(document.querySelector('svg rect')).not.toBeNull();
+    expect(document.querySelector('svg rect')).toBeNull();
+    expect(document.querySelector('.diagram-embed img[src^="data:image/svg+xml;base64,"]')).not.toBeNull();
   });
 });
+
+/**
+ * RFC-0026 §13 — every rendered body sits in the document boundary, keeps
+ * the producer markers its component map relies on, and resolves hashes
+ * only to body headings.
+ */
+describe('PageContent — body boundary and producer markers (RFC-0026 §13)', () => {
+  it('B-1: renders the body inside the document boundary with the prose class, remounted per revision', () => {
+    const { container, rerender } = renderPage(producerPage('P-7 core', 'rev-a'));
+    const first = container.querySelector('[data-crowi-content-boundary="document"]') as HTMLElement;
+    expect(first.className.split(' ')).toEqual(expect.arrayContaining(['crowi-content-boundary', 'crowi-prose']));
+    rerender(<PageContent page={producerPage('P-7 core', 'rev-b')} />);
+    const second = container.querySelector('[data-crowi-content-boundary="document"]');
+    expect(second).not.toBe(first);
+  });
+
+  it('P-5: a mention becomes the mention component and a broken wikilink keeps its dimmed, non-navigating link', () => {
+    const { container } = renderPage(producerPage('P-5 mention / wikilink'));
+    // `MentionLink` renders plain `@alice` until the user lookup resolves.
+    expect(screen.getByText('@alice').tagName).toBe('SPAN');
+    const broken = screen.getByText('missing').closest('a') as HTMLAnchorElement;
+    expect(broken.getAttribute('href')).toBe('#');
+    expect(broken.className).toContain('decoration-dotted');
+    expect(container.querySelector('a.mention')).toBeNull();
+  });
+
+  it('P-7: heading ids match the stored TOC anchors and the copy link sits inside its heading', () => {
+    const fixture = producerHtmlFixtures['P-7 headings'];
+    const { container } = renderPage(producerPage('P-7 headings'));
+    for (const entry of fixture.toc ?? []) {
+      const heading = container.querySelector(`[id="${CSS.escape(entry.anchorId)}"]`) as HTMLElement;
+      expect(heading).not.toBeNull();
+      expect(heading.closest('section')?.getAttribute('data-section-id')).toBe(entry.anchorId);
+      const copy = heading.querySelector('button') as HTMLButtonElement;
+      expect(copy).not.toBeNull();
+      expect(copy.className).not.toMatch(/-left-|absolute/);
+    }
+  });
+
+  it('P-8: the footnote label renders as a hidden heading with no copy link, and the reference and back reference link to each other', () => {
+    const { container } = renderPage(producerPage('P-8 footnotes (multiple references)'));
+    const label = container.querySelector('#footnote-label') as HTMLElement;
+    expect(label.className).toBe('sr-only');
+    expect(label.querySelector('button')).toBeNull();
+    const refs = Array.from(container.querySelectorAll('a[data-footnote-ref]'));
+    expect(refs.map((a) => a.id)).toEqual(['user-content-fnref-1', 'user-content-fnref-1-2', 'user-content-fnref-note']);
+    for (const backref of Array.from(container.querySelectorAll('a[data-footnote-backref]'))) {
+      const target = (backref.getAttribute('href') as string).slice(1);
+      expect(container.querySelector(`[id="${target}"]`)).not.toBeNull();
+    }
+  });
+
+  it('preview parity: the same producer input renders the same body markers through the preview component map', () => {
+    const fixture = producerHtmlFixtures['P-8 footnotes (golden corpus)'];
+    const { container } = renderPage(producerPage('P-8 footnotes (golden corpus)'));
+    const previewNode = renderMdastToReactNode(fixture.ast, {
+      sectionWrap: false,
+      components: previewComponents as unknown as Parameters<typeof renderMdastToReactNode>[1]['components'],
+    });
+    const preview = render(<>{previewNode}</>);
+    // Attribute selectors, not `#id`: the two renders share one document, and
+    // jsdom resolves an `#id` selector document-wide first.
+    for (const selector of ['a[data-footnote-ref]', '[id="footnote-label"].sr-only', 'li[id="user-content-fn-1"]', 'a[data-footnote-backref]']) {
+      expect(container.querySelector(selector), selector).not.toBeNull();
+      expect(preview.container.querySelector(selector), selector).not.toBeNull();
+    }
+  });
+
+  it('hosts: history, trash, portal and user pages render bodies only through PageContent, and only the shared helper converts AST to React', () => {
+    const root = path.resolve(__dirname, '../..');
+    const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
+    for (const host of ['components/page-view/page-view.tsx', 'components/page-list/page-list.tsx', 'app/(auth)/user/[username]/page.tsx']) {
+      expect(read(host)).toMatch(/<PageContent\b/);
+    }
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name !== '__fixtures__') walk(full);
+          continue;
+        }
+        if (!/\.(ts|tsx)$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) continue;
+        const text = fs.readFileSync(full, 'utf8');
+        if (/from 'hast-util-to-jsx-runtime'|from 'mdast-util-to-hast'/.test(text)) offenders.push(path.relative(root, full));
+      }
+    };
+    walk(root);
+    expect(offenders.sort()).toEqual(['components/editor/render-mdast.ts']);
+  });
+});
+
+describe('PageContent — URL hash resolution (RFC-0026 §13 H-5 / C-1)', () => {
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('a hash in the reserved generated-id range is never looked up', () => {
+    const spy = vi.spyOn(document, 'getElementById');
+    window.history.replaceState(null, '', '/page#_r_1_');
+    renderPage(producerPage('P-7 headings'));
+    expect(spy.mock.calls.some(([id]) => id === '_r_1_')).toBe(false);
+  });
+
+  it('a body heading with the hash id is the target; an application element with the same id is ignored', () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView });
+    const chrome = document.createElement('h2');
+    chrome.id = 'constructor';
+    document.body.prepend(chrome);
+    window.history.replaceState(null, '', '/page#constructor');
+    const { container } = renderPage(producerPage('P-7 headings'));
+    const calls = scrollIntoView.mock.contexts as HTMLElement[];
+    // The first element with that id in the document is the application's;
+    // the lookup is scoped to the body, so the body heading is the target.
+    const bodyHeading = container.querySelector('[data-crowi-content-boundary] [id="constructor"]');
+    expect(bodyHeading).not.toBeNull();
+    expect(calls).toContain(bodyHeading);
+    expect(calls).not.toContain(chrome);
+    chrome.remove();
+  });
+
+  it('an application section alias with no body heading of that name hands off to the registered section', async () => {
+    vi.useFakeTimers();
+    const { registerScrollTarget, SCROLL_TARGETS } = await import('@/lib/scroll-to-section');
+    const heading = document.createElement('h2');
+    const focus = vi.spyOn(heading, 'focus');
+    Object.defineProperty(heading, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    document.body.appendChild(heading);
+    const unregister = registerScrollTarget(SCROLL_TARGETS.COMMENTS, heading);
+    window.history.replaceState(null, '', `/page#${SCROLL_TARGETS.COMMENTS}`);
+    renderPage(producerPage('P-7 core'));
+    expect(focus).toHaveBeenCalled();
+    unregister();
+    heading.remove();
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+  });
+});
+
+function producerPage(name: keyof typeof producerHtmlFixtures, id = 'rev-p'): PageWithRevision {
+  return pageWithAst(producerHtmlFixtures[name].ast, id);
+}

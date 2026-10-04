@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { Role } from '@crowi/api-contract';
 import { AdminOperationPanel } from '@/components/admin/admin-operation-status';
@@ -36,6 +36,7 @@ type Runner = ReturnType<typeof useAdminOperationRunner>;
  * (admin) layout.
  */
 export default function AdminRolesPage() {
+  const newRoleNameId = useId();
   const [after, setAfter] = useState<string | undefined>(undefined);
   const { data, isLoading, error, refetch } = useAdminRoles({ after, limit: 100 });
   const runner = useAdminOperationRunner();
@@ -82,8 +83,8 @@ export default function AdminRolesPage() {
         <CardContent className="space-y-4">
           <form onSubmit={create} className="flex items-end gap-2">
             <div className="flex-1 space-y-1">
-              <Label htmlFor="new-role-name">{m['admin.roles.field_display_name']()}</Label>
-              <Input id="new-role-name" value={newName} onChange={(e) => setNewName(e.target.value)} />
+              <Label htmlFor={newRoleNameId}>{m['admin.roles.field_display_name']()}</Label>
+              <Input id={newRoleNameId} value={newName} onChange={(e) => setNewName(e.target.value)} />
             </div>
             <Button type="submit" disabled={runner.isPending || newName.trim().length === 0}>
               {m['admin.roles.create']()}
@@ -148,6 +149,8 @@ function RoleDetail({
   memberFlow: MemberChangeFlow;
   onDeleted: (roleId: string) => void;
 }) {
+  const displayNameId = useId();
+  const descriptionId = useId();
   // The edit compares against, and renames from, the Role as it was when the edit started. A reload that brings
   // in another administrator's rename must not turn an untouched name field into a rename back to the old name.
   const [base, setBase] = useState<RoleEditBase>(() => editBaseOf(role));
@@ -186,12 +189,12 @@ function RoleDetail({
         {!role.protected && (
           <form onSubmit={save} className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
-              <Label htmlFor="role-display-name">{m['admin.roles.field_display_name']()}</Label>
-              <Input id="role-display-name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+              <Label htmlFor={displayNameId}>{m['admin.roles.field_display_name']()}</Label>
+              <Input id={displayNameId} value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="role-description">{m['admin.roles.field_description']()}</Label>
-              <Input id="role-description" value={description} onChange={(e) => setDescription(e.target.value)} />
+              <Label htmlFor={descriptionId}>{m['admin.roles.field_description']()}</Label>
+              <Input id={descriptionId} value={description} onChange={(e) => setDescription(e.target.value)} />
             </div>
             <div className="flex gap-2 sm:col-span-2">
               <Button type="submit" disabled={runner.isPending}>
@@ -322,6 +325,7 @@ function useMemberChangeFlow(runner: Runner, open: (role: Role) => void) {
 }
 
 function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; flow: MemberChangeFlow }) {
+  const newMemberId = useId();
   const [after, setAfter] = useState<string | undefined>(undefined);
   const members = useAdminRoleMembers(role.membership === 'implicit-all' ? null : role.id, { after, limit: 100 });
   const [newUserId, setNewUserId] = useState('');
@@ -406,8 +410,8 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
 
       <form onSubmit={add} className="flex items-end gap-2">
         <div className="flex-1 space-y-1">
-          <Label htmlFor="new-member-id">{m['admin.roles.field_user_id']()}</Label>
-          <Input id="new-member-id" value={newUserId} onChange={(e) => setNewUserId(e.target.value)} />
+          <Label htmlFor={newMemberId}>{m['admin.roles.field_user_id']()}</Label>
+          <Input id={newMemberId} value={newUserId} onChange={(e) => setNewUserId(e.target.value)} />
         </div>
         <Button type="submit" disabled={runner.isPending}>
           {m['admin.roles.add_member']()}
@@ -454,6 +458,8 @@ function UsageSection({ role }: { role: Role }) {
 }
 
 function ExternalKeysSection({ role, runner }: { role: Role; runner: Runner }) {
+  const providerId = useId();
+  const externalIdFieldId = useId();
   // Cursors of the pages walked so far; the last one is the page shown. Every mapping of the Role is reachable page by page.
   const [cursors, setCursors] = useState<string[]>([]);
   const keys = useAdminRoleExternalKeys(role.id, { after: cursors[cursors.length - 1], limit: 100 });
@@ -514,12 +520,12 @@ function ExternalKeysSection({ role, runner }: { role: Role; runner: Runner }) {
       </div>
       <form onSubmit={set} className="grid gap-2 sm:grid-cols-3">
         <div className="space-y-1">
-          <Label htmlFor="external-provider">{m['admin.roles.field_provider']()}</Label>
-          <Input id="external-provider" value={provider} onChange={(e) => setProvider(e.target.value)} />
+          <Label htmlFor={providerId}>{m['admin.roles.field_provider']()}</Label>
+          <Input id={providerId} value={provider} onChange={(e) => setProvider(e.target.value)} />
         </div>
         <div className="space-y-1">
-          <Label htmlFor="external-id">{m['admin.roles.field_external_id']()}</Label>
-          <Input id="external-id" value={externalId} onChange={(e) => setExternalId(e.target.value)} />
+          <Label htmlFor={externalIdFieldId}>{m['admin.roles.field_external_id']()}</Label>
+          <Input id={externalIdFieldId} value={externalId} onChange={(e) => setExternalId(e.target.value)} />
         </div>
         <div className="flex items-end gap-2">
           <Button type="submit" disabled={runner.isPending}>

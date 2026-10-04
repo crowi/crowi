@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -34,6 +34,7 @@ function parentPathOf(path: string): string {
 export function DeletePageDialog({ pageId, pagePath, revisionId, open, onOpenChange }: DeletePageDialogProps) {
   const router = useRouter();
   const [completely, setCompletely] = useState(false);
+  const completelyId = useId();
   const { mutate, isPending, isError, error, reset } = useDeletePage();
 
   const handleConfirm = () => {
@@ -73,14 +74,14 @@ export function DeletePageDialog({ pageId, pagePath, revisionId, open, onOpenCha
 
         <div className="flex items-center gap-2 py-2">
           <input
-            id="delete-page-completely"
+            id={completelyId}
             type="checkbox"
             checked={completely}
             onChange={(e) => setCompletely(e.target.checked)}
             disabled={isPending}
             className="h-4 w-4 rounded border-input"
           />
-          <label htmlFor="delete-page-completely" className="text-sm">
+          <label htmlFor={completelyId} className="text-sm">
             {m['page.delete.completely_label']()}
           </label>
         </div>

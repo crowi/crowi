@@ -143,7 +143,7 @@ describe('MarkdownTableFullscreen — Dialog sizing and accessible name', () => 
     expect(dialogContent.contains(title)).toBe(true);
   });
 
-  it('gives the Dialog scroll container min-h-0 flex-1 overflow-auto, the crowi-prose scope, and pt-10 close-button clearance', () => {
+  it('gives the Dialog scroll container min-h-0 flex-1 overflow-auto and the crowi-prose scope inside the expanded body boundary, with the close button in a reserved strip outside it', () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: expandLabel }));
 
@@ -158,7 +158,12 @@ describe('MarkdownTableFullscreen — Dialog sizing and accessible name', () => 
     expect(scrollContainer.className).not.toContain('overflow-x-auto');
     expect(scrollContainer.className).toContain('px-4');
     expect(scrollContainer.className).toContain('pb-4');
-    expect(scrollContainer.className).toContain('pt-10');
+    const boundary = scrollContainer.parentElement as HTMLElement;
+    expect(boundary.getAttribute('data-crowi-content-boundary')).toBe('expanded');
+    // The reserved strip sits before the boundary, not inside it.
+    const strip = boundary.previousElementSibling as HTMLElement;
+    expect(strip.className).toContain('h-10');
+    expect(screen.getByRole('button', { name: 'Close' }).closest('[data-crowi-content-boundary]')).toBeNull();
   });
 });
 
@@ -202,18 +207,11 @@ describe('MarkdownTableFullscreen — horizontal scroll handoff (AC: scrollLeft)
   });
 });
 
-describe('MarkdownTableFullscreen — own-attribute affordance suppression', () => {
-  it('skips the toolbar entirely for a table with a boolean hidden prop', () => {
-    const { container } = render(<Harness hidden />);
-    expect(container.querySelector('button')).toBeNull();
-  });
-
-  it('skips the toolbar entirely for a table with an own contentEditable prop', () => {
-    const { container } = render(<Harness contentEditable="" />);
-    expect(container.querySelector('button')).toBeNull();
-  });
-
-  it('still renders the toolbar for an ordinary table with none of the suppression attributes', () => {
+describe('MarkdownTableFullscreen — toolbar', () => {
+  // The table's own `hidden` / `contenteditable` never reach this component:
+  // the body policy (RFC-0026 §13 H-2) removes them before render, so there
+  // is no author attribute left to suppress the affordance with.
+  it('renders the toolbar for an ordinary table', () => {
     const { container } = render(<Harness />);
     expect(container.querySelector('button')).not.toBeNull();
   });

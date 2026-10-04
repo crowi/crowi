@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { type TocEntryResponse, stripKnownHtmlTags } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { cn } from '@/lib/utils';
+import { isReservedChromeId } from '@/components/editor/sanitize-page-html';
+import { findPageContentElementById } from '@/components/page-view/page-content-boundary';
 
 interface PageTocProps {
   toc: TocEntryResponse[];
@@ -36,13 +38,21 @@ export function useTocScrollSpy(toc: TocEntryResponse[]): string | null {
     type Cached = { id: string; top: number };
     let offsets: Cached[] = [];
 
+    // Document coordinates from the bounding rect: the body boundary's
+    // layout containment makes it the headings' offsetParent, so
+    // `offsetTop` would be relative to the body box, not the page.
+    // Anchors are looked up inside the page body only, and anchors in the
+    // reserved generated-id range never exist there (the body policy drops
+    // them), so they are not looked up at all.
     const measure = () => {
       offsets = toc
         .map((entry) => {
-          const el = document.getElementById(entry.anchorId);
-          return el ? { id: entry.anchorId, top: el.offsetTop } : null;
+          if (isReservedChromeId(entry.anchorId)) return null;
+          const el = findPageContentElementById(entry.anchorId);
+          return el ? { id: entry.anchorId, top: el.getBoundingClientRect().top + window.scrollY } : null;
         })
-        .filter((x): x is Cached => x !== null);
+        .filter((x): x is Cached => x !== null)
+        .sort((a, b) => a.top - b.top);
     };
 
     const compute = () => {
@@ -108,6 +118,22 @@ export function TocList({ toc, activeId, onNavigate }: { toc: TocEntryResponse[]
         // visible label is clean while `href`/scroll-spy keep using the
         // server-generated `anchorId` (never re-slugged here).
         const label = stripKnownHtmlTags(entry.text);
+        // A reserved-range anchor has no body target (the body policy
+        // drops it), so it is listed without a link rather than pointing
+        // a hash at an application element.
+        if (isReservedChromeId(entry.anchorId)) {
+          return (
+            <li key={entry.anchorId}>
+              <span
+                className="-ml-px block truncate border-l border-transparent py-1 pr-2 leading-snug text-muted-foreground"
+                style={{ paddingLeft: `${indent * 0.75 + 0.75}rem` }}
+                title={label}
+              >
+                {label}
+              </span>
+            </li>
+          );
+        }
         return (
           <li key={entry.anchorId}>
             <a

@@ -4,7 +4,7 @@ import type { PageWithRevision } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { AlertCircle, ArrowRight, ExternalLink, Loader2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { type RefObject, useId, useMemo, useRef, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -51,6 +51,9 @@ function validateNewPath(path: string): PathValidation {
  */
 export function RenameDialog(props: RenameDialogProps) {
   const { open, onOpenChange } = props;
+  // The new-path input is reached through this ref, never a document id: a
+  // page body heading may carry any id, and focus must land on this field.
+  const newPathInputRef = useRef<HTMLInputElement | null>(null);
   // Select only the last path segment (the page name) on open, so the user can
   // retype the leaf without disturbing the parent path — like renaming a file in
   // an editor. Two Radix FocusScope behaviours fight this and both must be
@@ -72,7 +75,7 @@ export function RenameDialog(props: RenameDialogProps) {
     const start = stripped.lastIndexOf('/') + 1;
     const end = stripped.length;
     requestAnimationFrame(() => {
-      const el = document.getElementById('rename-new-path') as HTMLInputElement | null;
+      const el = newPathInputRef.current;
       if (!el) return;
       el.focus();
       el.setSelectionRange(start, end);
@@ -91,9 +94,15 @@ export function RenameDialog(props: RenameDialogProps) {
       <DialogContent className="sm:max-w-2xl" onOpenAutoFocus={focusAndSelectLeaf}>
         {open &&
           (props.page ? (
-            <RenameDialogForm basePath={props.page.path} pageId={props.page._id} revisionId={props.page.revision?._id} onOpenChange={onOpenChange} />
+            <RenameDialogForm
+              basePath={props.page.path}
+              pageId={props.page._id}
+              revisionId={props.page.revision?._id}
+              onOpenChange={onOpenChange}
+              newPathInputRef={newPathInputRef}
+            />
           ) : (
-            <RenameDialogForm basePath={props.folderPath} isFolder onOpenChange={onOpenChange} />
+            <RenameDialogForm basePath={props.folderPath} isFolder onOpenChange={onOpenChange} newPathInputRef={newPathInputRef} />
           ))}
       </DialogContent>
     </Dialog>
@@ -110,9 +119,14 @@ interface RenameDialogFormProps {
   /** True when renaming a portal-less folder (always a subtree move by path). */
   isFolder?: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Owned by `RenameDialog`, which focuses and selects the leaf on open. */
+  newPathInputRef: RefObject<HTMLInputElement | null>;
 }
 
-function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOpenChange }: RenameDialogFormProps) {
+function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOpenChange, newPathInputRef }: RenameDialogFormProps) {
+  const currentPathId = useId();
+  const newPathId = useId();
+  const includeDescendantsId = useId();
   const router = useRouter();
   const renameMutation = useRenamePage();
   const renameSubtreeMutation = useRenameSubtree();
@@ -314,14 +328,15 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
       )}
 
       <div className="space-y-2">
-        <Label htmlFor="rename-current-path">{m['page.rename.current_path']()}</Label>
-        <Input id="rename-current-path" value={basePath} readOnly className="font-mono text-sm bg-muted" />
+        <Label htmlFor={currentPathId}>{m['page.rename.current_path']()}</Label>
+        <Input id={currentPathId} value={basePath} readOnly className="font-mono text-sm bg-muted" />
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="rename-new-path">{m['page.rename.new_path']()}</Label>
+        <Label htmlFor={newPathId}>{m['page.rename.new_path']()}</Label>
         <Input
-          id="rename-new-path"
+          ref={newPathInputRef}
+          id={newPathId}
           value={newPath}
           onChange={(event) => setNewPath(event.target.value)}
           disabled={isSubmitting}
@@ -350,13 +365,13 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
         <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-0.5">
-              <Label htmlFor="rename-include-descendants" className="text-sm font-medium">
+              <Label htmlFor={includeDescendantsId} className="text-sm font-medium">
                 {m['page.rename.include_descendants']()}
               </Label>
               <p className="text-xs text-muted-foreground">{m['page.rename.descendants_count']({ count: descendantCount })}</p>
             </div>
             <Switch
-              id="rename-include-descendants"
+              id={includeDescendantsId}
               checked={includeDescendants}
               onCheckedChange={setIncludeDescendants}
               disabled={isSubmitting}

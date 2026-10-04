@@ -225,7 +225,9 @@ describe('AdminRolesPage', () => {
     expect((api.rolePut.mock.calls[0][0] as { json: Record<string, unknown> }).json).toEqual({ description: 'notes' });
 
     // After its own success the edit starts again from what the server stored: a rename now names that identity.
-    const nameField = () => document.getElementById('role-display-name') as HTMLInputElement;
+    // The create form above shares the label; the role's own field is the last one. Found through its label, not a
+    // fixed document id: the field ids are generated per instance (RFC-0026 §13 C-1).
+    const nameField = () => screen.getAllByLabelText(m['admin.roles.field_display_name']()).at(-1) as HTMLInputElement;
     await waitFor(() => expect(nameField()).toHaveValue('Writers'));
     fireEvent.change(nameField(), { target: { value: 'Authors' } });
     api.rolePut.mockImplementationOnce(() => respond(409, { error: { code: 'ROLE_NAME_STALE', message: 'stale', details: {} } }));
