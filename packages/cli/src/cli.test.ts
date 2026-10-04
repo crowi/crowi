@@ -312,6 +312,29 @@ describe('RFC-0020 §7 — content_type / --type (create, update, edit, get)', (
     });
   });
 
+  describe('create --grant 4が409で失敗し成功表示しない、grant省略は成功', () => {
+    it('fails with the conflict exit and the server code when a private initial grant is refused, printing no success', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(409, { error: { code: 'AUTHORIZATION_FROZEN', message: 'Authorization changes are frozen' } }));
+      const caught = await build()
+        .parseAsync(['create', '/a', '--grant', '4', '-m', 'secret'], { from: 'user' })
+        .catch((err: unknown) => err);
+      expect(caught).toBeInstanceOf(CliError);
+      expect({ exitCode: (caught as CliError).exitCode, status: (caught as CliError).status, apiCode: (caught as CliError).apiCode }).toEqual({
+        exitCode: EXIT.CONFLICT,
+        status: 409,
+        apiCode: 'AUTHORIZATION_FROZEN',
+      });
+      expect(stdout.mock.calls.map((call) => String(call[0])).join('')).toBe('');
+    });
+
+    it('creates the page and reports it when the grant is omitted', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/a', revision: { _id: 'r1' } } }));
+      await build().parseAsync(['create', '/a', '-m', 'open'], { from: 'user' });
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ path: '/a', body: 'open' });
+      expect(stdout.mock.calls.map((call) => String(call[0])).join('')).toContain('/a');
+    });
+  });
+
   describe('create --type / update --type validation (AC-CL-5)', () => {
     it.each(['create', 'update'])('%s --type bogus fails with EXIT.INVALID before any request', async (cmd) => {
       const args = cmd === 'create' ? ['create', '/a', '--type', 'bogus', '-m', 'x'] : ['update', '/a', '--type', 'bogus', '-m', 'x'];
