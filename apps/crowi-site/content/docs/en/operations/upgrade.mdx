@@ -102,7 +102,7 @@ crowi-admin page-history repair --transitions
 
 Do not switch the stage while an unfinished page move remains. Once the repair is done, continue with step 4 onward (`migrate plan` → `migrate apply` → `migrate status` → start). Running old and new builds side by side by skipping these steps leaves problems that only the procedure itself avoids.
 
-One of this stage's checks, the creation prerequisite (`creation-protocol`), now holds: moving, trashing, restoring and permanently deleting pages run on the new procedure. Another check (`user-pinned-writers-interlocked`) still does not hold until every write that touches page permissions does, so the current build cannot enable page-marker-producers yet; `crowi-admin migrate plan` shows the reason.
+One of this stage's checks, the creation prerequisite (`creation-protocol`), holds: moving, trashing, restoring and permanently deleting pages run on the new procedure. Every write that touches page permissions now does too (`user-pinned-writers-interlocked`), so this build can enable page-marker-producers. When a prerequisite does not hold, `crowi-admin migrate plan` shows the reason.
 
 ### Pages waiting to be created
 
@@ -230,6 +230,156 @@ Not every repair finishes within one restart. When the target operation's notifi
 
 Nothing in the application proves that everything is stopped. A replica left running, or database tooling run at the same time, can still write to the same target; that window is avoided by following the procedure.
 
+### Migrating existing permissions and switching the authority
+
+Once the third stage (model-authority) is on, every read, list, count, search, notification, body, attachment and revision read, every change and real-time co-editing is decided by the page access policies. Before that, the existing page visibility (`grant` and `grantedUsers`) is carried over to policies, and a period follows in which the old and new decisions are compared. The authority has four states and only moves forward (apart from the rollback described below).
+
+| State | Decided by | Changing legacy visibility |
+| --- | --- | --- |
+| `legacy` | the legacy visibility | allowed |
+| `compare` | the legacy visibility; the new decision is computed alongside and only its differences are logged | allowed |
+| `frozen` | the legacy visibility | refused (409 `AUTHORIZATION_FROZEN`); no new page can be created either |
+| `model` | the page access policies | refused; change a page's permissions in its permission panel |
+
+Every migration below is applied by ID, one at a time, while everything is stopped. A bare `crowi-admin migrate apply` and the boot never run them. Each one checks its own prerequisites and, applied out of order, fails without writing anything.
+
+| Order | Migration ID | What it does |
+| --- | --- | --- |
+| 90 | `authorization-backfill` | carries the legacy visibility over to policies and link claims |
+| 91 | `authorization-compare` | after reconciling the migration and rebuilding search, moves `legacy` to `compare` |
+| 92 | `authorization-freeze` | moves `compare` to `frozen` |
+| 93 | `authorization-prepare-cutover` | migrates, reconciles, rebuilds search and reconciles again, then records the cutover evidence |
+| 102 | `authorization-enable-model-authority` | enables the third stage (the evidence above is one of its prerequisites) |
+| 103 | `authorization-cutover` | moves `frozen` to `model` |
+
+The legacy visibility carries over as follows.
+
+| Legacy `grant` | Policy | Link claims |
+| --- | --- | --- |
+| unset, `null`, `0` or public | `everyone` role: manage | none |
+| only me, or specified users | the creator and everyone in `grantedUsers`: manage | none |
+| anyone with the link | the creator: manage; link claimants: edit | everyone in `grantedUsers` except the creator has claimed the page |
+
+On an "anyone with the link" page, existing members other than the creator move from manage down to edit. Every other visibility is kept as it was. A user who is suspended, deleted or awaiting approval, and an ID whose user row is gone, keep the same ID at the same level (that user can do nothing until they can act again, and gets the same access back if the same ID is properly reactivated). Trashed pages and redirects carry over according to their own visibility.
+
+After the switch, being an administrator or the creator alone gives no access to a page. Only what a policy grants applies.
+
+#### First stop: migrating and starting the comparison
+
+1. Take a [backup](./backup).
+2. Stop every api replica and worker, and any automatic restart by an orchestrator or process manager.
+3. Use a CLI from the same build, with the same plugins and the same database settings as the replicas, one process at a time.
+4. Confirm with `crowi-admin migrate plan` that the two earlier stages (`authorization-enable-revision-staging`, then `authorization-enable-page-marker-producers`) are enabled, in that order. If not, enable them one at a time with the procedure above.
+5. Finish leftover work. Repeat until the exit code is 0 (see "Finishing leftover work" below).
+
+   ```bash
+   crowi-admin access sweep --json
+   ```
+
+6. Check the pages that would be left without a manager (see "Pages without a manager" below).
+
+   ```bash
+   crowi-admin access backfill --dry-run --json
+   ```
+
+7. Run `crowi-admin migrate apply --id authorization-backfill`. It fails while differences remain, and shows their counts and up to 20 IDs.
+8. Run `crowi-admin migrate apply --id authorization-compare`. It reconciles the migration, rebuilds search and reconciles again before moving to `compare`.
+9. Start every replica with the same build, and restore automatic restarts.
+
+#### The comparison period
+
+During `compare`, replicas answer with the legacy visibility, compute the same request with the new decision, and log any difference (`crowi:authorization:cutover-compare`). Responses, notification delivery and writes are not affected. A record holds only the surface, the permission level, a category, the page and user IDs, both decisions and counts — no path, body, role name or user name. One decision records at most 20 IDs.
+
+| Category | Meaning | Action |
+| --- | --- | --- |
+| `denial-shape` | both refuse (they differ only in hidden versus forbidden) | none |
+| `restricted-manage-downgrade` | on an "anyone with the link" page, someone other than the creator moves from manage to edit | none (by design) |
+| `redirect-target-denied` | the redirect's target cannot be read | none (by design) |
+| `legacy-history-pending` | only a page-move marker holds the legacy decision at pending | while stopped, `crowi-admin page-history repair --transitions` |
+| `backfill-required` | the page's pointer, policy or link claims are not what the migration produces | while stopped, run `authorization-backfill` (and the rebuild) again |
+| `search-recheck-required` | a difference in search results that the database state does not explain | while stopped, rebuild search and observe again |
+| `unexpected` | no category explains it | investigate |
+| `shadow-unavailable` | the new decision could not be computed | investigate |
+
+Pages added or visibility changed after the comparison started, and search updates that are behind, also show up as differences. The final stop migrates, reconciles and rebuilds search again. The comparison log does not replace the reconciliation.
+
+#### Final stop: switching
+
+1. Take a [backup](./backup). This backup is what you restore if the switch is interrupted.
+2. Stop every api replica and worker, and automatic restarts.
+3. Repeat `crowi-admin access sweep --json` until the exit code is 0.
+4. Run `crowi-admin migrate apply --id authorization-freeze`. It fails without changing the state while visibility cannot be read, data is over a limit, work is left or a page without a manager has not been confirmed.
+5. Run `crowi-admin migrate apply --id authorization-prepare-cutover`. It migrates, reconciles, rebuilds search and reconciles again, and records the cutover evidence only when both reconciliations agree.
+6. Run `crowi-admin migrate apply --id authorization-enable-model-authority`.
+7. In a separate CLI process, run `crowi-admin migrate apply --id authorization-cutover`. It checks the evidence and the reconciliation again before moving to `model`.
+8. Confirm with `crowi-admin migrate status` and `crowi-admin migrate plan` that the state is `model`.
+9. Start every replica with the same build, and restore automatic restarts.
+10. Check reading, listing, search, editing and link claims as a creator, a member, a third party and an administrator.
+
+A replica does not start when the state and the third stage disagree (`model` with the third stage off, or the third stage on without `model`). The CLI also runs on `frozen` with the third stage on, so that an interrupted switch can be resumed.
+
+#### Finishing leftover work
+
+`crowi-admin access sweep` moves leftover permission operations, markers, page creations, search work and page-history moves forward once each, through their own procedures, and shows what is still left as fixed codes. It never takes over work whose lease has not expired. Exit code 2 means something is left; run it again after a while. With Redis configured, this CLI connects to Redis to deliver notifications.
+
+- A page creation that was accepted but not published is resumed by its author, or cancelled by an administrator with `crowi-admin access cancel-creation <pageId>`. A published one cannot be cancelled. A creation whose parent's permissions changed (`CREATION_SCOPE_CHANGED`) is neither published nor cancelled automatically.
+- Held search work is released with the steps in "The search work queue" above; time alone never releases it. When you cannot confirm that the search engine has no request in flight, switch to a new index and release it with `--isolated-index`. If that cannot be confirmed either, the switch cannot go ahead while the work stays held.
+
+#### Search
+
+| Search setup | During the switch |
+| --- | --- |
+| Elasticsearch / OpenSearch | builds a new index, and switches the alias only after every page write was accepted and the refresh finished on every shard. A failure part-way leaves the alias where it was and fails the switch |
+| MongoDB | searches the database directly, so nothing is rebuilt |
+| No search | search stays unavailable |
+
+The switch stops when the configured search engine is not running, not ready, or cannot filter by permissions. Start and configure the search engine you intend to use before switching. An index left behind by a failed rebuild is not used: confirm it is not referenced while stopped, delete it, and run the rebuild again. If you change the search engine, alias or settings after `authorization-prepare-cutover`, start again from `authorization-prepare-cutover`.
+
+#### Data over a limit
+
+A policy holds up to 256 bindings, and a user up to 512 link claims. Data over a limit is not cut: the migration stops and shows the page or user IDs and the counts.
+
+1. If the third stage is off, return to `legacy` with the rollback below and start the same build.
+2. Take a backup and save the list of IDs.
+3. Decide which members and link participants to keep, and tidy the legacy visibility. For old data you cannot remove one by one in the UI, with every replica stopped, run in mongosh only a `$set: { grantedUsers: <the users to keep> }` whose filter matches both the page's `_id` and the `grant` and `grantedUsers` you checked, and confirm that `matchedCount` is 1 and the value read back. Do not change the creator, the body or revisions. For a user over 512, decide which pages to keep and remove the user only from the `grantedUsers` of the other "anyone with the link" pages.
+4. For a page whose creator is missing or whose IDs are broken, restore the correct visibility from a backup; never invent an ID.
+5. Start again from the first stop.
+
+The migration never makes a page public, removes an active member or withdraws a link participation on its own.
+
+#### Pages without a manager
+
+A page whose migrated policy would leave no active user able to manage it (its creator is suspended, for example) is not migrated without a confirmation.
+
+1. Run `crowi-admin access backfill --dry-run --json` and note the page ID and digest of each page that needs a confirmation. It writes nothing.
+2. For the pages that may be migrated as they are, write a JSON file of the form `[{ "pageId": "...", "digest": "...", "reason": "no-actionable-manager" }]`.
+3. While stopped, run `crowi-admin access backfill --confirmations confirm.json --json`. It fails without writing anything when an ID or digest does not match the current data, an entry is duplicated, or the reason differs.
+
+To add a manager after the switch, with every replica stopped, use `add-manager` of `crowi-admin access-repair` (see "Repairing what the recovery listing reports" above). Check the policy ID, its revision and the principal to add with `access-repair preview --request-file <json> --actor-user-id <id>`, then pass the checked request file to `access-repair apply --request-file <json> --actor-user-id <id> --idempotency-key <key> --maintenance --confirm-quiesced`.
+
+#### When it is interrupted
+
+- Fix the cause of a failed migration and run the same ID again. What already finished is checked and skipped.
+- While the third stage is off (`compare` or `frozen`), you can return to `legacy`. Check the current version with `crowi-admin migrate plan`, then run the following. The recorded evidence is discarded. Stages you enabled earlier stay enabled.
+
+  ```bash
+  crowi-admin access rollback --expected-version <version> --json
+  ```
+
+  Start the same build in `legacy`, tidy the legacy visibility, and start again from the first stop.
+- After the third stage is enabled (`frozen` with the third stage on), replicas do not start; use the CLI only. If the evidence is valid, run `authorization-cutover` again. If the evidence is stale or incomplete, run `authorization-prepare-cutover` again. It does not migrate this time, and records new evidence only when the first reconciliation finds no difference, the search rebuild succeeds, and the last reconciliation finds no difference and agrees with the first. If a reconciliation finds a difference, the state is too broken for it to run, or running it again does not get there, keep everything stopped and restore the backup taken in step 1 of the final stop. The third stage cannot be turned off and the migration cannot be rewritten.
+- When a user's relation rows disagree with the user's state at the same generation or newer, or link-claim rows exist for a user with no state, the reconciliation stops. Running `authorization-backfill` again does not fix it. Keep everything stopped and restore a consistent backup (while the third stage is off you can also roll back to `legacy` to investigate).
+
+#### After the switch
+
+- The API that changes legacy visibility (`PUT /api/pages/grant`) returns 409 `AUTHORIZATION_FROZEN`. Change a page's permissions in its permission panel.
+- A new page created with no visibility, or with public, inherits its parent's policy. A creation that asks for only me, specified users or anyone with the link returns 409.
+- Link claims keep working.
+- Fix problems after the switch by moving forward, with `crowi-admin access-repair` and a search rebuild. Going back to an earlier build or an earlier search index, turning the third stage off, or leaving `model` is not possible.
+- A process you forgot to stop, or a hand edit of the database or the search engine after the evidence was recorded, is not detected by the application. Avoid both through the procedure.
+
+For plugin authors: the Page model a plugin receives is the server's fixed read view, and after the switch it refuses generic writes. Whether everyone may read a page is the server's decision, which the plugin context answers; do not derive it from the page's visibility (`grant`).
+
 ### When it fails
 
 When a prerequisite does not hold or the previous stage is not enabled, the migration fails without writing anything. Fix the reason it reports and run the same ID again. Stages that already succeeded stay enabled; a re-run never changes them.
@@ -238,7 +388,7 @@ When a prerequisite does not hold or the previous stage is not enabled, the migr
 
 When you change the plugin set or update the build after enabling a stage, run `crowi-admin migrate plan` with a CLI from the new build and plugin set before starting the replicas, and confirm that the prerequisites of every enabled stage still hold.
 
-There is no procedure that turns an enabled stage back off. When you roll back, do not go back to a build older than the release in which you enabled a stage: that build has no code that handles the enabled stage.
+There is no procedure that turns an enabled stage back off (rolling the authority state back is limited to what "When it is interrupted" above describes). When you roll back, do not go back to a build older than the release in which you enabled a stage: that build has no code that handles the enabled stage.
 
 ## Next steps
 
