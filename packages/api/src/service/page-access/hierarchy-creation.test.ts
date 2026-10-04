@@ -399,8 +399,8 @@ describe('hierarchy creation — isolation, intersections and recovery (AC-10 / 
 
     it('keeps a creation whose publication answer was lost, and the same id resumes it', async () => {
       const pageId = await createPending('/c10/unknown', actor._id);
-      const { PageWriteIndeterminateError } = await import('src/service/page-authorization-write');
-      jest.spyOn(crowi.model('Page'), 'pushRevision').mockRejectedValueOnce(new PageWriteIndeterminateError());
+      const writeModule = await import('src/service/page-authorization-write');
+      jest.spyOn(writeModule, 'commitContentPointerWrite').mockRejectedValueOnce(new writeModule.PageWriteIndeterminateError());
       expect(await finishAs(pageId)).toEqual({ kind: 'pending', pageId, code: 'indeterminate' });
       expect(await pages().countDocuments({ _id: pageId })).toBe(1);
       expect((await finishAs(pageId)).kind).toBe('created');
@@ -722,5 +722,91 @@ describe('hierarchy creation — isolation, intersections and recovery (AC-10 / 
       expect(await listPreparedCreations(crowi, { limit: 10 })).toEqual({ count: 1, pageIds: [hexOf(prepared)] });
       expect((await pages().findOne({ _id: cancelled }))?.creationReceipt?.state).toBe('cancelled');
     });
+  });
+});
+
+describe('closedで公開がpublication site writer経由、profile keyの完全一致、outbox検査が書込み前でsequenceが後、path conflict/denied/conflict/indeterminateの写像は不変', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const mongoose = require('mongoose') as typeof import('mongoose');
+  const boundary = require('src/models/page-write-boundary') as typeof import('src/models/page-write-boundary');
+  const outbox = require('src/service/page-history/pending-entry-shape') as typeof import('src/service/page-history/pending-entry-shape');
+  const sequence = require('src/service/page-history/content-sequence') as typeof import('src/service/page-history/content-sequence');
+  const writeModule = require('src/service/page-authorization-write') as typeof import('src/service/page-authorization-write');
+  const registry = require('./page-write-registry') as typeof import('./page-write-registry');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  let actor: { _id: Types.ObjectId };
+  let other: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    actor = await makeUser(crowi);
+    other = await makeUser(crowi);
+    await enableArmsForTest('page-marker-producers');
+  });
+
+  afterEach(async () => {
+    boundary.setPageWriteBoundaryMode(crowi, 'compatibility');
+    jest.restoreAllMocks();
+    await crowi.drainSideEffects();
+    await pages().deleteMany({ path: { $regex: '^/c34' } });
+    await resetArmsForTest();
+  });
+
+  const finish = (pageId: Types.ObjectId) => finishHierarchyCreation(crowi, { pageId, requester: { kind: 'author', actorId: actor._id } });
+
+  it('publishes through its own site with exactly the publication profile, after the outbox check and before the sequence', async () => {
+    const pageId = await createPending('/c34/publish', actor._id);
+    boundary.setPageWriteBoundaryMode(crowi, 'closed');
+    const order: string[] = [];
+    const raw = mongoose.model('Page');
+    const realUpdate = raw.updateOne.bind(raw);
+    let publication: Record<string, unknown> | null = null;
+    jest.spyOn(raw, 'updateOne').mockImplementation(((filter: unknown, update: { $set?: Record<string, unknown> }) => {
+      if (update?.$set && 'creationReceipt.state' in update.$set) {
+        order.push('publication');
+        publication = update.$set;
+      }
+      return realUpdate(filter as never, update as never);
+    }) as never);
+    const realOutbox = outbox.assertOutboxAllowsContentSave;
+    jest.spyOn(outbox, 'assertOutboxAllowsContentSave').mockImplementation(async (...args) => {
+      order.push('outbox');
+      return realOutbox(...args);
+    });
+    const realSequence = sequence.allocateContentSequence;
+    jest.spyOn(sequence, 'allocateContentSequence').mockImplementation(async (...args) => {
+      order.push('sequence');
+      return realSequence(...args);
+    });
+
+    expect(await finish(pageId)).toMatchObject({ kind: 'created', pageId });
+    expect(order).toEqual(['outbox', 'publication', 'sequence']);
+    expect(Object.keys(publication ?? {}).sort()).toEqual([...registry.PAGE_CREATION_PUBLICATION_PROFILE].sort());
+    expect(await pages().findOne({ _id: pageId })).toMatchObject({ path: '/c34/publish', creationReceipt: { state: 'published' } });
+  });
+
+  it('maps a lost path, a refusal, a lost race and an unknown answer exactly as before, with the view closed', async () => {
+    boundary.setPageWriteBoundaryMode(crowi, 'closed');
+    const conflicted = await createPending('/c34/conflict', actor._id);
+    boundary.setPageWriteBoundaryMode(crowi, 'compatibility');
+    await crowi.model('Page').createPage('/c34/conflict', 'taken', (await crowi.model('User').findById(other._id)) as never, {
+      creation: { kind: 'user', actorId: other._id },
+    });
+    boundary.setPageWriteBoundaryMode(crowi, 'closed');
+    expect(await finish(conflicted)).toEqual({ kind: 'path-conflict', pageId: conflicted });
+
+    const denied = await createPending('/c34/denied', actor._id);
+    jest.spyOn(writeModule, 'commitContentPointerWrite').mockRejectedValueOnce(new writeModule.ProtectedPageWriteDeniedError('deny-hidden'));
+    expect(await finish(denied)).toMatchObject({ kind: 'denied', pageId: denied });
+
+    const raced = await createPending('/c34/raced', actor._id);
+    jest.spyOn(writeModule, 'commitContentPointerWrite').mockRejectedValue(new protectedWrite.ProtectedPageWriteConflictError({ code: 'page-write-conflict' }));
+    expect(await finish(raced)).toEqual({ kind: 'pending', pageId: raced, code: 'contended' });
+    jest.restoreAllMocks();
+
+    const unknown = await createPending('/c34/unknown', actor._id);
+    jest.spyOn(writeModule, 'commitContentPointerWrite').mockRejectedValueOnce(new writeModule.PageWriteIndeterminateError());
+    expect(await finish(unknown)).toEqual({ kind: 'pending', pageId: unknown, code: 'indeterminate' });
+    for (const id of [conflicted, denied, raced, unknown]) expect((await pages().findOne({ _id: id }))?.creationReceipt?.state).toBe('prepared');
+    expect((await finish(unknown)).kind).toBe('created');
   });
 });

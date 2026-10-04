@@ -23,6 +23,7 @@ import {
   PAGE_CREATION_PUBLICATION_PROFILE,
   PAGE_WRITE_COMMANDS,
   PAGE_WRITE_DELEGATES,
+  deriveLiveCommandStatics,
   PAGE_WRITE_SITES,
   type PageWriteSite,
   PINNED_PAGE_FIELDS,
@@ -367,31 +368,28 @@ describe('Page write and Revision read registry gate', () => {
   it('classifies the live runner raw driver dedup literal tables local pages alias create and compaction sites', () => {
     const keys = registryKeys(PAGE_WRITE_SITES);
     const discovered = new Set(pageScan.discovered.map((site) => site.key));
+    for (const key of ['packages/api/src/models/page.ts#createDraftPage:create', 'packages/api/src/models/page.ts#createPage:create']) {
+      expect({ key, discovered: discovered.has(key), registered: keys.has(key) }).toEqual({ key, discovered: true, registered: true });
+    }
+    // The runner's Yjs invalidation, the handler's own draft insert, the collab checkpoint's raw update and the raw
+    // maintenance writes of the migrations and the dedup are gone and stay registered as tombstones.
     for (const key of [
+      'packages/api/src/migration/runner.ts#buildContext.invalidateYjsPersistence:updateMany',
+      'packages/api/src/hono/handlers/draft.ts#registerDraftRoutes:create',
+      'packages/collab/src/persist-yjs-state.ts#persistYjsState:updateOne',
       'packages/api/src/migration/migrations/page-status-default.ts#fn:updateMany',
+      'packages/api/src/migration/migrations/collab-lifecycle-version.ts#fn:updateMany',
       'packages/api/src/migration/migrations/relocate-reserved-api-paths.ts#fn:updateOne',
       'packages/api/src/migration/migrations/page-liker-seenusers-to-relations.ts#fn:updateMany-unset-liker-seenUsers',
       'packages/api/src/util/dedup-users.ts#reassignUserReferences:updateMany-set-creator-lastUpdateUser',
       'packages/api/src/util/dedup-users.ts#reassignUserReferences:updateMany-addToSet-grantedUsers-liker-seenUsers',
       'packages/api/src/util/dedup-users.ts#reassignUserReferences:updateMany-pull-grantedUsers-liker-seenUsers',
-      'packages/api/src/models/page.ts#createDraftPage:create',
-      'packages/api/src/models/page.ts#createPage:create',
-    ]) {
-      expect({ key, discovered: discovered.has(key), registered: keys.has(key) }).toEqual({ key, discovered: true, registered: true });
-    }
-    // The runner's Yjs invalidation, the handler's own draft insert and the collab checkpoint's raw update are gone and
-    // stay registered as tombstones.
-    for (const key of [
-      'packages/api/src/migration/runner.ts#buildContext.invalidateYjsPersistence:updateMany',
-      'packages/api/src/hono/handlers/draft.ts#registerDraftRoutes:create',
-      'packages/collab/src/persist-yjs-state.ts#persistYjsState:updateOne',
     ]) {
       const site = PAGE_WRITE_SITES.find((entry) => entry.key === key);
       expect({ key, discovered: discovered.has(key), expected: site?.expected }).toEqual({ key, discovered: false, expected: 'expected-absent' });
     }
-    // The finite table expansion picks the `pages` arm out of the literal reference tables, with its fields.
-    const dedupSet = pageScan.discovered.find((site) => site.key.endsWith('updateMany-set-creator-lastUpdateUser'));
-    expect(dedupSet).toMatchObject({ receiverKind: 'native-collection', operators: ['$set'], fields: ['creator', 'lastUpdateUser'] });
+    // The dedup's literal reference tables still drive its other collections; the `pages` arm is no longer among them.
+    expect([...discovered].filter((key) => key.includes('dedup-users.ts#reassignUserReferences'))).toEqual([]);
     // The read-only `pages` alias in chooseSurvivor (countDocuments only) is not a write site.
     expect([...discovered].filter((key) => key.includes('#chooseSurvivor'))).toEqual([]);
     expect(pageScan.unresolved).toEqual([]);
@@ -542,8 +540,8 @@ describe('Page write and Revision read registry gate', () => {
     expect(derivePinnedFlag({ receiverKind: 'model', operation: 'deleteOne', fields: null })).toBe(true);
     expect(derivePinnedFlag({ receiverKind: 'model', operation: 'updateOne', fields: ['yjsState'] })).toBe(false);
 
-    const bySymbol = (needle: string) => PAGE_WRITE_SITES.find((site) => site.key.includes(needle));
-    for (const needle of ['#createPage:create', '#deletePageWithMode:deleteOne', '#updatePageProperty:updateOne']) {
+    const bySymbol = (needle: string) => PAGE_WRITE_SITES.find((site) => site.expected === 'expected-present' && site.key.includes(needle));
+    for (const needle of ['#createPage:create', 'deletion.ts#deletePageWithMode', '#updatePageProperty:updateOne']) {
       const site = bySymbol(needle);
       expect(site?.writesPinnedFields).toBe(true);
       expect(site?.closure).toMatch(/redirect/i);
@@ -637,43 +635,34 @@ describe('Page write and Revision read registry gate', () => {
     expect(PAGE_WRITE_COMMANDS.find((command) => command.id === 'enter-history-transition')?.shape).toContain('$inc { collabLifecycleVersion: 1 }');
   });
 
-  it('marks quietRewrite and dead updateExtended save pinned and keeps the latter interlocked until its caller-zero deletion gate', () => {
+  it('marks quietRewrite pinned and keeps the deleted updateExtended save as a tombstone outside the interlock set', () => {
     const quiet = PAGE_WRITE_SITES.find((site) => site.key.endsWith('#quietRewrite:save'));
     const extended = PAGE_WRITE_SITES.find((site) => site.key.endsWith('#updateExtended:save'));
     expect(quiet).toMatchObject({ writesPinnedFields: true, reachability: 'maintenance', ownerLeaf: 'feature-rbac-phase3-mutation-levels' });
-    expect(extended).toMatchObject({ writesPinnedFields: true, reachability: 'user', ownerLeaf: 'feature-rbac-phase4-hierarchy-operations' });
-    // The dead but user-reachable save stays in the marker-producer interlock set until the method is deleted.
-    expect(markerProducerInterlockSites().map((site) => site.key)).toContain(extended?.key);
-    expect(PAGE_WRITE_COMMANDS.find((command) => command.id === 'update-extended')).toMatchObject({ liveness: 'dead' });
-    // Its landed judgement is the caller-zero gate: no production caller references it.
-    const callers = scanDeadSymbolCallers(program, { repoRoot: REPO_ROOT, deadNames: ['updateExtended', 'updateSlackChannel'] });
-    expect(callers).toEqual([]);
+    expect(extended).toMatchObject({ writesPinnedFields: true, reachability: 'user', expected: 'expected-absent', landed: true });
+    // The deleted save left the marker-producer interlock set, and no command or caller is left for it.
+    expect(markerProducerInterlockSites().map((site) => site.key)).not.toContain(extended?.key);
+    expect(PAGE_WRITE_COMMANDS.find((command) => command.id === 'update-extended')).toBeUndefined();
+    expect(scanDeadSymbolCallers(program, { repoRoot: REPO_ROOT, deadNames: ['updateExtended', 'updateSlackChannel'] })).toEqual([]);
   });
 
   it('keeps only terminal Page callsites in the site bijection and verifies dead command and delegate symbols have zero production callers while preserving RenameTreeResult', () => {
-    // Delegate-only symbols are not sites.
+    // Delegate-only symbols are not sites; only the live ones are left.
     const delegateSymbols = new Set(PAGE_WRITE_DELEGATES.map((delegate) => delegate.symbol));
-    for (const symbol of ['deletePage', 'revertDeletedPage', 'renameTree', 'updateSlackChannel', 'exitTransition', 'updatePage']) {
+    for (const symbol of ['exitTransition', 'updatePage']) {
       expect(delegateSymbols.has(symbol)).toBe(true);
       expect(PAGE_WRITE_SITES.some((site) => site.kind === 'terminal' && site.symbol === symbol)).toBe(false);
     }
-    // The terminal sites that dead commands reach stay registered.
-    for (const needle of [
-      '#updatePageProperty:updateOne',
-      '#pushToGrantedUsers:save',
-      '#updateExtended:save',
-      '#updateRevision:updateOne',
-      '#createPage:create',
-    ]) {
-      expect(PAGE_WRITE_SITES.some((site) => site.key.endsWith(needle))).toBe(true);
+    expect(PAGE_WRITE_DELEGATES.every((delegate) => delegate.liveness === 'live')).toBe(true);
+    // The live terminal sites stay registered; the three dead terminals are tombstones.
+    for (const needle of ['#updatePageProperty:updateOne', '#createPage:create']) {
+      expect(PAGE_WRITE_SITES.find((site) => site.key.endsWith(needle))?.expected).toBe('expected-present');
+    }
+    for (const needle of ['#pushToGrantedUsers:save', '#updateExtended:save', '#updateRevision:updateOne']) {
+      expect(PAGE_WRITE_SITES.find((site) => site.key.endsWith(needle))?.expected).toBe('expected-absent');
     }
 
-    const deadNames = PAGE_WRITE_DELEGATES.filter((delegate) => delegate.liveness === 'dead' && !delegate.symbol.includes('#')).map(
-      (delegate) => delegate.symbol,
-    );
-    expect(deadNames).toEqual(
-      expect.arrayContaining(['deletePage', 'revertDeletedPage', 'renameTree', 'pushToGrantedUsers', 'updateExtended', 'updateSlackChannel', 'updateRevision']),
-    );
+    const deadNames = ['deletePage', 'revertDeletedPage', 'renameTree', 'pushToGrantedUsers', 'updateExtended', 'updateSlackChannel', 'updateRevision'];
     expect(scanDeadSymbolCallers(program, { repoRoot: REPO_ROOT, deadNames, deadRedirectOption: true })).toEqual([]);
 
     // The scan does find a caller when one exists, and ignores dead code calling dead code.
@@ -706,7 +695,7 @@ describe('Page write and Revision read registry gate', () => {
     expect(keys).toContain("packages/api/src/plugin/plugin-context.ts#PluginContext.model('Page')");
     expect(keys).toContain('service/page-access/plugin-page-metadata.ts#pluginPageMetadata');
     const boundary = PAGE_WRITE_SITES.find((site) => site.key === "packages/api/src/plugin/plugin-context.ts#PluginContext.model('Page')");
-    expect(boundary).toMatchObject({ kind: 'access-path', landed: false, ownerLeaf: 'feature-rbac-phase6-migration-and-cutover' });
+    expect(boundary).toMatchObject({ kind: 'access-path', landed: true, ownerLeaf: 'feature-rbac-phase6-migration-and-cutover' });
     // The two generic metadata writers are gone and stay registered as tombstones; the namespace writer replaces them.
     for (const key of ['makePageMetadataAccessor.set', 'makePageMetadataAccessor.remove']) {
       const site = PAGE_WRITE_SITES.find((entry) => entry.key.includes(key));
@@ -760,21 +749,8 @@ describe('Page write and Revision read registry gate', () => {
     const maintenancePinned = PAGE_WRITE_SITES.filter((site) => site.reachability === 'maintenance' && site.writesPinnedFields);
     expect(maintenancePinned.length).toBeGreaterThan(0);
     expect(interlock.some((site) => maintenancePinned.includes(site))).toBe(false);
-    // Today some of them are not landed, so the marker-producing arm cannot be enabled.
-    expect(interlock.some((site) => !site.landed)).toBe(true);
-    // Landed writers of pinned fields: the phase 1 sanctioned writers and this leaf's protected content / claim writers,
-    // every one of them interlocked.
-    const landed = interlock.filter((site) => site.landed);
-    expect(
-      landed.every((site) =>
-        ['feature-rbac-phase1-authorization-operations', 'feature-rbac-phase3-mutation-levels', 'feature-rbac-phase4-hierarchy-operations'].includes(
-          site.ownerLeaf,
-        ),
-      ),
-    ).toBe(true);
-    // Every landed writer is interlocked: the draft and Page inserts by the hierarchy creation's own marker. What keeps the
-    // condition red is the writers still owed (the moves' lifecycle writers and the realtime leaf's collab writers).
-    expect(landed.filter((site) => !site.interlocked).map((site) => site.key)).toEqual([]);
+    // Every one of them has landed and is interlocked now, so the marker-producing arm can be enabled.
+    expect(interlock.filter((site) => !site.landed || site.interlocked !== true).map((site) => site.key)).toEqual([]);
     expect(ACTIVATION_REQUIRED_CLOSURES['page-marker-producers']).toEqual(
       expect.arrayContaining(['creation-protocol', 'recovery-repair-resumer', 'marker-hidden-read-closure', 'user-pinned-writers-interlocked']),
     );
@@ -991,12 +967,12 @@ describe('Page write and Revision read registry gate', () => {
         new Set(['packages/api/src/plugin/plugin-context.ts']),
       );
 
-      // Another leaf's readers and writers keep the readiness red.
-      expect(REVISION_READ_SITES.some((site) => site.ownerLeaf === 'feature-rbac-phase6-migration-and-cutover' && !site.landed)).toBe(true);
-      expect(
-        PAGE_WRITE_SITES.some((site) => site.ownerLeaf !== 'feature-rbac-phase3-mutation-levels' && site.expected === 'expected-present' && !site.landed),
-      ).toBe(true);
-      expect(evaluateUserPinnedWritersInterlocked(PAGE_WRITE_SITES)).toBe(false);
+      // Every leaf's readers and writers have landed, so the interlock holds; one writer taken back turns it red.
+      expect(REVISION_READ_SITES.every((site) => site.landed)).toBe(true);
+      expect(PAGE_WRITE_SITES.every((site) => site.landed)).toBe(true);
+      expect(evaluateUserPinnedWritersInterlocked(PAGE_WRITE_SITES)).toBe(true);
+      const firstPinned = markerProducerInterlockSites()[0];
+      expect(evaluateUserPinnedWritersInterlocked(PAGE_WRITE_SITES.map((site) => (site === firstPinned ? { ...site, landed: false } : site)))).toBe(false);
       // The mutation closure is whole once the collab pointer writer carries its arm; dropping any writer's part reopens it.
       expect(evaluateMutationWriteClosure({ sites: PAGE_WRITE_SITES, commands: PAGE_WRITE_COMMANDS, writers: PROTECTED_CONTENT_WRITER_CLOSURES })).toBe(true);
       expect(
@@ -1009,6 +985,236 @@ describe('Page write and Revision read registry gate', () => {
           },
         }),
       ).toBe(false);
+    });
+  });
+
+  // Case: AC-21 — the maintenance writers this leaf moved onto typed per-row sites.
+  describe('7旧siteとW-2のdeletion terminalのtombstone、W-2の2 site writerを含むtyped sites全単射、finite table pages展開、native alias残存の負fixture、Revision reader/plugin roots回帰', () => {
+    const PHASE6 = 'feature-rbac-phase6-migration-and-cutover';
+    const OLD = [
+      'packages/api/src/migration/migrations/page-status-default.ts#fn:updateMany',
+      'packages/api/src/migration/migrations/collab-lifecycle-version.ts#fn:updateMany',
+      'packages/api/src/migration/migrations/relocate-reserved-api-paths.ts#fn:updateOne',
+      'packages/api/src/migration/migrations/page-liker-seenusers-to-relations.ts#fn:updateMany-unset-liker-seenUsers',
+      'packages/api/src/util/dedup-users.ts#reassignUserReferences:updateMany-set-creator-lastUpdateUser',
+      'packages/api/src/util/dedup-users.ts#reassignUserReferences:updateMany-addToSet-grantedUsers-liker-seenUsers',
+      'packages/api/src/util/dedup-users.ts#reassignUserReferences:updateMany-pull-grantedUsers-liker-seenUsers',
+    ];
+    const TYPED = [
+      'migration/migrations/page-status-default.ts#pageStatusDefault',
+      'migration/migrations/collab-lifecycle-version.ts#collabLifecycleVersion',
+      'migration/migrations/relocate-reserved-api-paths.ts#relocateReservedApiPaths',
+      'migration/migrations/page-liker-seenusers-to-relations.ts#pageLikerSeenUsersToRelations',
+      'util/dedup-users.ts#reassignPageUserReferences',
+      'service/page-access/legacy-access-backfill.ts#writeMigratedPageAccess',
+    ];
+
+    it('keeps the hard delete terminal as an undiscovered tombstone and finds the publication and deletion site writers, user-reachable, landed and interlocked', () => {
+      const discovered = new Set(pageScan.discovered.map((site) => site.key));
+      const terminal = PAGE_WRITE_SITES.find((entry) => entry.key === 'packages/api/src/service/page-history/deletion.ts#deletePageWithMode:deleteOne');
+      expect({ discovered: discovered.has(terminal?.key ?? ''), expected: terminal?.expected }).toEqual({ discovered: false, expected: 'expected-absent' });
+      for (const key of ['service/page-access/hierarchy-creation.ts#publishHierarchyCreation', 'service/page-history/deletion.ts#deletePageWithMode']) {
+        const site = PAGE_WRITE_SITES.find((entry) => entry.key === key);
+        expect({
+          key,
+          discovered: discovered.has(key),
+          kind: site?.kind,
+          landed: site?.landed,
+          interlocked: site?.interlocked,
+          reachability: site?.reachability,
+        }).toEqual({ key, discovered: true, kind: 'site-writer', landed: true, interlocked: true, reachability: 'user' });
+      }
+      expect(PAGE_WRITE_SITE_PROFILES['service/page-history/deletion.ts#deletePageWithMode']).toEqual({ deleteOne: 'exact-identity' });
+      expect(PAGE_WRITE_SITE_PROFILES['service/page-access/hierarchy-creation.ts#publishHierarchyCreation'].$set).toBe(PAGE_CREATION_PUBLICATION_PROFILE);
+      const report = assertPageWriteRegistryBijection(pageScan, PAGE_WRITE_SITES);
+      expect(report).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
+    });
+
+    it('keeps the seven raw sites as undiscovered tombstones and finds each typed site exactly once, with its command and profile', () => {
+      const discovered = new Set(pageScan.discovered.map((site) => site.key));
+      for (const key of OLD) {
+        const site = PAGE_WRITE_SITES.find((entry) => entry.key === key);
+        expect({ key, discovered: discovered.has(key), expected: site?.expected, owner: site?.ownerLeaf }).toEqual({
+          key,
+          discovered: false,
+          expected: 'expected-absent',
+          owner: PHASE6,
+        });
+      }
+      for (const key of TYPED) {
+        const site = PAGE_WRITE_SITES.find((entry) => entry.key === key);
+        expect({ key, discovered: discovered.has(key), kind: site?.kind, landed: site?.landed, reachability: site?.reachability }).toEqual({
+          key,
+          discovered: true,
+          kind: 'site-writer',
+          landed: true,
+          reachability: 'maintenance',
+        });
+        expect(
+          PAGE_WRITE_COMMANDS.filter((command) => command.sites.includes(key) && command.staticName === null && command.ownerLeaf === PHASE6),
+        ).toHaveLength(1);
+        const profile = PAGE_WRITE_SITE_PROFILES[key as keyof typeof PAGE_WRITE_SITE_PROFILES] as Record<string, readonly string[]>;
+        expect(Object.keys(profile).every((operator) => ['$set', '$unset', '$inc'].includes(operator))).toBe(true);
+      }
+      expect(assertPageWriteRegistryBijection(pageScan, PAGE_WRITE_SITES)).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
+    });
+
+    it('expands a literal reference table to its pages rows, and a raw pages write left beside a typed site is an extra discovered site', () => {
+      const scan = scanFixture({
+        'packages/api/src/util/x-dedup.ts': `
+          declare const db: any;
+          const REFS = [{ collection: 'pages', field: 'creator' }, { collection: 'users', field: 'owner' }] as const;
+          export async function rewrite(from: unknown, to: unknown) {
+            for (const { collection, field } of REFS) await db.collection(collection).updateMany({ [field]: from }, { $set: { [field]: to } });
+          }
+          export async function leftover() { await db.collection('pages').updateMany({}, { $unset: { liker: '' } }); }
+        `,
+      });
+      const keys = scan.discovered.map((site) => site.key);
+      expect(keys.some((key) => key.startsWith('packages/api/src/util/x-dedup.ts#rewrite:'))).toBe(true);
+      expect(scan.discovered.find((site) => site.key.startsWith('packages/api/src/util/x-dedup.ts#rewrite:'))).toMatchObject({
+        receiverKind: 'native-collection',
+        fields: ['creator'],
+      });
+      expect(keys).toContain('packages/api/src/util/x-dedup.ts#leftover:updateMany-unset-liker');
+      expect(assertPageWriteRegistryBijection(scan, []).extra).toEqual(
+        expect.arrayContaining(['packages/api/src/util/x-dedup.ts#leftover:updateMany-unset-liker']),
+      );
+    });
+
+    it('keeps the Revision reader bijection and every first-party plugin root in the scan', () => {
+      expect(assertRevisionReadRegistryBijection(revisionScan, REVISION_READ_SITES)).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
+      const roots = listSourceRoots(REPO_ROOT);
+      for (const plugin of ['plugin-search-mongo', 'plugin-search-elasticsearch', 'plugin-search-opensearch', 'plugin-slack']) {
+        expect({ plugin, scanned: roots.some((root) => root.includes(`packages/${plugin}/src`)) }).toEqual({ plugin, scanned: true });
+      }
+    });
+  });
+
+  // Case: AC-34 — the statics the closed view forwards for first-party callers, and the delete through its own site.
+  describe('purge-collab-lineage/comment-count/claim-changeのstaticName、findPageByIdForSharedLinkAccessのlive delegateとexpected-present terminal無し（tombstoneは除外）、deriveLiveCommandStaticsにpushRevision/removePageが無い、scannerがdeleteOneのsiteを発見', () => {
+    it('forwards the three sanctioned statics by their command, never pushRevision or removePage', () => {
+      const staticOf = (id: string) => PAGE_WRITE_COMMANDS.find((command) => command.id === id)?.staticName;
+      expect([staticOf('purge-collab-lineage'), staticOf('comment-count'), staticOf('claim-change')]).toEqual([
+        'purgeCollabLineage',
+        'updateCommentCount',
+        'findPageByIdForSharedLinkAccess',
+      ]);
+      const forwarded = deriveLiveCommandStatics();
+      expect(forwarded).toEqual(expect.arrayContaining(['purgeCollabLineage', 'updateCommentCount', 'findPageByIdForSharedLinkAccess']));
+      expect(forwarded).not.toContain('pushRevision');
+      expect(forwarded).not.toContain('removePage');
+      expect(forwarded).not.toContain('removePageById');
+    });
+
+    it('registers the shared-link static as a live delegate of the claim change with no present terminal of its own', () => {
+      expect(PAGE_WRITE_DELEGATES).toContainEqual({
+        symbol: 'findPageByIdForSharedLinkAccess',
+        file: 'packages/api/src/models/page.ts',
+        delegatesTo: 'claim-change',
+        liveness: 'live',
+      });
+      const own = PAGE_WRITE_SITES.filter((site) => site.symbol === 'findPageByIdForSharedLinkAccess');
+      expect(own.map((site) => site.expected)).toEqual(['expected-absent']);
+      expect(pageScan.discovered.filter((site) => site.symbol === 'findPageByIdForSharedLinkAccess')).toEqual([]);
+    });
+
+    it('finds the deleteOne of the deletion site as that site writer and reports a raw Page deleteOne elsewhere', () => {
+      expect(pageScan.siteWriterWrites).toContainEqual({
+        file: 'packages/api/src/service/page-history/deletion.ts',
+        symbol: 'deletePageWithMode',
+        operation: 'deleteOne',
+      });
+      expect(pageScan.discovered.filter((site) => site.file === 'packages/api/src/service/page-history/deletion.ts' && site.kind === 'terminal')).toEqual([]);
+      const scan = scanFixture({
+        'packages/api/src/service/page-history/deletion.ts': `
+          import { acquirePageWriteSite } from '../../models/page-write-site';
+          import type { PageModel } from '../../models/page';
+          declare const crowi: { model(name: 'Page'): PageModel };
+          const writer = acquirePageWriteSite('service/page-history/deletion.ts#deletePageWithMode');
+          export async function deletePageWithMode(id: string) {
+            await (writer as any).deleteOne(crowi, { _id: id });
+            await crowi.model('Page').updateOne({ _id: id }, { $set: { status: 'x' } });
+          }
+        `,
+      });
+      expect(scan.discovered.map((site) => site.key)).toEqual(
+        expect.arrayContaining([
+          'service/page-history/deletion.ts#deletePageWithMode',
+          'packages/api/src/service/page-history/deletion.ts#deletePageWithMode:updateOne',
+        ]),
+      );
+    });
+  });
+
+  // Case: AC-31 — the dead Page writers are gone, and their terminals cannot come back unnoticed.
+  describe('W-6の3 siteがexpected-absentで未発見、dead command/delegateが無い、3 terminalの再追加fixtureをbijectionが拒否、RenameTreeResult残存、markerProducerInterlockSitesが全landed/interlocked、他leaf未完を前提にした既存assertionを反転', () => {
+    const DEAD_TERMINALS = [
+      'packages/api/src/models/page.ts#pushToGrantedUsers:save',
+      'packages/api/src/models/page.ts#updateExtended:save',
+      'packages/api/src/models/page.ts#updateRevision:updateOne',
+    ];
+
+    it('lists the three dead terminals as undiscovered tombstones, with no dead command or delegate left', () => {
+      const discovered = new Set(pageScan.discovered.map((site) => site.key));
+      for (const key of DEAD_TERMINALS) {
+        expect({ key, discovered: discovered.has(key), expected: PAGE_WRITE_SITES.find((site) => site.key === key)?.expected }).toEqual({
+          key,
+          discovered: false,
+          expected: 'expected-absent',
+        });
+      }
+      expect(PAGE_WRITE_COMMANDS.filter((command) => command.liveness !== 'live').map((command) => command.id)).toEqual([]);
+      expect(PAGE_WRITE_DELEGATES.filter((delegate) => delegate.liveness !== 'live').map((delegate) => delegate.symbol)).toEqual([]);
+      expect(fs.readFileSync(path.join(REPO_ROOT, 'packages/api/src/models/page.ts'), 'utf8')).toContain('export interface RenameTreeResult');
+    });
+
+    it('refuses a source that brings one of the three terminals back', () => {
+      const scan = scanFixture({
+        'packages/api/src/models/page.ts': `${STUBS['packages/api/src/models/page.ts']}
+          declare function model<A, B>(name: string, schema: any): any;
+          declare const pageSchema: { statics: any; methods: any };
+          export default (_crowi: unknown) => {
+            pageSchema.statics.pushToGrantedUsers = function (page: PageDocument) { return page.save(); };
+            return model<PageDocument, any>('Page', pageSchema);
+          };
+        `,
+      });
+      const back = scan.discovered.find((site) => site.key === DEAD_TERMINALS[0]);
+      expect({ keys: scan.discovered.map((site) => site.key), unresolved: scan.unresolved }).toEqual({ keys: [DEAD_TERMINALS[0]], unresolved: [] });
+      expect(back).toBeDefined();
+      const tombstone = PAGE_WRITE_SITES.find((site) => site.key === DEAD_TERMINALS[0]) as PageWriteSite;
+      expect(assertPageWriteRegistryBijection(scan, [tombstone]).tombstoned).toEqual([DEAD_TERMINALS[0]]);
+    });
+
+    it('has every marker-producer interlock site landed and interlocked', () => {
+      const interlock = markerProducerInterlockSites();
+      expect(interlock.length).toBeGreaterThan(5);
+      expect(interlock.filter((site) => !site.landed || site.interlocked !== true).map((site) => site.key)).toEqual([]);
+      expect(evaluateUserPinnedWritersInterlocked(PAGE_WRITE_SITES)).toBe(true);
+    });
+  });
+
+  // Case: AC-32 — every Revision reader landed.
+  describe('全REVISION_READ_SITESがlandedでkey/file/symbolとbijection維持、D siteはegress外、PHASE6未landedを前提にしたassertionを反転', () => {
+    it('lands every reader without moving a key, a file or a symbol, and keeps the bijection', () => {
+      expect(REVISION_READ_SITES.filter((site) => !site.landed).map((site) => site.key)).toEqual([]);
+      for (const site of REVISION_READ_SITES) {
+        const [file, rest] = site.key.split('#');
+        expect({ key: site.key, file: site.file, symbol: rest.startsWith(site.symbol) }).toEqual({ key: site.key, file, symbol: true });
+      }
+      expect(assertRevisionReadRegistryBijection(revisionScan, REVISION_READ_SITES)).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
+      const phase6 = REVISION_READ_SITES.filter(
+        (site) => site.ownerLeaf === 'feature-rbac-phase6-migration-and-cutover' && site.expected === 'expected-present',
+      );
+      expect(phase6.length).toBe(16);
+      expect(phase6.every((site) => site.landed)).toBe(true);
+    });
+
+    it('keeps every metadata-only reader outside the HTTP and MCP egress', () => {
+      for (const site of REVISION_READ_SITES.filter((entry) => entry.class === 'D' && entry.expected === 'expected-present')) {
+        expect({ key: site.key, egress: /\/(hono|mcp)\//.test(site.file) }).toEqual({ key: site.key, egress: false });
+      }
     });
   });
 });

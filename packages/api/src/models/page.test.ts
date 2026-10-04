@@ -19,6 +19,7 @@ import * as pageAuthorizationEvaluator from 'src/service/page-authorization-eval
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import { authorizePageRead, readViewer } from 'src/service/page-authorization-read';
 import { systemPageCreation, userPageCreation, withPageWriteAuthorization } from 'src/service/page-authorization-write';
+import { trashPageCommand } from 'src/service/page-history/commands/trash';
 import { changePageVisibility } from 'src/service/page-history/commands/visibility';
 import * as contentSequence from 'src/service/page-history/content-sequence';
 import { PageHistoryOutboxMalformedError } from 'src/service/page-history/pending-entry-shape';
@@ -260,13 +261,17 @@ describe('Page', () => {
         expect(page.extended.hoge).toBe(1);
         expect(page.getSlackChannel()).toBe('');
       });
+    });
 
-      test('set slack channel and should get it and should keep hoge ', async () => {
+    describe('updateSlackChannelのcaseを削除しgetSlackChannel等の読取caseは維持、Page model に削除名が無い', () => {
+      test('the extended-field writers and the other dead Page writers are gone while the readers stay', async () => {
         const page = await Page.findOne({ path: '/page/for/extended' });
-        await page.updateSlackChannel('slack-channel1');
-
-        expect(page.extended.hoge).toBe(1);
-        expect(page.getSlackChannel()).toBe('slack-channel1');
+        expect(page.getSlackChannel()).toBe('');
+        expect(page.updateSlackChannel).toBeUndefined();
+        expect(page.updateExtended).toBeUndefined();
+        for (const name of ['deletePage', 'revertDeletedPage', 'renameTree', 'pushToGrantedUsers', 'updateRevision']) {
+          expect(Page[name]).toBeUndefined();
+        }
       });
     });
   });
@@ -508,29 +513,6 @@ describe('Page', () => {
       });
 
       afterEach(async () => Page.deleteMany({}));
-    });
-
-    describe('Last updated date and time of pages', () => {
-      beforeEach(async () => {
-        await Page.deleteMany({});
-        const paths = ['/hoge', '/hoge/huga', '/hoge/piyo'];
-        await Fixture.generate('Page', generatePages(paths));
-      });
-
-      describe('last updated date and time', () => {
-        it('should not changed', async () => {
-          const pages = await Page.findChildrenByPath('/hoge', await viewerOf(user), {});
-
-          const pathMap = Page.getPathMap(pages, '/hoge', '/huga');
-          await Page.renameTree(pathMap, user, {});
-
-          const renamedPages = await Page.findChildrenByPath('/huga', await viewerOf(user), {});
-
-          const selectUpdatedAt = (pages) => pages.map((page) => page.updatedAt);
-
-          expect(selectUpdatedAt(pages)).toEqual(selectUpdatedAt(renamedPages));
-        });
-      });
     });
 
     // feature-rename-migration-refactor A4-1 — checkPagesRenamable batches its
@@ -1454,18 +1436,28 @@ describe('Page', () => {
           'historyTracking',
           'historyTransition',
           'lastUpdateUser',
+          // The v1 relation arrays, declared only for the two maintenance writers that name them (never selected, no default).
+          'liker',
           'metadata',
           'metadata.$*',
           'path',
           'pendingHistoryEntry',
           'redirectTo',
           'revision',
+          'seenUsers',
           'status',
           'updatedAt',
           'yjsCheckpointAt',
           'yjsState',
         ].sort(),
       );
+      for (const legacy of ['liker', 'seenUsers']) {
+        expect({ legacy, select: Page.schema.path(legacy).options.select, default: Page.schema.path(legacy).options.default }).toEqual({
+          legacy,
+          select: false,
+          default: undefined,
+        });
+      }
       expect(Object.keys(Revision.schema.paths).sort()).toEqual(
         [
           '__v',
@@ -1679,7 +1671,13 @@ describe('Page', () => {
       });
       expect(created.contentType).toBe('artifact');
 
-      const redirectStub = await Page.rename(created, '/artifact-storage-model/rename-dest', actor, { createRedirectPage: true });
+      await Page.rename(created, '/artifact-storage-model/rename-dest', actor, {});
+      // The stub a move leaves behind is the system redirect-stub creation the hierarchy commands run.
+      const redirectStub = await Page.createPage('/artifact-storage-model/rename-source', 'redirect /artifact-storage-model/rename-dest', actor, {
+        creation: systemPageCreation('redirect-stub'),
+        redirectTo: '/artifact-storage-model/rename-dest',
+        allowNonExistentUserPage: true,
+      });
       expect(redirectStub.contentType).toBe('markdown');
       expect(redirectStub.redirectTo).toBe('/artifact-storage-model/rename-dest');
 
@@ -1696,8 +1694,20 @@ describe('Page', () => {
       });
       expect(created.contentType).toBe('artifact');
 
-      const redirectStub = await Page.deletePage(created, actor);
-      expect(redirectStub.contentType).toBe('markdown');
+      await trashPageCommand(crowi, {
+        page: created,
+        fromPath: created.path,
+        toPath: Page.getDeletedPageName(created.path),
+        fromStatus: created.status ?? null,
+        fromStatusPresent: created.status != null,
+        operationId: `artifact-soft-delete-${new Types.ObjectId().toHexString()}`,
+        actor: actor._id,
+        user: actor,
+        source: 'web',
+      });
+      const redirectStub = await Page.findOne({ path: '/artifact-storage-model/delete-source' }).lean();
+      expect(redirectStub?.redirectTo).toBe(Page.getDeletedPageName('/artifact-storage-model/delete-source'));
+      expect(redirectStub?.contentType ?? 'markdown').toBe('markdown');
 
       const deleted = await Page.findById(created._id).lean();
       expect(deleted.status).toBe(STATUS_DELETED);
@@ -3860,7 +3870,14 @@ describe('Page content and claim commands (RFC-0026 mutation leaf)', () => {
 
       // A rename leaves a redirect stub created by the system path, seeded like any other Page.
       const moved = await Page.createPage(nextPath('w3-move'), '# move', owner, { creation: creationFor(owner) });
-      const stub = await Page.rename(moved, nextPath('w3-moved'), owner, { createRedirectPage: true });
+      const movedFrom = moved.path;
+      const movedTo = nextPath('w3-moved');
+      await Page.rename(moved, movedTo, owner, {});
+      const stub = await Page.createPage(movedFrom, `redirect ${movedTo}`, owner, {
+        creation: systemPageCreation('redirect-stub'),
+        redirectTo: movedTo,
+        allowNonExistentUserPage: true,
+      });
       const stubRow = await pages().findOne({ _id: stub._id });
       expect(stubRow?.redirectTo).toBeTruthy();
       expect(stubRow?.revision).toBeInstanceOf(Types.ObjectId);

@@ -37,7 +37,9 @@ type SiteProfile<K extends PageWriteSiteKey> = (typeof PAGE_WRITE_SITE_PROFILES)
 
 /** An update that uses only the operators, and per operator only the fields, that the site's profile declares. */
 export type PageSiteUpdate<K extends PageWriteSiteKey> = {
-  readonly [Op in keyof SiteProfile<K>]?: { readonly [F in SiteProfile<K>[Op] extends readonly (infer Field)[] ? Field & string : never]?: unknown };
+  readonly [Op in Exclude<keyof SiteProfile<K>, 'deleteOne'>]?: {
+    readonly [F in SiteProfile<K>[Op] extends readonly (infer Field)[] ? Field & string : never]?: unknown;
+  };
 };
 
 export type PageSiteFilter = Readonly<Record<string, unknown>>;
@@ -55,6 +57,14 @@ export interface SanctionedPageWriter<K extends PageWriteSiteKey = PageWriteSite
   readonly key: K;
   updateOne(crowi: Crowi, filter: PageSiteFilter, update: PageSiteUpdate<K>): Promise<mongo.UpdateResult>;
   findOneAndUpdate(crowi: Crowi, filter: PageSiteFilter, update: PageSiteUpdate<K>, options: PageSiteFindOneAndUpdateOptions): Promise<PageDocument | null>;
+  /**
+   * Delete one exact row. Only a key whose profile declares `deleteOne` may use it, and only with a filter that names
+   * the row by a single ObjectId `_id`, pins `historyTransition: null` and pins exactly one form of the access
+   * transition: `accessPolicyTransition: null`, or the joint marker's operation id, fence and kind with its generation.
+   */
+  readonly deleteOne: SiteProfile<K> extends { readonly deleteOne: 'exact-identity' }
+    ? (crowi: Crowi, filter: PageSiteFilter) => Promise<{ deletedCount: number }>
+    : never;
 }
 
 // One raw Model per Crowi. The Model itself is process-global (one default connection), the slot
@@ -92,6 +102,28 @@ function assertUpdateWithinProfile(profile: PageWriteSiteProfile, update: unknow
   }
 }
 
+const JOINT_MARKER_KEYS = ['accessPolicyTransition.operationId', 'accessPolicyTransition.fence', 'accessPolicyTransition.kind', 'accessGeneration'] as const;
+
+/** Reject a delete filter that does not identify one row with both transitions pinned. Checks the shape only, never ids. */
+function assertExactIdentityDeleteFilter(filter: unknown): void {
+  if (!isPlainRecord(filter)) throw new PageWriteBoundaryError('profile-violation');
+  const id = filter._id;
+  if (!(typeof id === 'object' && id !== null && (id as { _bsontype?: unknown })._bsontype === 'ObjectId'))
+    throw new PageWriteBoundaryError('profile-violation');
+  if (!Object.hasOwn(filter, 'historyTransition') || filter.historyTransition !== null) throw new PageWriteBoundaryError('profile-violation');
+  const markerNull = Object.hasOwn(filter, 'accessPolicyTransition');
+  const jointKeys = JOINT_MARKER_KEYS.filter((key) => Object.hasOwn(filter, key));
+  if (markerNull) {
+    if (filter.accessPolicyTransition !== null || jointKeys.length > 0) throw new PageWriteBoundaryError('profile-violation');
+    return;
+  }
+  if (jointKeys.length !== JOINT_MARKER_KEYS.length) throw new PageWriteBoundaryError('profile-violation');
+  for (const key of JOINT_MARKER_KEYS) {
+    const value = filter[key];
+    if (value === null || value === undefined || isPlainRecord(value)) throw new PageWriteBoundaryError('profile-violation');
+  }
+}
+
 /**
  * The writer for one site. Nothing is bound to a Model here: each call looks up the raw Model of
  * the `crowi` it is given, and throws `page-model-not-ready` when `setupModels` has not run.
@@ -100,7 +132,7 @@ export function acquirePageWriteSite<K extends PageWriteSiteKey>(key: K): Sancti
   const profile: PageWriteSiteProfile | undefined = PAGE_WRITE_SITE_PROFILES[key];
   if (!profile) throw new PageWriteBoundaryError('unregistered-site');
 
-  return Object.freeze({
+  const writer = {
     key,
     async updateOne(crowi: Crowi, filter: PageSiteFilter, update: PageSiteUpdate<K>) {
       const Page = resolveRawPageModel(crowi);
@@ -112,7 +144,15 @@ export function acquirePageWriteSite<K extends PageWriteSiteKey>(key: K): Sancti
       assertUpdateWithinProfile(profile, update);
       return Page.findOneAndUpdate(filter as Record<string, unknown>, update as Record<string, unknown>, { returnDocument: options.returnDocument }).exec();
     },
-  });
+    async deleteOne(crowi: Crowi, filter: PageSiteFilter) {
+      if (profile.deleteOne !== 'exact-identity') throw new PageWriteBoundaryError('profile-violation');
+      assertExactIdentityDeleteFilter(filter);
+      const Page = resolveRawPageModel(crowi);
+      return await Page.deleteOne(filter as Record<string, unknown>);
+    },
+  };
+  // A key whose profile has no `deleteOne` gets a method whose type is `never`; at run time it refuses before any query.
+  return Object.freeze(writer) as unknown as SanctionedPageWriter<K>;
 }
 
 /**

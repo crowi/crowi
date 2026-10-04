@@ -5,10 +5,12 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { nullOrValue } from 'src/models/access-components';
 import type { PageDeletionRecordDocument } from 'src/models/page-deletion-record';
-import { assertJointPageWriteContext, type JointPageWriteContext, jointPageBaseFilter } from 'src/models/page-write-site';
+import { acquirePageWriteSite, assertJointPageWriteContext, type JointPageWriteContext, jointPageBaseFilter } from 'src/models/page-write-site';
 import { purgePageHistoryEvents } from './purge';
 
 const debug = Debug('crowi:service:page-history:deletion');
+
+const deletionWriter = acquirePageWriteSite('service/page-history/deletion.ts#deletePageWithMode');
 
 export type PageDeletionMode = 'user_hard_delete' | 'creation_cancel' | 'redirect_stub_cleanup' | 'internal_cleanup';
 
@@ -101,7 +103,7 @@ export async function deletePageWithMode(crowi: Crowi, input: PageDeletionInput,
     : { _id: input.pageId, accessPolicyTransition: null, historyTransition: null };
   let removed: { deletedCount: number };
   try {
-    removed = await Page.deleteOne(filter);
+    removed = await deletionWriter.deleteOne(crowi, filter);
   } catch (err) {
     debug('Page.deleteOne failed for page %s', String(input.pageId));
     throw err;

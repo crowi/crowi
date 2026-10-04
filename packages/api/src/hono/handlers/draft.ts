@@ -37,7 +37,9 @@ import Debug from 'debug';
 import type Crowi from 'src/crowi';
 import { type PageDocument, STATUS_DRAFT } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
+import { isAuthorizationFrozenError } from 'src/service/page-access/cutover-state';
 import { readViewer } from 'src/service/page-authorization-read';
+import { deletePageWithMode } from 'src/service/page-history/deletion';
 import { isDraftHiddenFrom, isValidObjectId, toISOStringOrNull } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
@@ -143,6 +145,10 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         try {
           created = await Page.createDraftPage(path, initialBody, user);
         } catch (err) {
+          // A frozen cutover refuses the creation before anything was staged or inserted.
+          if (isAuthorizationFrozenError(err)) {
+            return c.json({ error: { code: 'AUTHORIZATION_FROZEN' as const, message: 'Authorization changes are frozen' as const } }, 409);
+          }
           // A concurrent POST can win the unique-`path`-index race between the pre-check and the insert. Re-resolve
           // so the loser still gets the proper 400 / 409 instead of `invalid_path`.
           if (isDuplicateKeyError(err)) {
@@ -167,13 +173,13 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
 
         // The draft was inserted but its seed failed. Only a seed that definitely did not land leaves a Page with
         // no body behind, invisible in the editor but listed to its creator; that one is removed (RFC-0021 §5.1 —
-        // through `removePage`, which also purges any orphaned Revision / history rows). A seed whose outcome could
+        // through the hard delete, which also purges any orphaned Revision / history rows). A seed whose outcome could
         // not be judged may have landed, and its Page is never deleted to compensate. A cleanup failure must not
         // replace the 400, so it is only logged.
         if (created.seed === 'not-applied') {
           try {
             const orphan = (await Page.findOne({ _id: created.pageId, status: STATUS_DRAFT, creator: user._id })) as PageDocument | null;
-            if (orphan) await Page.removePage(orphan, { deletion: { mode: 'internal_cleanup', actor: null } });
+            if (orphan) await deletePageWithMode(crowi, { pageId: orphan._id, path: orphan.path, actor: null, mode: 'internal_cleanup' });
           } catch (cleanupErr) {
             debug(
               'createDraft: failed to compensate-delete orphaned draft page %s: %s',
@@ -232,19 +238,12 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           return c.json(DRAFT_NOT_FOUND_BODY, 404);
         }
 
-        // `removePage` physically deletes the Page and its revisions —
-        // the right semantics for "cancel": the path is freed and no
-        // /trash redirect stub is left behind (unlike soft delete).
-        //
-        // RFC-0017 Phase 1 §D9 — this IS the one user-facing `removePage`
-        // caller (every other call site is internal cleanup, which defaults
-        // to `skip`): opt into `emit` explicitly so a live editor on this
-        // draft gets a reload prompt instead of silently saving into a
-        // deleted row.
-        await Page.removePage(page, {
-          invalidation: { mode: 'emit', reason: 'page-deleted', target: 'live-page' },
-          deletion: { mode: 'creation_cancel', actor: user._id },
-        });
+        // A physical delete of the Page and its revisions — the right semantics for "cancel": the path is freed and no
+        // /trash redirect stub is left behind (unlike soft delete). This is the one user-facing removal, so a live
+        // editor on this draft gets a reload prompt instead of silently saving into a deleted row.
+        await deletePageWithMode(crowi, { pageId: page._id, path: page.path, actor: user._id, mode: 'creation_cancel' }, () =>
+          Page.invalidateLiveCollabDoc(page._id, 'page-deleted'),
+        );
 
         debug('cancelDraft removed draft', { id, path: page.path });
         return c.json({ pageId: id }, 200);

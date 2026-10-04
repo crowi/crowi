@@ -1,4 +1,5 @@
 import mongoose, { Types } from 'mongoose';
+import * as deletionModule from 'src/service/page-history/deletion';
 import * as protectedPageWrite from 'src/service/page-access/protected-page-write';
 import { getProtectedPageWriteBaseEvidence } from 'src/service/page-access/protected-page-write';
 import { withPointerGateHeld } from 'src/test/authorization-fixtures';
@@ -602,15 +603,15 @@ describe('Routes /api/pages/drafts (Hono draft)', () => {
       const pageId = createRes.body.pageId as string;
 
       const Page = crowi.model('Page');
-      const removePageSpy = jest.spyOn(Page, 'removePage');
+      const deleteSpy = jest.spyOn(deletionModule, 'deletePageWithMode');
       let deletion: { actor?: unknown; mode?: string } | undefined;
       try {
         const delRes = await request(app).delete(`/api/pages/drafts/${pageId}`).set(authHeaders(aliceToken));
-        deletion = removePageSpy.mock.calls[0]?.[1]?.deletion;
+        deletion = deleteSpy.mock.calls[0]?.[1];
 
         expect(delRes.status).toBe(200);
       } finally {
-        removePageSpy.mockRestore();
+        deleteSpy.mockRestore();
       }
 
       expect(deletion?.mode).toBe('creation_cancel');
@@ -764,7 +765,7 @@ describe('Routes /api/pages/drafts (Hono draft)', () => {
         if (update.$set && 'revision' in update.$set) return { acknowledged: true, matchedCount: 0, modifiedCount: 0, upsertedCount: 0, upsertedId: null };
         return (original as (...args: unknown[]) => unknown)(filter, update, ...rest);
       }) as never);
-      const removePage = jest.spyOn(Page, 'removePage');
+      const removePage = jest.spyOn(deletionModule, 'deletePageWithMode');
 
       const res = await request(app).post('/api/pages/drafts').set(authHeaders(aliceToken)).send({ path });
 
@@ -772,10 +773,115 @@ describe('Routes /api/pages/drafts (Hono draft)', () => {
       expect(res.body).toEqual({ error: 'invalid_path', message: 'Failed to create draft.' });
       // The existing compensation ran, and nothing is left behind: no Page and no orphan Revision.
       expect(removePage).toHaveBeenCalledTimes(1);
+      expect(removePage.mock.calls[0]?.[1]).toMatchObject({ mode: 'internal_cleanup', actor: null });
+      expect(removePage.mock.calls[0]?.[2]).toBeUndefined();
       expect(await Page.countDocuments({ path })).toBe(0);
       expect(await Revision.countDocuments({ path })).toBe(0);
       const text = JSON.stringify(res.body);
       for (const secret of [aliceId, path, '_id', '$set', 'filter']) expect({ secret, leaked: text.includes(secret) }).toEqual({ secret, leaked: false });
     });
+  });
+});
+
+describe('closedで取消はPage・Revision行を消しemitする、seed未適用orphan掃除はemitしない', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const boundary = require('src/models/page-write-boundary') as typeof import('src/models/page-write-boundary');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const PATH_PREFIX = '/hono-draft-closed/';
+  let alice: Awaited<ReturnType<typeof createTestUser>>;
+
+  beforeAll(async () => {
+    alice = await createTestUser({ name: 'Draft Closed Alice', username: 'draftClosedAlice', email: 'draft-closed-alice@example.com' });
+  });
+
+  afterEach(async () => {
+    boundary.setPageWriteBoundaryMode(crowi, 'compatibility');
+    jest.restoreAllMocks();
+    const filter = { path: { $regex: `^${PATH_PREFIX}` } };
+    await Promise.all([crowi.model('Page').deleteMany(filter), crowi.model('Revision').deleteMany(filter)]);
+  });
+
+  it('cancels a draft through the closed view: the Page and its Revisions are gone and a live editor is told', async () => {
+    boundary.setPageWriteBoundaryMode(crowi, 'closed');
+    const Page = crowi.model('Page');
+    const invalidate = jest.spyOn(Page, 'invalidateLiveCollabDoc');
+    const path = `${PATH_PREFIX}cancel`;
+    const created = await request(app).post('/api/pages/drafts').set(authHeaders(alice.accessToken)).send({ path });
+    expect(created.status).toBe(201);
+    const pageId = created.body.pageId as string;
+    expect(await crowi.model('Revision').countDocuments({ page: new Types.ObjectId(pageId) })).toBeGreaterThan(0);
+
+    const cancelled = await request(app).delete(`/api/pages/drafts/${pageId}`).set(authHeaders(alice.accessToken));
+    expect(cancelled.status).toBe(200);
+    expect(await mongoose.connection.collection('pages').countDocuments({ _id: new Types.ObjectId(pageId) })).toBe(0);
+    expect(await crowi.model('Revision').countDocuments({ page: new Types.ObjectId(pageId) })).toBe(0);
+    expect(invalidate).toHaveBeenCalledWith(new Types.ObjectId(pageId), 'page-deleted');
+  });
+
+  it('removes an orphan whose seed never applied through the closed view without telling any editor', async () => {
+    boundary.setPageWriteBoundaryMode(crowi, 'closed');
+    const Page = crowi.model('Page');
+    const invalidate = jest.spyOn(Page, 'invalidateLiveCollabDoc');
+    const collection = mongoose.model('Page').collection;
+    const original = collection.updateOne.bind(collection);
+    jest.spyOn(collection, 'updateOne').mockImplementation((async (filter: unknown, update: { $set?: Record<string, unknown> }, ...rest: unknown[]) => {
+      if (update.$set && 'revision' in update.$set) return { acknowledged: true, matchedCount: 0, modifiedCount: 0, upsertedCount: 0, upsertedId: null };
+      return (original as (...args: unknown[]) => unknown)(filter, update, ...rest);
+    }) as never);
+    const path = `${PATH_PREFIX}orphan`;
+    const res = await request(app).post('/api/pages/drafts').set(authHeaders(alice.accessToken)).send({ path });
+    expect(res.status).toBe(400);
+    expect(await mongoose.connection.collection('pages').countDocuments({ path })).toBe(0);
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+});
+
+describe('modelの既定PUBLIC draft成功とlifecycle隠蔽、frozenはstaging/receipt作成前409', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const evaluator = require('src/service/page-authorization-evaluator') as typeof import('src/service/page-authorization-evaluator');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const PATH_PREFIX = '/hono-draft-cutover/';
+  let alice: Awaited<ReturnType<typeof createTestUser>>;
+  let bob: Awaited<ReturnType<typeof createTestUser>>;
+
+  beforeAll(async () => {
+    alice = await createTestUser({ name: 'Draft Cutover Alice', username: 'draftCutoverAlice', email: 'draft-cutover-alice@example.com' });
+    bob = await createTestUser({ name: 'Draft Cutover Bob', username: 'draftCutoverBob', email: 'draft-cutover-bob@example.com' });
+  });
+
+  afterEach(async () => {
+    evaluator.setRequestAuthorityForTests(crowi, null);
+    await cutover.resetCutover(crowi);
+    await resetArmsForTest();
+    const filter = { path: { $regex: `^${PATH_PREFIX}` } };
+    await Promise.all([crowi.model('Page').deleteMany(filter), crowi.model('Revision').deleteMany(filter)]);
+  });
+
+  it('creates a draft with the default visibility under the model authority and keeps it hidden from everyone but its author', async () => {
+    await enableArmsForTest('model-authority');
+    evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    await cutover.withCutoverSnapshot(crowi, { mode: 'model' }, async () => {
+      const path = `${PATH_PREFIX}model`;
+      const created = await request(app).post('/api/pages/drafts').set(authHeaders(alice.accessToken)).send({ path });
+      expect(created.status).toBe(201);
+      const pageId = created.body.pageId as string;
+      expect((await request(app).get('/api/pages').query({ page_id: pageId }).set(authHeaders(alice.accessToken))).status).toBe(200);
+      expect((await request(app).get('/api/pages').query({ page_id: pageId }).set(authHeaders(bob.accessToken))).status).toBe(404);
+      expect((await request(app).get('/api/pages').query({ path }).set(authHeaders(bob.accessToken))).status).toBe(404);
+    });
+  });
+
+  it('refuses a draft with 409 while frozen, before any staged Revision or creation receipt exists', async () => {
+    const path = `${PATH_PREFIX}frozen`;
+    await cutover.withCutoverSnapshot(crowi, { mode: 'frozen' }, async () => {
+      const res = await request(app).post('/api/pages/drafts').set(authHeaders(alice.accessToken)).send({ path });
+      expect({ status: res.status, body: res.body }).toEqual({
+        status: 409,
+        body: { error: { code: 'AUTHORIZATION_FROZEN', message: 'Authorization changes are frozen' } },
+      });
+    });
+    expect(await mongoose.connection.collection('pages').countDocuments({ $or: [{ path }, { 'creationReceipt.requestedPath': path }] })).toBe(0);
+    expect(await crowi.model('Revision').countDocuments({ path })).toBe(0);
   });
 });

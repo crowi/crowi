@@ -57,6 +57,12 @@ drain.save();
 drain.updateMany(crowi, {}, {});
 // @ts-expect-error no deleteOne
 drain.deleteOne(crowi, {});
+// Only the deletion site's profile declares the exact-identity delete.
+acquirePageWriteSite('service/page-history/deletion.ts#deletePageWithMode').deleteOne(crowi, {
+  _id: id,
+  historyTransition: null,
+  accessPolicyTransition: null,
+});
 // A dynamically built update (a spread of caller data) is judged against the profile at run time, by operator and field name.
 allocate.updateOne(crowi, { _id: id }, { $set: { ...({} as Record<string, unknown>), historySequence: 2 } });
 

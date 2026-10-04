@@ -546,13 +546,6 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
   });
 
   describe('AC-16: grant-preserving ACL writes never create an event', () => {
-    test('Page.pushToGrantedUsers (membership-only) creates no event', async () => {
-      const created = await Page.createPage('/pec/ac16-push', 'v1', user, { creation: creationFor(user) });
-      await Page.pushToGrantedUsers(created, otherUser._id);
-
-      expect(await PageHistoryEvent.countDocuments({ page: created._id })).toBe(0);
-    });
-
     test('the link-access claim ($addToSet on grantedUsers) creates no event', async () => {
       const created = await Page.createPage('/pec/ac16-link-access', 'v1', user, { creation: creationFor(user), grant: Page.GRANT_RESTRICTED });
 

@@ -8,6 +8,7 @@ import type { PageHistoryOperationDocument } from 'src/models/page-history-opera
 import type { JointPageWriteContext } from 'src/models/page-write-site';
 import type { UserDocument } from 'src/models/user';
 
+import { deletePageWithMode } from '../deletion';
 import { type StrandedTransitionAction, hasOperationCompletionEvidence } from '../operation';
 import { type PageTransitionOutcome, runPageTransition } from '../transition';
 import { resetJointLineage } from './trash';
@@ -102,10 +103,7 @@ export async function resumeRestoreCommand(crowi: Crowi, operation: PageHistoryO
  * removal, never the hard delete that walks the inbound chain.
  */
 export async function removeRestoreOccupantStub(crowi: Crowi, occupant: PageDocument, user: UserDocument): Promise<void> {
-  await crowi.model('Page').removePage(occupant, {
-    invalidation: { mode: 'skip', reason: 'revert-deleted' },
-    deletion: { mode: 'redirect_stub_cleanup', actor: user._id },
-  });
+  await deletePageWithMode(crowi, { pageId: occupant._id, path: occupant.path, actor: user._id, mode: 'redirect_stub_cleanup' });
 }
 
 /**

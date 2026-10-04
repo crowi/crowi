@@ -30,7 +30,15 @@ export type PageWriteSiteKey =
   | 'collab/persistence.ts#commitCollabCheckpoint'
   | 'collab/persistence.ts#commitCollabPointer'
   | 'service/page-access/recovery-repair-page.ts#repairDivergedPageUnderAccessTransition'
-  | 'service/page-access/recovery-repair-page.ts#adoptOrphanPageMarker';
+  | 'service/page-access/recovery-repair-page.ts#adoptOrphanPageMarker'
+  | 'migration/migrations/page-status-default.ts#pageStatusDefault'
+  | 'migration/migrations/collab-lifecycle-version.ts#collabLifecycleVersion'
+  | 'migration/migrations/relocate-reserved-api-paths.ts#relocateReservedApiPaths'
+  | 'migration/migrations/page-liker-seenusers-to-relations.ts#pageLikerSeenUsersToRelations'
+  | 'util/dedup-users.ts#reassignPageUserReferences'
+  | 'service/page-access/legacy-access-backfill.ts#writeMigratedPageAccess'
+  | 'service/page-access/hierarchy-creation.ts#publishHierarchyCreation'
+  | 'service/page-history/deletion.ts#deletePageWithMode';
 
 /**
  * The key of the plugin metadata writer. It is not a profile row: its one field is derived from the plugin's opaque
@@ -41,11 +49,15 @@ export type PluginMetadataSiteKey = 'service/page-access/plugin-page-metadata.ts
 /** The closed operator contract of the plugin metadata writer: `$set` or `$unset` of exactly one `metadata.<encoded>` field. */
 export const PLUGIN_METADATA_SITE_PROFILE = { $set: ['metadata.<namespace>'], $unset: ['metadata.<namespace>'] } as const;
 
-/** The operators a write may use and, per operator, the fields it may name. */
+/**
+ * The operators a write may use and, per operator, the fields it may name. `deleteOne` is not an update operator: a
+ * profile that declares it may only delete one exact row (`SanctionedPageWriter.deleteOne`) and names no update.
+ */
 export interface PageWriteSiteProfile {
   readonly $set?: readonly string[];
   readonly $unset?: readonly string[];
   readonly $inc?: readonly string[];
+  readonly deleteOne?: 'exact-identity';
 }
 
 /**
@@ -122,5 +134,51 @@ export const PAGE_WRITE_SITE_PROFILES = {
   // A maintenance repair taking over an orphan or unknown marker: its own marker and the next generation, nothing else.
   'service/page-access/recovery-repair-page.ts#adoptOrphanPageMarker': {
     $set: ['accessPolicyTransition', 'accessGeneration'],
+  },
+  // The status boot migration: one published status per row whose status is still unset.
+  'migration/migrations/page-status-default.ts#pageStatusDefault': {
+    $set: ['status'],
+  },
+  // The epoch boot migration: the epoch of a row that has none yet, never a reset of one that has.
+  'migration/migrations/collab-lifecycle-version.ts#collabLifecycleVersion': {
+    $set: ['collabLifecycleVersion'],
+  },
+  // The reserved-path relocation: the new path of one Page, pinned to the path it was read at.
+  'migration/migrations/relocate-reserved-api-paths.ts#relocateReservedApiPaths': {
+    $set: ['path'],
+  },
+  // The relation migration's last stage: the v1 relation arrays of one Page, pinned to the values it copied.
+  'migration/migrations/page-liker-seenusers-to-relations.ts#pageLikerSeenUsersToRelations': {
+    $unset: ['liker', 'seenUsers'],
+  },
+  // The user dedup's Page references: the finite table of user-valued Page fields, each replaced whole per row.
+  'util/dedup-users.ts#reassignPageUserReferences': {
+    $set: ['creator', 'lastUpdateUser', 'grantedUsers', 'liker', 'seenUsers'],
+  },
+  // The legacy ACL backfill: the Page's pointer, its authorization path and its generation, nothing else.
+  'service/page-access/legacy-access-backfill.ts#writeMigratedPageAccess': {
+    $set: ['effectiveAccessPolicyId', 'authorizationPath', 'accessGeneration'],
+  },
+  // A creation's publication: the one exact compare-and-set that moves the Page from its internal path to the
+  // requested one with its seed, first pointer, initial visibility, next generation and cleared creation marker.
+  'service/page-access/hierarchy-creation.ts#publishHierarchyCreation': {
+    $set: [
+      'path',
+      'effectiveAccessPolicyId',
+      'authorizationPath',
+      'revision',
+      'contentType',
+      'grant',
+      'grantedUsers',
+      'lastUpdateUser',
+      'updatedAt',
+      'accessGeneration',
+      'accessPolicyTransition',
+      'creationReceipt.state',
+    ],
+  },
+  // The hard delete of one exact row: by its id with both transitions pinned (null, or the joint operation's own marker).
+  'service/page-history/deletion.ts#deletePageWithMode': {
+    deleteOne: 'exact-identity',
   },
 } as const satisfies Record<PageWriteSiteKey, PageWriteSiteProfile>;

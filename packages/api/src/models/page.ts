@@ -13,7 +13,6 @@ import type { CommittedContentPointerWrite, PageContentWriteContext, PageCreatio
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { deletePageWithMode, PageCleanupIncompleteError, type PageDeletionInput } from 'src/service/page-history/deletion';
 import { assertOutboxAllowsContentSave, isWellFormedPendingEntry, PageHistoryOutboxMalformedError } from 'src/service/page-history/pending-entry-shape';
-import { mapWithConcurrency, RENAME_TREE_CONCURRENCY } from 'src/util/map-with-concurrency';
 import { escapeRegExp } from 'src/util/regex';
 import { type PopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
 import { type CreationReceipt, creationReceiptSchema, nullOrValue, type PageAccessTransition, pageAccessTransitionSchema } from './access-components';
@@ -133,6 +132,9 @@ export interface PageDocument extends Document {
   extended: Record<string, any>;
   createdAt: Date;
   updatedAt: Date;
+  /** v1 relation arrays, never selected; only the relation migration and the user dedup name them. */
+  liker?: unknown;
+  seenUsers?: unknown;
   /**
    * RFC-0003: pointer to the most recent `Revision` produced by the
    * collaborative save flow. Semantically identical to the legacy
@@ -242,8 +244,6 @@ export interface PageDocument extends Document {
   isWIP(): boolean;
   unlink(user: any): any;
   getSlackChannel(): any;
-  updateSlackChannel(slackChannel: string): any;
-  updateExtended(extended: Record<string, any>): any;
   getNotificationTargetUsers(): any;
 }
 
@@ -448,15 +448,12 @@ export interface PageModel extends Model<PageDocument> {
   /** Journal-only: never writes the Page. `'cleaned'`, or `'cleanup-failed'` (best-effort; the TTL sweeps the rest). */
   purgeCollabLineage(pageId: Types.ObjectId | string, cleanup: CollabJournalCleanup): Promise<'cleaned' | 'cleanup-failed'>;
   purgeCollabLineage(pageId: Types.ObjectId | string, owner: CollabLineageOwner): Promise<'written' | 'zero-match'>;
-  pushToGrantedUsers(page, userData): any;
   pushRevision(context: PageContentWriteContext, newRevision: RevisionDocument, options?: PushRevisionOptions): Promise<CommittedContentPointerWrite>;
   /** The Page an accepted content write returns: its base row, the exact command set it sent and the Revision it saved. */
   snapshotCommittedWrite(committed: CommittedContentPointerWrite): Promise<PageDocument>;
   createPage(path: string, body: string, user: UserDocument | null, options: CreatePageOptions): Promise<PageDocument>;
   createDraftPage(path: string, initialBody: string, user: UserDocument): Promise<CreateDraftPageResult>;
   updatePage(context: PageContentWriteContext, body: string, user: UserDocument, options?: UpdatePageOptions): Promise<PageDocument>;
-  deletePage(pageData: PageDocument, user): any;
-  revertDeletedPage(pageData: PageDocument, user): Promise<PageDocument>;
   completelyDeletePage(pageData: PageDocument, user: UserDocument | null | undefined, options: PageRemovalInvalidationOption): Promise<PageDocument>;
   removePage(pageData: PageDocument, options: PageRemovalInvalidationOption): any;
   removePageById(pageId, options: PageRemovalInvalidationOption): any;
@@ -465,7 +462,6 @@ export interface PageModel extends Model<PageDocument> {
   rename(pageData, newPagePath, user, options: RenameOptions): any;
   getPathMap(paths, search, replace): any;
   checkPagesRenamable(paths, user): any;
-  renameTree(pathMap, user, options): Promise<RenameTreeResult>;
   allPageCount(): any;
 }
 
@@ -491,7 +487,6 @@ export type PageRemovalInvalidation =
 
 /** `Page.rename` 4th-arg options, extended with the optional invalidation override. */
 export interface RenameOptions {
-  createRedirectPage?: boolean;
   preserveUpdatedAt?: boolean;
   invalidation?: PageLifecycleInvalidation;
 }
@@ -941,6 +936,11 @@ export default (crowi: Crowi) => {
       metadata: { type: Map, of: Schema.Types.Mixed, default: undefined },
       // RFC-0026 C: written only by the hierarchy creation writers. `default: undefined` keeps every other Page free of it.
       creationReceipt: { type: creationReceiptSchema, default: undefined },
+      // The v1 relation arrays the relation migration copies out and removes, and the user dedup rewrites while they
+      // remain. Declared only so those two maintenance writers can name them (an undeclared path is dropped from an
+      // update); untyped so a malformed legacy value is compared as stored, never loaded and never defaulted.
+      liker: { type: Schema.Types.Mixed, default: undefined, select: false },
+      seenUsers: { type: Schema.Types.Mixed, default: undefined, select: false },
     },
     {
       toJSON: { getters: true },
@@ -1066,7 +1066,6 @@ export default (crowi: Crowi) => {
 
   // Unlink: Remove redirect origin page
   pageSchema.methods.unlink = async function (userData) {
-    const Page = crowi.model('Page');
     if (this.isUnlinkable(userData)) {
       debug('Unlink page', this._id, this.path);
       try {
@@ -1088,18 +1087,6 @@ export default (crowi: Crowi) => {
     }
 
     return extended.slack || '';
-  };
-
-  pageSchema.methods.updateSlackChannel = function (slackChannel) {
-    const extended: Record<string, any> = this.extended;
-    extended.slack = slackChannel;
-
-    return this.updateExtended(extended);
-  };
-
-  pageSchema.methods.updateExtended = function (extended) {
-    this.extended = extended;
-    return this.save();
   };
 
   /**
@@ -1149,7 +1136,8 @@ export default (crowi: Crowi) => {
 
   /** The comment-count command: exactly `$set { commentCount }`, with nothing about authorization or content. */
   pageSchema.statics.updateCommentCount = function (page, num) {
-    return Page.updateOne({ _id: page }, { $set: { commentCount: num } });
+    // Executed here: a Query handed back through the boundary view would be refused as a write once awaited.
+    return Page.updateOne({ _id: page }, { $set: { commentCount: num } }).exec();
   };
 
   pageSchema.statics.hasPortalPage = async function (path, user, revisionId) {
@@ -1292,15 +1280,6 @@ export default (crowi: Crowi) => {
 
   pageSchema.statics.fixToCreatableName = function (path) {
     return path.replace(/\/\//g, '/');
-  };
-
-  pageSchema.statics.updateRevision = function (pageId, revisionId, cb) {
-    // mongoose 7 dropped the callback form of updateOne(); bridge the promise
-    // to the existing callback signature.
-    Page.updateOne({ _id: pageId }, { revision: revisionId }).then(
-      (data) => cb(null, data),
-      (err) => cb(err, undefined),
-    );
   };
 
   pageSchema.statics.exists = async function (query) {
@@ -1981,15 +1960,6 @@ export default (crowi: Crowi) => {
     return written;
   };
 
-  // Instance method でいいのでは
-  pageSchema.statics.pushToGrantedUsers = function (page: PageDocument, userData) {
-    if (!page.grantedUsers || !Array.isArray(page.grantedUsers)) {
-      page.grantedUsers = [];
-    }
-    (page.grantedUsers as unknown as Types.Array<Types.ObjectId>).addToSet(userData);
-    return page.save();
-  };
-
   /**
    * Hands a command's terminal write to the commit gateway as an anonymous callback. Wrapping the arrow in a
    * call keeps the write attributed to the static that owns it (`pushRevision`), which is the site the
@@ -2114,6 +2084,14 @@ export default (crowi: Crowi) => {
     let grant = options.grant || GRANT_PUBLIC;
     const redirectTo = options.redirectTo || null;
     const allowNonExistentUserPage = options.allowNonExistentUserPage || false;
+    // F-1a: the initial ACL as the caller asked for it, before a portal path turns it public — a private intent is
+    // never normalized away first. A redirect stub's ACL comes from the move that leaves it, not from any input.
+    writeService.assertLegacyAuthorizationWritable(crowi, {
+      kind: 'initial-acl',
+      grant: redirectTo === null ? options.grant : undefined,
+      grantedUsers: [],
+      creatorId: user?._id ? String(user._id) : '',
+    });
 
     if (!allowNonExistentUserPage) {
       const isNonExistentUserPage = await Page.isNonExistentUserPage(path);
@@ -2279,6 +2257,14 @@ export default (crowi: Crowi) => {
     // The boot-time arms decide how the seed is written; an unloaded snapshot refuses before the Page is inserted.
     const arms = getActivationSnapshot(crowi).arms;
     const writeService = await loadWriteService();
+    // F-1a: a draft starts PUBLIC with only its creator listed, which the model authority reads as "inherit"; a frozen
+    // cutover still refuses it, before anything is staged or inserted.
+    writeService.assertLegacyAuthorizationWritable(crowi, {
+      kind: 'initial-acl',
+      grant: GRANT_PUBLIC,
+      grantedUsers: [String(user._id)],
+      creatorId: String(user._id),
+    });
     const protectedWrite = await loadProtectedWrite();
     // The one terminal insert of this static, shared by both creation paths.
     const insertDraft = ownedByStatic((doc: Record<string, unknown>) => Page.create(doc) as unknown as Promise<PageDocument>);
@@ -2377,77 +2363,6 @@ export default (crowi: Crowi) => {
     // live collab session on this Page in this process is stale. Best-effort and after the write committed.
     invalidateLiveCollabDoc(page.pageId);
     return snapshot;
-  };
-
-  pageSchema.statics.deletePage = async function (pageData, user) {
-    const Share = crowi.model('Share');
-    const newPath = Page.getDeletedPageName(pageData.path);
-    const isNonExistentUserPage = await Page.isNonExistentUserPage(pageData.path);
-    if (Page.isDeletableName(pageData.path) || isNonExistentUserPage) {
-      // RFC-0017 Phase 1 §D1/§D9/AC-21 — the epoch `$inc` rides the SAME
-      // `updateOne` as the STATUS_DELETED write. The `throw` above (non-
-      // deletable) never reaches this line, so a validation failure never
-      // advances the epoch.
-      // The checkpoint reset rides the same write as the status and the epoch advance; the old journal rows are
-      // left to the TTL (they carry an epoch no load replays).
-      await Page.updatePageProperty(pageData, { status: STATUS_DELETED, lastUpdateUser: user, yjsState: null, yjsCheckpointAt: null }, { advanceEpoch: true });
-      pageData.status = STATUS_DELETED;
-
-      // The reload prompt fires immediately after the status write is durable, so a throw in a later step (Share
-      // cleanup, the `/trash/` rename below) can never suppress it.
-      invalidateLiveCollabDoc(pageData._id, 'page-deleted');
-
-      await Share.deleteByPageId(pageData._id);
-
-      // ページ名が /trash/ 以下に存在する場合、おかしなことになる
-      // が、 /trash 以下にページが有るのは、個別に作っていたケースのみ。
-      // 一応しばらく前から uncreatable pages になっているのでこれでいいことにする
-      debug('Deleted the page, and rename it', pageData.path, newPath);
-      // §D7/AC-25 — internal `/trash/` rename: the user-facing event is
-      // `page-deleted` (already emitted above), so this rename's OWN prompt
-      // is suppressed (`mode: 'skip'`) to avoid a spurious second
-      // `page-renamed` broadcast. The epoch still advances (monotonic,
-      // harmless) because `Page.rename`'s epoch `$inc` is unconditional.
-      return Page.rename(pageData, newPath, user, { createRedirectPage: true, invalidation: { mode: 'skip', reason: 'internal-repair' } });
-    }
-    throw new Error('Page is not deletable.');
-  };
-
-  pageSchema.statics.revertDeletedPage = async function (pageData, user) {
-    const newPath = Page.getRevertDeletedPageName(pageData.path);
-
-    const isNonExistentUserPage = await Page.isNonExistentUserPage(newPath);
-    if (isNonExistentUserPage) {
-      throw new Error('Cannot revert non existent user page.');
-    }
-
-    // 削除時、元ページの path には必ず redirectTo 付きで、ページが作成される。
-    // そのため、そいつは削除してOK
-    // が、redirectTo ではないページが存在している場合それは何かがおかしい。(データ補正が必要)
-    const originPageData = await Page.findPageByPath(newPath);
-    if (originPageData.redirectTo !== pageData.path) {
-      throw new Error('The new page of to revert is exists and the redirect path of the page is not the deleted page.');
-    }
-
-    // §D9/AC-28 — the redirect-origin stub cleanup is internal repair, not a
-    // user-facing hard delete: skip its own `page-deleted` prompt.
-    await Page.completelyDeletePage(originPageData, user, {
-      invalidation: { mode: 'skip', reason: 'revert-deleted' },
-      deletion: { mode: 'redirect_stub_cleanup', actor: user?._id ?? null },
-    });
-    // §D1 — status flip epoch-advances (same `updateOne`). This is the
-    // correctness-load-bearing advance: once it lands, the pre-delete
-    // yjsState/PageYjsUpdate lineage is stamped with a stale epoch and can
-    // never be replayed by a future onLoadDocument (AC-29).
-    await Page.updatePageProperty(pageData, { status: STATUS_PUBLISHED, lastUpdateUser: user, yjsState: null, yjsCheckpointAt: null }, { advanceEpoch: true });
-    pageData.status = STATUS_PUBLISHED;
-
-    debug('Revert deleted the page, and rename again it', pageData, newPath);
-    // Internal restoration rename — skip its own prompt (§D7); epoch still
-    // advances unconditionally.
-    await Page.rename(pageData, newPath, user, { invalidation: { mode: 'skip', reason: 'revert-deleted' } });
-    pageData.path = newPath;
-    return pageData;
   };
 
   /**
@@ -2576,11 +2491,9 @@ export default (crowi: Crowi) => {
   pageSchema.statics.rename = async function (pageData, newPagePath, user, options: RenameOptions) {
     const Revision = crowi.model('Revision');
     const path = pageData.path;
-    const createRedirectPage = options.createRedirectPage || false;
     const preserveUpdatedAt = options.preserveUpdatedAt || false;
     // §D7 — default `emit`: the typed user-facing / per-descendant rename
-    // contract. Internal repair callers (soft-delete's `/trash/` rename,
-    // `revertDeletedPage`'s restoration rename, user-page activation) pass
+    // contract. Internal repair callers (user-page activation) pass
     // `mode: 'skip'` explicitly at their call sites.
     const invalidation: PageLifecycleInvalidation = options.invalidation ?? { mode: 'emit', reason: 'page-renamed' };
 
@@ -2592,11 +2505,11 @@ export default (crowi: Crowi) => {
     await Page.updatePageProperty(pageData, updateData, { advanceEpoch: true });
 
     // §D7/§6.1/AC-30 — emit immediately after the durable path write (and
-    // BEFORE the `createRedirectPage` early return below), NOT after the
-    // revision-path rewrite. `Revision.updateRevisionListByPath` and the
-    // redirect-page creation are both best-effort follow-ups relative to
-    // the path write that already made the rename durable and advanced the
-    // epoch; if either throws, the reload prompt must still have fired —
+    // BEFORE the follow-ups below), NOT after the
+    // revision-path rewrite. `Revision.updateRevisionListByPath` is a
+    // best-effort follow-up relative to the path write that already made
+    // the rename durable and advanced the epoch; if it throws, the reload
+    // prompt must still have fired —
     // wiring the emit any later would silently swallow it on that throw.
     emitInvalidationIfRequested(pageData._id, invalidation);
 
@@ -2612,15 +2525,6 @@ export default (crowi: Crowi) => {
     const data = await Revision.updateRevisionListByPath(path, { path: newPagePath });
     pageData.path = newPagePath;
 
-    if (createRedirectPage) {
-      const body = 'redirect ' + newPagePath;
-      const { systemPageCreation } = await loadWriteService();
-      return Page.createPage(path, body, user, {
-        creation: systemPageCreation('redirect-stub'),
-        redirectTo: newPagePath,
-        allowNonExistentUserPage: true,
-      });
-    }
     pageEvent.emit('update', pageData, user); // update as renamed page
     return data;
   };
@@ -2677,69 +2581,6 @@ export default (crowi: Crowi) => {
       errors = Object.assign(errors, { [path]: e });
     }
     return [error, errors];
-  };
-
-  pageSchema.statics.renameTree = async function (pathMap, user, options) {
-    const { createRedirectPage = false, preserveUpdatedAt = true } = options;
-    // Bound the fan-out: each rename emits a page `update` event that triggers
-    // re-indexing / backlink / notification recomputation, so an unbounded
-    // `Promise.all` over a large subtree would fire a reindex storm at the
-    // search backend and Mongo. A small pool keeps the load steady while still
-    // being far faster than fully sequential.
-    await mapWithConcurrency(Object.values(pathMap), RENAME_TREE_CONCURRENCY, async (newPath) => {
-      if (await Page.exists({ path: newPath })) {
-        const newPage = await Page.findPageByPath(newPath);
-        if (newPage.isUnlinkable(user)) {
-          await newPage.unlink(user);
-        } else {
-          throw new Error(`Failed to create this page (${newPage.path}). It already exists.`);
-        }
-      }
-    });
-    // RFC-0017 Phase 1 §D8/AC-31 — allSettled-style reporting. `mapWithConcurrency`'s
-    // worker loop has no cancellation (see its doc comment above): when one
-    // item's `fn` throws, ONLY that worker's `Promise.all` leg rejects — the
-    // OTHER in-flight workers keep pulling and completing later items
-    // regardless, mutating the shared `results` array. Letting a per-item
-    // failure propagate as a throw would therefore reject the overall call
-    // while orphaning whatever those other workers finish afterward: real
-    // renames that already landed (epoch advanced + `page-renamed` emitted
-    // by `Page.rename`, §D7/AC-32) but would never be reported to the
-    // caller. Catching per-item instead means every item always resolves
-    // (nothing reaches `Promise.all` as a rejection), so nothing started
-    // before OR after a sibling's failure is lost from the report.
-    const outcomes = await mapWithConcurrency(
-      Object.entries(pathMap),
-      RENAME_TREE_CONCURRENCY,
-      async ([oldPath, newPath]): Promise<{ ok: true; page: PageDocument } | { ok: false; oldPath: string; error: string }> => {
-        try {
-          const renameOptions: RenameOptions = {
-            createRedirectPage: !isPortalPath(newPath) && createRedirectPage,
-            preserveUpdatedAt,
-          };
-          const oldPage = await Page.findPageByPath(oldPath);
-          // Per-page `Page.rename` epoch-advances + emits `page-renamed` for
-          // ITS OWN documentName (default `mode: 'emit'`, §D7/AC-32) — a
-          // subtree rename therefore invalidates every moved descendant's
-          // live editor individually, not just the root.
-          await Page.rename(oldPage, newPath, user, renameOptions);
-          return { ok: true, page: oldPage };
-        } catch (err) {
-          return { ok: false, oldPath, error: `Failed to update page (${oldPath}).` };
-        }
-      },
-    );
-
-    const successes: PageDocument[] = [];
-    const failures: { oldPath: string; error: string }[] = [];
-    for (const outcome of outcomes) {
-      if (outcome.ok) {
-        successes.push(outcome.page);
-      } else {
-        failures.push({ oldPath: outcome.oldPath, error: outcome.error });
-      }
-    }
-    return { successes, failures };
   };
 
   pageSchema.statics.allPageCount = function () {
@@ -2817,8 +2658,10 @@ export async function readRawPageRowForAuthorization(crowi: Crowi, pageId: Types
  * (an old `liker_1`, say) is tolerated and never dropped, while a missing or option-mismatched expected
  * index stops boot.
  */
-export async function ensurePageIndexes(crowi: Crowi): Promise<void> {
-  await ensureCollectionAndIndexes('page', crowi.model('Page'), [
+export async function ensurePageIndexes(_crowi: Crowi): Promise<void> {
+  // The Model Mongoose registered, not `crowi.model('Page')`: that is the boundary view, which refuses the
+  // collection and index builds once a model-authority boot has closed it, and this step runs after that.
+  await ensureCollectionAndIndexes('page', model<PageDocument, PageModel>('Page'), [
     { key: { path: 1 }, unique: true },
     { key: { redirectTo: 1 } },
     { key: { status: 1 } },

@@ -334,7 +334,7 @@ export class Scanner {
       }
     });
     const writer = this.findDeclared('packages/api/src/models/page-write-site.ts', 'SanctionedPageWriter');
-    for (const name of ['updateOne', 'findOneAndUpdate']) {
+    for (const name of ['updateOne', 'findOneAndUpdate', 'deleteOne']) {
       const member = writer?.members?.get(name as ts.__String);
       if (member) this.sanctionedWriterMethods.add(member);
     }
@@ -591,6 +591,29 @@ export class Scanner {
       }
     }
     return null;
+  }
+
+  /**
+   * Whether a Page model receiver is the raw Model rather than the boundary view: `this` inside a Page schema static or
+   * method (the view applies the static to the raw Model), the site writers' raw slot (`resolveRawPageModel`), or a
+   * variable whose every value is one of these or mongoose's own `model('Page', schema)`. Every other Page model receiver (`crowi.model('Page')`, `ctx.model('Page')`, a value bound
+   * from one, a `PageModel` argument) is the view.
+   */
+  isRawPageModel(node: ts.Node, seen: Set<ts.Node> = new Set()): boolean {
+    const inner = stripWrappers(node);
+    if (seen.has(inner)) return false;
+    seen.add(inner);
+    if (inner.kind === ts.SyntaxKind.ThisKeyword) return this.enclosingSchemaMember(inner) !== null;
+    if (ts.isCallExpression(inner)) {
+      const callee = stripWrappers(inner.expression);
+      if (ts.isIdentifier(callee) && callee.text === 'resolveRawPageModel') return true;
+      return this.isMongooseModelCall(inner) === 'Page';
+    }
+    if (ts.isIdentifier(inner)) {
+      const values = this.variableValues(inner);
+      return values !== null && values.every((value) => this.isRawPageModel(value, seen));
+    }
+    return false;
   }
 
   /** Classify what a receiver expression is. `seen` guards alias cycles. */
@@ -1269,6 +1292,46 @@ export function scanPageWriteSites(program: ts.Program, options: { repoRoot: str
     return { ...site, key: `${site.key}${suffix}`, operation: `${site.operation}${suffix}` };
   });
   return { discovered: disambiguated, unresolved, siteWriterWrites, registerRawPageModelCalls };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Page view receivers
+// ---------------------------------------------------------------------------------------------
+
+export interface PageViewMemberCall {
+  file: string;
+  symbol: string;
+  /** The member called on the view: a static, a Mongoose Model function or a generic write. */
+  member: string;
+}
+
+/**
+ * Every member call on a Page model receiver that is the boundary view — a `crowi.model('Page')` / `ctx.model('Page')`
+ * lookup called directly or through a binding, a `PageModel`-typed argument, and `crowi.model('Page')` inside
+ * `models/page.ts` itself. The raw Model (mongoose's `model('Page', schema)` and `this` in a schema static or method)
+ * is not the view, so its calls are not listed. The gate requires every listed member to be one the closed view forwards.
+ */
+export function scanPageViewMemberCalls(program: ts.Program, options: { repoRoot: string }): PageViewMemberCall[] {
+  const scanner = scannerFor(program, options.repoRoot);
+  const calls: PageViewMemberCall[] = [];
+  for (const file of scanner.files) {
+    const relative = scanner.relative(file.fileName);
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node)) {
+        const callee = stripWrappers(node.expression);
+        if (isPropertyLike(callee)) {
+          const member = propertyName(callee);
+          const receiver = callee.expression;
+          if (member && scanner.classify(receiver) === 'page-model' && !scanner.isRawPageModel(receiver)) {
+            calls.push({ file: relative, symbol: scanner.symbolAt(node), member });
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+  }
+  return calls;
 }
 
 // ---------------------------------------------------------------------------------------------

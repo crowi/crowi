@@ -119,6 +119,8 @@ export const PAGE_MODEL_READ_STATICS: ReadonlySet<string> = new Set([
   'checkPagesRenamable',
   'allPageCount',
   'invalidateLiveCollabDoc',
+  // Builds the response Page of an accepted write from its base, command set and saved Revision; writes nothing.
+  'snapshotCommittedWrite',
 ]);
 
 /** Query methods that turn the query into a write, and the `op` values such a query runs with. */
@@ -179,6 +181,8 @@ const views = new WeakMap<Crowi, PageModel>();
  * start in compatibility mode. Called once, where the Page model is first registered.
  */
 export function installPageWriteBoundary(crowi: Crowi, options: InstallPageWriteBoundaryOptions): InstalledPageWriteBoundary {
+  // A second install would hand out a second view and strand every reference taken from the first.
+  if (controllers.has(crowi)) throw new Error('the Page write boundary is already installed');
   const raw = crowi.model('Page');
   const sanctioned = new Set(options.liveCommandStatics);
   let mode: PageWriteBoundaryMode = 'compatibility';
@@ -229,7 +233,12 @@ export function installPageWriteBoundary(crowi: Crowi, options: InstallPageWrite
   const guardModel = (model: PageModel): PageModel => {
     const known = modelViews.get(model);
     if (known) return known;
-    const wrappers = new Map<string, (...args: unknown[]) => unknown>();
+    // Keyed by the function currently on the Model (and the name it is reached by), not by name alone, so a static
+    // replaced later (a test spy, a restore) is the one that runs, while the same function keeps handing out the same
+    // wrapper. The wrapper is a Proxy of that function: its own properties (a spy's call record) read through.
+    const wrappers = new WeakMap<Callable, Map<string, Callable>>();
+    const wrapped = new WeakMap<object, Callable>();
+    const unwrap = (value: unknown): unknown => (typeof value === 'function' ? (wrapped.get(value) ?? value) : value);
     const guardedResults = new WeakMap<object, object>();
 
     /**
@@ -281,19 +290,35 @@ export function installPageWriteBoundary(crowi: Crowi, options: InstallPageWrite
         const value = Reflect.get(target, prop, target) as unknown;
         if (prop === 'discriminators' && typeof value === 'object' && value !== null) return guardDiscriminators(value);
         if (typeof prop !== 'string' || typeof value !== 'function') return value;
-        let wrapper = wrappers.get(prop);
+        const original = value as Callable;
+        let byName = wrappers.get(original);
+        if (!byName) {
+          byName = new Map();
+          wrappers.set(original, byName);
+        }
+        let wrapper = byName.get(prop);
         if (!wrapper) {
-          const original = value as (...args: unknown[]) => unknown;
-          wrapper = (...args: unknown[]) => {
-            if (mode === 'closed' && !PAGE_MODEL_READ_STATICS.has(prop) && !sanctioned.has(prop)) {
-              throw new PageWriteBoundaryError('closed-mode-write');
-            }
-            if (mode === 'closed' && prop === 'aggregate' && isWritingPipeline(args[0])) throw new PageWriteBoundaryError('closed-mode-write');
-            return guardResult(original.apply(target, args));
-          };
-          wrappers.set(prop, wrapper);
+          wrapper = new Proxy(original, {
+            apply(_fn, _thisArg, args: unknown[]) {
+              if (mode === 'closed' && !PAGE_MODEL_READ_STATICS.has(prop) && !sanctioned.has(prop)) {
+                throw new PageWriteBoundaryError('closed-mode-write');
+              }
+              if (mode === 'closed' && prop === 'aggregate' && isWritingPipeline(args[0])) throw new PageWriteBoundaryError('closed-mode-write');
+              return guardResult(original.apply(target, args));
+            },
+          });
+          byName.set(prop, wrapper);
+          wrapped.set(wrapper, original);
         }
         return wrapper;
+      },
+      // Assigning through the view (a test spy and its restore) writes the target. A wrapper this view handed out is
+      // stored as the function it wraps, so the raw Model never holds a function that judges its own internal calls.
+      set(target, prop, value) {
+        return Reflect.set(target, prop, unwrap(value));
+      },
+      defineProperty(target, prop, descriptor) {
+        return Reflect.defineProperty(target, prop, 'value' in descriptor ? { ...descriptor, value: unwrap(descriptor.value) } : descriptor);
       },
     }) as PageModel;
     modelViews.set(model, view);
@@ -307,6 +332,17 @@ export function installPageWriteBoundary(crowi: Crowi, options: InstallPageWrite
   views.set(crowi, view);
   crowi.model('Page', view);
   return { view, controller };
+}
+
+/**
+ * Set the mode of the installed boundary. Only the boot step that read the cutover snapshot closes it; nothing
+ * re-installs or replaces the view. Throws when no boundary is installed, since a mode with no view behind it would
+ * protect nothing.
+ */
+export function setPageWriteBoundaryMode(crowi: Crowi, mode: PageWriteBoundaryMode): void {
+  const controller = controllers.get(crowi);
+  if (!controller) throw new Error('the Page write boundary is not installed');
+  controller.setMode(mode);
 }
 
 /** The mode of the installed boundary; `compatibility` while none is installed. */

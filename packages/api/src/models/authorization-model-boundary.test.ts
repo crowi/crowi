@@ -290,6 +290,7 @@ describe('authorization model boundary', () => {
         'assessManagerLoss',
         'compareAndSetClaims',
         'compareAndSetRoleIds',
+        'countClaimReservationsPrimary',
         'discardPageLinkClaimSlot',
         'ensureUserAuthorizationStateIndexes',
         'findActiveEveryoneManageWitness',
@@ -302,6 +303,7 @@ describe('authorization model boundary', () => {
         'readUserAuthorizationState',
         'reconcileActorRelations',
         'replayRoleRemoval',
+        'scanUserAuthorizationStates',
         'reservePageLinkClaimSlot',
       ].sort(),
     );
@@ -318,13 +320,16 @@ describe('authorization model boundary', () => {
       'completeSnapshotManifest',
       'ensurePageAccessSnapshotManifestIndexes',
       'readSnapshotManifest',
+      'scanSnapshotManifests',
     ]);
     expect(exportsOf(claimModule)).toEqual([
       'addPageLinkClaim',
+      'checkPageLinkClaimRelations',
       'ensurePageLinkClaimIndexes',
       'readPageLinkClaims',
       'reconcilePageLinkClaimsForUser',
       'removePageLinkClaim',
+      'scanPageLinkClaimActors',
     ]);
     // The operation module's sanctioned persistence: the semantic operations only, never a filter or a handle.
     expect(exportsOf(operationModule)).toEqual([
@@ -442,10 +447,19 @@ describe('authorization model boundary', () => {
     // Only sanctioned functions and the sanitized error class leave the module: no Model, schema, query or collection.
     expect(exportsOf(activationModule)).toEqual([
       'ActivationStateError',
+      'CUTOVER_MODE_ORDER',
+      'CutoverError',
+      'advanceCutover',
+      'beginCutoverEvidence',
       'enableActivationArm',
       'ensureActivationRow',
       'ensureAuthorizationActivationStateIndexes',
+      'readActivationAndCutover',
       'readActivationState',
+      'readCutoverState',
+      'recordCutoverReconciliation',
+      'rollbackCutover',
+      'validateCutoverEvidence',
     ]);
     const owner = stripComments(fs.readFileSync(path.join(REPO_ROOT, OWNERS.AuthorizationActivationState), 'utf8'));
     expect(owner).toMatch(/let compiled: Model</);

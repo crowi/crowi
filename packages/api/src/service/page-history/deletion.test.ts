@@ -20,7 +20,8 @@ import { creationFor } from 'src/test/page-write-helpers';
 const NON_RECORDING_MODES = ['creation_cancel', 'redirect_stub_cleanup', 'internal_cleanup'] as const satisfies readonly PageDeletionMode[];
 
 const API_SOURCE_ROOT = path.resolve(__dirname, '../..');
-const ALLOWED_PAGE_DELETION_SITE = 'service/page-history/deletion.ts';
+// The one Page deleteOne is the sanctioned writer's exact-identity delete; only the deletion service's site key may use it.
+const ALLOWED_PAGE_DELETION_SITE = 'models/page-write-site.ts';
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs']);
 const PAGE_DELETION_METHODS = new Set(['deleteOne', 'deleteMany', 'findOneAndDelete', 'findByIdAndDelete', 'findOneAndRemove', 'findByIdAndRemove']);
 
@@ -759,5 +760,97 @@ describe('permanent delete under the activation arm (RFC-0026 D) — AC-9 / AC-1
     await expireLeases();
     expect((await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: page._id, idempotencyKey: key })).kind).toBe('completed');
     expect(await collectionOf('pagedeletionrecords').countDocuments({ pageId: page._id })).toBe(0);
+  });
+});
+
+describe('arm offのfilterとjointのexact filterがsite writer経由で削除、zero matchのreadback、record・cleanupの順序不変', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const mongoose = require('mongoose') as typeof import('mongoose');
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const boundary = require('src/models/page-write-boundary') as typeof import('src/models/page-write-boundary');
+  const policyModel = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  const deletionModule = require('./deletion') as typeof import('./deletion');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  let alice: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    alice = await fixtures.makeUser(crowi);
+  });
+
+  afterEach(async () => {
+    boundary.setPageWriteBoundaryMode(crowi, 'compatibility');
+    jest.restoreAllMocks();
+    await hierarchy.armOff();
+    await fixtures.collectionOf('pages').deleteMany({ path: { $regex: '^/ac34-del' } });
+  });
+
+  /** Every delete the raw Model receives, with the order of the record write, the delete and the Revision cleanup. */
+  function watch() {
+    const order: string[] = [];
+    const filters: Record<string, unknown>[] = [];
+    const raw = mongoose.model('Page');
+    const realDelete = raw.deleteOne.bind(raw);
+    jest.spyOn(raw, 'deleteOne').mockImplementation(((filter: Record<string, unknown>) => {
+      order.push('delete');
+      filters.push(filter);
+      return realDelete(filter as never);
+    }) as never);
+    const Record = crowi.model('PageDeletionRecord');
+    const realCreate = Record.create.bind(Record);
+    jest.spyOn(Record, 'create').mockImplementation(((...args: unknown[]) => {
+      order.push('record');
+      return (realCreate as (...a: unknown[]) => unknown)(...args);
+    }) as never);
+    const Revision = crowi.model('Revision');
+    const realCleanup = Revision.removeRevisionsByPageId.bind(Revision);
+    jest.spyOn(Revision, 'removeRevisionsByPageId').mockImplementation(async (id) => {
+      order.push('revisions');
+      return realCleanup(id);
+    });
+    return { order, filters };
+  }
+
+  it('deletes with the arm-off filter through the deletion site, the record before and the cleanup after, and reads back a row already gone', async () => {
+    const page = await hierarchy.readyPage(`/ac34-del-${hierarchy.randomTag()}`, alice);
+    const held = await hierarchy.readyPage(`/ac34-del-held-${hierarchy.randomTag()}`, alice);
+    boundary.setPageWriteBoundaryMode(crowi, 'closed');
+    const { order, filters } = watch();
+    const input = { pageId: page._id, path: page.path, actor: alice._id, mode: 'user_hard_delete' as const };
+    await deletionModule.deletePageWithMode(crowi, input);
+    expect(filters).toEqual([{ _id: page._id, accessPolicyTransition: null, historyTransition: null }]);
+    expect(order).toEqual(['record', 'delete', 'revisions']);
+    expect(await fixtures.collectionOf('pages').countDocuments({ _id: page._id })).toBe(0);
+
+    // The same delete again matches nothing; the readback finds the row gone and adopts it.
+    await expect(deletionModule.deletePageWithMode(crowi, { ...input, mode: 'internal_cleanup' })).resolves.toBeUndefined();
+
+    // A row another transition holds is not deleted, and the readback says so.
+    await fixtures.collectionOf('pages').updateOne({ _id: held._id }, { $set: { historyTransition: { operationId: fixtures.newId() } } });
+    await expect(deletionModule.deletePageWithMode(crowi, { ...input, pageId: held._id, path: held.path, mode: 'internal_cleanup' })).rejects.toThrow(
+      'being moved',
+    );
+    expect(await fixtures.collectionOf('pages').countDocuments({ _id: held._id })).toBe(1);
+  });
+
+  it('deletes a joint path operation row with the exact marker filter through the same site', async () => {
+    const root = await policyModel.readPolicyByScope(crowi, { kind: 'root' });
+    const page = await hierarchy.readyPage(`/ac34-del-joint-${hierarchy.randomTag()}`, alice, { head: root });
+    await hierarchy.armOn('model');
+    boundary.setPageWriteBoundaryMode(crowi, 'closed');
+    const { filters } = watch();
+    expect((await hierarchy.runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: page._id })).kind).toBe('completed');
+    const joint = filters.find((filter) => String(filter._id) === String(page._id));
+    expect(joint).toMatchObject({
+      _id: page._id,
+      historyTransition: null,
+      'accessPolicyTransition.operationId': expect.anything(),
+      'accessPolicyTransition.fence': expect.any(String),
+      'accessPolicyTransition.kind': expect.any(String),
+      accessGeneration: expect.any(Number),
+      path: page.path,
+    });
+    expect(joint).not.toHaveProperty('accessPolicyTransition');
+    expect(await fixtures.collectionOf('pages').countDocuments({ _id: page._id })).toBe(0);
   });
 });

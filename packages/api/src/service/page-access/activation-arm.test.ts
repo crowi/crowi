@@ -56,24 +56,13 @@ describe('activation arm', () => {
       expect(Object.isFrozen(ACTIVATION_CLOSURE_CHECKS)).toBe(false);
     });
 
-    it('answers false for every closure whose mechanism has not landed', async () => {
-      const notConnected: ActivationClosure[] = ['user-pinned-writers-interlocked'];
-      // The recovery repair closure is connected: the obligation resumer, the maintenance entry and its sites landed.
-      expect(await runActivationClosureCheck(crowi, 'recovery-repair-resumer')).toBe(true);
-      // The creation protocol holds: its check registers the path-move extension (the redirect stub port) itself,
-      // so a process that builds no dispatcher answers for the same build a replica would.
-      expect(await runActivationClosureCheck(crowi, 'creation-protocol')).toBe(true);
-      for (const closure of notConnected) expect({ closure, holds: await runActivationClosureCheck(crowi, closure) }).toEqual({ closure, holds: false });
-      // The structural ones hold in any build that passed CI.
-      expect(await runActivationClosureCheck(crowi, 'revision-read-source-gate')).toBe(true);
-      expect(await runActivationClosureCheck(crowi, 'marker-hidden-read-closure')).toBe(true);
-      // Every content-pointer writer, the collab pointer included, carries its whole arm.
-      expect(await runActivationClosureCheck(crowi, 'page-write-source-gate')).toBe(true);
-
-      // An unconnected closure refuses its arm with the fixed reason and nothing but the closure name.
-      for (const closure of ACTIVATION_REQUIRED_CLOSURES['revision-staging']) {
-        if (closure !== 'revision-reader-closure') jest.spyOn(ACTIVATION_CLOSURE_CHECKS, closure).mockResolvedValue(true);
+    it('answers true for every closure in this build, and refuses an arm with only the name of a closure that does not hold', async () => {
+      for (const closure of Object.keys(ACTIVATION_CLOSURE_CHECKS) as ActivationClosure[]) {
+        expect({ closure, holds: await runActivationClosureCheck(crowi, closure) }).toEqual({ closure, holds: true });
       }
+
+      // A closure that does not hold refuses its arm with the fixed reason and nothing but the closure name.
+      jest.spyOn(ACTIVATION_CLOSURE_CHECKS, 'revision-reader-closure').mockResolvedValue(false);
       const error = await assertArmMigrationReady(crowi, 'revision-staging').catch((e: unknown) => e);
       expect(error).toBeInstanceOf(ActivationMigrationError);
       expect(error).toMatchObject({ reason: 'required-closure-not-ready', closures: ['revision-reader-closure'], writeReadinessReason: null });
@@ -87,9 +76,9 @@ describe('activation arm', () => {
       expect(await runActivationClosureCheck(crowi, 'all-page-write-sites-landed')).toBe(
         PAGE_WRITE_SITES.every((site) => site.landed) && PAGE_WRITE_COMMANDS.every((command) => command.landed),
       );
-      // The shipped registries are not landed yet.
-      expect(await runActivationClosureCheck(crowi, 'revision-reader-closure')).toBe(false);
-      expect(await runActivationClosureCheck(crowi, 'all-page-write-sites-landed')).toBe(false);
+      // The shipped registries have landed.
+      expect(await runActivationClosureCheck(crowi, 'revision-reader-closure')).toBe(true);
+      expect(await runActivationClosureCheck(crowi, 'all-page-write-sites-landed')).toBe(true);
 
       // The plugin inventory: unknown when there is no manager, refused for an unlisted Page/Revision holder.
       expect(await withPluginManager(null, () => runActivationClosureCheck(crowi, 'plugin-inventory'))).toBe(false);
@@ -100,9 +89,7 @@ describe('activation arm', () => {
         ),
       ).toBe(false);
 
-      // The boundary view: false until installed, true once `crowi.model('Page')` is the view.
-      expect(await runActivationClosureCheck(crowi, 'boundary-view-installed')).toBe(false);
-      installPageWriteBoundary(crowi, { liveCommandStatics: deriveLiveCommandStatics() });
+      // The boundary view: `setupModels` installed it, so `crowi.model('Page')` is the view.
       expect(await runActivationClosureCheck(crowi, 'boundary-view-installed')).toBe(true);
     });
 
@@ -254,6 +241,39 @@ describe('activation arm', () => {
         await Promise.all(Object.keys(before).map(async (closure) => [closure, await runActivationClosureCheck(crowi, closure as ActivationClosure)] as const)),
       );
       expect(after).toEqual(before);
+    });
+  });
+
+  // Case: AC-31 — this build's registries and boot close every closure the arms require.
+  describe('本buildのregistryでuser-pinned-writers-interlocked/all-page-write-sites-landed/revision-reader-closureがtrue、spyなしの全closure true（plugin allowlist内）、boundary未設置ならfalse', () => {
+    it('holds the three registry closures over the shipped registry, with no spy', async () => {
+      for (const closure of ['user-pinned-writers-interlocked', 'all-page-write-sites-landed', 'revision-reader-closure'] as const) {
+        expect({ closure, holds: await runActivationClosureCheck(crowi, closure) }).toEqual({ closure, holds: true });
+      }
+    });
+
+    it('holds every closure every arm requires with the loaded first-party plugins and no spy', async () => {
+      const required = new Set(Object.values(ACTIVATION_REQUIRED_CLOSURES).flat());
+      for (const closure of required) expect({ closure, holds: await runActivationClosureCheck(crowi, closure) }).toEqual({ closure, holds: true });
+      expect(
+        await withPluginManager({ getLoadedPlugins: () => [{ name: '@crowi/plugin-slack', modelAccess: ['Page'] }] }, () =>
+          runActivationClosureCheck(crowi, 'plugin-inventory'),
+        ),
+      ).toBe(true);
+    });
+
+    it('answers false for a Crowi whose Page model is not the installed view', async () => {
+      const models: Record<string, unknown> = { Page: mongoose.model('Page') };
+      const bare = { model: (name: string) => models[name] } as unknown as Crowi;
+      expect(await runActivationClosureCheck(bare, 'boundary-view-installed')).toBe(false);
+      const own = {
+        model(name: string, value?: unknown) {
+          if (value) models[name] = value;
+          return models[name];
+        },
+      } as unknown as Crowi;
+      installPageWriteBoundary(own, { liveCommandStatics: deriveLiveCommandStatics() });
+      expect(await runActivationClosureCheck(own, 'boundary-view-installed')).toBe(true);
     });
   });
 });

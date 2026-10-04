@@ -243,7 +243,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE6,
     'maintenance',
     'updates Revision.path; reads no body',
-    false,
+    true,
   ),
   site(
     'terminal-read',
@@ -253,7 +253,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE6,
     'maintenance',
     'counts and scans Revision page references; reads no body',
-    false,
+    true,
   ),
   site(
     'model-access',
@@ -263,7 +263,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE6,
     'maintenance',
     'counts and scans Revision page references; reads no body',
-    false,
+    true,
   ),
   site(
     'terminal-read',
@@ -273,7 +273,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE6,
     'maintenance',
     'counts and scans Revision page references; reads no body',
-    false,
+    true,
   ),
   site(
     'terminal-read',
@@ -283,7 +283,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE6,
     'maintenance',
     'counts and scans Revision page references; reads no body',
-    false,
+    true,
   ),
   site(
     'model-access',
@@ -293,7 +293,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE6,
     'maintenance',
     'counts and scans Revision page references; reads no body',
-    false,
+    true,
   ),
   site(
     'terminal-read',
@@ -303,7 +303,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE6,
     'maintenance',
     'counts and scans Revision page references; reads no body',
-    false,
+    true,
   ),
   site(
     'model-access',
@@ -313,7 +313,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE6,
     'maintenance',
     'counts and scans Revision page references; reads no body',
-    false,
+    true,
   ),
   site(
     'terminal-read',
@@ -323,7 +323,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE6,
     'maintenance',
     'schema unification; reads no body',
-    false,
+    true,
   ),
   site(
     'model-access',
@@ -333,7 +333,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE6,
     'maintenance',
     'schema unification; reads no body',
-    false,
+    true,
   ),
   site(
     'model-access',
@@ -343,7 +343,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE6,
     'maintenance',
     'schema unification; reads no body',
-    false,
+    true,
   ),
   site(
     'terminal-read',
@@ -353,7 +353,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE6,
     'maintenance',
     'schema unification; reads no body',
-    false,
+    true,
   ),
   site(
     'model-access',
@@ -363,7 +363,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE6,
     'maintenance',
     'schema unification; reads no body',
-    false,
+    true,
   ),
   site(
     'terminal-read',
@@ -521,7 +521,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE4,
     'user',
     'updates Revision.path; reads no body',
-    false,
+    true,
   ),
   tombstone(
     'populate',
@@ -598,7 +598,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE4,
     'user',
     'existence check; reads no body',
-    false,
+    true,
   ),
   site(
     'model-access',
@@ -608,7 +608,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE4,
     'user',
     'existence check; reads no body',
-    false,
+    true,
   ),
   site(
     'model-access',
@@ -618,7 +618,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE4,
     'user',
     'updates Revision.path; reads no body',
-    false,
+    true,
   ),
   site(
     'model-access',
@@ -628,7 +628,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE4,
     'user',
     'existence check; reads no body',
-    false,
+    true,
   ),
   site(
     'model-access',
@@ -638,7 +638,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE4,
     'user',
     'updates Revision.path; reads no body',
-    false,
+    true,
   ),
   site(
     'model-access',
@@ -648,7 +648,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE4,
     'user',
     'updates Revision.path; reads no body',
-    false,
+    true,
   ),
   site(
     'model-access',
@@ -658,7 +658,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE4,
     'user',
     'updates Revision.path; reads no body',
-    false,
+    true,
   ),
   site(
     'terminal-read',
@@ -688,7 +688,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE4,
     'user',
     "deletes the Page's Revision rows; reads no body",
-    false,
+    true,
   ),
   site(
     'model-access',
@@ -698,7 +698,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     PHASE4,
     'user',
     "deletes a deleted Page's Revision rows after its delete was adopted; reads no body",
-    false,
+    true,
   ),
   site(
     'terminal-read',
@@ -996,8 +996,8 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     'search-plugin-capture',
     PHASE6,
     'user',
-    'first-party plugin capture of the Revision model; ids come from Page pointers',
-    false,
+    "first-party plugin capture of the Revision model; ids come only from the pointers of Pages the viewer's read filter returned",
+    true,
   ),
   site(
     'model-access',
@@ -1006,8 +1006,8 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     'search-plugin-capture',
     PHASE6,
     'user',
-    'first-party plugin capture of the Revision model; ids come from Page pointers',
-    false,
+    "first-party plugin capture of the Revision model; ids come only from the pointers of Pages the viewer's read filter returned",
+    true,
   ),
   site(
     'populate',
@@ -1016,8 +1016,8 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     'slack-unfurl',
     PHASE6,
     'user',
-    'pointer-derived populate of the Page revision',
-    false,
+    'pointer-derived populate of the Page revision; the excerpt leaves only when the Page is readable by everyone under the process authority',
+    true,
   ),
   site(
     'model-access',

@@ -46,7 +46,7 @@ describe('hierarchy creation readiness', () => {
     }
   });
 
-  it('declares the creation writers landed and interlocked, and the leaf closure false while other pinned writers are not', () => {
+  it('declares the creation writers landed and interlocked, and the leaf closure true now that every other pinned writer is too', () => {
     const creationKeys = [
       'packages/api/src/models/page.ts#createPage:create',
       'service/page-access/hierarchy-creation.ts#fenceProvisionalCreation',
@@ -56,7 +56,9 @@ describe('hierarchy creation readiness', () => {
       const site = PAGE_WRITE_SITES.find((candidate) => candidate.key === key);
       expect({ key, landed: site?.landed, interlocked: site?.interlocked }).toEqual({ key, landed: true, interlocked: true });
     }
-    expect(areHierarchyWritersInterlocked()).toBe(false);
-    expect(areHierarchyWritersInterlocked(PAGE_WRITE_SITES.map((site) => ({ ...site, landed: true, interlocked: true })))).toBe(true);
+    expect(areHierarchyWritersInterlocked()).toBe(true);
+    // One user-reachable pinned writer taken back turns it red again.
+    const pinned = PAGE_WRITE_SITES.findIndex((site) => site.key === 'packages/api/src/models/page.ts#createPage:create');
+    expect(areHierarchyWritersInterlocked(PAGE_WRITE_SITES.map((site, i) => (i === pinned ? { ...site, interlocked: false } : site)))).toBe(false);
   });
 });

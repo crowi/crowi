@@ -713,9 +713,9 @@ describe('protected Page write gateway', () => {
       expect(PAGE_WRITE_SITES.filter((site) => site.reachability === 'maintenance' && site.writesPinnedFields).every((site) => !interlock.includes(site))).toBe(
         true,
       );
-      expect(interlock.some((site) => !site.landed)).toBe(true);
-      // Nothing is green: the model authority is not write-ready, and the page-transition kind has no registered resumer.
-      expect(assertModelAuthorityWriteReady(crowi)).toMatchObject({ ok: false });
+      expect(interlock.every((site) => site.landed && site.interlocked === true)).toBe(true);
+      // The model authority is write-ready in this build; the page-transition kind still has no resumer of its own here.
+      expect(assertModelAuthorityWriteReady(crowi)).toMatchObject({ ok: true });
       expect(createAuthorizationOperationDispatcher(crowi).isRegistered('page-transition')).toBe(false);
       // The marker install is imported by the transition resumer and by the hierarchy leaf's topology coordinator alone;
       // the coordinator runs only behind a model-authority page policy command and is registered in the admin dispatcher.
@@ -1092,7 +1092,16 @@ describe('protected Page write gateway', () => {
         expect({
           key,
           overlap: setFieldsOf(key).filter((field) => ['revision', 'currentRevision', 'contentType', 'yjsState', 'yjsCheckpointAt'].includes(field)),
-        }).toEqual({ key, overlap: key === 'service/page-history/transition.ts#enterTransition' ? ['yjsState', 'yjsCheckpointAt'] : [] });
+        }).toEqual({
+          key,
+          overlap:
+            key === 'service/page-history/transition.ts#enterTransition'
+              ? ['yjsState', 'yjsCheckpointAt']
+              : // A creation's publication writes its seed pointer and kind, and nothing of an existing Page's content.
+                key === 'service/page-access/hierarchy-creation.ts#publishHierarchyCreation'
+                ? ['revision', 'contentType']
+                : [],
+        });
       }
     });
   });
@@ -1206,7 +1215,8 @@ describe('protected Page write gateway', () => {
       for (const site of owned)
         expect({ key: site.key, landed: site.landed, closure: site.closure.length > 0 }).toEqual({ key: site.key, landed: true, closure: true });
       expect(REVISION_READ_SITES.filter((site) => site.ownerLeaf === PHASE5).every((site) => site.landed)).toBe(true);
-      expect(assertModelAuthorityWriteReady(crowi)).toMatchObject({ ok: false });
+      // Every later leaf's readers landed as well, so the model authority is write-ready.
+      expect(assertModelAuthorityWriteReady(crowi)).toMatchObject({ ok: true });
     });
 
     it('replaces the artifact, comment and explicit revision page readers with the evidence-bound reachable helpers and keeps the old sites as tombstones', () => {

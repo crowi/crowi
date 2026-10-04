@@ -1,5 +1,45 @@
 import mongoose from 'mongoose';
+import { removeRestoreOccupantStub, restorePageCommand } from 'src/service/page-history/commands/restore';
+import { trashPageCommand } from 'src/service/page-history/commands/trash';
 import { crowi, Fixture } from 'src/test/setup';
+
+let lifecycleOperation = 0;
+
+/** Trash a Page through the live trash command, the way the delete route does. */
+async function trashForTest(page, user) {
+  const Page = crowi.model('Page');
+  const current = await Page.findById(page._id);
+  await trashPageCommand(crowi, {
+    page: current,
+    fromPath: current.path,
+    toPath: Page.getDeletedPageName(current.path),
+    fromStatus: current.status ?? null,
+    fromStatusPresent: current.status != null,
+    operationId: `comment-test-trash-${lifecycleOperation++}`,
+    actor: user._id,
+    user,
+    source: 'web',
+  });
+}
+
+/** Restore a trashed Page through the live restore command, clearing the stub its trash left first, the way the restore route does. */
+async function restoreForTest(page, user) {
+  const Page = crowi.model('Page');
+  const current = await Page.findById(page._id);
+  const toPath = Page.getRevertDeletedPageName(current.path);
+  const occupant = await Page.findOne({ path: toPath });
+  if (occupant) await removeRestoreOccupantStub(crowi, occupant, user);
+  await restorePageCommand(crowi, {
+    page: current,
+    fromPath: current.path,
+    toPath,
+    fromStatus: current.status ?? null,
+    fromStatusPresent: current.status != null,
+    operationId: `comment-test-restore-${lifecycleOperation++}`,
+    actor: user._id,
+    source: 'web',
+  });
+}
 
 describe('Comment', () => {
   let Page;
@@ -226,7 +266,7 @@ describe('Comment', () => {
     test('a comment created against an already-trashed page is inserted then compensated (deleted), and the write fails', async () => {
       const creator = await User.findUserByUsername('anonymous1');
       const [page] = await Fixture.generate('Page', [{ path: '/grant/history-phase1-trash-race', grant: Page.GRANT_PUBLIC, grantedUsers: [creator], creator }]);
-      await Page.deletePage(page, creator);
+      await trashForTest(page, creator);
 
       const adds = [];
       const onAdd = (c) => adds.push(c);
@@ -297,9 +337,8 @@ describe('Comment', () => {
       const [page] = await Fixture.generate('Page', [{ path: '/grant/history-phase1-roundtrip', grant: Page.GRANT_PUBLIC, grantedUsers: [creator], creator }]);
       const authSnapshot = { status: page.status, path: page.path };
 
-      await Page.deletePage(await Page.findById(page._id), creator);
-      const trashed = await Page.findById(page._id);
-      await Page.revertDeletedPage(trashed, creator);
+      await trashForTest(page, creator);
+      await restoreForTest(page, creator);
       const restored = await Page.findById(page._id);
       // The round trip really did land back on the authorized values —
       // otherwise this test would not exercise what it claims to.
@@ -321,7 +360,7 @@ describe('Comment', () => {
       ]);
       const created = await Comment.create({ page: page._id, creator, revision: undefined, comment: 'before trash', commentPosition: undefined });
 
-      await Page.deletePage(page, creator);
+      await trashForTest(page, creator);
 
       created.comment = 'edited after page trashed';
       await expect(created.save()).resolves.toBeTruthy();

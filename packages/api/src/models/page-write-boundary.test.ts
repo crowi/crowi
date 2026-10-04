@@ -1,4 +1,5 @@
-import { Schema, Types } from 'mongoose';
+import mongoose, { Schema, Types } from 'mongoose';
+import { createPluginContext } from 'src/plugin/plugin-context';
 import type Crowi from 'src/crowi';
 import { deriveLiveCommandStatics, PAGE_WRITE_COMMANDS, PAGE_WRITE_SITES } from 'src/service/page-access/page-write-registry';
 import { creationFor, updatePageForTest } from 'src/test/page-write-helpers';
@@ -10,13 +11,15 @@ import {
   isPageWriteBoundaryClosed,
   isPageWriteBoundaryViewInstalled,
   type PageWriteBoundaryController,
+  setPageWriteBoundaryMode,
 } from './page-write-boundary';
 import { acquirePageWriteSite, PageWriteBoundaryError } from './page-write-site';
 
 /**
  * The stable Page model view: compatibility passes everything through, closed forwards only reads and the
- * live sanctioned commands, decided by static name. These tests install the view over the shared test
- * Crowi and put the raw model back afterwards.
+ * live sanctioned commands, decided by static name. The shared test Crowi has the view its `setupModels` installed;
+ * a test that needs its own allowlist installs a view over the raw model on a Crowi of its own, and a test that closes
+ * the shared view opens it again afterwards.
  */
 describe('Page write boundary', () => {
   let raw: PageModel;
@@ -24,7 +27,7 @@ describe('Page write boundary', () => {
   const paths = new Set<string>();
 
   beforeAll(async () => {
-    raw = crowi.model('Page');
+    raw = mongoose.model('Page') as unknown as PageModel;
     const [created] = (await Fixture.generate('User', [{ name: 'Boundary Tester', username: 'boundary-tester', email: 'boundary-tester@example.com' }])) as [
       { _id: Types.ObjectId },
     ];
@@ -32,12 +35,26 @@ describe('Page write boundary', () => {
   });
 
   afterEach(async () => {
-    crowi.model('Page', raw);
+    setPageWriteBoundaryMode(crowi, 'compatibility');
     await raw.deleteMany({ path: { $in: [...paths] } });
     paths.clear();
   });
 
-  const install = (liveCommandStatics: readonly string[] = deriveLiveCommandStatics()) => installPageWriteBoundary(crowi, { liveCommandStatics });
+  /** A Crowi of its own holding the raw Page model, as `setupModels` holds it before the installer runs. */
+  const crowiWithRawPage = (): Crowi => {
+    const models: Record<string, unknown> = { Page: raw };
+    return {
+      model(name: string, value?: unknown) {
+        if (value) models[name] = value;
+        return models[name];
+      },
+    } as unknown as Crowi;
+  };
+
+  const install = (liveCommandStatics: readonly string[] = deriveLiveCommandStatics()) => {
+    const own = crowiWithRawPage();
+    return { ...installPageWriteBoundary(own, { liveCommandStatics }), crowi: own };
+  };
 
   const insertPage = async (suffix: string) => {
     const path = `/boundary-${suffix}-${new Types.ObjectId().toHexString()}`;
@@ -74,10 +91,10 @@ describe('Page write boundary', () => {
   });
 
   it('keeps compatibility mode and draft plugin collab boot history migration and replace-url smoke behavior unchanged', async () => {
-    // Phase 1 installs no view: the model is the raw one and the boundary reports compatibility.
-    expect(isPageWriteBoundaryViewInstalled(crowi)).toBe(false);
+    // The booted Crowi holds the stable view in compatibility mode: it is not the raw Model, and it writes like one.
+    expect(isPageWriteBoundaryViewInstalled(crowi)).toBe(true);
     expect(getPageWriteBoundaryMode(crowi)).toBe('compatibility');
-    expect(crowi.model('Page')).toBe(raw);
+    expect(crowi.model('Page')).not.toBe(raw);
 
     // Generic writes (what a draft insert, a plugin metadata write, a migration and a replace-url rewrite issue) still go through.
     const page = await insertPage('compat');
@@ -113,19 +130,19 @@ describe('Page write boundary', () => {
   });
 
   it('keeps one Page view identity and makes a boot-captured plugin reference reject generic updates after the controller closes', async () => {
-    const { view, controller } = install();
-    const captured = crowi.model('Page');
+    const { view, controller, crowi: own } = install();
+    const captured = own.model('Page');
     expect(captured).toBe(view);
-    expect(crowi.model('Page')).toBe(view);
-    expect(isPageWriteBoundaryViewInstalled(crowi)).toBe(true);
+    expect(own.model('Page')).toBe(view);
+    expect(isPageWriteBoundaryViewInstalled(own)).toBe(true);
 
     const page = await insertPage('capture');
     // Compatibility: the captured reference updates like the raw model.
     await captured.updateOne({ _id: page._id }, { $set: { status: 'wip' } });
 
     controller.setMode('closed');
-    expect(isPageWriteBoundaryClosed(crowi)).toBe(true);
-    expect(crowi.model('Page')).toBe(view);
+    expect(isPageWriteBoundaryClosed(own)).toBe(true);
+    expect(own.model('Page')).toBe(view);
     // The same reference, captured before the mode changed, is bound by the new mode.
     expect(() => captured.updateOne({ _id: page._id }, { $set: { status: 'published' } })).toThrow(PageWriteBoundaryError);
     expect((await raw.findById(page._id).lean())?.status).toBe('wip');
@@ -505,8 +522,8 @@ describe('Page write boundary', () => {
   });
 
   it('allows a site writer write in closed mode through the process-global raw model stored under its Crowi slot and rejects the same write through the public view', async () => {
-    const { view, controller } = install();
-    controller.setMode('closed');
+    const view = crowi.model('Page');
+    setPageWriteBoundaryMode(crowi, 'closed');
     const page = await insertPage('writer');
 
     const writer = acquirePageWriteSite('service/page-history/content-sequence.ts#allocateContentSequence');
@@ -604,7 +621,6 @@ describe('the writers a path operation owns (RFC-0026 row 8b, AC-14)', () => {
     for (const key of [
       'packages/api/src/models/page.ts#purgeCollabLineage:updateOne',
       'packages/api/src/models/page.ts#updatePageProperty:updateOne',
-      'packages/api/src/service/page-history/deletion.ts#deletePageWithMode:deleteOne',
       'service/page-access/hierarchy-operations.ts#markRedirectStub',
     ]) {
       expect({ key, landed: site(key)?.landed, interlocked: site(key)?.interlocked, owner: site(key)?.ownerLeaf }).toEqual({
@@ -614,6 +630,9 @@ describe('the writers a path operation owns (RFC-0026 row 8b, AC-14)', () => {
         owner: OWNER,
       });
     }
+    // The hard delete's row removal moved to its own site writer, landed and interlocked by the cutover leaf.
+    expect(site('packages/api/src/service/page-history/deletion.ts#deletePageWithMode:deleteOne')?.expected).toBe('expected-absent');
+    expect(site('service/page-history/deletion.ts#deletePageWithMode')).toMatchObject({ landed: true, interlocked: true, kind: 'site-writer' });
     // The stub goes through the Page create site; a draft has its own.
     expect(site('packages/api/src/models/page.ts#createPage:create')?.closure).toContain('typed redirect-stub adapter');
     expect(site('packages/api/src/models/page.ts#createDraftPage:create')).toBeDefined();
@@ -664,5 +683,398 @@ describe('the writers a path operation owns (RFC-0026 row 8b, AC-14)', () => {
     ).rejects.toBeInstanceOf(PageWriteBoundaryError);
     await expect(Page.purgeCollabLineage(page._id, forged)).rejects.toBeInstanceOf(PageWriteBoundaryError);
     expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: page.path });
+  });
+});
+
+// Case: AC-20 — the boundary view `setupModels` installs on every booted Crowi.
+describe('plugin登録前設置、同一identity、compatibility取得後closedのupdateOne/query/derived model拒否、read/typed command成功、未設置拒否', () => {
+  let user: { _id: Types.ObjectId };
+  const paths = new Set<string>();
+  const raw = () => mongoose.model('Page') as unknown as PageModel;
+  const insertPage = async (suffix: string) => {
+    const path = `/boundary-${suffix}-${new Types.ObjectId().toHexString()}`;
+    paths.add(path);
+    return raw().create({ path, redirectTo: null, status: 'published', grant: 1, grantedUsers: [] });
+  };
+
+  beforeAll(async () => {
+    const [created] = (await Fixture.generate('User', [{ name: 'Boundary Ac20', username: 'boundary-ac20', email: 'boundary-ac20@example.com' }])) as [
+      { _id: Types.ObjectId },
+    ];
+    user = created;
+  });
+
+  afterEach(async () => {
+    setPageWriteBoundaryMode(crowi, 'compatibility');
+    await raw().deleteMany({ path: { $in: [...paths] } });
+    paths.clear();
+  });
+
+  it('is installed before any plugin takes the Page model: the plugin context hands out the same view, and it cannot be installed twice', () => {
+    const view = crowi.model('Page');
+    expect(isPageWriteBoundaryViewInstalled(crowi)).toBe(true);
+    expect(crowi.model('Page')).toBe(view);
+    const ctx = createPluginContext({ name: '@crowi/plugin-search-mongo', version: '0', modelAccess: ['Page'] } as never, crowi, {
+      getLoadedPlugin: () => undefined,
+      getOrCreateStateCell: () => ({}) as never,
+    });
+    expect(ctx.model('Page')).toBe(view);
+    expect(() => installPageWriteBoundary(crowi, { liveCommandStatics: deriveLiveCommandStatics() })).toThrow(/already installed/);
+    expect(crowi.model('Page')).toBe(view);
+  });
+
+  it('binds references taken in compatibility to the closed mode: generic, query and derived-model writes refuse while reads and typed commands work', async () => {
+    const captured = crowi.model('Page');
+    const query = captured.find({ path: '/never' });
+    const page = await insertPage('ac20');
+    setPageWriteBoundaryMode(crowi, 'closed');
+    expect(() => captured.updateOne({ _id: page._id }, { $set: { status: 'wip' } })).toThrow(PageWriteBoundaryError);
+    expect(() => query.updateMany({}, { $set: { status: 'wip' } })).toThrow(PageWriteBoundaryError);
+    expect(() => captured.discriminator('Ac20Derived', new Schema({}))).toThrow(PageWriteBoundaryError);
+    expect((await captured.findById(page._id).lean())?.status).toBe('published');
+    const writer = acquirePageWriteSite('service/page-history/content-sequence.ts#allocateContentSequence');
+    await expect(writer.updateOne(crowi, { _id: page._id }, { $set: { historySequence: 3 } })).resolves.toMatchObject({ matchedCount: 1 });
+    const path = `/boundary-ac20-command-${new Types.ObjectId().toHexString()}`;
+    paths.add(path);
+    await expect(captured.createPage(path, 'body', user, { creation: creationFor(user) })).resolves.toMatchObject({ path });
+  });
+
+  it('stores what is assigned through the view on the raw Model unwrapped, so a restored spy leaves the raw Model its own functions', async () => {
+    const view = crowi.model('Page');
+    const spy = jest.spyOn(view, 'normalizePath');
+    spy.mockRestore();
+    // The restore assigned the view's wrapper back through the view; the raw Model keeps the function it wraps.
+    expect(Object.hasOwn(raw(), 'normalizePath') ? (raw() as unknown as Record<string, unknown>).normalizePath : null).not.toBe(view.normalizePath);
+    setPageWriteBoundaryMode(crowi, 'closed');
+    const rawPage = raw() as unknown as { normalizePath(path: string): string; updatePageProperty: (...args: unknown[]) => unknown };
+    expect(rawPage.normalizePath('/a')).toBe(view.normalizePath('/a'));
+    const writeSpy = jest.spyOn(view, 'updatePageProperty');
+    writeSpy.mockRestore();
+    // A write static restored onto the raw Model is still refused through the view, and not on the raw Model's own call.
+    expect(() => view.updatePageProperty({ _id: new Types.ObjectId() } as never, {})).toThrow(PageWriteBoundaryError);
+    await expect(rawPage.updatePageProperty({ _id: new Types.ObjectId() }, { status: 'published' })).resolves.toMatchObject({ matchedCount: 0 });
+  });
+
+  it('refuses to set a mode on a Crowi without an installed view', () => {
+    expect(() => setPageWriteBoundaryMode({} as Crowi, 'closed')).toThrow(/not installed/);
+  });
+});
+
+describe('実repoのsource scanでPage view receiverの全member呼出しがread static∪deriveLiveCommandStaticsに入る、fixtureのPage.pushRevision/Page.removePage/Page.deleteOneと束縛・chain・PageModel引数・page.ts内crowi.model経由を検出', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const nodePath = require('node:path') as typeof import('node:path');
+  const scan = require('src/test/page-write-source-scan') as typeof import('src/test/page-write-source-scan');
+  const boundary = require('./page-write-boundary') as typeof import('./page-write-boundary');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  jest.setTimeout(180_000);
+  const forwarded = () => new Set([...boundary.PAGE_MODEL_READ_STATICS, ...deriveLiveCommandStatics()]);
+
+  it('finds every member call on the view in the real repository among the reads and the live command statics', () => {
+    const repoRoot = nodePath.resolve(__dirname, '../../../..');
+    const calls = scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot });
+    // The scan sees the view everywhere it is used, not a handful of sites.
+    expect(calls.length).toBeGreaterThan(100);
+    expect(calls.filter((call) => call.file === 'packages/api/src/service/page-access/hierarchy-creation.ts').map((call) => call.member)).toContain(
+      'snapshotCommittedWrite',
+    );
+    const allowed = forwarded();
+    expect(calls.filter((call) => !allowed.has(call.member))).toEqual([]);
+  });
+
+  it('reports pushRevision, removePage and deleteOne reached through a binding, a chain, a PageModel argument and crowi.model inside page.ts, and not the raw Model', () => {
+    const program = scan.createFixtureProgram({
+      'packages/api/src/models/page.ts': `
+        export interface PageDocument { _id: string }
+        export interface PageModel { pushRevision(...a: any[]): any; removePage(...a: any[]): any; deleteOne(...a: any[]): any; findOne(...a: any[]): any }
+        declare function model(name: string, schema: unknown): PageModel;
+        declare const crowi: { model(name: 'Page'): PageModel };
+        const Page = model('Page', {});
+        export function rawStatic() { return Page.pushRevision(); }
+        export function viaLookup() { return crowi.model('Page').pushRevision(); }
+      `,
+      'packages/api/src/service/fixture.ts': `
+        import type { PageModel } from '../models/page';
+        declare const crowi: { model(name: 'Page'): PageModel };
+        export function bound() { const Page = crowi.model('Page'); return Page.removePage(); }
+        export function chained() { return crowi.model('Page').deleteOne({}); }
+        export function argument(Page: PageModel) { return Page.pushRevision(); }
+        export function reads() { return crowi.model('Page').findOne({}); }
+      `,
+      'packages/plugin-fixture/src/index.ts': `
+        import type { PageModel } from '../../api/src/models/page';
+        declare const ctx: { model(name: 'Page'): PageModel };
+        export function plugin() { return ctx.model('Page').removePage(); }
+      `,
+    });
+    const calls = scan.scanPageViewMemberCalls(program, { repoRoot: '/virtual-repo' });
+    const named = calls.map((call) => `${call.file}#${call.symbol}:${call.member}`).sort();
+    expect(named).toEqual(
+      [
+        'packages/api/src/models/page.ts#viaLookup:pushRevision',
+        'packages/api/src/service/fixture.ts#bound:removePage',
+        'packages/api/src/service/fixture.ts#chained:deleteOne',
+        'packages/api/src/service/fixture.ts#argument:pushRevision',
+        'packages/api/src/service/fixture.ts#reads:findOne',
+        'packages/plugin-fixture/src/index.ts#plugin:removePage',
+      ].sort(),
+    );
+    const allowed = forwarded();
+    expect(
+      calls
+        .filter((call) => !allowed.has(call.member))
+        .map((call) => call.member)
+        .sort(),
+    ).toEqual(['deleteOne', 'pushRevision', 'pushRevision', 'removePage', 'removePage']);
+  });
+});
+
+describe('closedと全arm onでcreatePage/createDraftPage/finish再開/updatePage/collab committedPage/hierarchy trash・restore・hard delete/draft取消/コメント/link claimが成功、PageWriteBoundaryErrorのthrowもlogも無い、公開済み行・commentCount変化・旧epoch journal消去・Page行とrelation消去を観測', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const helpers = require('src/test/page-write-helpers') as typeof import('src/test/page-write-helpers');
+  const cutoverFixtures = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const writeSite = require('./page-write-site') as typeof import('./page-write-site');
+  const gate = require('./pointer-operation-gate') as typeof import('./pointer-operation-gate');
+  const creation = require('src/service/page-access/hierarchy-creation') as typeof import('src/service/page-access/hierarchy-creation');
+  const persistence = require('src/collab/persistence') as typeof import('src/collab/persistence');
+  const policies = require('./page-access-policy') as typeof import('./page-access-policy');
+  const Y = require('yjs') as typeof import('yjs');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { binding, collectionOf, makeUser, newId, publishPolicy, resetNonRootPolicies } = fixtures;
+  const pages = () => collectionOf('pages');
+  const encode = (text: string): Uint8Array => {
+    const doc = new Y.Doc();
+    doc.getText('content').insert(0, text);
+    return Y.encodeStateAsUpdate(doc);
+  };
+
+  let alice: { _id: Types.ObjectId };
+  let bob: { _id: Types.ObjectId };
+  let tag: string;
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+    bob = await makeUser(crowi);
+    tag = hierarchy.randomTag();
+  });
+
+  afterEach(async () => {
+    setPageWriteBoundaryMode(crowi, 'compatibility');
+    jest.restoreAllMocks();
+    cutoverFixtures.resetCutover(crowi);
+    await hierarchy.armOff();
+    await pages().deleteMany({ path: { $regex: `w2-${tag}` } });
+    await resetNonRootPolicies();
+  });
+
+  it('runs every first-party Page operation through the closed view under every arm and the model authority, and observes each write', async () => {
+    const aliceDoc = await hierarchy.loadUser(alice._id);
+    const bobDoc = await hierarchy.loadUser(bob._id);
+    const root = await policies.readPolicyByScope(crowi, { kind: 'root' });
+    // Rows the operations below start from, written while the view is still open.
+    const editable = await hierarchy.readyPage(`/w2-${tag}/edit`, alice, { head: root });
+    const trashable = await hierarchy.readyPage(`/w2-${tag}/trash`, alice, { head: root });
+    const claimId = newId();
+    const claimHead = await publishPolicy(crowi, [binding('user', alice._id, 'manage'), binding('linkClaimant', '*', 'edit')], {
+      kind: 'page',
+      anchorPageId: claimId,
+    });
+    await pages().insertOne({ _id: claimId, path: `/w2-${tag}/claim-holder`, status: 'published', redirectTo: null, grant: 1 });
+    const claimable = await hierarchy.readyPage(`/w2-${tag}/claim`, alice, { head: claimHead });
+    const collabRevision = newId();
+    const collabId = newId();
+    await collectionOf('revisions' as never).insertOne({
+      _id: collabRevision,
+      page: collabId,
+      path: `/w2-${tag}/collab`,
+      body: 'base',
+      format: 'markdown',
+      author: alice._id,
+      createdAt: new Date(),
+    });
+    await pages().insertOne({
+      _id: collabId,
+      path: `/w2-${tag}/collab`,
+      status: 'published',
+      grant: 1,
+      creator: alice._id,
+      grantedUsers: [],
+      redirectTo: null,
+      revision: collabRevision,
+      currentRevision: collabRevision,
+      collabLifecycleVersion: 0,
+      contentType: 'markdown',
+      effectiveAccessPolicyId: root?._id,
+      authorizationPath: `/w2-${tag}/collab`,
+      accessGeneration: 0,
+    });
+
+    await helpers.enableArmsForTest('model-authority');
+    await hierarchy.armOn('model');
+    cutoverFixtures.resetCutover(crowi);
+    const { setCutoverSnapshotForTests } = await import('src/service/page-access/cutover-state');
+    setCutoverSnapshotForTests(crowi, { mode: 'model', version: 4, changedAt: null, evidence: null });
+    setPageWriteBoundaryMode(crowi, 'closed');
+    const refused: string[] = [];
+    const Original = writeSite.PageWriteBoundaryError;
+    jest.spyOn(writeSite, 'PageWriteBoundaryError').mockImplementation(((code: never) => {
+      refused.push(code);
+      return new Original(code);
+    }) as never);
+    const Page = crowi.model('Page');
+
+    // Create: the publication commits at its own site and the published row is at the requested path.
+    const created = await Page.createPage(`/w2-${tag}/new`, 'created body', aliceDoc, { creation: helpers.creationFor(alice) });
+    expect(await pages().findOne({ _id: created._id })).toMatchObject({ path: `/w2-${tag}/new`, creationReceipt: { state: 'published' } });
+
+    // Draft create, then a creation left prepared by a held gate and resumed by its author.
+    const draft = await Page.createDraftPage(`/w2-${tag}/draft`, 'draft body', aliceDoc);
+    expect(draft).toMatchObject({ kind: 'created' });
+    const holder = newId();
+    const acquired = await gate.acquirePointerOperationGate(crowi, { operationId: holder });
+    let pendingId: Types.ObjectId | null = null;
+    try {
+      await Page.createPage(`/w2-${tag}/resumed`, 'resumed body', aliceDoc, { creation: helpers.creationFor(alice) });
+    } catch (err) {
+      pendingId = (err as { pageId?: Types.ObjectId }).pageId ?? null;
+    } finally {
+      if (acquired.kind === 'acquired') await gate.releasePointerOperationGate(crowi, { operationId: holder, epoch: acquired.epoch });
+    }
+    expect(pendingId).not.toBeNull();
+    expect(
+      await creation.finishHierarchyCreation(crowi, { pageId: pendingId as Types.ObjectId, requester: { kind: 'author', actorId: alice._id } }),
+    ).toMatchObject({
+      kind: 'created',
+    });
+    expect(await pages().findOne({ _id: pendingId })).toMatchObject({ path: `/w2-${tag}/resumed`, creationReceipt: { state: 'published' } });
+
+    // Update and the collab save, each answered with the committed Page snapshot.
+    const updated = await helpers.updatePageForTest(editable, 'edited body', aliceDoc);
+    expect(String(updated.revision && (updated.revision as unknown as { _id: Types.ObjectId })._id)).not.toBe(String(editable.revision));
+    const port = persistence.createCollabPersistenceAdapter(crowi);
+    const begun = await port.beginSave({
+      pageId: collabId.toHexString(),
+      userId: alice._id.toHexString(),
+      snapshot: { body: 'collab body', bytes: encode('collab body'), docBase: collabRevision.toHexString(), epoch: 0 },
+    });
+    if (begun.kind !== 'ok') throw new Error(`beginSave ${begun.code}`);
+    const opened = await port.beginSaveCheckpoint(begun.attempt);
+    if (opened.kind !== 'ok') throw new Error(`checkpoint ${opened.kind}`);
+    expect(await port.commitCheckpoint(opened.attempt, encode('collab body'))).toEqual({ kind: 'accepted' });
+    const prepared = await port.prepareRevision(begun.attempt, { contributors: [] });
+    if (prepared.kind !== 'ok') throw new Error(`prepare ${prepared.code}`);
+    const committed = await port.commitPointer(begun.attempt, prepared.prepared);
+    if (committed.kind !== 'accepted') throw new Error('collab save not accepted');
+    const committedPage = await port.committedPage(committed.committed);
+    expect((committedPage?.revision as unknown as { body: string }).body).toBe('collab body');
+
+    // A comment recounts the Page's comments.
+    await crowi.model('Comment').create({ page: editable._id, creator: alice._id, revision: updated.revision, comment: 'hi' });
+    await crowi.drainSideEffects();
+    expect((await pages().findOne({ _id: editable._id }))?.commentCount).toBe(1);
+
+    // A link holder claims the Page through its link.
+    const claimed = await Page.findPageByIdForSharedLinkAccess(claimable._id, bobDoc);
+    expect(claimed.granted).toBe(true);
+    expect(
+      ((await collectionOf('userauthorizationstates').findOne({ userId: bob._id }))?.claims as { pageId: Types.ObjectId }[]).map((c) => String(c.pageId)),
+    ).toContain(String(claimable._id));
+
+    // Trash and restore under the model review, purging the superseded journal; then the hard delete.
+    await collectionOf('pageyjsupdates' as never).insertOne({
+      pageId: trashable._id,
+      collabLifecycleVersion: 0,
+      update: Buffer.from([0]),
+      createdAt: new Date(),
+    });
+    for (const command of ['trash', 'restore'] as const) {
+      const plan = await hierarchy.planFor({
+        command,
+        actor: alice,
+        pageId: trashable._id,
+        oldPath: null,
+        newPath: null,
+        includeDescendants: false,
+        createRedirect: command === 'trash',
+        strategy: null,
+      });
+      expect((await hierarchy.runHierarchyCommand({ command, actor: alice, pageId: trashable._id, ...hierarchy.confirmationOf(plan) })).kind).toBe('completed');
+    }
+    await crowi.drainSideEffects();
+    expect(await collectionOf('pageyjsupdates' as never).countDocuments({ pageId: trashable._id, collabLifecycleVersion: 0 })).toBe(0);
+    expect((await pages().findOne({ _id: trashable._id }))?.path).toBe(`/w2-${tag}/trash`);
+    await collectionOf('bookmarks' as never).insertOne({ page: trashable._id, user: alice._id, createdAt: new Date() });
+    expect((await hierarchy.runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: trashable._id })).kind).toBe('completed');
+    expect(await pages().countDocuments({ _id: trashable._id })).toBe(0);
+    expect(await collectionOf('bookmarks' as never).countDocuments({ page: trashable._id })).toBe(0);
+
+    // Nothing above ever met the closed view's refusal.
+    expect(refused).toEqual([]);
+  });
+});
+
+describe('deleteOneは_id欠落/operator付き_id/historyTransition欠落/両transition形の混在・欠落でquery前にprofile-violation、deletion以外のkeyでは使えない、viewのpushRevision/removePage/deleteOneはclosedで拒否', () => {
+  const deletion = acquirePageWriteSite('service/page-history/deletion.ts#deletePageWithMode');
+  const raw = () => mongoose.model('Page') as unknown as PageModel;
+  const ids: Types.ObjectId[] = [];
+
+  afterEach(async () => {
+    setPageWriteBoundaryMode(crowi, 'compatibility');
+    jest.restoreAllMocks();
+    await raw().deleteMany({ _id: { $in: ids } });
+  });
+
+  it('refuses a filter that does not name one row with both transitions pinned, before any query is built', async () => {
+    const id = new Types.ObjectId();
+    const marker = { 'accessPolicyTransition.operationId': new Types.ObjectId(), 'accessPolicyTransition.fence': 'f', 'accessPolicyTransition.kind': 'k' };
+    const spy = jest.spyOn(raw(), 'deleteOne');
+    for (const filter of [
+      {},
+      { historyTransition: null, accessPolicyTransition: null },
+      { _id: id.toHexString(), historyTransition: null, accessPolicyTransition: null },
+      { _id: { $in: [id] }, historyTransition: null, accessPolicyTransition: null },
+      { _id: id, accessPolicyTransition: null },
+      { _id: id, historyTransition: null },
+      { _id: id, historyTransition: null, accessPolicyTransition: null, ...marker, accessGeneration: 1 },
+      { _id: id, historyTransition: null, ...marker },
+      { _id: id, historyTransition: null, accessPolicyTransition: { operationId: id } },
+    ]) {
+      await expect(deletion.deleteOne(crowi, filter)).rejects.toMatchObject({ code: 'profile-violation' });
+    }
+    // Another key's writer has no delete at all.
+    const drain = acquirePageWriteSite('service/page-history/materialize.ts#drainPendingHistoryEntry') as unknown as { deleteOne: typeof deletion.deleteOne };
+    await expect(drain.deleteOne(crowi, { _id: id, historyTransition: null, accessPolicyTransition: null })).rejects.toMatchObject({
+      code: 'profile-violation',
+    });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('deletes the exact row in either transition form, and the closed view refuses the same names', async () => {
+    const free = await raw().create({ path: `/w2-delete-${new Types.ObjectId().toHexString()}`, redirectTo: null, status: 'published', grant: 1 });
+    ids.push(free._id);
+    const operationId = new Types.ObjectId();
+    const held = await raw().create({ path: `/w2-delete-${new Types.ObjectId().toHexString()}`, redirectTo: null, status: 'published', grant: 1 });
+    ids.push(held._id);
+    await mongoose.connection
+      .collection('pages')
+      .updateOne({ _id: held._id }, { $set: { accessPolicyTransition: { operationId, fence: 'f', kind: 'k' }, accessGeneration: 2 } });
+
+    setPageWriteBoundaryMode(crowi, 'closed');
+    expect(await deletion.deleteOne(crowi, { _id: free._id, historyTransition: null, accessPolicyTransition: null })).toMatchObject({ deletedCount: 1 });
+    const joint = {
+      _id: held._id,
+      historyTransition: null,
+      'accessPolicyTransition.operationId': operationId,
+      'accessPolicyTransition.fence': 'f',
+      'accessPolicyTransition.kind': 'k',
+    };
+    expect(await deletion.deleteOne(crowi, { ...joint, accessGeneration: 1 })).toMatchObject({ deletedCount: 0 });
+    expect(await deletion.deleteOne(crowi, { ...joint, accessGeneration: 2 })).toMatchObject({ deletedCount: 1 });
+
+    const view = crowi.model('Page');
+    expect(() => view.pushRevision({} as never, {} as never)).toThrow(PageWriteBoundaryError);
+    expect(() => view.removePage({} as never, {} as never)).toThrow(PageWriteBoundaryError);
+    expect(() => view.deleteOne({ _id: free._id })).toThrow(PageWriteBoundaryError);
   });
 });

@@ -18,20 +18,30 @@ import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import type { RevisionDocument } from 'src/models/revision';
 import type { UserDocument } from 'src/models/user';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
+import { allocateContentSequence } from 'src/service/page-history/content-sequence';
+import { assertOutboxAllowsContentSave } from 'src/service/page-history/pending-entry-shape';
 import { AuthorizationUnstableError, type Decision, getPageAuthorizationService } from '../page-authorization';
 import { readActiveUserPrimary, readRequestAuthority } from '../page-authorization-evaluator';
 import {
   authorizeHierarchyCreateScope,
   type CommittedContentPointerWrite,
+  commitContentPointerWrite,
   issueCreationPublicationContentWrite,
   PageWriteIndeterminateError,
   ProtectedPageWriteDeniedError,
   sameCreationScope,
 } from '../page-authorization-write';
 import { getActivationSnapshot } from './activation-snapshot';
+import { assertLegacyAuthorizationWritable, getCutoverSnapshot } from './cutover-state';
 import { readVerifiedBindings, resolveNearestAnchor } from './anchor-resolver';
 import { computeFence } from './page-transition';
-import { beginCreationPublicationWrite, CreationPathConflictError, creationStageDigest, ProtectedPageWriteConflictError } from './protected-page-write';
+import {
+  beginCreationPublicationWrite,
+  CreationPathConflictError,
+  creationStageDigest,
+  getProtectedPageWritePendingHistoryEntry,
+  ProtectedPageWriteConflictError,
+} from './protected-page-write';
 import { loadStagedCreationSeed, stageProtectedRevision } from './revision-staging';
 
 /**
@@ -49,6 +59,7 @@ import { loadStagedCreationSeed, stageProtectedRevision } from './revision-stagi
 
 const fenceWriter = acquirePageWriteSite('service/page-access/hierarchy-creation.ts#fenceProvisionalCreation');
 const cancelWriter = acquirePageWriteSite('service/page-access/hierarchy-creation.ts#cancelHierarchyCreation');
+const publicationWriter = acquirePageWriteSite('service/page-access/hierarchy-creation.ts#publishHierarchyCreation');
 
 const PUBLISH_ATTEMPTS = 3;
 const SWEEP_BATCH = 100;
@@ -105,6 +116,9 @@ export type CreationRow = Readonly<{
   marker: { operationId: Types.ObjectId; kind: string; fence: string } | null;
   revision: Types.ObjectId | null;
   creator: Types.ObjectId | null;
+  /** The initial legacy ACL the creation was inserted with. */
+  grant: number | undefined;
+  grantedUsers: readonly Types.ObjectId[];
 }>;
 
 /** The row of a creation as the primary holds it now, or why there is none. */
@@ -127,6 +141,18 @@ export async function readCreationRow(crowi: Crowi, pageId: Types.ObjectId): Pro
     marker,
     revision: isObjectId(row.revision) ? row.revision : null,
     creator: isObjectId(row.creator) ? row.creator : null,
+    grant: typeof row.grant === 'number' ? row.grant : undefined,
+    grantedUsers: Array.isArray(row.grantedUsers) ? row.grantedUsers.filter(isObjectId) : [],
+  });
+}
+
+/** F-1a for a creation's initial ACL, with ids spelled the way the freeze check compares them. */
+function assertInitialAcl(crowi: Crowi, initial: { grant?: number; grantedUsers: readonly Types.ObjectId[]; creator: Types.ObjectId | null }): void {
+  assertLegacyAuthorizationWritable(crowi, {
+    kind: 'initial-acl',
+    grant: initial.grant,
+    grantedUsers: initial.grantedUsers.map((id) => String(id)),
+    creatorId: initial.creator ? String(initial.creator) : '',
   });
 }
 
@@ -246,6 +272,8 @@ const creationTargetDigest = (creationId: Types.ObjectId, requestedPath: string)
  */
 export async function prepareHierarchyCreation(crowi: Crowi, input: PrepareHierarchyCreationInput): Promise<PrepareHierarchyCreationResult> {
   if (!getActivationSnapshot(crowi).arms['page-marker-producers']) throw new ProtectedPageWriteDeniedError('deny-hidden');
+  // F-1a, for every creation context (user, draft, user home): before the seed is staged or anything is inserted.
+  assertInitialAcl(crowi, input.initial);
   const actorKey = actorKeyOf(input.context);
   const fingerprint = creationFingerprint({
     command: input.context.command,
@@ -432,6 +460,27 @@ async function reauthorizeCreation(
 }
 
 /**
+ * The publication's terminal write, in the order every content-pointer writer keeps: the outbox gate before the
+ * write, the exact publication compare-and-set at this file's own site, then the content sequence, which never turns
+ * an accepted publication into a failed one.
+ */
+async function publishHierarchyCreation(
+  crowi: Crowi,
+  pageId: Types.ObjectId,
+  publication: ReturnType<typeof issueCreationPublicationContentWrite>,
+  revision: RevisionDocument,
+): Promise<CommittedContentPointerWrite> {
+  await assertOutboxAllowsContentSave(crowi, pageId, getProtectedPageWritePendingHistoryEntry(publication.base));
+  const committed = await commitContentPointerWrite(crowi, {
+    context: publication,
+    revision,
+    write: (filter, update) => publicationWriter.updateOne(crowi, filter, update),
+  });
+  await allocateContentSequence(crowi, pageId, revision._id);
+  return committed;
+}
+
+/**
  * C-2: publish a prepared creation. Each attempt captures the row (a) and the gate (b) in that order, compares the
  * scope (c), re-checks the requester on fresh owners (d / C-2a) and issues the one exact publication (e). A missed
  * compare-and-set starts again from a new capture, at most three times; a held gate publishes nothing. The receipt
@@ -452,6 +501,9 @@ export async function finishHierarchyCreation(
     if (row.receipt.state === 'cancelled') return { kind: 'cancelled', pageId };
     const context = contextOfReceipt(row.receipt, row.creator);
     if (!context) return { kind: 'pending', pageId, code: 'malformed' };
+    // F-1a on a resent receipt: under the model authority a private legacy ACL accepted earlier is not published as
+    // an inherited one. A frozen cutover still lets the maintenance resolve what was accepted before it froze.
+    if (getCutoverSnapshot(crowi).mode === 'model') assertInitialAcl(crowi, { grant: row.grant, grantedUsers: row.grantedUsers, creator: row.creator });
 
     // (a) the row, then (b) the gate.
     const begun = await beginCreationPublicationWrite(crowi, pageId);
@@ -490,7 +542,7 @@ export async function finishHierarchyCreation(
 
     let committed: CommittedContentPointerWrite;
     try {
-      committed = await Page.pushRevision(publication, seed.revision);
+      committed = await publishHierarchyCreation(crowi, pageId, publication, seed.revision);
     } catch (err) {
       if (err instanceof CreationPathConflictError) return { kind: 'path-conflict', pageId };
       if (err instanceof ProtectedPageWriteDeniedError) {

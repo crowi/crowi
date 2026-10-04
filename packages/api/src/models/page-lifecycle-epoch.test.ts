@@ -1,4 +1,5 @@
-import { STATUS_DELETED, STATUS_PUBLISHED } from 'src/models/page';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { UserDocument } from 'src/models/user';
 import { crowi } from 'src/test/setup';
 import { creationFor, updatePageForTest } from 'src/test/page-write-helpers';
@@ -49,16 +50,13 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
     }
   };
 
-  test('AC-20/AC-30: Page.rename advances the epoch in the SAME updateOne as the path write, and emits page-renamed right after (default createRedirectPage:true early-return case)', async () => {
+  test('AC-20/AC-30: Page.rename advances the epoch in the SAME updateOne as the path write, and emits page-renamed right after', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('rename-a');
       const page = await Page().createPage('/epoch-rename-a', 'body', user, { creation: creationFor(user) });
       expect(page.collabLifecycleVersion).toBe(0);
 
-      const renamed = await Page().rename(page, '/epoch-rename-a-renamed', user, { createRedirectPage: true });
-      // `createRedirectPage: true` early-returns via `Page.createPage` for
-      // the redirect stub — `renamed` is THAT stub, not the moved page. Read
-      // the moved page back to assert its epoch.
+      const renamed = await Page().rename(page, '/epoch-rename-a-renamed', user, {});
       const moved = await Page().findById(page._id).exec();
       expect(moved.path).toBe('/epoch-rename-a-renamed');
       expect(moved.collabLifecycleVersion).toBe(1);
@@ -78,9 +76,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
       });
 
       try {
-        await expect(Page().rename(page, '/epoch-rename-revision-throw-2', user, { createRedirectPage: false })).rejects.toThrow(
-          'simulated revision-path rewrite failure',
-        );
+        await expect(Page().rename(page, '/epoch-rename-revision-throw-2', user, {})).rejects.toThrow('simulated revision-path rewrite failure');
       } finally {
         spy.mockRestore();
       }
@@ -107,60 +103,6 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
       await Promise.resolve();
       expect(invalidatePages).not.toHaveBeenCalled();
     });
-  });
-
-  test('AC-23/AC-24: Page.deletePage emits page-deleted + advances epoch + resets the checkpoint in the status write, leaving the journal to the TTL, surviving a later throw', async () => {
-    await withInvalidateSpy(async (invalidatePages) => {
-      const user = await seedUser('delete-a');
-      const page = await Page().createPage('/epoch-delete-a', 'body', user, { creation: creationFor(user) });
-      // Simulate a prior collab checkpoint to prove the purge.
-      await Page()
-        .updateOne({ _id: page._id }, { $set: { yjsState: Buffer.from([1, 2, 3]), yjsCheckpointAt: new Date() } })
-        .exec();
-      await PageYjsUpdate().create({ pageId: page._id, payload: Buffer.from([9, 9]), createdAt: new Date() });
-
-      await Page().deletePage(page, user);
-
-      const deleted = await Page()
-        .findOne({ path: { $regex: '^/trash/epoch-delete-a' } })
-        .exec();
-      expect(deleted).toBeTruthy();
-      expect(deleted.status).toBe(STATUS_DELETED);
-      // Two epoch advances land in the SAME deletePage call: the status
-      // write (0->1) AND the internal /trash/ rename (1->2, epoch advance is
-      // unconditional per Page.rename regardless of its skip-mode prompt).
-      expect(deleted.collabLifecycleVersion).toBe(2);
-      expect(deleted.yjsState ?? null).toBeNull();
-      expect(deleted.yjsCheckpointAt ?? null).toBeNull();
-      // No page-wide journal delete: the old row carries no current epoch, so no load replays it, and the TTL sweeps it.
-      expect(await PageYjsUpdate().countDocuments({ pageId: page._id }).exec()).toBe(1);
-
-      await Promise.resolve();
-      expect(invalidatePages).toHaveBeenCalledWith([page._id.toString()], 'page-deleted');
-      // Only ONE page-deleted emit — the internal /trash/ rename (AC-25)
-      // must not ALSO fire a page-renamed.
-      expect(invalidatePages.mock.calls.map((c) => c[1])).toEqual(['page-deleted']);
-    });
-  });
-
-  test('AC-21: a non-deletable page throws BEFORE writing anything — epoch never advances', async () => {
-    const user = await seedUser('non-deletable');
-    // Activation kicks off a fire-and-forget user-home-page creation
-    // (userEvent 'activated' → onActivated → createUserPage). Creating the
-    // same path here would race it — E11000 when the hook wins, an
-    // epoch-advancing repair rename when it loses. Drain the side effect
-    // and assert against the hook-created home page instead.
-    await crowi.drainSideEffects();
-    // A user home page is never deletable (isDeletableName / USER_HOME_PAGE_PATH).
-    const userPagePath = Page().getUserPagePath(user);
-    const page = await Page().findPage(userPagePath, user, {}, true);
-    expect(page).toBeTruthy();
-    expect(page.collabLifecycleVersion).toBe(0);
-
-    await expect(Page().deletePage(page, user)).rejects.toThrow('Page is not deletable.');
-    const stillThere = await Page().findById(page._id).exec();
-    expect(stillThere.status).not.toBe(STATUS_DELETED);
-    expect(stillThere.collabLifecycleVersion).toBe(0);
   });
 
   test('AC-26: Page.completelyDeletePage emits page-deleted for the typed user-facing hard delete, deletes PageYjsUpdate rows (privacy), and emits even if later cleanup throws', async () => {
@@ -283,105 +225,32 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
     });
   });
 
-  test('AC-28/AC-29: revertDeletedPage uses skip semantics internally, advances the epoch via status flip + rename and resets the checkpoint in the status write', async () => {
-    await withInvalidateSpy(async (invalidatePages) => {
-      const user = await seedUser('revert-a');
-      const page = await Page().createPage('/epoch-revert-a', 'body', user, { creation: creationFor(user) });
-      await Page().deletePage(page, user);
-      invalidatePages.mockClear();
-
-      const deletedPage = await Page().findById(page._id).exec();
-      // deletePage advances the epoch twice (status write + internal trash rename).
-      expect(deletedPage.collabLifecycleVersion).toBe(2);
-
-      // Simulate a stale append that landed mid-drain, AFTER the delete-time
-      // purge already ran, to a NOW-deleted _id (AC-29's drain-window case).
-      await PageYjsUpdate().create({ pageId: page._id, payload: Buffer.from([7]), createdAt: new Date(), collabLifecycleVersion: 1 });
-
-      await Page().revertDeletedPage(deletedPage, user);
-
-      const reverted = await Page().findById(page._id).exec();
-      expect(reverted.path).toBe('/epoch-revert-a');
-      expect(reverted.status).toBe(STATUS_PUBLISHED);
-      // Two MORE epoch advances on top of the post-delete epoch (2): status
-      // flip to published, then the internal restoration rename.
-      expect(reverted.collabLifecycleVersion).toBe(4);
-      // The status write reset the checkpoint; the stale-epoch row appended mid-drain is never replayed (its epoch is
-      // older than the Page's) and is left to the TTL.
-      expect(reverted.yjsState ?? null).toBeNull();
-      expect(
-        await PageYjsUpdate()
-          .countDocuments({ pageId: page._id, collabLifecycleVersion: { $gte: reverted.collabLifecycleVersion } })
-          .exec(),
-      ).toBe(0);
-
-      await Promise.resolve();
-      // No page-renamed / page-deleted emitted for the internal repair steps.
-      expect(invalidatePages).not.toHaveBeenCalled();
-    });
-  });
-
-  test('AC-31/AC-32: Page.renameTree reports successes + failures and per-descendant epoch-advances + emits (subtree rename)', async () => {
-    await withInvalidateSpy(async (invalidatePages) => {
-      const user = await seedUser('tree-a');
-      const root = await Page().createPage('/epoch-tree-a', 'root body', user, { creation: creationFor(user) });
-      const child = await Page().createPage('/epoch-tree-a/child', 'child body', user, { creation: creationFor(user) });
-
-      const pathMap = { '/epoch-tree-a': '/epoch-tree-b', '/epoch-tree-a/child': '/epoch-tree-b/child' };
-      const result = await Page().renameTree(pathMap, user, { createRedirectPage: false, preserveUpdatedAt: true });
-
-      expect(result.failures).toEqual([]);
-      expect(result.successes).toHaveLength(2);
-
-      const movedRoot = await Page().findOne({ path: '/epoch-tree-b' }).exec();
-      const movedChild = await Page().findOne({ path: '/epoch-tree-b/child' }).exec();
-      expect(movedRoot.collabLifecycleVersion).toBe(1);
-      expect(movedChild.collabLifecycleVersion).toBe(1);
-
-      await Promise.resolve();
-      // Both root AND child got their OWN page-renamed emit — not just the root.
-      expect(invalidatePages).toHaveBeenCalledWith([root._id.toString()], 'page-renamed');
-      expect(invalidatePages).toHaveBeenCalledWith([child._id.toString()], 'page-renamed');
-      expect(invalidatePages).toHaveBeenCalledTimes(2);
-    });
-  });
-
-  test('AC-31: renameTree does not lose a success that completes after a sibling failure', async () => {
-    const user = await seedUser('tree-partial');
-    await Page().createPage('/epoch-tree-partial-a', 'a', user, { creation: creationFor(user) });
-    // No page exists at '/epoch-tree-partial-missing' — Page.findPageByPath
-    // inside renameTree's per-item worker throws for it, captured as a
-    // failure; the sibling rename must still succeed and be reported.
-    const pathMap = {
-      '/epoch-tree-partial-a': '/epoch-tree-partial-a-renamed',
-      '/epoch-tree-partial-missing': '/epoch-tree-partial-missing-renamed',
-    };
-    const result = await Page().renameTree(pathMap, user, { createRedirectPage: false, preserveUpdatedAt: true });
-
-    expect(result.successes).toHaveLength(1);
-    // `Page.rename` mutates `pageData.path` on the SAME in-memory doc
-    // `renameTree` returns as the success entry — it reads back as the NEW
-    // (post-rename) path, not the pre-rename `oldPath` key.
-    expect(result.successes[0].path).toBe('/epoch-tree-partial-a-renamed');
-    expect(result.failures).toHaveLength(1);
-    expect(result.failures[0].oldPath).toBe('/epoch-tree-partial-missing');
-
-    const moved = await Page().findOne({ path: '/epoch-tree-partial-a-renamed' }).exec();
-    expect(moved).toBeTruthy();
-  });
-
-  test('AC-33: an absent collabAttachment (CLI / pre-boot) never breaks a rename or delete', async () => {
+  test('AC-33: an absent collabAttachment (CLI / pre-boot) never breaks a rename', async () => {
     const previous = crowi.collabAttachment;
     crowi.collabAttachment = null;
     try {
       const user = await seedUser('no-attachment');
       const page = await Page().createPage('/epoch-no-attachment', 'body', user, { creation: creationFor(user) });
       await expect(Page().rename(page, '/epoch-no-attachment-renamed', user, {})).resolves.toBeTruthy();
-      const renamed = await Page().findById(page._id).exec();
-      await expect(Page().deletePage(renamed, user)).resolves.toBeTruthy();
     } finally {
       crowi.collabAttachment = previous;
     }
+  });
+
+  describe('deletePage/revertDeletedPage/renameTree自体のcaseを削除し、live command（trash/restore/subtree rename）のepoch caseは維持', () => {
+    test('the dead statics are gone from the Page model; trash, restore and subtree rename keep their epoch cases in their command tests', () => {
+      for (const name of ['deletePage', 'revertDeletedPage', 'renameTree', 'pushToGrantedUsers', 'updateRevision']) {
+        expect((Page() as unknown as Record<string, unknown>)[name]).toBeUndefined();
+      }
+      // The live commands that replaced them are the hierarchy and history commands, whose epoch cases live beside them.
+      for (const file of [
+        '../service/page-history/commands/trash.test.ts',
+        '../service/page-history/commands/restore.test.ts',
+        '../service/page-history/commands/subtree-rename.test.ts',
+      ]) {
+        expect(fs.existsSync(path.join(__dirname, file))).toBe(true);
+      }
+    });
   });
 
   describe('D-8: restore/HTTP本文置換の遅延cleanup直前に新epoch checkpoint/append、旧scope以外は残る。journal-only overloadはPageを書かない', () => {
