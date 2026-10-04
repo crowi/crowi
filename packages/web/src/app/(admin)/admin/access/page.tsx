@@ -286,6 +286,9 @@ const CATEGORY_LABELS: Record<keyof RecoveryReport['categories'], () => string> 
   'expired-operation': () => m['admin.access.category_expired_operation'](),
   'marker-value-diverged': () => m['admin.access.category_marker_value_diverged'](),
   'recovery-required-operation': () => m['admin.access.category_recovery_required'](),
+  'pending-creation': () => m['admin.access.category_pending_creation'](),
+  'held-search-work': () => m['admin.access.category_held_search_work'](),
+  'pointer-gate': () => m['admin.access.category_pointer_gate'](),
 };
 
 const describeRow = (row: Record<string, unknown>): string =>

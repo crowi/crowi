@@ -24,6 +24,8 @@ function eventMessage(event: PageHistoryEvent) {
       return m['page_history.event_page_restored']();
     case 'draft_published':
       return m['page_history.event_draft_published']();
+    case 'access_policy_changed':
+      return m['page_history.event_access_policy_changed']();
   }
 }
 
@@ -79,6 +81,19 @@ function eventDetail(event: PageHistoryEvent): EventDetail | null {
       if (typeof payload.fromPath !== 'string' || typeof payload.toPath !== 'string') return null;
       const text = m['page_history.detail_restored']({ path: payload.toPath });
       return { kind: 'text', text, title: text };
+    }
+    case 'access_policy_changed': {
+      // The entry says only what happened to the anchor's own policy; who holds which level is never recorded here.
+      const payload = event.payload as Partial<PageHistoryPayloadByKind['access_policy_changed']>;
+      const text =
+        payload.action === 'install'
+          ? m['page_history.detail_access_policy_install']()
+          : payload.action === 'replace'
+            ? m['page_history.detail_access_policy_replace']()
+            : payload.action === 'remove'
+              ? m['page_history.detail_access_policy_remove']()
+              : null;
+      return text === null ? null : { kind: 'text', text, title: text };
     }
   }
 }

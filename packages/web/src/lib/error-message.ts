@@ -137,6 +137,15 @@ export const ERROR_MESSAGE_KEYS = {
   AUTHORIZATION_OPERATION_IN_PROGRESS: m['errors.authorization_operation_in_progress'],
   EXTERNAL_KEY_STALE: m['errors.external_key_stale'],
   EXTERNAL_KEY_TAKEN: m['errors.external_key_taken'],
+  // page hierarchy operations and creation (RFC-0026)
+  POLICY_MODEL_REQUIRED: m['errors.policy_model_required'],
+  POINTER_OPERATION_BUSY: m['errors.pointer_operation_busy'],
+  PREVIEW_STALE: m['errors.preview_stale'],
+  CREATION_SCOPE_CHANGED: m['errors.creation_scope_changed'],
+  CREATION_CANCELLED: m['errors.creation_cancelled'],
+  CREATION_NOT_CANCELLABLE: m['errors.creation_not_cancellable'],
+  PATH_CONFLICT: m['errors.path_conflict'],
+  HOME_PATH_OCCUPIED: m['errors.home_path_occupied'],
   // artifact (RFC-0020) — the primary UI path (`use-admin-artifact.ts`'s
   // `mapValidationError`) already localizes the single known `reason` via
   // its own message key; this is the fallback for any other caller.

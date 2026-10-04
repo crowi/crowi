@@ -36,6 +36,8 @@ vi.mock('@/lib/use-drafts', async () => {
   return {
     ...actual,
     useCreateDraft: () => ({ mutateAsync: createDraftMutateAsync, isPending: false }),
+    useResumeDraftCreation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useCancelDraftCreation: () => ({ mutateAsync: vi.fn(), isPending: false }),
     useDrafts: () => ({ data: draftsData.value }),
   };
 });

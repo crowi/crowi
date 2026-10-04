@@ -11,14 +11,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 //
 // `apiClient` returns a `Response`-shaped object, so each fake resolves
 // to `{ ok, status, json }` rather than ts-rest's `{ status, body }`.
-const { listGet, createPost, cancelDelete } = vi.hoisted(() => ({
+const { listGet, createPost, cancelDelete, pageGet } = vi.hoisted(() => ({
   listGet: vi.fn(),
   createPost: vi.fn(),
   cancelDelete: vi.fn(),
+  pageGet: vi.fn(),
 }));
 vi.mock('./api-client', () => ({
   apiClient: {
     pages: {
+      $get: pageGet,
       drafts: {
         $get: listGet,
         $post: createPost,
@@ -29,7 +31,15 @@ vi.mock('./api-client', () => ({
 }));
 
 import { PAGE_LIST_FAMILY_ROOT, userPageKeys } from './page-query-keys';
-import { DraftPathConflictError, draftsKeys, useCancelDraft, useCreateDraft, useDrafts } from './use-drafts';
+import {
+  DraftCreationPendingError,
+  DraftCreationRefusedError,
+  DraftPathConflictError,
+  draftsKeys,
+  useCancelDraft,
+  useCreateDraft,
+  useDrafts,
+} from './use-drafts';
 
 /** True if any `invalidateQueries({ predicate })` call would match a subpages query key. */
 function wasSubpagesInvalidated(invalidate: { mock: { calls: unknown[][] } }): boolean {
@@ -90,6 +100,7 @@ describe('useDrafts', () => {
 describe('useCreateDraft', () => {
   it('resolves with the new pageId on 201 and invalidates the list', async () => {
     createPost.mockResolvedValue(makeResponse(201, { pageId: 'new-page' }));
+    pageGet.mockResolvedValue(makeResponse(200, { page: { _id: 'new-page' } }));
     const { client, wrapper } = makeContext();
     const invalidate = vi.spyOn(client, 'invalidateQueries');
     const { result } = renderHook(() => useCreateDraft(), { wrapper });
@@ -101,6 +112,8 @@ describe('useCreateDraft', () => {
 
     expect(created).toEqual({ pageId: 'new-page' });
     expect(createPost).toHaveBeenCalledWith({ json: { path: '/docs/new' } });
+    // The editor is entered only after the page is read through the ordinary authorized GET.
+    expect(pageGet).toHaveBeenCalledWith({ query: { page_id: 'new-page' } });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: draftsKeys.all });
     // A new draft is visible-to-author in the parent's child listing, so the
     // sidebar tree / page list (`PAGE_LIST_FAMILY_ROOT` family) must refresh
@@ -111,6 +124,49 @@ describe('useCreateDraft', () => {
     // visible to its own author in the Subpages tab (visiblePageStatusOr's
     // draft clause), so creating one must refresh that cache too.
     expect(wasSubpagesInvalidated(invalidate)).toBe(true);
+  });
+
+  it('does not resolve a 201 whose page the caller cannot read now', async () => {
+    createPost.mockResolvedValue(makeResponse(201, { pageId: 'hidden-page' }));
+    pageGet.mockResolvedValue(makeResponse(404, { error: { code: 'PAGE_NOT_FOUND', message: 'not found' } }));
+    const { wrapper } = makeContext();
+    const { result } = renderHook(() => useCreateDraft(), { wrapper });
+    await expect(result.current.mutateAsync({ path: '/docs/hidden' })).rejects.toThrow('The created page cannot be opened');
+  });
+
+  it('throws DraftCreationPendingError with the page id on 202, never a success', async () => {
+    createPost.mockResolvedValue(makeResponse(202, { outcome: 'pending', pageId: 'pending-page' }));
+    const { client, wrapper } = makeContext();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const { result } = renderHook(() => useCreateDraft(), { wrapper });
+    let caught: unknown;
+    try {
+      await result.current.mutateAsync({ path: '/docs/pending' });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(DraftCreationPendingError);
+    expect((caught as DraftCreationPendingError).pageId).toBe('pending-page');
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: draftsKeys.all });
+  });
+
+  it('throws DraftCreationRefusedError for an accepted creation that cannot publish (409 with a code)', async () => {
+    createPost.mockResolvedValue(
+      makeResponse(409, { error: { code: 'CREATION_SCOPE_CHANGED', message: 'The scope changed.', details: { pageId: 'refused-page' } } }),
+    );
+    const { wrapper } = makeContext();
+    const { result } = renderHook(() => useCreateDraft(), { wrapper });
+    let caught: unknown;
+    try {
+      await result.current.mutateAsync({ path: '/docs/refused' });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(DraftCreationRefusedError);
+    expect({ code: (caught as DraftCreationRefusedError).code, pageId: (caught as DraftCreationRefusedError).pageId }).toEqual({
+      code: 'CREATION_SCOPE_CHANGED',
+      pageId: 'refused-page',
+    });
   });
 
   it('throws DraftPathConflictError carrying the owner on 409', async () => {

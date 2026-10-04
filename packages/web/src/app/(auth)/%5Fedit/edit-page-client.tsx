@@ -33,7 +33,16 @@ import { useAuth } from '@/lib/use-auth';
 import type { CollabStatus } from '@/lib/use-collab-document';
 import { useCollabRecoveryBuffer } from '@/lib/use-collab-recovery-buffer';
 import { useCollabSave } from '@/lib/use-collab-save';
-import { DraftPathConflictError, draftEditHref, useCreateDraft, useDrafts } from '@/lib/use-drafts';
+import {
+  DraftCreationPendingError,
+  DraftCreationRefusedError,
+  DraftPathConflictError,
+  draftEditHref,
+  useCancelDraftCreation,
+  useCreateDraft,
+  useDrafts,
+  useResumeDraftCreation,
+} from '@/lib/use-drafts';
 import { usePage } from '@/lib/use-page';
 import { invalidatePageContentQueries, PageRevisionConflictError, useSetPageGrant, useUpdatePage } from '@/lib/use-page-mutations';
 import { usePageTitle } from '@/lib/use-page-title';
@@ -1138,6 +1147,8 @@ function CreatePageEditor({ path }: CreatePageEditorProps) {
   const { user } = useAuth();
   usePageTitle(m['doc_title.new_page']({ path: pageDisplayName(path) }));
   const createDraft = useCreateDraft();
+  const resumeCreation = useResumeDraftCreation();
+  const cancelCreation = useCancelDraftCreation();
   // `useDrafts` is only consulted in the own-409 branch — it is cheap
   // (30s staleTime, shared cache) and lets us recover the page id of a
   // draft this user already started at `path`.
@@ -1214,6 +1225,14 @@ function CreatePageEditor({ path }: CreatePageEditorProps) {
           setError({ kind: 'conflict', displayName: err.owner.displayName, username: err.owner.username });
           return;
         }
+        if (err instanceof DraftCreationPendingError) {
+          setError({ kind: 'pending', pageId: err.pageId });
+          return;
+        }
+        if (err instanceof DraftCreationRefusedError) {
+          setError({ kind: 'refused', pageId: err.pageId, text: err.message });
+          return;
+        }
         setError({ kind: 'message', text: err instanceof Error ? err.message : m['edit.failed_to_create']() });
       });
     return () => {
@@ -1246,10 +1265,45 @@ function CreatePageEditor({ path }: CreatePageEditorProps) {
             <CardDescription className="font-mono">{path}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
-            {error.kind === 'conflict' ? <DraftConflictAlert displayName={error.displayName} username={error.username} /> : <ErrorAlert message={error.text} />}
-            <Button variant="outline" onClick={() => router.back()}>
-              {m['common.go_back']()}
-            </Button>
+            {error.kind === 'conflict' ? (
+              <DraftConflictAlert displayName={error.displayName} username={error.username} />
+            ) : error.kind === 'pending' ? (
+              <ErrorAlert message={m['edit.creation_pending']()} />
+            ) : (
+              <ErrorAlert message={error.text} />
+            )}
+            <div className="flex gap-2">
+              {error.kind === 'pending' && (
+                <Button
+                  disabled={resumeCreation.isPending}
+                  onClick={() =>
+                    resumeCreation.mutate(error.pageId, {
+                      onSuccess: ({ pageId }) => enterDraftEditor(pageId),
+                      onError: (err) => {
+                        if (err instanceof DraftCreationPendingError) return;
+                        setError({ kind: 'refused', pageId: error.pageId, text: err.message });
+                      },
+                    })
+                  }
+                >
+                  {m['edit.creation_resume']()}
+                </Button>
+              )}
+              {(error.kind === 'pending' || (error.kind === 'refused' && error.pageId)) && (
+                <Button
+                  variant="outline"
+                  disabled={cancelCreation.isPending}
+                  onClick={() => {
+                    if (error.pageId) cancelCreation.mutate(error.pageId, { onSuccess: () => router.back() });
+                  }}
+                >
+                  {m['edit.creation_cancel']()}
+                </Button>
+              )}
+              <Button variant="outline" onClick={() => router.back()}>
+                {m['common.go_back']()}
+              </Button>
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -1267,4 +1321,8 @@ function CreatePageEditor({ path }: CreatePageEditorProps) {
 }
 
 /** Mutually exclusive failure states surfaced by the create flow. */
-type CreateDraftError = { kind: 'conflict'; displayName: string; username: string } | { kind: 'message'; text: string };
+type CreateDraftError =
+  | { kind: 'conflict'; displayName: string; username: string }
+  | { kind: 'message'; text: string }
+  | { kind: 'pending'; pageId: string }
+  | { kind: 'refused'; pageId: string | null; text: string };

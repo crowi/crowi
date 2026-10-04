@@ -74,12 +74,56 @@ export class DraftPathConflictError extends Error {
 }
 
 /**
+ * The draft creation was accepted but has not published yet (HTTP 202). It is not a success: the page cannot be
+ * opened. The author resumes it (`useResumeDraftCreation`) or cancels it (`useCancelDraftCreation`) by `pageId`.
+ */
+export class DraftCreationPendingError extends Error {
+  readonly pageId: string;
+  constructor(pageId: string) {
+    super('The page is being created. Resume it to finish, or cancel it.');
+    this.name = 'DraftCreationPendingError';
+    this.pageId = pageId;
+  }
+}
+
+/**
+ * The accepted creation cannot publish as requested (HTTP 409 with a creation code): the place it was accepted
+ * under changed, its path is taken, or it was cancelled. `pageId` lets the author cancel it.
+ */
+export class DraftCreationRefusedError extends Error {
+  readonly code: string;
+  readonly pageId: string | null;
+  constructor(code: string, message: string, pageId: string | null) {
+    super(message);
+    this.name = 'DraftCreationRefusedError';
+    this.code = code;
+    this.pageId = pageId;
+  }
+}
+
+type CreationConflictBody = { error: { code: string; message: string; details?: { pageId?: string } } };
+const isCreationConflict = (body: unknown): body is CreationConflictBody =>
+  typeof body === 'object' && body !== null && typeof (body as { error?: unknown }).error === 'object' && (body as { error?: unknown }).error !== null;
+
+/**
+ * A created page is opened only once the caller can read it now: the page is read through the ordinary authorized
+ * GET before the editor is entered, so an id-only receipt never stands in for access.
+ */
+async function confirmReadable(pageId: string): Promise<void> {
+  const response = await apiClient.pages.$get({ query: { page_id: pageId } });
+  if (response.status !== 200) throw new Error('The created page cannot be opened');
+}
+
+/**
  * Create a new draft page at `path`. On success the caller navigates to
  * `/_edit?page_id=<pageId>`.
  *
+ *   - 201 → the draft exists and is readable now (confirmed by a GET).
+ *   - 202 → {@link DraftCreationPendingError}: accepted, not published.
  *   - 400 → plain `Error` (uncreatable path, or path held by a
  *     published page).
- *   - 409 → {@link DraftPathConflictError} with the owning user.
+ *   - 409 → {@link DraftPathConflictError} with the owning user, or
+ *     {@link DraftCreationRefusedError} for an accepted creation that cannot publish.
  */
 export function useCreateDraft() {
   const queryClient = useQueryClient();
@@ -87,11 +131,19 @@ export function useCreateDraft() {
     mutationFn: async (input: { path: string; initialBody?: string }): Promise<{ pageId: string }> => {
       const response = await apiClient.pages.drafts.$post({ json: input });
       if (response.status === 201) {
-        return (await response.json()) as { pageId: string };
+        const body = (await response.json()) as { pageId: string };
+        await confirmReadable(body.pageId);
+        return body;
+      }
+      if (response.status === 202) {
+        const body = (await response.json()) as { pageId: string };
+        throw new DraftCreationPendingError(body.pageId);
       }
       if (response.status === 409) {
-        const body = (await response.json()) as { message: string; owner: DraftConflictOwner };
-        throw new DraftPathConflictError(body.message, body.owner);
+        const body = (await response.json()) as unknown;
+        if (isCreationConflict(body)) throw new DraftCreationRefusedError(body.error.code, body.error.message, body.error.details?.pageId ?? null);
+        const conflict = body as { message: string; owner: DraftConflictOwner };
+        throw new DraftPathConflictError(conflict.message, conflict.owner);
       }
       if (response.status === 400) {
         const body = (await response.json()) as { message?: string };
@@ -153,6 +205,48 @@ export function useCancelDraft() {
       queryClient.invalidateQueries({ queryKey: draftsKeys.all });
       // A cancelled draft must drop out of /user/<username>/ subpages too.
       invalidateUserSubpagesQueries(queryClient);
+    },
+  });
+}
+
+/**
+ * Resume the caller's own accepted draft creation by id. No body is sent: the staged content and path are the ones
+ * accepted. A published receipt is the evidence it exists; the page is opened only after it is read.
+ */
+export function useResumeDraftCreation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (pageId: string): Promise<{ pageId: string }> => {
+      const response = await apiClient.pages[':pageId'].creation.resume.$post({ param: { pageId } });
+      if (response.status === 200) {
+        await confirmReadable(pageId);
+        return { pageId };
+      }
+      if (response.status === 202) throw new DraftCreationPendingError(pageId);
+      if (response.status === 409) {
+        const body = (await response.json()) as CreationConflictBody;
+        throw new DraftCreationRefusedError(body.error.code, body.error.message, pageId);
+      }
+      throw new Error('Failed to resume the page creation');
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: draftsKeys.all });
+      queryClient.invalidateQueries({ queryKey: PAGE_LIST_FAMILY_ROOT });
+    },
+  });
+}
+
+/** Cancel the caller's own accepted creation that has not published. */
+export function useCancelDraftCreation() {
+  return useMutation({
+    mutationFn: async (pageId: string): Promise<void> => {
+      const response = await apiClient.pages[':pageId'].creation.$delete({ param: { pageId } });
+      if (response.status === 200) return;
+      if (response.status === 409) {
+        const body = (await response.json()) as CreationConflictBody;
+        throw new DraftCreationRefusedError(body.error.code, body.error.message, pageId);
+      }
+      throw new Error('Failed to cancel the page creation');
     },
   });
 }
