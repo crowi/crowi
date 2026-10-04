@@ -7199,6 +7199,12 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
+                        previewToken?: string;
+                        scopeConfirmationDigest?: string;
+                        confirmDestructive?: boolean;
+                        confirmationDigest?: string;
+                        /** @enum {string} */
+                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered";
                         page_id: string;
                         revision_id?: string;
                         completely?: boolean;
@@ -7326,7 +7332,16 @@ export interface paths {
                         };
                     };
                 };
-                /** @description PAGE_DELETE_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE */
+                /** @description Accepted and not finished yet. Resend the same body with the same Idempotency-Key to continue, or ask an administrator to run the repair. */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HierarchyPending"];
+                    };
+                };
+                /** @description PAGE_DELETE_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE / VALIDATION_ERROR */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -7349,6 +7364,18 @@ export interface paths {
                                 code: "PAGE_TRANSITION_INCOMPLETE";
                                 message: string;
                             };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
                         };
                     };
                 };
@@ -7369,6 +7396,31 @@ export interface paths {
                         };
                     };
                 };
+                /** @description PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
                 /** @description Page not found (also covers grant-denied) */
                 404: {
                     headers: {
@@ -7385,7 +7437,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Stale revision_id / IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS */
+                /** @description Trash: stale revision_id / IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS / the preview conflicts. Hard delete: IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS / AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE / OPERATION_IDENTITY_CONFLICT / POLICY_IN_USE */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -7408,6 +7460,100 @@ export interface paths {
                                 /** @enum {string} */
                                 code: "PAGE_TRANSITION_IN_PROGRESS";
                                 message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                /** @enum {string} */
+                                message: "Another authorization operation is in progress";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "POLICY_UNUSABLE";
+                                /** @enum {string} */
+                                message: "Hierarchy policy is unavailable";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "OPERATION_IDENTITY_CONFLICT";
+                                /** @enum {string} */
+                                message: "Operation identity is ambiguous";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PREVIEW_STALE";
+                                /** @enum {string} */
+                                message: "Move preview is stale";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "HIERARCHY_CONFIRMATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Hierarchy confirmation is required";
+                                details: {
+                                    digest: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "IDEMPOTENCY_KEY_CONFLICT";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_TRANSITION_IN_PROGRESS";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                /** @enum {string} */
+                                message: "Another authorization operation is in progress";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "POLICY_UNUSABLE";
+                                /** @enum {string} */
+                                message: "Hierarchy policy is unavailable";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "OPERATION_IDENTITY_CONFLICT";
+                                /** @enum {string} */
+                                message: "Operation identity is ambiguous";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "POLICY_IN_USE";
+                                /** @enum {string} */
+                                message: "Page policy is still in use";
+                            };
+                        };
+                    };
+                };
+                /** @description Internal error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
                             };
                         };
                     };
@@ -9379,6 +9525,12 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
+                        previewToken?: string;
+                        scopeConfirmationDigest?: string;
+                        confirmDestructive?: boolean;
+                        confirmationDigest?: string;
+                        /** @enum {string} */
+                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered";
                         page_id: string;
                     };
                 };
@@ -9504,7 +9656,16 @@ export interface paths {
                         };
                     };
                 };
-                /** @description PAGE_REVERT_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE */
+                /** @description Accepted and not finished yet. Resend the same body with the same Idempotency-Key to continue, or ask an administrator to run the repair. */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HierarchyPending"];
+                    };
+                };
+                /** @description PAGE_REVERT_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE / VALIDATION_ERROR */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -9527,6 +9688,18 @@ export interface paths {
                                 code: "PAGE_TRANSITION_INCOMPLETE";
                                 message: string;
                             };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
                         };
                     };
                 };
@@ -9547,6 +9720,31 @@ export interface paths {
                         };
                     };
                 };
+                /** @description PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
                 /** @description Page not found (also covers grant-denied) */
                 404: {
                     headers: {
@@ -9563,7 +9761,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS */
+                /** @description IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS / the preview conflicts */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -9580,6 +9778,60 @@ export interface paths {
                                 /** @enum {string} */
                                 code: "PAGE_TRANSITION_IN_PROGRESS";
                                 message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                /** @enum {string} */
+                                message: "Another authorization operation is in progress";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "POLICY_UNUSABLE";
+                                /** @enum {string} */
+                                message: "Hierarchy policy is unavailable";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "OPERATION_IDENTITY_CONFLICT";
+                                /** @enum {string} */
+                                message: "Operation identity is ambiguous";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PREVIEW_STALE";
+                                /** @enum {string} */
+                                message: "Move preview is stale";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "HIERARCHY_CONFIRMATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Hierarchy confirmation is required";
+                                details: {
+                                    digest: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
                             };
                         };
                     };
@@ -9857,6 +10109,561 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pages/move-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview a page move (by page id) or a folder move (by path) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        page_id: string;
+                        new_path: string;
+                        include_descendants?: boolean;
+                        create_redirect?: boolean;
+                        strategy?: components["schemas"]["MoveStrategy"];
+                    } | {
+                        old_path: string;
+                        new_path: string;
+                        create_redirect?: boolean;
+                        strategy?: components["schemas"]["MoveStrategy"];
+                    };
+                };
+            };
+            responses: {
+                /** @description What the operation would do, counted over the Pages the caller can read */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MovePreview"];
+                    };
+                };
+                /** @description VALIDATION_ERROR / INVALID_PAGE_ID / the path, portal or occupant refusal the execute would answer */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                code: string;
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_RENAME_TREE_FAILED";
+                                message: string;
+                                conflicts: {
+                                    path: string;
+                                    reasons: string[];
+                                }[];
+                                partial?: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_GRANTED (the caller may read the Page but not manage what the operation changes) / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found (also covers a Page the caller cannot read, and one another operation holds) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                /** @enum {string} */
+                                message: "Another authorization operation is in progress";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "POLICY_UNUSABLE";
+                                /** @enum {string} */
+                                message: "Hierarchy policy is unavailable";
+                            };
+                        };
+                    };
+                };
+                /** @description Internal error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/trash-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview moving a page to the trash */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        page_id: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description What the operation would do, counted over the Pages the caller can read */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MovePreview"];
+                    };
+                };
+                /** @description VALIDATION_ERROR / INVALID_PAGE_ID / the path, portal or occupant refusal the execute would answer */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                code: string;
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_RENAME_TREE_FAILED";
+                                message: string;
+                                conflicts: {
+                                    path: string;
+                                    reasons: string[];
+                                }[];
+                                partial?: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_GRANTED (the caller may read the Page but not manage what the operation changes) / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found (also covers a Page the caller cannot read, and one another operation holds) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                /** @enum {string} */
+                                message: "Another authorization operation is in progress";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "POLICY_UNUSABLE";
+                                /** @enum {string} */
+                                message: "Hierarchy policy is unavailable";
+                            };
+                        };
+                    };
+                };
+                /** @description Internal error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/restore-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview restoring a trashed page to the path it was trashed from */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        page_id: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description What the operation would do, counted over the Pages the caller can read */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MovePreview"];
+                    };
+                };
+                /** @description VALIDATION_ERROR / INVALID_PAGE_ID / the path, portal or occupant refusal the execute would answer */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                code: string;
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_RENAME_TREE_FAILED";
+                                message: string;
+                                conflicts: {
+                                    path: string;
+                                    reasons: string[];
+                                }[];
+                                partial?: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_GRANTED (the caller may read the Page but not manage what the operation changes) / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found (also covers a Page the caller cannot read, and one another operation holds) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                /** @enum {string} */
+                                message: "Another authorization operation is in progress";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "POLICY_UNUSABLE";
+                                /** @enum {string} */
+                                message: "Hierarchy policy is unavailable";
+                            };
+                        };
+                    };
+                };
+                /** @description Internal error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pages/rename": {
         parameters: {
             query?: never;
@@ -9884,6 +10691,13 @@ export interface paths {
                         revision_id?: string;
                         create_redirect?: boolean;
                         include_descendants?: boolean;
+                        strategy?: components["schemas"]["MoveStrategy"];
+                        previewToken?: string;
+                        scopeConfirmationDigest?: string;
+                        confirmDestructive?: boolean;
+                        confirmationDigest?: string;
+                        /** @enum {string} */
+                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered";
                     };
                 };
             };
@@ -10009,7 +10823,16 @@ export interface paths {
                         };
                     };
                 };
-                /** @description PAGE_INVALID_NAME / PAGE_EXISTS / PAGE_RENAME_FAILED / PAGE_RENAME_TREE_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE */
+                /** @description Accepted and not finished yet. Resend the same body with the same Idempotency-Key to continue, or ask an administrator to run the repair. */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HierarchyPending"];
+                    };
+                };
+                /** @description PAGE_INVALID_NAME / PAGE_EXISTS / PAGE_RENAME_FAILED / PAGE_RENAME_TREE_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE / VALIDATION_ERROR */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -10043,6 +10866,18 @@ export interface paths {
                                 code: "PAGE_TRANSITION_INCOMPLETE";
                                 message: string;
                             };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
                         };
                     };
                 };
@@ -10063,6 +10898,31 @@ export interface paths {
                         };
                     };
                 };
+                /** @description PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
                 /** @description Page not found (also covers grant-denied) */
                 404: {
                     headers: {
@@ -10079,7 +10939,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Stale revision_id / IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS */
+                /** @description Stale revision_id / IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS / the move conflicts */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -10102,6 +10962,79 @@ export interface paths {
                                 /** @enum {string} */
                                 code: "PAGE_TRANSITION_IN_PROGRESS";
                                 message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                /** @enum {string} */
+                                message: "Another authorization operation is in progress";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "POLICY_UNUSABLE";
+                                /** @enum {string} */
+                                message: "Hierarchy policy is unavailable";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "OPERATION_IDENTITY_CONFLICT";
+                                /** @enum {string} */
+                                message: "Operation identity is ambiguous";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PREVIEW_STALE";
+                                /** @enum {string} */
+                                message: "Move preview is stale";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "HIERARCHY_CONFIRMATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Hierarchy confirmation is required";
+                                details: {
+                                    digest: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "POLICY_CHOICE_REQUIRED";
+                                /** @enum {string} */
+                                message: "A permitted move strategy is required";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "DESTRUCTIVE_CONFIRMATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Destructive confirmation is required";
+                                details: {
+                                    digest: string;
+                                    /** @enum {string} */
+                                    reason: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered";
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
                             };
                         };
                     };
@@ -10139,6 +11072,13 @@ export interface paths {
                         old_path: string;
                         new_path: string;
                         create_redirect?: boolean;
+                        strategy?: components["schemas"]["MoveStrategy"];
+                        previewToken?: string;
+                        scopeConfirmationDigest?: string;
+                        confirmDestructive?: boolean;
+                        confirmationDigest?: string;
+                        /** @enum {string} */
+                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered";
                     };
                 };
             };
@@ -10154,7 +11094,16 @@ export interface paths {
                         };
                     };
                 };
-                /** @description PAGE_INVALID_NAME / PAGE_RENAME_TREE_FAILED / IDEMPOTENCY_KEY_REQUIRED */
+                /** @description Accepted and not finished yet. Resend the same body with the same Idempotency-Key to continue, or ask an administrator to run the repair. */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HierarchyPending"];
+                    };
+                };
+                /** @description PAGE_INVALID_NAME / PAGE_RENAME_TREE_FAILED / IDEMPOTENCY_KEY_REQUIRED / VALIDATION_ERROR */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -10182,6 +11131,18 @@ export interface paths {
                                 code: "IDEMPOTENCY_KEY_REQUIRED";
                                 message: string;
                             };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
                         };
                     };
                 };
@@ -10202,7 +11163,48 @@ export interface paths {
                         };
                     };
                 };
-                /** @description IDEMPOTENCY_KEY_CONFLICT */
+                /** @description PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Model authority: no Page under the path is readable to the caller */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description IDEMPOTENCY_KEY_CONFLICT / the move conflicts / PAGE_TRANSITION_IN_PROGRESS */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -10213,6 +11215,85 @@ export interface paths {
                                 /** @enum {string} */
                                 code: "IDEMPOTENCY_KEY_CONFLICT";
                                 message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                /** @enum {string} */
+                                message: "Another authorization operation is in progress";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "POLICY_UNUSABLE";
+                                /** @enum {string} */
+                                message: "Hierarchy policy is unavailable";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "OPERATION_IDENTITY_CONFLICT";
+                                /** @enum {string} */
+                                message: "Operation identity is ambiguous";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PREVIEW_STALE";
+                                /** @enum {string} */
+                                message: "Move preview is stale";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "HIERARCHY_CONFIRMATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Hierarchy confirmation is required";
+                                details: {
+                                    digest: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "POLICY_CHOICE_REQUIRED";
+                                /** @enum {string} */
+                                message: "A permitted move strategy is required";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "DESTRUCTIVE_CONFIRMATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Destructive confirmation is required";
+                                details: {
+                                    digest: string;
+                                    /** @enum {string} */
+                                    reason: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered";
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_TRANSITION_IN_PROGRESS";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
                             };
                         };
                     };
@@ -21260,7 +22341,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "POLICY_MODEL_REQUIRED" | "POINTER_OPERATION_BUSY" | "PREVIEW_STALE" | "CREATION_SCOPE_CHANGED" | "CREATION_CANCELLED" | "CREATION_NOT_CANCELLABLE" | "PATH_CONFLICT" | "HOME_PATH_OCCUPIED" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
+        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "POLICY_MODEL_REQUIRED" | "POINTER_OPERATION_BUSY" | "PREVIEW_STALE" | "POLICY_CHOICE_REQUIRED" | "HIERARCHY_CONFIRMATION_REQUIRED" | "POLICY_IN_USE" | "OPERATION_IDENTITY_CONFLICT" | "CREATION_SCOPE_CHANGED" | "CREATION_CANCELLED" | "CREATION_NOT_CANCELLABLE" | "PATH_CONFLICT" | "HOME_PATH_OCCUPIED" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
         ApplicationNotInstalledError: {
             error: {
                 /** @enum {string} */
@@ -23723,6 +24804,43 @@ export interface components {
             outcome: "cancelled";
             pageId: string;
         };
+        HierarchyPending: {
+            /** @enum {string} */
+            outcome: "pending";
+            operationId: string;
+        };
+        MovePreview: {
+            /** @enum {string} */
+            mode: "legacy" | "model";
+            sameScope: boolean;
+            visiblePageCount: number;
+            visibleAnchorCount: number;
+            canExecute: boolean;
+            allowedStrategies: {
+                strategy: components["schemas"]["MoveStrategy"];
+                allowed: boolean;
+                /** @enum {string|null} */
+                reason: "root-page-required" | null;
+            }[];
+            previewToken: string | null;
+            effects: {
+                /** @enum {string} */
+                kind: "source-remainder" | "destination-absorption" | "restore-self" | "flatten";
+                visiblePageCount: number;
+            }[];
+            confirmation: {
+                scopeEffect?: {
+                    digest: string;
+                };
+                destructive?: {
+                    digest: string;
+                    /** @enum {string} */
+                    reason: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered";
+                };
+            };
+        };
+        /** @enum {string} */
+        MoveStrategy: "adopt-destination" | "keep-original";
     };
     responses: never;
     parameters: never;

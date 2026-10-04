@@ -109,6 +109,10 @@ components:
         - POLICY_MODEL_REQUIRED
         - POINTER_OPERATION_BUSY
         - PREVIEW_STALE
+        - POLICY_CHOICE_REQUIRED
+        - HIERARCHY_CONFIRMATION_REQUIRED
+        - POLICY_IN_USE
+        - OPERATION_IDENTITY_CONFLICT
         - CREATION_SCOPE_CHANGED
         - CREATION_CANCELLED
         - CREATION_NOT_CANCELLABLE
@@ -7150,6 +7154,124 @@ components:
       required:
         - outcome
         - pageId
+    HierarchyPending:
+      type: object
+      properties:
+        outcome:
+          type: string
+          enum:
+            - pending
+        operationId:
+          type: string
+      required:
+        - outcome
+        - operationId
+      additionalProperties: false
+    MovePreview:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum:
+            - legacy
+            - model
+        sameScope:
+          type: boolean
+        visiblePageCount:
+          type: integer
+          minimum: 0
+        visibleAnchorCount:
+          type: integer
+          minimum: 0
+        canExecute:
+          type: boolean
+        allowedStrategies:
+          type: array
+          items:
+            type: object
+            properties:
+              strategy:
+                $ref: '#/components/schemas/MoveStrategy'
+              allowed:
+                type: boolean
+              reason:
+                type:
+                  - string
+                  - 'null'
+                enum:
+                  - root-page-required
+                  - null
+            required:
+              - strategy
+              - allowed
+              - reason
+            additionalProperties: false
+        previewToken:
+          type:
+            - string
+            - 'null'
+        effects:
+          type: array
+          items:
+            type: object
+            properties:
+              kind:
+                type: string
+                enum:
+                  - source-remainder
+                  - destination-absorption
+                  - restore-self
+                  - flatten
+              visiblePageCount:
+                type: integer
+                minimum: 0
+            required:
+              - kind
+              - visiblePageCount
+            additionalProperties: false
+        confirmation:
+          type: object
+          properties:
+            scopeEffect:
+              type: object
+              properties:
+                digest:
+                  type: string
+              required:
+                - digest
+              additionalProperties: false
+            destructive:
+              type: object
+              properties:
+                digest:
+                  type: string
+                reason:
+                  type: string
+                  enum:
+                    - no-actionable-manager
+                    - predecessor-unreadable
+                    - root-everyone-lowered
+              required:
+                - digest
+                - reason
+              additionalProperties: false
+          additionalProperties: false
+      required:
+        - mode
+        - sameScope
+        - visiblePageCount
+        - visibleAnchorCount
+        - canExecute
+        - allowedStrategies
+        - previewToken
+        - effects
+        - confirmation
+      additionalProperties: false
+    MoveStrategy:
+      type: string
+      enum:
+        - adopt-destination
+        - keep-original
   parameters: {}
 paths:
   /app/info:
@@ -18856,6 +18978,23 @@ paths:
             schema:
               type: object
               properties:
+                previewToken:
+                  type: string
+                  maxLength: 512
+                scopeConfirmationDigest:
+                  type: string
+                  maxLength: 512
+                confirmDestructive:
+                  type: boolean
+                confirmationDigest:
+                  type: string
+                  maxLength: 512
+                confirmationReason:
+                  type: string
+                  enum:
+                    - no-actionable-manager
+                    - predecessor-unreadable
+                    - root-everyone-lowered
                 page_id:
                   type: string
                 revision_id:
@@ -19194,10 +19333,19 @@ paths:
                       - contentType
                 required:
                   - page
+        '202':
+          description: >-
+            Accepted and not finished yet. Resend the same body with the same
+            Idempotency-Key to continue, or ask an administrator to run the
+            repair.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HierarchyPending'
         '400':
           description: >-
             PAGE_DELETE_FAILED / IDEMPOTENCY_KEY_REQUIRED /
-            PAGE_TRANSITION_INCOMPLETE
+            PAGE_TRANSITION_INCOMPLETE / VALIDATION_ERROR
           content:
             application/json:
               schema:
@@ -19248,6 +19396,38 @@ paths:
                           - message
                     required:
                       - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - VALIDATION_ERROR
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              fieldErrors:
+                                type: object
+                                additionalProperties:
+                                  type: array
+                                  items:
+                                    type: string
+                              formErrors:
+                                type: array
+                                items:
+                                  type: string
+                            required:
+                              - fieldErrors
+                              - formErrors
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '401':
           description: Authentication required
           content:
@@ -19273,6 +19453,53 @@ paths:
                       - message
                 required:
                   - error
+        '403':
+          description: PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_GRANTED
+                          message:
+                            type: string
+                            enum:
+                              - Page is not granted for the user
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '404':
           description: Page not found (also covers grant-denied)
           content:
@@ -19298,8 +19525,11 @@ paths:
                   - error
         '409':
           description: >-
-            Stale revision_id / IDEMPOTENCY_KEY_CONFLICT /
-            PAGE_TRANSITION_IN_PROGRESS
+            Trash: stale revision_id / IDEMPOTENCY_KEY_CONFLICT /
+            PAGE_TRANSITION_IN_PROGRESS / the preview conflicts. Hard delete:
+            IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS /
+            AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE /
+            OPERATION_IDENTITY_CONFLICT / POLICY_IN_USE
           content:
             application/json:
               schema:
@@ -19352,6 +19582,250 @@ paths:
                           - message
                     required:
                       - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - AUTHORIZATION_OPERATION_IN_PROGRESS
+                          message:
+                            type: string
+                            enum:
+                              - Another authorization operation is in progress
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - POLICY_UNUSABLE
+                          message:
+                            type: string
+                            enum:
+                              - Hierarchy policy is unavailable
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - OPERATION_IDENTITY_CONFLICT
+                          message:
+                            type: string
+                            enum:
+                              - Operation identity is ambiguous
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PREVIEW_STALE
+                          message:
+                            type: string
+                            enum:
+                              - Move preview is stale
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - HIERARCHY_CONFIRMATION_REQUIRED
+                          message:
+                            type: string
+                            enum:
+                              - Hierarchy confirmation is required
+                          details:
+                            type: object
+                            properties:
+                              digest:
+                                type: string
+                            required:
+                              - digest
+                            additionalProperties: false
+                        required:
+                          - code
+                          - message
+                          - details
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - IDEMPOTENCY_KEY_CONFLICT
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_TRANSITION_IN_PROGRESS
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - AUTHORIZATION_OPERATION_IN_PROGRESS
+                          message:
+                            type: string
+                            enum:
+                              - Another authorization operation is in progress
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - POLICY_UNUSABLE
+                          message:
+                            type: string
+                            enum:
+                              - Hierarchy policy is unavailable
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - OPERATION_IDENTITY_CONFLICT
+                          message:
+                            type: string
+                            enum:
+                              - Operation identity is ambiguous
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - POLICY_IN_USE
+                          message:
+                            type: string
+                            enum:
+                              - Page policy is still in use
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /pages/list:
     get:
       tags:
@@ -23070,6 +23544,23 @@ paths:
             schema:
               type: object
               properties:
+                previewToken:
+                  type: string
+                  maxLength: 512
+                scopeConfirmationDigest:
+                  type: string
+                  maxLength: 512
+                confirmDestructive:
+                  type: boolean
+                confirmationDigest:
+                  type: string
+                  maxLength: 512
+                confirmationReason:
+                  type: string
+                  enum:
+                    - no-actionable-manager
+                    - predecessor-unreadable
+                    - root-everyone-lowered
                 page_id:
                   type: string
               required:
@@ -23402,10 +23893,19 @@ paths:
                       - contentType
                 required:
                   - page
+        '202':
+          description: >-
+            Accepted and not finished yet. Resend the same body with the same
+            Idempotency-Key to continue, or ask an administrator to run the
+            repair.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HierarchyPending'
         '400':
           description: >-
             PAGE_REVERT_FAILED / IDEMPOTENCY_KEY_REQUIRED /
-            PAGE_TRANSITION_INCOMPLETE
+            PAGE_TRANSITION_INCOMPLETE / VALIDATION_ERROR
           content:
             application/json:
               schema:
@@ -23456,6 +23956,38 @@ paths:
                           - message
                     required:
                       - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - VALIDATION_ERROR
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              fieldErrors:
+                                type: object
+                                additionalProperties:
+                                  type: array
+                                  items:
+                                    type: string
+                              formErrors:
+                                type: array
+                                items:
+                                  type: string
+                            required:
+                              - fieldErrors
+                              - formErrors
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '401':
           description: Authentication required
           content:
@@ -23481,6 +24013,53 @@ paths:
                       - message
                 required:
                   - error
+        '403':
+          description: PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_GRANTED
+                          message:
+                            type: string
+                            enum:
+                              - Page is not granted for the user
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '404':
           description: Page not found (also covers grant-denied)
           content:
@@ -23505,7 +24084,9 @@ paths:
                 required:
                   - error
         '409':
-          description: IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS
+          description: >-
+            IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS / the preview
+            conflicts
           content:
             application/json:
               schema:
@@ -23542,6 +24123,138 @@ paths:
                           - message
                     required:
                       - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - AUTHORIZATION_OPERATION_IN_PROGRESS
+                          message:
+                            type: string
+                            enum:
+                              - Another authorization operation is in progress
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - POLICY_UNUSABLE
+                          message:
+                            type: string
+                            enum:
+                              - Hierarchy policy is unavailable
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - OPERATION_IDENTITY_CONFLICT
+                          message:
+                            type: string
+                            enum:
+                              - Operation identity is ambiguous
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PREVIEW_STALE
+                          message:
+                            type: string
+                            enum:
+                              - Move preview is stale
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - HIERARCHY_CONFIRMATION_REQUIRED
+                          message:
+                            type: string
+                            enum:
+                              - Hierarchy confirmation is required
+                          details:
+                            type: object
+                            properties:
+                              digest:
+                                type: string
+                            required:
+                              - digest
+                            additionalProperties: false
+                        required:
+                          - code
+                          - message
+                          - details
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /pages/revert-to-revision:
     post:
       tags:
@@ -24155,6 +24868,924 @@ paths:
                       - message
                 required:
                   - error
+  /pages/move-preview:
+    post:
+      tags:
+        - page
+      security:
+        - bearerAuth: []
+      summary: Preview a page move (by page id) or a folder move (by path)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - type: object
+                  properties:
+                    page_id:
+                      type: string
+                    new_path:
+                      type: string
+                    include_descendants:
+                      type: boolean
+                    create_redirect:
+                      type: boolean
+                    strategy:
+                      $ref: '#/components/schemas/MoveStrategy'
+                  required:
+                    - page_id
+                    - new_path
+                  additionalProperties: false
+                - type: object
+                  properties:
+                    old_path:
+                      type: string
+                    new_path:
+                      type: string
+                    create_redirect:
+                      type: boolean
+                    strategy:
+                      $ref: '#/components/schemas/MoveStrategy'
+                  required:
+                    - old_path
+                    - new_path
+                  additionalProperties: false
+      responses:
+        '200':
+          description: >-
+            What the operation would do, counted over the Pages the caller can
+            read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MovePreview'
+        '400':
+          description: >-
+            VALIDATION_ERROR / INVALID_PAGE_ID / the path, portal or occupant
+            refusal the execute would answer
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - VALIDATION_ERROR
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              fieldErrors:
+                                type: object
+                                additionalProperties:
+                                  type: array
+                                  items:
+                                    type: string
+                              formErrors:
+                                type: array
+                                items:
+                                  type: string
+                            required:
+                              - fieldErrors
+                              - formErrors
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INVALID_PAGE_ID
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_RENAME_TREE_FAILED
+                          message:
+                            type: string
+                          conflicts:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                path:
+                                  type: string
+                                reasons:
+                                  type: array
+                                  items:
+                                    type: string
+                              required:
+                                - path
+                                - reasons
+                          partial:
+                            type: boolean
+                        required:
+                          - code
+                          - message
+                          - conflicts
+                    required:
+                      - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: >-
+            PAGE_NOT_GRANTED (the caller may read the Page but not manage what
+            the operation changes) / INSUFFICIENT_SCOPE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_GRANTED
+                          message:
+                            type: string
+                            enum:
+                              - Page is not granted for the user
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '404':
+          description: >-
+            Page not found (also covers a Page the caller cannot read, and one
+            another operation holds)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_NOT_FOUND
+                      message:
+                        type: string
+                        enum:
+                          - Page not found
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - AUTHORIZATION_OPERATION_IN_PROGRESS
+                          message:
+                            type: string
+                            enum:
+                              - Another authorization operation is in progress
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - POLICY_UNUSABLE
+                          message:
+                            type: string
+                            enum:
+                              - Hierarchy policy is unavailable
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /pages/trash-preview:
+    post:
+      tags:
+        - page
+      security:
+        - bearerAuth: []
+      summary: Preview moving a page to the trash
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                page_id:
+                  type: string
+              required:
+                - page_id
+              additionalProperties: false
+      responses:
+        '200':
+          description: >-
+            What the operation would do, counted over the Pages the caller can
+            read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MovePreview'
+        '400':
+          description: >-
+            VALIDATION_ERROR / INVALID_PAGE_ID / the path, portal or occupant
+            refusal the execute would answer
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - VALIDATION_ERROR
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              fieldErrors:
+                                type: object
+                                additionalProperties:
+                                  type: array
+                                  items:
+                                    type: string
+                              formErrors:
+                                type: array
+                                items:
+                                  type: string
+                            required:
+                              - fieldErrors
+                              - formErrors
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INVALID_PAGE_ID
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_RENAME_TREE_FAILED
+                          message:
+                            type: string
+                          conflicts:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                path:
+                                  type: string
+                                reasons:
+                                  type: array
+                                  items:
+                                    type: string
+                              required:
+                                - path
+                                - reasons
+                          partial:
+                            type: boolean
+                        required:
+                          - code
+                          - message
+                          - conflicts
+                    required:
+                      - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: >-
+            PAGE_NOT_GRANTED (the caller may read the Page but not manage what
+            the operation changes) / INSUFFICIENT_SCOPE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_GRANTED
+                          message:
+                            type: string
+                            enum:
+                              - Page is not granted for the user
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '404':
+          description: >-
+            Page not found (also covers a Page the caller cannot read, and one
+            another operation holds)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_NOT_FOUND
+                      message:
+                        type: string
+                        enum:
+                          - Page not found
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - AUTHORIZATION_OPERATION_IN_PROGRESS
+                          message:
+                            type: string
+                            enum:
+                              - Another authorization operation is in progress
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - POLICY_UNUSABLE
+                          message:
+                            type: string
+                            enum:
+                              - Hierarchy policy is unavailable
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /pages/restore-preview:
+    post:
+      tags:
+        - page
+      security:
+        - bearerAuth: []
+      summary: Preview restoring a trashed page to the path it was trashed from
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                page_id:
+                  type: string
+              required:
+                - page_id
+              additionalProperties: false
+      responses:
+        '200':
+          description: >-
+            What the operation would do, counted over the Pages the caller can
+            read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MovePreview'
+        '400':
+          description: >-
+            VALIDATION_ERROR / INVALID_PAGE_ID / the path, portal or occupant
+            refusal the execute would answer
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - VALIDATION_ERROR
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              fieldErrors:
+                                type: object
+                                additionalProperties:
+                                  type: array
+                                  items:
+                                    type: string
+                              formErrors:
+                                type: array
+                                items:
+                                  type: string
+                            required:
+                              - fieldErrors
+                              - formErrors
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INVALID_PAGE_ID
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_RENAME_TREE_FAILED
+                          message:
+                            type: string
+                          conflicts:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                path:
+                                  type: string
+                                reasons:
+                                  type: array
+                                  items:
+                                    type: string
+                              required:
+                                - path
+                                - reasons
+                          partial:
+                            type: boolean
+                        required:
+                          - code
+                          - message
+                          - conflicts
+                    required:
+                      - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: >-
+            PAGE_NOT_GRANTED (the caller may read the Page but not manage what
+            the operation changes) / INSUFFICIENT_SCOPE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_GRANTED
+                          message:
+                            type: string
+                            enum:
+                              - Page is not granted for the user
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '404':
+          description: >-
+            Page not found (also covers a Page the caller cannot read, and one
+            another operation holds)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_NOT_FOUND
+                      message:
+                        type: string
+                        enum:
+                          - Page not found
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - AUTHORIZATION_OPERATION_IN_PROGRESS
+                          message:
+                            type: string
+                            enum:
+                              - Another authorization operation is in progress
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - POLICY_UNUSABLE
+                          message:
+                            type: string
+                            enum:
+                              - Hierarchy policy is unavailable
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /pages/rename:
     post:
       tags:
@@ -24184,6 +25815,25 @@ paths:
                   type: boolean
                 include_descendants:
                   type: boolean
+                strategy:
+                  $ref: '#/components/schemas/MoveStrategy'
+                previewToken:
+                  type: string
+                  maxLength: 512
+                scopeConfirmationDigest:
+                  type: string
+                  maxLength: 512
+                confirmDestructive:
+                  type: boolean
+                confirmationDigest:
+                  type: string
+                  maxLength: 512
+                confirmationReason:
+                  type: string
+                  enum:
+                    - no-actionable-manager
+                    - predecessor-unreadable
+                    - root-everyone-lowered
               required:
                 - page_id
                 - new_path
@@ -24518,11 +26168,20 @@ paths:
                 required:
                   - page
                   - renamed_count
+        '202':
+          description: >-
+            Accepted and not finished yet. Resend the same body with the same
+            Idempotency-Key to continue, or ask an administrator to run the
+            repair.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HierarchyPending'
         '400':
           description: >-
             PAGE_INVALID_NAME / PAGE_EXISTS / PAGE_RENAME_FAILED /
             PAGE_RENAME_TREE_FAILED / IDEMPOTENCY_KEY_REQUIRED /
-            PAGE_TRANSITION_INCOMPLETE
+            PAGE_TRANSITION_INCOMPLETE / VALIDATION_ERROR
           content:
             application/json:
               schema:
@@ -24606,6 +26265,38 @@ paths:
                           - message
                     required:
                       - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - VALIDATION_ERROR
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              fieldErrors:
+                                type: object
+                                additionalProperties:
+                                  type: array
+                                  items:
+                                    type: string
+                              formErrors:
+                                type: array
+                                items:
+                                  type: string
+                            required:
+                              - fieldErrors
+                              - formErrors
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '401':
           description: Authentication required
           content:
@@ -24631,6 +26322,53 @@ paths:
                       - message
                 required:
                   - error
+        '403':
+          description: PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_GRANTED
+                          message:
+                            type: string
+                            enum:
+                              - Page is not granted for the user
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '404':
           description: Page not found (also covers grant-denied)
           content:
@@ -24657,7 +26395,7 @@ paths:
         '409':
           description: >-
             Stale revision_id / IDEMPOTENCY_KEY_CONFLICT /
-            PAGE_TRANSITION_IN_PROGRESS
+            PAGE_TRANSITION_IN_PROGRESS / the move conflicts
           content:
             application/json:
               schema:
@@ -24710,6 +26448,194 @@ paths:
                           - message
                     required:
                       - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - AUTHORIZATION_OPERATION_IN_PROGRESS
+                          message:
+                            type: string
+                            enum:
+                              - Another authorization operation is in progress
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - POLICY_UNUSABLE
+                          message:
+                            type: string
+                            enum:
+                              - Hierarchy policy is unavailable
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - OPERATION_IDENTITY_CONFLICT
+                          message:
+                            type: string
+                            enum:
+                              - Operation identity is ambiguous
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PREVIEW_STALE
+                          message:
+                            type: string
+                            enum:
+                              - Move preview is stale
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - HIERARCHY_CONFIRMATION_REQUIRED
+                          message:
+                            type: string
+                            enum:
+                              - Hierarchy confirmation is required
+                          details:
+                            type: object
+                            properties:
+                              digest:
+                                type: string
+                            required:
+                              - digest
+                            additionalProperties: false
+                        required:
+                          - code
+                          - message
+                          - details
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - POLICY_CHOICE_REQUIRED
+                          message:
+                            type: string
+                            enum:
+                              - A permitted move strategy is required
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - DESTRUCTIVE_CONFIRMATION_REQUIRED
+                          message:
+                            type: string
+                            enum:
+                              - Destructive confirmation is required
+                          details:
+                            type: object
+                            properties:
+                              digest:
+                                type: string
+                              reason:
+                                type: string
+                                enum:
+                                  - no-actionable-manager
+                                  - predecessor-unreadable
+                                  - root-everyone-lowered
+                            required:
+                              - digest
+                              - reason
+                            additionalProperties: false
+                        required:
+                          - code
+                          - message
+                          - details
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /pages/rename-subtree:
     post:
       tags:
@@ -24735,6 +26661,25 @@ paths:
                   type: string
                 create_redirect:
                   type: boolean
+                strategy:
+                  $ref: '#/components/schemas/MoveStrategy'
+                previewToken:
+                  type: string
+                  maxLength: 512
+                scopeConfirmationDigest:
+                  type: string
+                  maxLength: 512
+                confirmDestructive:
+                  type: boolean
+                confirmationDigest:
+                  type: string
+                  maxLength: 512
+                confirmationReason:
+                  type: string
+                  enum:
+                    - no-actionable-manager
+                    - predecessor-unreadable
+                    - root-everyone-lowered
               required:
                 - old_path
                 - new_path
@@ -24750,10 +26695,19 @@ paths:
                     type: number
                 required:
                   - renamed_count
+        '202':
+          description: >-
+            Accepted and not finished yet. Resend the same body with the same
+            Idempotency-Key to continue, or ask an administrator to run the
+            repair.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HierarchyPending'
         '400':
           description: >-
             PAGE_INVALID_NAME / PAGE_RENAME_TREE_FAILED /
-            IDEMPOTENCY_KEY_REQUIRED
+            IDEMPOTENCY_KEY_REQUIRED / VALIDATION_ERROR
           content:
             application/json:
               schema:
@@ -24821,6 +26775,38 @@ paths:
                           - message
                     required:
                       - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - VALIDATION_ERROR
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              fieldErrors:
+                                type: object
+                                additionalProperties:
+                                  type: array
+                                  items:
+                                    type: string
+                              formErrors:
+                                type: array
+                                items:
+                                  type: string
+                            required:
+                              - fieldErrors
+                              - formErrors
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '401':
           description: Authentication required
           content:
@@ -24846,8 +26832,55 @@ paths:
                       - message
                 required:
                   - error
-        '409':
-          description: IDEMPOTENCY_KEY_CONFLICT
+        '403':
+          description: PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_GRANTED
+                          message:
+                            type: string
+                            enum:
+                              - Page is not granted for the user
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '404':
+          description: 'Model authority: no Page under the path is readable to the caller'
           content:
             application/json:
               schema:
@@ -24859,9 +26892,239 @@ paths:
                       code:
                         type: string
                         enum:
-                          - IDEMPOTENCY_KEY_CONFLICT
+                          - PAGE_NOT_FOUND
                       message:
                         type: string
+                        enum:
+                          - Page not found
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: >-
+            IDEMPOTENCY_KEY_CONFLICT / the move conflicts /
+            PAGE_TRANSITION_IN_PROGRESS
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - IDEMPOTENCY_KEY_CONFLICT
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - AUTHORIZATION_OPERATION_IN_PROGRESS
+                          message:
+                            type: string
+                            enum:
+                              - Another authorization operation is in progress
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - POLICY_UNUSABLE
+                          message:
+                            type: string
+                            enum:
+                              - Hierarchy policy is unavailable
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - OPERATION_IDENTITY_CONFLICT
+                          message:
+                            type: string
+                            enum:
+                              - Operation identity is ambiguous
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PREVIEW_STALE
+                          message:
+                            type: string
+                            enum:
+                              - Move preview is stale
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - HIERARCHY_CONFIRMATION_REQUIRED
+                          message:
+                            type: string
+                            enum:
+                              - Hierarchy confirmation is required
+                          details:
+                            type: object
+                            properties:
+                              digest:
+                                type: string
+                            required:
+                              - digest
+                            additionalProperties: false
+                        required:
+                          - code
+                          - message
+                          - details
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - POLICY_CHOICE_REQUIRED
+                          message:
+                            type: string
+                            enum:
+                              - A permitted move strategy is required
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - DESTRUCTIVE_CONFIRMATION_REQUIRED
+                          message:
+                            type: string
+                            enum:
+                              - Destructive confirmation is required
+                          details:
+                            type: object
+                            properties:
+                              digest:
+                                type: string
+                              reason:
+                                type: string
+                                enum:
+                                  - no-actionable-manager
+                                  - predecessor-unreadable
+                                  - root-everyone-lowered
+                            required:
+                              - digest
+                              - reason
+                            additionalProperties: false
+                        required:
+                          - code
+                          - message
+                          - details
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_TRANSITION_IN_PROGRESS
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
                     required:
                       - code
                       - message
