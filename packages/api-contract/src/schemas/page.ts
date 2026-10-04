@@ -411,6 +411,35 @@ export const SetPageGrantRequestSchema = z.object({
 });
 export type SetPageGrantRequest = z.infer<typeof SetPageGrantRequestSchema>;
 
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 path operations: preview, the move strategy and the confirmations an execute carries.
+// ---------------------------------------------------------------------------------------------
+
+/** How a move that changes its permission scope treats the moved Pages: follow the destination, or keep the root's own grants. */
+export const MoveStrategySchema = z.enum(['adopt-destination', 'keep-original']).openapi('MoveStrategy');
+export type MoveStrategy = z.infer<typeof MoveStrategySchema>;
+
+/** Why a policy change needs a destructive confirmation. Shared with the page policy commands. */
+export const HierarchyDestructiveReasonSchema = z.enum(['no-actionable-manager', 'predecessor-unreadable', 'root-everyone-lowered']);
+export type HierarchyDestructiveReason = z.infer<typeof HierarchyDestructiveReasonSchema>;
+
+/**
+ * The optional inputs every path-operation execute accepts. Under model authority they carry what the preview
+ * returned (its token, the strategy chosen, the scope and destructive confirmations); under legacy authority they
+ * are ignored and the request behaves as it always did. A changed value is a different request: send it with a new
+ * Idempotency-Key.
+ */
+const hierarchyExecuteFields = {
+  previewToken: z.string().max(512).optional(),
+  scopeConfirmationDigest: z.string().max(512).optional(),
+  confirmDestructive: z.boolean().optional(),
+  confirmationDigest: z.string().max(512).optional(),
+  confirmationReason: HierarchyDestructiveReasonSchema.optional(),
+};
+
+export const HierarchyExecuteFieldsSchema = z.object(hierarchyExecuteFields);
+export type HierarchyExecuteFields = z.infer<typeof HierarchyExecuteFieldsSchema>;
+
 // Rename page request schema
 export const RenamePageRequestSchema = z.object({
   page_id: z.string(),
@@ -421,6 +450,8 @@ export const RenamePageRequestSchema = z.object({
   // descendant subtree (renameTree) instead of just the single page.
   // Defaults to false — the single-page rename behaviour.
   include_descendants: z.boolean().optional(),
+  strategy: MoveStrategySchema.optional(),
+  ...hierarchyExecuteFields,
 });
 export type RenamePageRequest = z.infer<typeof RenamePageRequestSchema>;
 
@@ -470,8 +501,157 @@ export const RenameSubtreeRequestSchema = z.object({
   old_path: z.string(),
   new_path: z.string(),
   create_redirect: z.boolean().optional(),
+  strategy: MoveStrategySchema.optional(),
+  ...hierarchyExecuteFields,
 });
 export type RenameSubtreeRequest = z.infer<typeof RenameSubtreeRequestSchema>;
+
+/**
+ * `POST /pages/move-preview`: exactly one of the two move forms — a Page by id, or a portal-less folder by path.
+ * Both forms are strict, so a body naming both (or neither) source fails validation. `create_redirect` and
+ * `include_descendants` are normalised the same way the execute does: an omitted `create_redirect` is false, an
+ * omitted `include_descendants` is false for the id form, and the path form always moves the whole subtree.
+ */
+export const MovePagePreviewRequestSchema = z.union([
+  z
+    .object({
+      page_id: z.string(),
+      new_path: z.string(),
+      include_descendants: z.boolean().optional(),
+      create_redirect: z.boolean().optional(),
+      strategy: MoveStrategySchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      old_path: z.string(),
+      new_path: z.string(),
+      create_redirect: z.boolean().optional(),
+      strategy: MoveStrategySchema.optional(),
+    })
+    .strict(),
+]);
+export type MovePagePreviewRequest = z.infer<typeof MovePagePreviewRequestSchema>;
+
+/** `POST /pages/trash-preview` and `POST /pages/restore-preview`: the Page alone. A restore goes back to the path it was trashed from. */
+export const PageIdPreviewRequestSchema = z.object({ page_id: z.string() }).strict();
+export type PageIdPreviewRequest = z.infer<typeof PageIdPreviewRequestSchema>;
+
+const nonNegativeCount = z.number().int().nonnegative();
+
+/**
+ * What a path operation would do, as far as the caller may see. Counts cover only Pages the caller can read;
+ * a hidden Page never contributes an id, a path or a count. `previewToken` binds an execute to exactly what was
+ * previewed (model authority only). Under legacy authority the preview is informational and nothing is required.
+ */
+export const MovePreviewSchema = z
+  .object({
+    mode: z.enum(['legacy', 'model']),
+    sameScope: z.boolean(),
+    visiblePageCount: nonNegativeCount,
+    visibleAnchorCount: nonNegativeCount,
+    canExecute: z.boolean(),
+    allowedStrategies: z.array(
+      z
+        .object({
+          strategy: MoveStrategySchema,
+          allowed: z.boolean(),
+          reason: z.enum(['root-page-required']).nullable(),
+        })
+        .strict(),
+    ),
+    previewToken: z.string().nullable(),
+    effects: z.array(
+      z
+        .object({
+          kind: z.enum(['source-remainder', 'destination-absorption', 'restore-self', 'flatten']),
+          visiblePageCount: nonNegativeCount,
+        })
+        .strict(),
+    ),
+    confirmation: z
+      .object({
+        scopeEffect: z.object({ digest: z.string() }).strict().optional(),
+        destructive: z.object({ digest: z.string(), reason: HierarchyDestructiveReasonSchema }).strict().optional(),
+      })
+      .strict(),
+  })
+  .strict()
+  .openapi('MovePreview');
+export type MovePreview = z.infer<typeof MovePreviewSchema>;
+
+/** 202: an accepted path operation that did not finish in this request. Resend the same body with the same key to continue. Not a success. */
+export const HierarchyPendingResponseSchema = z
+  .object({
+    outcome: z.literal('pending'),
+    operationId: z.string(),
+  })
+  .strict()
+  .openapi('HierarchyPending');
+export type HierarchyPendingResponse = z.infer<typeof HierarchyPendingResponseSchema>;
+
+const fixedConflict = <C extends string, M extends string>(code: C, message: M) =>
+  z.object({ error: z.object({ code: z.literal(code), message: z.literal(message) }).strict() }).strict();
+
+export const HierarchyBusyErrorSchema = fixedConflict('AUTHORIZATION_OPERATION_IN_PROGRESS', 'Another authorization operation is in progress');
+export const HierarchyPolicyUnusableErrorSchema = fixedConflict('POLICY_UNUSABLE', 'Hierarchy policy is unavailable');
+export const PreviewStaleErrorSchema = fixedConflict('PREVIEW_STALE', 'Move preview is stale');
+export const PolicyChoiceRequiredErrorSchema = fixedConflict('POLICY_CHOICE_REQUIRED', 'A permitted move strategy is required');
+export const HierarchyPolicyInUseErrorSchema = fixedConflict('POLICY_IN_USE', 'Page policy is still in use');
+export const OperationIdentityConflictErrorSchema = fixedConflict('OPERATION_IDENTITY_CONFLICT', 'Operation identity is ambiguous');
+
+export const HierarchyConfirmationRequiredErrorSchema = z
+  .object({
+    error: z
+      .object({
+        code: z.literal('HIERARCHY_CONFIRMATION_REQUIRED'),
+        message: z.literal('Hierarchy confirmation is required'),
+        details: z.object({ digest: z.string() }).strict(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export const HierarchyDestructiveConfirmationRequiredErrorSchema = z
+  .object({
+    error: z
+      .object({
+        code: z.literal('DESTRUCTIVE_CONFIRMATION_REQUIRED'),
+        message: z.literal('Destructive confirmation is required'),
+        details: z.object({ digest: z.string(), reason: HierarchyDestructiveReasonSchema }).strict(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export type HierarchyConfirmationRequiredError = z.infer<typeof HierarchyConfirmationRequiredErrorSchema>;
+export type HierarchyDestructiveConfirmationRequiredError = z.infer<typeof HierarchyDestructiveConfirmationRequiredErrorSchema>;
+
+/** The fixed messages of the path-operation conflicts, by code. Clients branch on the code, never on the message. */
+export const HIERARCHY_CONFLICT_MESSAGES = {
+  AUTHORIZATION_OPERATION_IN_PROGRESS: 'Another authorization operation is in progress',
+  POLICY_UNUSABLE: 'Hierarchy policy is unavailable',
+  PREVIEW_STALE: 'Move preview is stale',
+  POLICY_CHOICE_REQUIRED: 'A permitted move strategy is required',
+  HIERARCHY_CONFIRMATION_REQUIRED: 'Hierarchy confirmation is required',
+  DESTRUCTIVE_CONFIRMATION_REQUIRED: 'Destructive confirmation is required',
+  POLICY_IN_USE: 'Page policy is still in use',
+  OPERATION_IDENTITY_CONFLICT: 'Operation identity is ambiguous',
+} as const;
+export type HierarchyConflictCode = keyof typeof HIERARCHY_CONFLICT_MESSAGES;
+
+/** B: refusals before any operation exists. */
+export const HierarchyBeforeOperationConflictSchema = z.union([HierarchyBusyErrorSchema, HierarchyPolicyUnusableErrorSchema]);
+/** X: B, or a key that names both an old history operation and an authorization operation. */
+export const HierarchyIdentityConflictSchema = z.union([HierarchyBeforeOperationConflictSchema, OperationIdentityConflictErrorSchema]);
+/** L: X, or a stale preview or a missing scope confirmation. */
+export const HierarchyPreviewConflictSchema = z.union([HierarchyIdentityConflictSchema, PreviewStaleErrorSchema, HierarchyConfirmationRequiredErrorSchema]);
+/** M: L, or a missing strategy choice or a missing destructive confirmation. */
+export const HierarchyMoveConflictSchema = z.union([
+  HierarchyPreviewConflictSchema,
+  PolicyChoiceRequiredErrorSchema,
+  HierarchyDestructiveConfirmationRequiredErrorSchema,
+]);
 
 // Rename-subtree response — how many pages were rewritten. There is no root
 // page to return (the folder had none), so the client navigates to the new

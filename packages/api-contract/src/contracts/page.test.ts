@@ -11,7 +11,31 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { cancelPageCreationRoute, createPageRoute, resumePageCreationRoute, revertToRevisionRoute, updatePageRoute } from './page';
+import type { z } from '@hono/zod-openapi';
+import {
+  HierarchyConfirmationRequiredErrorSchema,
+  HierarchyDestructiveConfirmationRequiredErrorSchema,
+  HierarchyPendingResponseSchema,
+  MovePagePreviewRequestSchema,
+  MovePreviewSchema,
+  PageIdPreviewRequestSchema,
+  PolicyChoiceRequiredErrorSchema,
+  PreviewStaleErrorSchema,
+} from '../schemas/page';
+import {
+  cancelPageCreationRoute,
+  createPageRoute,
+  deletePageRoute,
+  movePagePreviewRoute,
+  renamePageRoute,
+  renameSubtreeRoute,
+  restorePagePreviewRoute,
+  resumePageCreationRoute,
+  revertDeletedPageRoute,
+  revertToRevisionRoute,
+  trashPagePreviewRoute,
+  updatePageRoute,
+} from './page';
 
 describe('page write contracts (RFC-0020)', () => {
   it('createPageRoute declares the x-crowi-page-content-type header', () => {
@@ -69,5 +93,167 @@ describe('page creation contracts (RFC-0026 lease-less creation)', () => {
       for (const status of ['200', '404', '409']) assert.ok(status in route.responses, `${route.method} ${route.path} is missing ${status}`);
     }
     assert.ok('202' in resumePageCreationRoute.responses, 'resume is missing its pending 202');
+  });
+});
+
+/** The schema registered for one status of a route, as zod can parse with it. */
+const schemaOf = (route: { responses: Record<string, unknown> }, status: string): z.ZodType => {
+  const response = route.responses[status] as { content?: { 'application/json'?: { schema?: z.ZodType } } } | undefined;
+  const schema = response?.content?.['application/json']?.schema;
+  assert.ok(schema, `no ${status} schema`);
+  return schema;
+};
+
+const conflict = (code: string, message: string, details?: Record<string, unknown>) => ({ error: details ? { code, message, details } : { code, message } });
+
+const BUSY = conflict('AUTHORIZATION_OPERATION_IN_PROGRESS', 'Another authorization operation is in progress');
+const UNUSABLE = conflict('POLICY_UNUSABLE', 'Hierarchy policy is unavailable');
+const STALE = conflict('PREVIEW_STALE', 'Move preview is stale');
+const CHOICE = conflict('POLICY_CHOICE_REQUIRED', 'A permitted move strategy is required');
+const SCOPE = conflict('HIERARCHY_CONFIRMATION_REQUIRED', 'Hierarchy confirmation is required', { digest: 'v1.abc' });
+const DESTRUCTIVE = conflict('DESTRUCTIVE_CONFIRMATION_REQUIRED', 'Destructive confirmation is required', {
+  digest: 'd'.repeat(64),
+  reason: 'no-actionable-manager',
+});
+const IN_USE = conflict('POLICY_IN_USE', 'Page policy is still in use');
+const IDENTITY = conflict('OPERATION_IDENTITY_CONFLICT', 'Operation identity is ambiguous');
+const REVISION = conflict('PAGE_REVISION_ERROR', 'Revision error.');
+const KEY = conflict('IDEMPOTENCY_KEY_CONFLICT', 'This Idempotency-Key was already used for a different request.');
+const MOVING = conflict('PAGE_TRANSITION_IN_PROGRESS', 'This page is being moved by another operation.');
+
+const parses = (schema: z.ZodType, value: unknown): boolean => schema.safeParse(value).success;
+
+describe('path operation contracts (RFC-0026 M / E-6 / E-7) — AC-13', () => {
+  const preview = {
+    mode: 'model',
+    sameScope: false,
+    visiblePageCount: 3,
+    visibleAnchorCount: 1,
+    canExecute: false,
+    allowedStrategies: [
+      { strategy: 'adopt-destination', allowed: true, reason: null },
+      { strategy: 'keep-original', allowed: false, reason: 'root-page-required' },
+    ],
+    previewToken: 'v1.token',
+    effects: [
+      { kind: 'source-remainder', visiblePageCount: 0 },
+      { kind: 'destination-absorption', visiblePageCount: 2 },
+      { kind: 'restore-self', visiblePageCount: 0 },
+      { kind: 'flatten', visiblePageCount: 1 },
+    ],
+    confirmation: { scopeEffect: { digest: 'v1.token' } },
+  };
+
+  it('M-1: a move preview is exactly one of the id form and the path form, both strict', () => {
+    assert.ok(parses(MovePagePreviewRequestSchema, { page_id: 'p', new_path: '/b' }));
+    assert.ok(
+      parses(MovePagePreviewRequestSchema, { page_id: 'p', new_path: '/b', include_descendants: true, create_redirect: false, strategy: 'keep-original' }),
+    );
+    assert.ok(parses(MovePagePreviewRequestSchema, { old_path: '/a/', new_path: '/b', create_redirect: true }));
+    // Both forms at once, neither form, an unknown key, or an id form field on the path form: refused.
+    assert.ok(!parses(MovePagePreviewRequestSchema, { page_id: 'p', old_path: '/a', new_path: '/b' }));
+    assert.ok(!parses(MovePagePreviewRequestSchema, { new_path: '/b' }));
+    assert.ok(!parses(MovePagePreviewRequestSchema, { page_id: 'p', new_path: '/b', previewToken: 'x' }));
+    assert.ok(!parses(MovePagePreviewRequestSchema, { old_path: '/a', new_path: '/b', include_descendants: true }));
+    assert.ok(!parses(MovePagePreviewRequestSchema, { page_id: 'p', new_path: '/b', strategy: 'something-else' }));
+    // An omitted create_redirect is absent, not true: the server reads it as false, the same as the execute.
+    const parsed = MovePagePreviewRequestSchema.parse({ page_id: 'p', new_path: '/b' });
+    assert.equal((parsed as { create_redirect?: boolean }).create_redirect, undefined);
+  });
+
+  it('M-1: a trash or restore preview takes the page id alone (a restore names no path)', () => {
+    assert.ok(parses(PageIdPreviewRequestSchema, { page_id: 'p' }));
+    assert.ok(!parses(PageIdPreviewRequestSchema, { page_id: 'p', new_path: '/x' }));
+    assert.ok(!parses(PageIdPreviewRequestSchema, {}));
+  });
+
+  it('M-5: the preview shape: non-negative integer counts, a null token for legacy, closed effect and reason values', () => {
+    assert.ok(parses(MovePreviewSchema, preview));
+    assert.ok(
+      parses(MovePreviewSchema, {
+        mode: 'legacy',
+        sameScope: true,
+        visiblePageCount: 2,
+        visibleAnchorCount: 0,
+        canExecute: true,
+        allowedStrategies: [],
+        previewToken: null,
+        effects: [],
+        confirmation: {},
+      }),
+    );
+    assert.ok(!parses(MovePreviewSchema, { ...preview, visiblePageCount: -1 }));
+    assert.ok(!parses(MovePreviewSchema, { ...preview, visibleAnchorCount: 1.5 }));
+    assert.ok(!parses(MovePreviewSchema, { ...preview, effects: [{ kind: 'other', visiblePageCount: 0 }] }));
+    assert.ok(!parses(MovePreviewSchema, { ...preview, confirmation: { scopeEffect: { digest: 'x', pageIds: ['p'] } } }));
+    assert.ok(!parses(MovePreviewSchema, { ...preview, pages: ['/hidden'] }));
+    assert.ok(parses(MovePreviewSchema, { ...preview, confirmation: { destructive: { digest: 'd', reason: 'root-everyone-lowered' } } }));
+  });
+
+  it('E-6: every conflict carries its fixed message; only the two confirmations carry exactly their details', () => {
+    assert.ok(parses(PreviewStaleErrorSchema, STALE));
+    assert.ok(!parses(PreviewStaleErrorSchema, conflict('PREVIEW_STALE', 'stale')));
+    assert.ok(!parses(PolicyChoiceRequiredErrorSchema, { error: { ...CHOICE.error, details: { pageId: 'x' } } }));
+    assert.ok(parses(HierarchyConfirmationRequiredErrorSchema, SCOPE));
+    assert.ok(!parses(HierarchyConfirmationRequiredErrorSchema, conflict('HIERARCHY_CONFIRMATION_REQUIRED', 'Hierarchy confirmation is required')));
+    assert.ok(
+      !parses(
+        HierarchyConfirmationRequiredErrorSchema,
+        conflict('HIERARCHY_CONFIRMATION_REQUIRED', 'Hierarchy confirmation is required', { digest: 'x', path: '/p' }),
+      ),
+    );
+    assert.ok(parses(HierarchyDestructiveConfirmationRequiredErrorSchema, DESTRUCTIVE));
+    assert.ok(
+      !parses(
+        HierarchyDestructiveConfirmationRequiredErrorSchema,
+        conflict('DESTRUCTIVE_CONFIRMATION_REQUIRED', 'Destructive confirmation is required', { digest: 'x' }),
+      ),
+    );
+    assert.ok(parses(HierarchyPendingResponseSchema, { outcome: 'pending', operationId: 'op' }));
+    assert.ok(!parses(HierarchyPendingResponseSchema, { outcome: 'pending', operationId: 'op', pageId: 'p' }));
+  });
+
+  it('E-7: the three previews answer the preview shape, 400/401/403/404/500 and only the before-operation 409s', () => {
+    for (const route of [movePagePreviewRoute, trashPagePreviewRoute, restorePagePreviewRoute]) {
+      assert.equal(route.method, 'post');
+      for (const status of ['200', '400', '401', '403', '404', '409', '500']) assert.ok(status in route.responses, `${route.path} is missing ${status}`);
+      assert.ok(!('202' in route.responses), `${route.path} must not answer 202`);
+      assert.ok(parses(schemaOf(route, '200'), preview));
+      assert.ok(parses(schemaOf(route, '409'), BUSY));
+      assert.ok(parses(schemaOf(route, '409'), UNUSABLE));
+      assert.ok(!parses(schemaOf(route, '409'), STALE));
+      assert.ok(parses(schemaOf(route, '403'), conflict('PAGE_NOT_GRANTED', 'Page is not granted for the user')));
+      assert.ok(parses(schemaOf(route, '403'), conflict('INSUFFICIENT_SCOPE', 'Insufficient scope')));
+      assert.ok(parses(schemaOf(route, '400'), conflict('VALIDATION_ERROR', 'Request validation failed')));
+    }
+    assert.deepEqual(
+      [movePagePreviewRoute.path, trashPagePreviewRoute.path, restorePagePreviewRoute.path],
+      ['/pages/move-preview', '/pages/trash-preview', '/pages/restore-preview'],
+    );
+  });
+
+  it('E-7: rename keeps its 409s and adds M; a subtree move adds M and the in-progress 409; both answer 202', () => {
+    const rename = schemaOf(renamePageRoute, '409');
+    for (const body of [REVISION, KEY, MOVING, BUSY, UNUSABLE, IDENTITY, STALE, SCOPE, CHOICE, DESTRUCTIVE])
+      assert.ok(parses(rename, body), JSON.stringify(body));
+    assert.ok(!parses(rename, IN_USE));
+    const subtree = schemaOf(renameSubtreeRoute, '409');
+    for (const body of [KEY, MOVING, BUSY, UNUSABLE, IDENTITY, STALE, SCOPE, CHOICE, DESTRUCTIVE]) assert.ok(parses(subtree, body), JSON.stringify(body));
+    for (const route of [renamePageRoute, renameSubtreeRoute]) {
+      for (const status of ['200', '202', '400', '401', '403', '404', '409', '500']) assert.ok(status in route.responses, `${route.path} is missing ${status}`);
+      assert.ok(parses(schemaOf(route, '202'), { outcome: 'pending', operationId: 'op' }));
+    }
+  });
+
+  it('E-7: trash and restore add L; a hard delete adds X and POLICY_IN_USE; every execute answers 202 and 500', () => {
+    const remove = schemaOf(deletePageRoute, '409');
+    for (const body of [REVISION, KEY, MOVING, BUSY, UNUSABLE, IDENTITY, STALE, SCOPE, IN_USE]) assert.ok(parses(remove, body), JSON.stringify(body));
+    const restore = schemaOf(revertDeletedPageRoute, '409');
+    for (const body of [KEY, MOVING, BUSY, UNUSABLE, IDENTITY, STALE, SCOPE]) assert.ok(parses(restore, body), JSON.stringify(body));
+    assert.ok(!parses(restore, CHOICE));
+    assert.ok(!parses(restore, IN_USE));
+    for (const route of [deletePageRoute, revertDeletedPageRoute]) {
+      for (const status of ['200', '202', '403', '409', '500']) assert.ok(status in route.responses, `${route.path} is missing ${status}`);
+    }
   });
 });

@@ -35,7 +35,7 @@
  */
 import { createRoute, z } from '@hono/zod-openapi';
 
-import { AuthenticationRequiredErrorSchema, InternalServerErrorSchema, InvalidPageIdErrorSchema } from '../schemas/common';
+import { AuthenticationRequiredErrorSchema, InternalServerErrorSchema, InvalidPageIdErrorSchema, ValidationErrorSchema } from '../schemas/common';
 // Shared with `GET /pages/autocomplete` — same per-user fixed-window
 // limiter envelope, reused verbatim (see claimPageLinkAccessRoute's 429
 // below) so the wire shape isn't duplicated across resources.
@@ -50,11 +50,20 @@ import {
   GetPageResponseSchema,
   GetSeenUsersRequestSchema,
   GetWatchStatusRequestSchema,
+  HierarchyBeforeOperationConflictSchema,
+  HierarchyExecuteFieldsSchema,
+  HierarchyIdentityConflictSchema,
+  HierarchyMoveConflictSchema,
+  HierarchyPendingResponseSchema,
+  HierarchyPolicyInUseErrorSchema,
+  HierarchyPreviewConflictSchema,
   ListPageChildrenRequestSchema,
   ListPageChildrenResponseSchema,
   ListPagesRequestSchema,
   ListPagesResponseSchema,
   IdempotencyKeyConflictErrorSchema,
+  MovePagePreviewRequestSchema,
+  MovePreviewSchema,
   IdempotencyKeyRequiredErrorSchema,
   PageCreationCancelledResponseSchema,
   PageCreationConflictErrorSchema,
@@ -62,6 +71,7 @@ import {
   PageCreationPendingResponseSchema,
   PageCreationReceiptResponseSchema,
   PageNotFoundErrorSchema,
+  PageIdPreviewRequestSchema,
   PageNotGrantedErrorSchema,
   PageRevisionErrorSchema,
   PageSchema,
@@ -93,16 +103,116 @@ const PageBadRequestErrorSchema = z.object({
   }),
 });
 
-// Delete body — mirrors the ts-rest contract one-shot inline schema.
-const DeletePageRequestSchema = z.object({
+// Delete body — mirrors the ts-rest contract one-shot inline schema. The trash form (no `completely`) also takes
+// the preview token and scope confirmation a model-authority trash needs; a hard delete reads none of them.
+const DeletePageRequestSchema = HierarchyExecuteFieldsSchema.extend({
   page_id: z.string(),
   revision_id: z.string().optional(),
   completely: z.boolean().optional(),
 });
 
-const RevertDeletedPageRequestSchema = z.object({
+const RevertDeletedPageRequestSchema = HierarchyExecuteFieldsSchema.extend({
   page_id: z.string(),
 });
+
+/** 403 of a path operation: the caller may read the Page but not change what the operation would change, or the token lacks `pages:write`. */
+const HierarchyForbiddenSchema = z.union([PageNotGrantedErrorSchema, InsufficientScopeErrorSchema]);
+
+// The 409s each route already had; a path operation's own conflicts are added beside them, never in their place.
+const RenameExistingConflictSchema = z.union([PageRevisionErrorSchema, IdempotencyKeyConflictErrorSchema, PageTransitionInProgressErrorSchema]);
+const RevertExistingConflictSchema = z.union([IdempotencyKeyConflictErrorSchema, PageTransitionInProgressErrorSchema]);
+
+const previewResponses = {
+  200: {
+    description: 'What the operation would do, counted over the Pages the caller can read',
+    content: { 'application/json': { schema: MovePreviewSchema } },
+  },
+  400: {
+    description: 'VALIDATION_ERROR / INVALID_PAGE_ID / the path, portal or occupant refusal the execute would answer',
+    content: {
+      'application/json': {
+        schema: z.union([ValidationErrorSchema, InvalidPageIdErrorSchema, PageBadRequestErrorSchema, RenameTreeErrorSchema]),
+      },
+    },
+  },
+  401: {
+    description: 'Authentication required',
+    content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+  },
+  403: {
+    description: 'PAGE_NOT_GRANTED (the caller may read the Page but not manage what the operation changes) / INSUFFICIENT_SCOPE',
+    content: { 'application/json': { schema: HierarchyForbiddenSchema } },
+  },
+  404: {
+    description: 'Page not found (also covers a Page the caller cannot read, and one another operation holds)',
+    content: { 'application/json': { schema: PageNotFoundErrorSchema } },
+  },
+  409: {
+    description: 'AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE',
+    content: { 'application/json': { schema: HierarchyBeforeOperationConflictSchema } },
+  },
+  500: {
+    description: 'Internal error',
+    content: { 'application/json': { schema: InternalServerErrorSchema } },
+  },
+} as const;
+
+export const movePagePreviewRoute = createRoute({
+  method: 'post',
+  path: '/pages/move-preview',
+  tags: ['page'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Preview a page move (by page id) or a folder move (by path)',
+  request: {
+    body: {
+      content: { 'application/json': { schema: MovePagePreviewRequestSchema } },
+    },
+  },
+  responses: previewResponses,
+});
+
+export const trashPagePreviewRoute = createRoute({
+  method: 'post',
+  path: '/pages/trash-preview',
+  tags: ['page'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Preview moving a page to the trash',
+  request: {
+    body: {
+      content: { 'application/json': { schema: PageIdPreviewRequestSchema } },
+    },
+  },
+  responses: previewResponses,
+});
+
+export const restorePagePreviewRoute = createRoute({
+  method: 'post',
+  path: '/pages/restore-preview',
+  tags: ['page'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Preview restoring a trashed page to the path it was trashed from',
+  request: {
+    body: {
+      content: { 'application/json': { schema: PageIdPreviewRequestSchema } },
+    },
+  },
+  responses: previewResponses,
+});
+
+const pendingResponse = {
+  description: 'Accepted and not finished yet. Resend the same body with the same Idempotency-Key to continue, or ask an administrator to run the repair.',
+  content: { 'application/json': { schema: HierarchyPendingResponseSchema } },
+} as const;
+
+const forbiddenResponse = {
+  description: 'PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE',
+  content: { 'application/json': { schema: HierarchyForbiddenSchema } },
+} as const;
+
+const internalErrorResponse = {
+  description: 'Internal error',
+  content: { 'application/json': { schema: InternalServerErrorSchema } },
+} as const;
 
 const PageIdBodySchema = z.object({
   page_id: z.string(),
@@ -666,11 +776,12 @@ export const deletePageRoute = createRoute({
       description: 'The deleted page (soft-delete: trashed path; hard-delete: original snapshot)',
       content: { 'application/json': { schema: PageResponseSchema } },
     },
+    202: pendingResponse,
     400: {
-      description: 'PAGE_DELETE_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE',
+      description: 'PAGE_DELETE_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE / VALIDATION_ERROR',
       content: {
         'application/json': {
-          schema: z.union([PageBadRequestErrorSchema, IdempotencyKeyRequiredErrorSchema, PageTransitionIncompleteErrorSchema]),
+          schema: z.union([PageBadRequestErrorSchema, IdempotencyKeyRequiredErrorSchema, PageTransitionIncompleteErrorSchema, ValidationErrorSchema]),
         },
       },
     },
@@ -678,18 +789,24 @@ export const deletePageRoute = createRoute({
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
     },
+    403: forbiddenResponse,
     404: {
       description: 'Page not found (also covers grant-denied)',
       content: { 'application/json': { schema: PageNotFoundErrorSchema } },
     },
     409: {
-      description: 'Stale revision_id / IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS',
+      description:
+        'Trash: stale revision_id / IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS / the preview conflicts. Hard delete: IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS / AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE / OPERATION_IDENTITY_CONFLICT / POLICY_IN_USE',
       content: {
         'application/json': {
-          schema: z.union([PageRevisionErrorSchema, IdempotencyKeyConflictErrorSchema, PageTransitionInProgressErrorSchema]),
+          schema: z.union([
+            z.union([RenameExistingConflictSchema, HierarchyPreviewConflictSchema]),
+            z.union([IdempotencyKeyConflictErrorSchema, PageTransitionInProgressErrorSchema, HierarchyIdentityConflictSchema, HierarchyPolicyInUseErrorSchema]),
+          ]),
         },
       },
     },
+    500: internalErrorResponse,
   },
 });
 
@@ -712,11 +829,12 @@ export const revertDeletedPageRoute = createRoute({
       description: 'The restored page',
       content: { 'application/json': { schema: PageResponseSchema } },
     },
+    202: pendingResponse,
     400: {
-      description: 'PAGE_REVERT_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE',
+      description: 'PAGE_REVERT_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE / VALIDATION_ERROR',
       content: {
         'application/json': {
-          schema: z.union([PageBadRequestErrorSchema, IdempotencyKeyRequiredErrorSchema, PageTransitionIncompleteErrorSchema]),
+          schema: z.union([PageBadRequestErrorSchema, IdempotencyKeyRequiredErrorSchema, PageTransitionIncompleteErrorSchema, ValidationErrorSchema]),
         },
       },
     },
@@ -724,18 +842,20 @@ export const revertDeletedPageRoute = createRoute({
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
     },
+    403: forbiddenResponse,
     404: {
       description: 'Page not found (also covers grant-denied)',
       content: { 'application/json': { schema: PageNotFoundErrorSchema } },
     },
     409: {
-      description: 'IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS',
+      description: 'IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS / the preview conflicts',
       content: {
         'application/json': {
-          schema: z.union([IdempotencyKeyConflictErrorSchema, PageTransitionInProgressErrorSchema]),
+          schema: z.union([RevertExistingConflictSchema, HierarchyPreviewConflictSchema]),
         },
       },
     },
+    500: internalErrorResponse,
   },
 });
 
@@ -804,11 +924,19 @@ export const renamePageRoute = createRoute({
       description: 'The renamed (root) page plus how many pages were moved',
       content: { 'application/json': { schema: RenamePageResponseSchema } },
     },
+    202: pendingResponse,
     400: {
-      description: 'PAGE_INVALID_NAME / PAGE_EXISTS / PAGE_RENAME_FAILED / PAGE_RENAME_TREE_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE',
+      description:
+        'PAGE_INVALID_NAME / PAGE_EXISTS / PAGE_RENAME_FAILED / PAGE_RENAME_TREE_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE / VALIDATION_ERROR',
       content: {
         'application/json': {
-          schema: z.union([PageBadRequestErrorSchema, RenameTreeErrorSchema, IdempotencyKeyRequiredErrorSchema, PageTransitionIncompleteErrorSchema]),
+          schema: z.union([
+            PageBadRequestErrorSchema,
+            RenameTreeErrorSchema,
+            IdempotencyKeyRequiredErrorSchema,
+            PageTransitionIncompleteErrorSchema,
+            ValidationErrorSchema,
+          ]),
         },
       },
     },
@@ -816,18 +944,20 @@ export const renamePageRoute = createRoute({
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
     },
+    403: forbiddenResponse,
     404: {
       description: 'Page not found (also covers grant-denied)',
       content: { 'application/json': { schema: PageNotFoundErrorSchema } },
     },
     409: {
-      description: 'Stale revision_id / IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS',
+      description: 'Stale revision_id / IDEMPOTENCY_KEY_CONFLICT / PAGE_TRANSITION_IN_PROGRESS / the move conflicts',
       content: {
         'application/json': {
-          schema: z.union([PageRevisionErrorSchema, IdempotencyKeyConflictErrorSchema, PageTransitionInProgressErrorSchema]),
+          schema: z.union([RenameExistingConflictSchema, HierarchyMoveConflictSchema]),
         },
       },
     },
+    500: internalErrorResponse,
   },
 });
 
@@ -850,11 +980,12 @@ export const renameSubtreeRoute = createRoute({
       description: 'How many pages were moved',
       content: { 'application/json': { schema: RenameSubtreeResponseSchema } },
     },
+    202: pendingResponse,
     400: {
-      description: 'PAGE_INVALID_NAME / PAGE_RENAME_TREE_FAILED / IDEMPOTENCY_KEY_REQUIRED',
+      description: 'PAGE_INVALID_NAME / PAGE_RENAME_TREE_FAILED / IDEMPOTENCY_KEY_REQUIRED / VALIDATION_ERROR',
       content: {
         'application/json': {
-          schema: z.union([PageBadRequestErrorSchema, RenameTreeErrorSchema, IdempotencyKeyRequiredErrorSchema]),
+          schema: z.union([PageBadRequestErrorSchema, RenameTreeErrorSchema, IdempotencyKeyRequiredErrorSchema, ValidationErrorSchema]),
         },
       },
     },
@@ -862,10 +993,20 @@ export const renameSubtreeRoute = createRoute({
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
     },
-    409: {
-      description: 'IDEMPOTENCY_KEY_CONFLICT',
-      content: { 'application/json': { schema: IdempotencyKeyConflictErrorSchema } },
+    403: forbiddenResponse,
+    404: {
+      description: 'Model authority: no Page under the path is readable to the caller',
+      content: { 'application/json': { schema: PageNotFoundErrorSchema } },
     },
+    409: {
+      description: 'IDEMPOTENCY_KEY_CONFLICT / the move conflicts / PAGE_TRANSITION_IN_PROGRESS',
+      content: {
+        'application/json': {
+          schema: z.union([IdempotencyKeyConflictErrorSchema, HierarchyMoveConflictSchema, PageTransitionInProgressErrorSchema]),
+        },
+      },
+    },
+    500: internalErrorResponse,
   },
 });
 
@@ -916,6 +1057,10 @@ export const pageRoutes = {
   revertDeletedPageRoute,
   // POST /pages/revert-to-revision — revertToRevision
   revertToRevisionRoute,
+  // POST /pages/move-preview / trash-preview / restore-preview — what a path operation would do
+  movePagePreviewRoute,
+  trashPagePreviewRoute,
+  restorePagePreviewRoute,
   // POST /pages/rename — renamePage
   renamePageRoute,
   // POST /pages/rename-subtree — renameSubtree (portal-less folder)

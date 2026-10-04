@@ -155,6 +155,7 @@ import type {
   GetPageResponseSchema,
   ListPageChildrenResponseSchema,
   ListPagesResponseSchema,
+  MovePreview,
   PageSchema,
   SeenUsersResponseSchema,
   WatchStatusResponseSchema,
@@ -525,6 +526,21 @@ const stubPageWithRevision: GetPageResponse = {
 };
 
 const stubPageResponse = { page: stubPage };
+// A path operation answers its existing 200 or, while it is still running, a 202. The flag is never set; it only
+// makes both branches part of the handler's type so the typed client sees both statuses.
+const stubHierarchyPending = false as boolean;
+const stubHierarchyPendingBody = { outcome: 'pending' as const, operationId: '' };
+const stubMovePreview: MovePreview = {
+  mode: 'legacy',
+  sameScope: true,
+  visiblePageCount: 0,
+  visibleAnchorCount: 0,
+  canExecute: true,
+  allowedStrategies: [],
+  previewToken: null,
+  effects: [],
+  confirmation: {},
+};
 const stubListPages: ListPagesResponse = { pages: [], pager: stubPager, portalPage: null, total: 0, portalPathOccupied: false };
 const stubListPageChildren: ListPageChildrenResponse = { children: [] };
 const stubSeenUsers: SeenUsersResponse = { seenUsers: [], seenUsersCount: 0 };
@@ -764,11 +780,16 @@ const pageChain = new OpenAPIHono()
   .openapi(pageRoutes.claimPageLinkAccessRoute, (c) => c.json({ ...stubPageWithRevision, granted: false }, 200))
   .openapi(pageRoutes.getWatchStatusRoute, (c) => c.json(stubWatchStatus, 200))
   .openapi(pageRoutes.setWatchStatusRoute, (c) => c.json(stubWatchStatus, 200))
-  .openapi(pageRoutes.deletePageRoute, (c) => c.json(stubPageResponse, 200))
-  .openapi(pageRoutes.revertDeletedPageRoute, (c) => c.json(stubPageResponse, 200))
+  .openapi(pageRoutes.deletePageRoute, (c) => (stubHierarchyPending ? c.json(stubHierarchyPendingBody, 202) : c.json(stubPageResponse, 200)))
+  .openapi(pageRoutes.revertDeletedPageRoute, (c) => (stubHierarchyPending ? c.json(stubHierarchyPendingBody, 202) : c.json(stubPageResponse, 200)))
   .openapi(pageRoutes.revertToRevisionRoute, (c) => c.json(stubPageResponse, 200))
-  .openapi(pageRoutes.renamePageRoute, (c) => c.json({ ...stubPageResponse, renamed_count: 1 }, 200))
-  .openapi(pageRoutes.renameSubtreeRoute, (c) => c.json({ renamed_count: 0 }, 200))
+  .openapi(pageRoutes.movePagePreviewRoute, (c) => c.json(stubMovePreview, 200))
+  .openapi(pageRoutes.trashPagePreviewRoute, (c) => c.json(stubMovePreview, 200))
+  .openapi(pageRoutes.restorePagePreviewRoute, (c) => c.json(stubMovePreview, 200))
+  .openapi(pageRoutes.renamePageRoute, (c) =>
+    stubHierarchyPending ? c.json(stubHierarchyPendingBody, 202) : c.json({ ...stubPageResponse, renamed_count: 1 }, 200),
+  )
+  .openapi(pageRoutes.renameSubtreeRoute, (c) => (stubHierarchyPending ? c.json(stubHierarchyPendingBody, 202) : c.json({ renamed_count: 0 }, 200)))
   // page-preview — single endpoint, `/pages/preview` (literal under
   // `/pages/*`). Method is POST so it does not collide with GET /pages
   // (getPage) or POST /pages (createPage) — Hono dispatches by
