@@ -13,7 +13,11 @@ import {
   AuthorizationSweepWireSchema,
   ListAuthorizationAuditQuerySchema,
   ListAuthorizationAuditResponseSchema,
+  RecoveryRepairErrorSchema,
+  RecoveryRepairOperationParamSchema,
+  RecoveryRepairResultSchema,
   RecoveryReportSchema,
+  ResumeRecoveryRepairRequestSchema,
   RootPolicySchema,
   SweepRequestSchema,
   UpdateRootPolicyRequestSchema,
@@ -142,6 +146,42 @@ export const cancelAdminPageCreationRoute = createRoute({
   },
 });
 
+export const getRecoveryRepairRoute = createRoute({
+  method: 'get',
+  path: '/admin/access/recovery/operations/{operationId}',
+  tags: ['admin.access'],
+  security: [{ bearerAuth: [] }],
+  summary: 'The stored result of a recovery repair, by operation id (read-only)',
+  description:
+    'Repairs are applied only by the maintenance CLI (`crowi-admin access-repair`) while every API replica is stopped. This reads the result or progress code a repair stored; it never repairs anything.',
+  request: { params: RecoveryRepairOperationParamSchema },
+  responses: {
+    200: { description: 'The repair finished: repaired, or stopped as REPAIR_INCOMPLETE', content: json(RecoveryRepairResultSchema) },
+    202: { description: 'The repair is pending: its obligations, or a maintenance step, are still owed', content: json(RecoveryRepairResultSchema) },
+    400: { description: 'VALIDATION_ERROR', content: json(RecoveryRepairErrorSchema) },
+    404: { description: 'No recovery repair with this id', content: json(RecoveryRepairErrorSchema) },
+    ...authResponses,
+  },
+});
+
+export const resumeRecoveryRepairRoute = createRoute({
+  method: 'post',
+  path: '/admin/access/recovery/operations/{operationId}/resume',
+  tags: ['admin.access'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Retry the audit and invalidation a recovery repair still owes for the result it already stored',
+  description:
+    'Takes a strict empty body. It never runs a domain repair: a repair whose domain work is not finished answers 202 REPAIR_MAINTENANCE_REQUIRED and needs the maintenance CLI.',
+  request: { params: RecoveryRepairOperationParamSchema, body: { content: json(ResumeRecoveryRepairRequestSchema), required: true } },
+  responses: {
+    200: { description: 'The repair finished: repaired, or stopped as REPAIR_INCOMPLETE', content: json(RecoveryRepairResultSchema) },
+    202: { description: 'Obligations still pending, or the maintenance CLI is required', content: json(RecoveryRepairResultSchema) },
+    400: { description: 'VALIDATION_ERROR', content: json(RecoveryRepairErrorSchema) },
+    404: { description: 'No recovery repair with this id', content: json(RecoveryRepairErrorSchema) },
+    ...authResponses,
+  },
+});
+
 export const adminAccessRoutes = {
   resumeAdminPageCreationRoute,
   cancelAdminPageCreationRoute,
@@ -150,4 +190,6 @@ export const adminAccessRoutes = {
   listAuthorizationAuditRoute,
   getRecoveryReportRoute,
   runAuthorizationSweepRoute,
+  getRecoveryRepairRoute,
+  resumeRecoveryRepairRoute,
 };

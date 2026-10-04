@@ -960,6 +960,7 @@ const adminAuthorizationContractApp = new OpenAPIHono()
           'pending-creation': stubRecoveryCategory,
           'held-search-work': stubRecoveryCategory,
           'pointer-gate': stubRecoveryCategory,
+          'malformed-marker-evidence': stubRecoveryCategory,
         },
         healthIssues: stubRecoveryCategory,
       },
@@ -979,7 +980,9 @@ const adminAuthorizationContractApp = new OpenAPIHono()
     ),
   )
   .openapi(adminAccessRoutes.resumeAdminPageCreationRoute, (c) => c.json({ outcome: 'created' as const, pageId: '' }, 200))
-  .openapi(adminAccessRoutes.cancelAdminPageCreationRoute, (c) => c.json({ outcome: 'cancelled' as const, pageId: '' }, 200));
+  .openapi(adminAccessRoutes.cancelAdminPageCreationRoute, (c) => c.json({ outcome: 'cancelled' as const, pageId: '' }, 200))
+  .openapi(adminAccessRoutes.getRecoveryRepairRoute, (c) => c.json({ operationId: '', outcome: 'repaired' as const, resolution: 'applied' as const }, 200))
+  .openapi(adminAccessRoutes.resumeRecoveryRepairRoute, (c) => c.json({ operationId: '', outcome: 'repaired' as const, resolution: 'applied' as const }, 200));
 
 /**
  * A Page's access policy (RFC-0026): the summary, the policy read and its two writes — on their own chain
