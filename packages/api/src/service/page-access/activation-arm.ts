@@ -3,6 +3,7 @@ import type { AuthorizationActivationState } from 'src/models/authorization-acti
 import { readActivationState } from 'src/models/authorization-activation-state';
 import { isPageWriteBoundaryViewInstalled } from 'src/models/page-write-boundary';
 import { getActivationSnapshot, setActivationSnapshot } from './activation-snapshot';
+import { registerHierarchyMoveExtension } from './hierarchy-operations';
 import { isHierarchyCreationReady } from './hierarchy-readiness';
 import {
   type ActivationArm,
@@ -42,8 +43,13 @@ export const ACTIVATION_CLOSURE_CHECKS: Record<ActivationClosure, ActivationClos
     if (plugins === null) return false;
     return assertPluginModelAccessReady(plugins).ok;
   },
-  // The hierarchy creation protocol and every adapter landed, and spec-b's redirect stub port is registered.
-  'creation-protocol': async () => isHierarchyCreationReady(),
+  // The hierarchy creation protocol and every adapter landed, and the path-move extension (the redirect stub port) is
+  // registered. Registering here too lets a process that builds no dispatcher (the CLI's plan and status) answer for
+  // the same build a replica would.
+  'creation-protocol': async () => {
+    registerHierarchyMoveExtension();
+    return isHierarchyCreationReady();
+  },
   'recovery-repair-resumer': notConnected,
   // The read predicate excludes `accessPolicyTransition` holders on every read surface, and the read-surface
   // tests (`page-authorization-read`) pin that predicate, so this holds in every build that passed CI.

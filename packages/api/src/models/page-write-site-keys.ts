@@ -25,7 +25,8 @@ export type PageWriteSiteKey =
   | 'service/page-access/mutation-operations.ts#commitLinkClaimPage'
   | 'service/page-history/repair.ts#commitRepairSequenceClaim'
   | 'service/page-access/hierarchy-creation.ts#fenceProvisionalCreation'
-  | 'service/page-access/hierarchy-creation.ts#cancelHierarchyCreation';
+  | 'service/page-access/hierarchy-creation.ts#cancelHierarchyCreation'
+  | 'service/page-access/hierarchy-operations.ts#markRedirectStub';
 
 /**
  * The key of the plugin metadata writer. It is not a profile row: its one field is derived from the plugin's opaque
@@ -67,8 +68,10 @@ export const PAGE_WRITE_SITE_PROFILES = {
   'service/page-history/materialize.ts#drainPendingHistoryEntry': {
     $unset: ['pendingHistoryEntry'],
   },
+  // The history move's claim ($inc of the epoch) and the joint move under a path operation's own marker (the final
+  // path, status and pointer with the epoch at its sealed base + 1).
   'service/page-history/transition.ts#enterTransition': {
-    $set: ['path', 'status', 'historyTransition'],
+    $set: ['path', 'status', 'historyTransition', 'effectiveAccessPolicyId', 'authorizationPath', 'collabLifecycleVersion'],
     $inc: ['collabLifecycleVersion'],
   },
   'service/page-history/content-sequence.ts#allocateContentSequence': {
@@ -93,5 +96,10 @@ export const PAGE_WRITE_SITE_PROFILES = {
   // The author's (or an administrator's) cancel of a prepared creation: the cancelled receipt and the next generation.
   'service/page-access/hierarchy-creation.ts#cancelHierarchyCreation': {
     $set: ['creationReceipt.state', 'accessGeneration'],
+  },
+  // A hard delete hides every redirect stub it removes under its own marker before it removes any, and gives the
+  // marker back on a stub it never removed: the marker and its generation, pinned to the stub's sealed identity.
+  'service/page-access/hierarchy-operations.ts#markRedirectStub': {
+    $set: ['accessPolicyTransition', 'accessGeneration'],
   },
 } as const satisfies Record<PageWriteSiteKey, PageWriteSiteProfile>;

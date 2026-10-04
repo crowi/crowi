@@ -220,7 +220,7 @@ const everyoneLevelIn = (bindings: readonly CanonicalPageAccessBinding[], everyo
  */
 async function destructiveReason(
   crowi: Crowi,
-  input: CreateSnapshotInput,
+  input: Pick<CreateSnapshotInput, 'policyId' | 'scope'>,
   canonicalBindings: readonly CanonicalPageAccessBinding[],
 ): Promise<DestructiveReason | null> {
   if ((await computeActionableManagers(crowi, canonicalBindings)).length === 0) return 'no-actionable-manager';
@@ -245,6 +245,19 @@ async function destructiveReason(
   if (!everyone) return null;
   const everyoneHex = hex(everyone._id);
   return compareLevel(everyoneLevelIn(canonicalBindings, everyoneHex), everyoneLevelIn(previous, everyoneHex)) < 0 ? 'root-everyone-lowered' : null;
+}
+
+/**
+ * The destructive confirmation publishing `bindings` as a snapshot of `policyId` would ask for, or null. A preview
+ * shows exactly what `createSnapshot` will require of the execute.
+ */
+export async function destructiveConfirmationFor(
+  crowi: Crowi,
+  input: Pick<CreateSnapshotInput, 'policyId' | 'scope' | 'bindings'>,
+): Promise<{ digest: CanonicalBindingDigest; reason: DestructiveReason } | null> {
+  const canonical = canonicalizeBindings(input.bindings);
+  const reason = await destructiveReason(crowi, input, canonical.sorted);
+  return reason === null ? null : { digest: canonical.digest, reason };
 }
 
 /**

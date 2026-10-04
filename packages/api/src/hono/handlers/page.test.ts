@@ -2113,11 +2113,15 @@ describe('Routes /api/pages/revert (Hono revertDeletedPage)', () => {
 
       // The redirect stub at the original path is the input the UI would consult,
       // but the revertDeletedPage contract takes the trashed page's id (per planner).
+      // Only the occupant stub is removed (RFC-0026 L-2): not a full permanent delete, which would also take the
+      // redirects that lead to the original path.
       const completelyDeletePageSpy = jest.spyOn(Page, 'completelyDeletePage');
+      const removePageSpy = jest.spyOn(Page, 'removePage');
       let stubDeletion: { actor?: unknown; mode?: string } | undefined;
       try {
         const res = await request(app).post('/api/pages/revert').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: pageId });
-        stubDeletion = completelyDeletePageSpy.mock.calls[0]?.[2]?.deletion;
+        expect(completelyDeletePageSpy).not.toHaveBeenCalled();
+        stubDeletion = removePageSpy.mock.calls[0]?.[1]?.deletion;
 
         expect(res.status).toBe(200);
         expect(res.body.page._id).toBe(pageId);
@@ -2125,6 +2129,7 @@ describe('Routes /api/pages/revert (Hono revertDeletedPage)', () => {
         expect(res.body.page.status).toBe('published');
       } finally {
         completelyDeletePageSpy.mockRestore();
+        removePageSpy.mockRestore();
       }
 
       expect(stubDeletion?.mode).toBe('redirect_stub_cleanup');
@@ -7276,5 +7281,579 @@ describe('POST /api/pages lease-less creation outcomes (RFC-0026 C-4 / C-4a, AC-
     const refused = await cancel(aliceToken, pageId);
     expect(refused.status).toBe(409);
     expect(refused.body.error.code).toBe('CREATION_NOT_CANCELLABLE');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 row 8b: moves, trash, restore and permanent delete through the routes
+// ---------------------------------------------------------------------------------------------
+
+describe('Routes /api/pages — path operations (RFC-0026 row 8b)', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const operationsModule = require('src/service/page-access/authorization-operations') as typeof import('src/service/page-access/authorization-operations');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { binding, clearCollections, collectionOf, newId, publishPolicy, resetNonRootPolicies } = fixtures;
+  const { armOff, armOn, randomTag, rawStub, readyPage } = hierarchy;
+
+  let alice: { user: { _id: Types.ObjectId }; accessToken: string };
+  let bob: { user: { _id: Types.ObjectId }; accessToken: string };
+  let seq = 0;
+
+  beforeAll(async () => {
+    alice = (await createTestUser({ name: 'Hier Alice', username: 'hier-alice', email: 'hier-alice@example.com' })) as never;
+    bob = (await createTestUser({ name: 'Hier Bob', username: 'hier-bob', email: 'hier-bob@example.com' })) as never;
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await armOff();
+    await clearCollections('authorizationoperations', 'pagehistoryoperations', 'pointeroperationgates' as never);
+    await collectionOf('pages').deleteMany({ path: { $regex: '^(/trash)?/hroute-' } });
+    await resetNonRootPolicies();
+  });
+
+  /** The realtime leaf registers the invalidation port in production; here it accepts so an operation can finish in the request. */
+  const acceptInvalidation = () => {
+    const defaults = operationsModule.createDefaultAuthorizationPorts;
+    jest.spyOn(operationsModule, 'createDefaultAuthorizationPorts').mockImplementation(() => ({ ...defaults(), invalidationPublisher: async () => undefined }));
+  };
+  const key = () => `hroute-key-${Date.now().toString(36)}-${String(seq++).padStart(6, '0')}`;
+  const as = (who: { accessToken: string }, k = key()) => ({ ...authHeaders(who.accessToken), 'Idempotency-Key': k });
+  const post = (route: string, body: object, headers: Record<string, string>) => request(app).post(`/api${route}`).set(headers).send(body);
+  const del = (body: object, headers: Record<string, string>) => request(app).delete('/api/pages').set(headers).send(body);
+  const markersAndOperations = async () => ({
+    markers: await collectionOf('pages').countDocuments({ accessPolicyTransition: { $nin: [null, undefined] } }),
+    operations: await collectionOf('authorizationoperations').countDocuments({}),
+  });
+
+  describe('AC-11: legacy authority keeps its operations and answers', () => {
+    it.each([
+      'off',
+      'on',
+    ] as const)('arm %s: the preview is informational, the execute answers the existing 200 shape and a same-key resend answers it again', async (arm) => {
+      const path = `/hroute-${randomTag()}/a`;
+      const page = await readyPage(path, alice.user);
+      if (arm === 'on') {
+        await armOn('legacy');
+        acceptInvalidation();
+      }
+      const preview = await post('/pages/move-preview', { page_id: String(page._id), new_path: `${path}-b` }, as(alice));
+      expect(preview.status).toBe(200);
+      expect(preview.body).toMatchObject({ mode: 'legacy', previewToken: null, canExecute: true, confirmation: {} });
+      expect(preview.body.confirmation).toEqual({});
+
+      const headers = as(alice);
+      const renamed = await post('/pages/rename', { page_id: String(page._id), new_path: `${path}-b`, create_redirect: true }, headers);
+      expect(renamed.status).toBe(200);
+      expect(renamed.body.page).toMatchObject({ _id: String(page._id), path: `${path}-b` });
+      const resent = await post('/pages/rename', { page_id: String(page._id), new_path: `${path}-b`, create_redirect: true }, headers);
+      expect(resent.status).toBe(200);
+      expect(resent.body.page).toMatchObject({ _id: String(page._id), path: `${path}-b` });
+      expect(await collectionOf('pages').countDocuments({ path })).toBe(1);
+
+      // Trash and restore answer as before, and the restore leaves the redirect /a → /a-b in place.
+      const trashed = await del({ page_id: String(page._id) }, as(alice));
+      expect(trashed.status).toBe(200);
+      const restored = await post('/pages/revert', { page_id: String(page._id) }, as(alice));
+      expect(restored.status).toBe(200);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `${path}-b`, status: 'published' });
+      expect(await collectionOf('pages').findOne({ path })).toMatchObject({ redirectTo: `${path}-b` });
+
+      // A permanent delete takes no key and ignores a stale revision_id.
+      const { 'Idempotency-Key': _omitted, ...withoutKey } = authHeaders(alice.accessToken) as Record<string, string>;
+      expect(withoutKey['Idempotency-Key']).toBeUndefined();
+      const hard = await request(app)
+        .delete('/api/pages')
+        .set(withoutKey)
+        .send({ page_id: String(page._id), completely: true, revision_id: String(newId()) });
+      expect(hard.status).toBe(200);
+      expect(await collectionOf('pages').countDocuments({ _id: page._id })).toBe(0);
+      if (arm === 'on') expect(await markersAndOperations()).toMatchObject({ markers: 0 });
+    });
+
+    it.each([
+      'off',
+      'on',
+    ] as const)('arm %s: a Page the caller cannot read answers 404 from every preview and every execute, with nothing about it', async (arm) => {
+      const path = `/hroute-${randomTag()}/private`;
+      const page = await readyPage(path, alice.user, { grant: 4, grantedUsers: [alice.user._id] });
+      if (arm === 'on') await armOn('legacy');
+      for (const [route, body] of [
+        ['/pages/move-preview', { page_id: String(page._id), new_path: `${path}-x` }],
+        ['/pages/trash-preview', { page_id: String(page._id) }],
+        ['/pages/restore-preview', { page_id: String(page._id) }],
+      ] as const) {
+        const answer = await post(route, body, as(bob));
+        expect({ route, status: answer.status }).toEqual({ route, status: 404 });
+        expect(JSON.stringify(answer.body)).not.toContain(path);
+      }
+      // A folder holding only that Page answers exactly as a folder holding nothing at all.
+      const folder = await post('/pages/move-preview', { old_path: path, new_path: `${path}-y` }, as(bob));
+      const empty = await post('/pages/move-preview', { old_path: `${path}-never-used`, new_path: `${path}-y` }, as(bob));
+      expect({ status: folder.status, body: folder.body }).toEqual({ status: empty.status, body: empty.body });
+      expect(JSON.stringify(folder.body)).not.toContain(path);
+      const executes = [
+        ['rename', () => post('/pages/rename', { page_id: String(page._id), new_path: `${path}-x` }, as(bob))],
+        ['subtree rename', () => post('/pages/rename', { page_id: String(page._id), new_path: `${path}-x`, include_descendants: true }, as(bob))],
+        ['trash', () => del({ page_id: String(page._id) }, as(bob))],
+        ['permanent delete', () => del({ page_id: String(page._id), completely: true }, as(bob))],
+        ['restore', () => post('/pages/revert', { page_id: String(page._id) }, as(bob))],
+      ] as const;
+      for (const [label, send] of executes) {
+        const answer = await send();
+        expect({ label, status: answer.status, body: answer.body }).toEqual({
+          label,
+          status: 404,
+          body: { error: { code: 'PAGE_NOT_FOUND', message: 'Page not found' } },
+        });
+      }
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path });
+      expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+    });
+
+    describe('a key an old history operation owns keeps its own answer after the arm is switched on', () => {
+      const historyFingerprint = (body: { page_id: string; new_path: string; create_redirect: boolean }) =>
+        createHash('sha256').update(JSON.stringify(body)).digest('hex');
+      const authorizationOperations = () => collectionOf('authorizationoperations').countDocuments({});
+
+      it('replays a rename accepted with the arm off from its history operation, creating no authorization operation', async () => {
+        const path = `/hroute-${randomTag()}/a`;
+        const page = await readyPage(path, alice.user);
+        const headers = as(alice);
+        const body = { page_id: String(page._id), new_path: `${path}-b`, create_redirect: true };
+        const first = await post('/pages/rename', body, headers);
+        expect(first.status).toBe(200);
+
+        await armOn('legacy');
+        acceptInvalidation();
+        const resent = await post('/pages/rename', body, headers);
+        expect(resent.status).toBe(200);
+        expect(resent.headers['idempotency-replayed']).toBe('true');
+        expect(resent.body.page).toMatchObject({ _id: String(page._id), path: `${path}-b` });
+        expect(await authorizationOperations()).toBe(0);
+        expect(await collectionOf('pages').countDocuments({ path: `${path}-b`, redirectTo: null })).toBe(1);
+      });
+
+      it('refuses a key both owners match with 409 OPERATION_IDENTITY_CONFLICT, writing nothing', async () => {
+        const path = `/hroute-${randomTag()}/a`;
+        const page = await readyPage(path, alice.user);
+        await armOn('legacy');
+        acceptInvalidation();
+        const k = key();
+        const headers = as(alice, k);
+        const body = { page_id: String(page._id), new_path: `${path}-b`, create_redirect: true };
+        expect((await post('/pages/rename', body, headers)).status).toBe(200);
+        expect(await authorizationOperations()).toBe(1);
+
+        // A settled public history operation under the same actor, command and key, matching the HEAD fingerprint.
+        await crowi.model('PageHistoryOperation').create({
+          actor: alice.user._id,
+          command: 'rename',
+          idempotencyKey: k,
+          operationId: `hroute-conflict-${k}`,
+          requestFingerprint: historyFingerprint(body),
+          page: page._id,
+          fromPath: path,
+          toPath: `${path}-b`,
+          fromStatus: 'published',
+          fromStatusPresent: true,
+          toStatus: 'published',
+          createRedirect: true,
+          source: 'web',
+          result: { status: 'succeeded', completedAt: new Date() },
+        });
+        const before = await collectionOf('pages').findOne({ _id: page._id });
+
+        const resent = await post('/pages/rename', body, headers);
+        expect(resent.status).toBe(409);
+        expect(resent.body).toEqual({ error: { code: 'OPERATION_IDENTITY_CONFLICT', message: 'Operation identity is ambiguous' } });
+        expect(await collectionOf('pages').findOne({ _id: page._id })).toEqual(before);
+        expect(await authorizationOperations()).toBe(1);
+      });
+
+      it.each(['failed', 'moot'] as const)('answers the HEAD failure, not a success, for an old subtree rename whose member ended %s', async (memberResult) => {
+        const tag = randomTag();
+        const root = await readyPage(`/hroute-${tag}/tree`, alice.user);
+        const marked = await readyPage(`/hroute-${tag}/tree/marked`, alice.user);
+        await readyPage(`/hroute-${tag}/tree/sibling`, alice.user);
+        await collectionOf('pages').updateOne(
+          { _id: marked._id },
+          { $set: { accessPolicyTransition: { operationId: newId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } } },
+        );
+        const headers = as(alice);
+        const body = { page_id: String(root._id), new_path: `/hroute-${tag}/moved`, include_descendants: true };
+        const first = await post('/pages/rename', body, headers);
+        expect({ status: first.status, code: first.body.error?.code }).toEqual({ status: 400, code: 'PAGE_RENAME_TREE_FAILED' });
+
+        const PageHistoryOperation = crowi.model('PageHistoryOperation');
+        // The blocked member ends terminal (as the repair sweep leaves it), and with every member finished the root does too.
+        const member = await PageHistoryOperation.findOne({ command: 'subtree_rename_member', page: marked._id });
+        expect(member).not.toBeNull();
+        const completedAt = new Date();
+        await PageHistoryOperation.updateOne({ _id: member?._id }, { $set: { result: { status: memberResult, completedAt } } });
+        await PageHistoryOperation.updateOne(
+          { command: 'subtree_rename', page: { $exists: false }, memberPageIds: marked._id },
+          { $set: { result: { status: 'succeeded', completedAt } } },
+        );
+        expect(await PageHistoryOperation.countDocuments({ memberPageIds: marked._id, 'result.status': 'succeeded' })).toBe(1);
+        // The marker is gone by now: what the resend answers comes from the terminal member alone.
+        await collectionOf('pages').updateOne({ _id: marked._id }, { $set: { accessPolicyTransition: null } });
+
+        await armOn('legacy');
+        acceptInvalidation();
+        const resent = await post('/pages/rename', body, headers);
+        expect({ status: resent.status, code: resent.body.error?.code, page: resent.body.page }).toEqual({
+          status: 400,
+          code: 'PAGE_RENAME_TREE_FAILED',
+          page: undefined,
+        });
+        expect(resent.body.error.message).toContain(`/hroute-${tag}/tree/marked`);
+        expect(await collectionOf('pages').findOne({ _id: marked._id })).toMatchObject({ path: `/hroute-${tag}/tree/marked` });
+        expect(await authorizationOperations()).toBe(0);
+      });
+    });
+
+    it('answers 404 to a same-key resend of a finished rename once the caller has lost READ', async () => {
+      const path = `/hroute-${randomTag()}/a`;
+      const page = await readyPage(path, alice.user);
+      await armOn('legacy');
+      acceptInvalidation();
+      const headers = as(alice);
+      const body = { page_id: String(page._id), new_path: `${path}-b`, create_redirect: true };
+      expect((await post('/pages/rename', body, headers)).status).toBe(200);
+
+      const other = newId();
+      await collectionOf('pages').updateOne({ _id: page._id }, { $set: { grant: 4, creator: other, grantedUsers: [other] } });
+      const resent = await post('/pages/rename', body, headers);
+      expect({ status: resent.status, body: resent.body }).toEqual({ status: 404, body: { error: { code: 'PAGE_NOT_FOUND', message: 'Page not found' } } });
+      expect(JSON.stringify(resent.body)).not.toContain(path);
+    });
+
+    it('answers the deleted Page only to the request that deleted it: a same-key resend answers 404 with no snapshot', async () => {
+      const path = `/hroute-${randomTag()}/a`;
+      const page = await readyPage(path, alice.user);
+      await armOn('legacy');
+      acceptInvalidation();
+      const headers = as(alice);
+      const first = await del({ page_id: String(page._id), completely: true }, headers);
+      expect(first.status).toBe(200);
+      expect(first.body.page).toMatchObject({ _id: String(page._id), path });
+      expect(await collectionOf('pages').countDocuments({ _id: page._id })).toBe(0);
+
+      const resent = await del({ page_id: String(page._id), completely: true }, headers);
+      expect({ status: resent.status, body: resent.body }).toEqual({ status: 404, body: { error: { code: 'PAGE_NOT_FOUND', message: 'Page not found' } } });
+      expect(await collectionOf('pages').countDocuments({ _id: page._id })).toBe(0);
+    });
+
+    it('answers 401 to a preview without a session', async () => {
+      const answer = await request(app)
+        .post('/api/pages/trash-preview')
+        .send({ page_id: String(newId()) });
+      expect(answer.status).toBe(401);
+    });
+  });
+
+  describe('AC-7: restore removes only its own trash stub', () => {
+    it.each(['off', 'on'] as const)('arm %s: after A → B and a trash of B, restoring B keeps the redirect at A', async (arm) => {
+      const tag = randomTag();
+      const page = await readyPage(`/hroute-${tag}/a`, alice.user);
+      if (arm === 'on') {
+        await armOn('legacy');
+        acceptInvalidation();
+      }
+      expect((await post('/pages/rename', { page_id: String(page._id), new_path: `/hroute-${tag}/b`, create_redirect: true }, as(alice))).status).toBe(200);
+      expect((await del({ page_id: String(page._id) }, as(alice))).status).toBe(200);
+      expect((await post('/pages/revert', { page_id: String(page._id) }, as(alice))).status).toBe(200);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/hroute-${tag}/b`, status: 'published' });
+      expect(await collectionOf('pages').findOne({ path: `/hroute-${tag}/a` })).toMatchObject({ redirectTo: `/hroute-${tag}/b` });
+    });
+
+    it('refuses a restore onto a real Page at the original path, writing nothing', async () => {
+      const tag = randomTag();
+      const page = await readyPage(`/hroute-${tag}/a`, alice.user);
+      await armOn('legacy');
+      acceptInvalidation();
+      expect((await del({ page_id: String(page._id) }, as(alice))).status).toBe(200);
+      await collectionOf('pages').deleteOne({ path: `/hroute-${tag}/a`, redirectTo: { $ne: null } });
+      const occupant = await readyPage(`/hroute-${tag}/a`, alice.user);
+      // The existing answer for an occupied original path.
+      const answer = await post('/pages/revert', { page_id: String(page._id) }, as(alice));
+      expect(answer.status).toBe(400);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({
+        path: `/trash/hroute-${tag}/a`,
+        status: 'deleted',
+        accessPolicyTransition: null,
+      });
+      expect(await collectionOf('pages').findOne({ _id: occupant._id })).toMatchObject({ path: `/hroute-${tag}/a` });
+    });
+
+    it('model: a rename replaces a stub the actor can manage at the destination even when it redirects elsewhere', async () => {
+      const tag = randomTag();
+      const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+      const page = await readyPage(`/hroute-${tag}/a`, alice.user, { head: root as never });
+      const stub = await rawStub(`/hroute-${tag}/b`, `/hroute-${tag}/elsewhere`, { head: root as never, creator: alice.user._id });
+      await armOn('model');
+      acceptInvalidation();
+      const preview = await post('/pages/move-preview', { page_id: String(page._id), new_path: `/hroute-${tag}/b` }, as(alice));
+      expect(preview.status).toBe(200);
+      const executed = await post(
+        '/pages/rename',
+        {
+          page_id: String(page._id),
+          new_path: `/hroute-${tag}/b`,
+          previewToken: preview.body.previewToken,
+          scopeConfirmationDigest: preview.body.confirmation.scopeEffect?.digest,
+        },
+        as(alice),
+      );
+      expect(executed.status).toBe(200);
+      expect(await collectionOf('pages').countDocuments({ _id: stub })).toBe(0);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/hroute-${tag}/b` });
+    });
+  });
+
+  describe('AC-13: model authority — the order of refusals, and the pending answer', () => {
+    it('refuses an execute without the previewed token (409 PREVIEW_STALE) and one whose token no longer matches, with no operation or marker', async () => {
+      const tag = randomTag();
+      const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+      const page = await readyPage(`/hroute-${tag}/a`, alice.user, { head: root as never });
+      await armOn('model');
+      const missing = await post('/pages/rename', { page_id: String(page._id), new_path: `/hroute-${tag}/b` }, as(alice));
+      expect(missing.status).toBe(409);
+      expect(missing.body.error.code).toBe('PREVIEW_STALE');
+      const forged = await post('/pages/rename', { page_id: String(page._id), new_path: `/hroute-${tag}/b`, previewToken: 'v1.AAAA' }, as(alice));
+      expect(forged.status).toBe(409);
+      expect(forged.body.error.code).toBe('PREVIEW_STALE');
+      expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+    });
+
+    it('asks for the strategy, then the scope confirmation, returning only the digest — and accepts the confirmed execute', async () => {
+      const tag = randomTag();
+      const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+      const page = await readyPage(`/hroute-${tag}/a`, alice.user, { head: root as never });
+      const anchorId = newId();
+      const target = await publishPolicy(crowi, [binding('user', alice.user._id, 'manage')], { kind: 'page', anchorPageId: anchorId });
+      await collectionOf('pages').insertOne({
+        _id: anchorId,
+        path: `/hroute-${tag}/dest`,
+        status: 'published',
+        grant: 1,
+        redirectTo: null,
+        effectiveAccessPolicyId: target._id,
+        accessGeneration: 1,
+        creator: alice.user._id,
+      });
+      await armOn('model');
+      acceptInvalidation();
+      const body = { page_id: String(page._id), new_path: `/hroute-${tag}/dest/a` };
+
+      const unchosen = await post('/pages/move-preview', body, as(alice));
+      expect(unchosen.body).toMatchObject({ mode: 'model', sameScope: false, canExecute: false });
+      const noStrategy = await post('/pages/rename', { ...body, previewToken: unchosen.body.previewToken ?? 'v1.x' }, as(alice));
+      expect(noStrategy.status).toBe(409);
+      expect(noStrategy.body.error.code).toBe('POLICY_CHOICE_REQUIRED');
+
+      const chosen = await post('/pages/move-preview', { ...body, strategy: 'adopt-destination' }, as(alice));
+      expect(chosen.body).toMatchObject({ canExecute: true });
+      const digest = chosen.body.confirmation.scopeEffect.digest as string;
+      const unconfirmed = await post('/pages/rename', { ...body, strategy: 'adopt-destination', previewToken: chosen.body.previewToken }, as(alice));
+      expect(unconfirmed.status).toBe(409);
+      expect(unconfirmed.body).toEqual({ error: { code: 'HIERARCHY_CONFIRMATION_REQUIRED', message: expect.any(String), details: { digest } } });
+      expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+
+      const confirmed = await post(
+        '/pages/rename',
+        { ...body, strategy: 'adopt-destination', previewToken: chosen.body.previewToken, scopeConfirmationDigest: digest },
+        as(alice),
+      );
+      expect(confirmed.status).toBe(200);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/hroute-${tag}/dest/a`, effectiveAccessPolicyId: target._id });
+    });
+
+    it('a folder move by path follows the same order: no token is PREVIEW_STALE, then it executes with the reviewed token', async () => {
+      const tag = randomTag();
+      const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+      const child = await readyPage(`/hroute-${tag}/folder/a`, alice.user, { head: root as never });
+      await armOn('model');
+      acceptInvalidation();
+      const body = { old_path: `/hroute-${tag}/folder`, new_path: `/hroute-${tag}/moved`, create_redirect: true };
+      const missing = await post('/pages/rename-subtree', body, as(alice));
+      expect(missing.status).toBe(409);
+      expect(missing.body.error.code).toBe('PREVIEW_STALE');
+      expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+
+      const preview = await post('/pages/move-preview', body, as(alice));
+      expect(preview.status).toBe(200);
+      expect(preview.body).toMatchObject({ mode: 'model', visiblePageCount: 1 });
+      const executed = await post(
+        '/pages/rename-subtree',
+        { ...body, previewToken: preview.body.previewToken, scopeConfirmationDigest: preview.body.confirmation.scopeEffect?.digest },
+        as(alice),
+      );
+      expect(executed.status).toBe(200);
+      expect(executed.body).toMatchObject({ renamed_count: 1 });
+      expect(await collectionOf('pages').findOne({ _id: child._id })).toMatchObject({ path: `/hroute-${tag}/moved/a` });
+    });
+
+    it('a restore the caller may read but not land answers 403 from the execute, with nothing written', async () => {
+      const tag = randomTag();
+      const page = await readyPage(`/hroute-${tag}/landing/a`, alice.user);
+      const anchorId = newId();
+      const parent = await publishPolicy(crowi, [binding('user', alice.user._id, 'manage'), binding('user', bob.user._id, 'read')], {
+        kind: 'page',
+        anchorPageId: anchorId,
+      });
+      await collectionOf('pages').insertOne({
+        _id: anchorId,
+        path: `/hroute-${tag}/landing`,
+        status: 'published',
+        grant: 1,
+        redirectTo: null,
+        effectiveAccessPolicyId: parent._id,
+        accessGeneration: 1,
+        creator: alice.user._id,
+      });
+      await collectionOf('pages').updateOne(
+        { _id: page._id },
+        { $set: { path: `/trash/hroute-${tag}/landing/a`, status: 'deleted', effectiveAccessPolicyId: parent._id } },
+      );
+      await armOn('model');
+      const answer = await post('/pages/revert', { page_id: String(page._id) }, as(bob));
+      expect(answer.status).toBe(403);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/trash/hroute-${tag}/landing/a`, status: 'deleted' });
+      expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+    });
+
+    describe('a preview refuses with 403 instead of a canExecute=false success', () => {
+      const notGranted = { error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user' } };
+      /** A Page that is its own anchor, under a policy that gives each listed user the listed level. */
+      const anchoredPage = async (path: string, bindings: ReturnType<typeof binding>[]) => {
+        const anchorId = newId();
+        const policy = await publishPolicy(crowi, bindings, { kind: 'page', anchorPageId: anchorId });
+        await collectionOf('pages').insertOne({
+          _id: anchorId,
+          path,
+          status: 'published',
+          grant: 1,
+          redirectTo: null,
+          effectiveAccessPolicyId: policy._id,
+          accessGeneration: 1,
+          creator: alice.user._id,
+        });
+        return { anchorId, policy };
+      };
+
+      it('a source the caller can read but not manage: move-preview and trash-preview answer 403 with no detail', async () => {
+        const tag = randomTag();
+        const path = `/hroute-${tag}/readonly`;
+        const { anchorId } = await anchoredPage(path, [binding('user', alice.user._id, 'manage'), binding('user', bob.user._id, 'read')]);
+        await armOn('model');
+        for (const [route, body] of [
+          ['/pages/move-preview', { page_id: String(anchorId), new_path: `/hroute-${tag}/elsewhere` }],
+          ['/pages/trash-preview', { page_id: String(anchorId) }],
+        ] as const) {
+          const answer = await post(route, body, as(bob));
+          expect({ route, status: answer.status, body: answer.body }).toEqual({ route, status: 403, body: notGranted });
+          expect(JSON.stringify(answer.body)).not.toContain(String(anchorId));
+        }
+        expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+      });
+
+      it('a destination scope the caller cannot edit: move-preview answers 403', async () => {
+        const tag = randomTag();
+        const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+        const page = await readyPage(`/hroute-${tag}/a`, alice.user, { head: root as never });
+        await anchoredPage(`/hroute-${tag}/dest`, [binding('user', bob.user._id, 'manage'), binding('user', alice.user._id, 'read')]);
+        await armOn('model');
+        const answer = await post('/pages/move-preview', { page_id: String(page._id), new_path: `/hroute-${tag}/dest/a` }, as(alice));
+        expect({ status: answer.status, body: answer.body }).toEqual({ status: 403, body: notGranted });
+        expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+      });
+
+      it('a restore the caller may read but not land: restore-preview answers 403', async () => {
+        const tag = randomTag();
+        const page = await readyPage(`/hroute-${tag}/landing/a`, alice.user);
+        const { policy } = await anchoredPage(`/hroute-${tag}/landing`, [binding('user', alice.user._id, 'manage'), binding('user', bob.user._id, 'read')]);
+        await collectionOf('pages').updateOne(
+          { _id: page._id },
+          { $set: { path: `/trash/hroute-${tag}/landing/a`, status: 'deleted', effectiveAccessPolicyId: policy._id } },
+        );
+        await armOn('model');
+        const answer = await post('/pages/restore-preview', { page_id: String(page._id) }, as(bob));
+        expect({ status: answer.status, body: answer.body }).toEqual({ status: 403, body: notGranted });
+        expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+      });
+
+      it.each(['legacy', 'model'] as const)('%s: a pages:read-only OAuth token gets 403 INSUFFICIENT_SCOPE from every preview', async (authority) => {
+        const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+        const path = `/hroute-${randomTag()}/a`;
+        const page = await readyPage(path, alice.user, { head: root as never });
+        await armOn(authority);
+        const user = await crowi.model('User').findById(alice.user._id);
+        const token = createJwtUtil(crowi).signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+        for (const [route, body] of [
+          ['/pages/move-preview', { page_id: String(page._id), new_path: `${path}-b` }],
+          ['/pages/trash-preview', { page_id: String(page._id) }],
+          ['/pages/restore-preview', { page_id: String(page._id) }],
+        ] as const) {
+          const answer = await post(route, body, authHeaders(token));
+          expect({ route, status: answer.status, code: answer.body.error?.code }).toEqual({ route, status: 403, code: 'INSUFFICIENT_SCOPE' });
+        }
+      });
+    });
+
+    it('a folder by path with no member the caller can read answers 404 from move-preview, with nothing about it', async () => {
+      const tag = randomTag();
+      const aliceOnly = await publishPolicy(crowi, [binding('user', alice.user._id, 'manage')], { kind: 'page', anchorPageId: newId() });
+      await readyPage(`/hroute-${tag}/folder/secret`, alice.user, { head: aliceOnly });
+      await armOn('model');
+      const answer = await post('/pages/move-preview', { old_path: `/hroute-${tag}/folder`, new_path: `/hroute-${tag}/moved` }, as(bob));
+      expect({ status: answer.status, body: answer.body }).toEqual({ status: 404, body: { error: { code: 'PAGE_NOT_FOUND', message: 'Page not found' } } });
+      expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+    });
+
+    it('a busy gate answers 409 AUTHORIZATION_OPERATION_IN_PROGRESS without an operation of its own', async () => {
+      const tag = randomTag();
+      const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+      const page = await readyPage(`/hroute-${tag}/a`, alice.user, { head: root as never });
+      await armOn('model');
+      const preview = await post('/pages/trash-preview', { page_id: String(page._id) }, as(alice));
+      await withPointerGateHeld(crowi, async () => {
+        const answer = await del(
+          { page_id: String(page._id), previewToken: preview.body.previewToken, scopeConfirmationDigest: preview.body.confirmation.scopeEffect?.digest },
+          as(alice),
+        );
+        expect(answer.status).toBe(409);
+        expect(answer.body.error.code).toBe('AUTHORIZATION_OPERATION_IN_PROGRESS');
+      });
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/hroute-${tag}/a` });
+      expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+    });
+
+    it('answers 202 with the operation id when the operation was accepted but did not finish, and the same key continues it to the 200', async () => {
+      const tag = randomTag();
+      const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+      const page = await readyPage(`/hroute-${tag}/a`, alice.user, { head: root as never });
+      await armOn('model');
+      const preview = await post('/pages/trash-preview', { page_id: String(page._id) }, as(alice));
+      const body = {
+        page_id: String(page._id),
+        previewToken: preview.body.previewToken,
+        scopeConfirmationDigest: preview.body.confirmation.scopeEffect?.digest,
+      };
+      const headers = as(alice);
+      // No invalidation port registered: the domain is applied, the operation stays pending.
+      const pending = await del(body, headers);
+      expect(pending.status).toBe(202);
+      expect(pending.body).toEqual({ outcome: 'pending', operationId: expect.any(String) });
+
+      acceptInvalidation();
+      await collectionOf('authorizationoperations').updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(0) } });
+      const finished = await del(body, headers);
+      expect(finished.status).toBe(200);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/trash/hroute-${tag}/a`, status: 'deleted' });
+    });
   });
 });

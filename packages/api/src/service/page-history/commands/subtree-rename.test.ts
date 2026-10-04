@@ -1813,3 +1813,308 @@ function createMemberFingerprint(pageId: Types.ObjectId, fromPath: string, toPat
     .update(JSON.stringify({ pageId: String(pageId), fromPath, toPath }))
     .digest('hex');
 }
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 row 8b: the subtree move under the activation arm (joint operation)
+// ---------------------------------------------------------------------------------------------
+
+describe('subtree move under the activation arm (RFC-0026 M / J / E-1)', () => {
+  // Local imports keep this block's fixtures apart from the history-only cases above.
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const policyModel = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  const searchIndex = require('src/util/page-search-index') as typeof import('src/util/page-search-index');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { binding, clearCollections, collectionOf, makeUser, newId, publishPolicy, resetNonRootPolicies } = fixtures;
+  const { armOff, armOn, confirmationOf, planFor, randomTag, rawStub, readyPage, runHierarchyCommand } = hierarchy;
+
+  let alice: { _id: Types.ObjectId };
+  let bob: { _id: Types.ObjectId };
+  let root: import('src/models/page-access-policy').PolicySnapshotHead;
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+    bob = await makeUser(crowi);
+    const head = await policyModel.readPolicyByScope(crowi, { kind: 'root' });
+    if (!head) throw new Error('no root policy');
+    root = head;
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await armOff();
+    await clearCollections('pages', 'authorizationoperations', 'pagehistoryoperations', 'pointeroperationgates' as never);
+    await resetNonRootPolicies();
+  });
+
+  const anchorAt = async (path: string, manager: { _id: Types.ObjectId }) => {
+    const id = newId();
+    const head = await publishPolicy(crowi, [binding('user', manager._id, 'manage')], { kind: 'page', anchorPageId: id });
+    await collectionOf('pages').insertOne({
+      _id: id,
+      path,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: head._id,
+      accessGeneration: 1,
+      creator: manager._id,
+      authorizationPath: path,
+    });
+    return { id, head };
+  };
+  const pageAt = async (path: string) => collectionOf('pages').findOne({ path });
+
+  it('AC-2: moves every real Page of the region under model authority, whoever can read it', async () => {
+    const tag = randomTag();
+    const top = await readyPage(`/sj-${tag}/top`, alice, { head: root });
+    const nested = await anchorAt(`/sj-${tag}/top/private`, alice);
+    await readyPage(`/sj-${tag}/top/private/leaf`, alice, { head: nested.head });
+    await armOn('model');
+    const plan = await planFor({
+      command: 'subtree-rename',
+      actor: alice,
+      pageId: top._id,
+      oldPath: null,
+      newPath: `/sj-${tag}/moved`,
+      includeDescendants: true,
+      createRedirect: false,
+      strategy: null,
+    });
+    expect(plan.sameScope).toBe(true);
+    const outcome = await runHierarchyCommand({
+      command: 'subtree-rename',
+      actor: alice,
+      pageId: top._id,
+      newPath: `/sj-${tag}/moved`,
+      includeDescendants: true,
+      ...confirmationOf(plan),
+    });
+    expect(outcome.kind).toBe('completed');
+    // Same scope: the anchor structure travels with the move.
+    expect(await pageAt(`/sj-${tag}/moved`)).toMatchObject({ effectiveAccessPolicyId: root._id, accessPolicyTransition: null });
+    expect(await pageAt(`/sj-${tag}/moved/private`)).toMatchObject({ effectiveAccessPolicyId: nested.head._id });
+    expect(await pageAt(`/sj-${tag}/moved/private/leaf`)).toMatchObject({ effectiveAccessPolicyId: nested.head._id });
+    expect(await pageAt(`/sj-${tag}/top/private/leaf`)).toBeNull();
+  });
+
+  it('AC-2: adopt-destination drops the moved anchors under the destination parent; keep-original installs the root grants as its own', async () => {
+    const tag = randomTag();
+    const dest = await anchorAt(`/sj-${tag}/dest`, alice);
+    const top = await readyPage(`/sj-${tag}/a`, alice, { head: root });
+    const nested = await anchorAt(`/sj-${tag}/a/n`, alice);
+    await readyPage(`/sj-${tag}/a/n/leaf`, alice, { head: nested.head });
+    await armOn('model');
+    const adopt = await planFor({
+      command: 'subtree-rename',
+      actor: alice,
+      pageId: top._id,
+      oldPath: null,
+      newPath: `/sj-${tag}/dest/a`,
+      includeDescendants: true,
+      createRedirect: false,
+      strategy: 'adopt-destination',
+    });
+    expect(adopt.sameScope).toBe(false);
+    expect(adopt.effects.find((effect) => effect.kind === 'flatten')?.visiblePageCount).toBe(1);
+    const adopted = await runHierarchyCommand({
+      command: 'subtree-rename',
+      actor: alice,
+      pageId: top._id,
+      newPath: `/sj-${tag}/dest/a`,
+      includeDescendants: true,
+      strategy: 'adopt-destination',
+      ...confirmationOf(adopt),
+    });
+    expect(adopted.kind).toBe('completed');
+    for (const path of [`/sj-${tag}/dest/a`, `/sj-${tag}/dest/a/n`, `/sj-${tag}/dest/a/n/leaf`]) {
+      expect(await pageAt(path)).toMatchObject({ effectiveAccessPolicyId: dest.head._id, accessPolicyTransition: null });
+    }
+    // The dropped anchor's policy row is retained (nothing collects it).
+    expect(await collectionOf('pageaccesspolicies').findOne({ _id: nested.head._id })).not.toBeNull();
+
+    // keep-original: /b (under the root) moves under /dest keeping the root's grants as its own new policy.
+    await armOff();
+    const b = await readyPage(`/sj-${tag}/b`, alice, { head: root });
+    await readyPage(`/sj-${tag}/b/c`, alice, { head: root });
+    const absorbed = await readyPage(`/sj-${tag}/dest/b/old`, alice, { head: dest.head });
+    await armOn('model');
+    const keep = await planFor({
+      command: 'subtree-rename',
+      actor: alice,
+      pageId: b._id,
+      oldPath: null,
+      newPath: `/sj-${tag}/dest/b`,
+      includeDescendants: true,
+      createRedirect: false,
+      strategy: 'keep-original',
+    });
+    expect(keep.publish).not.toBeNull();
+    const kept = await runHierarchyCommand({
+      command: 'subtree-rename',
+      actor: alice,
+      pageId: b._id,
+      newPath: `/sj-${tag}/dest/b`,
+      includeDescendants: true,
+      strategy: 'keep-original',
+      ...confirmationOf(keep),
+    });
+    expect(kept.kind).toBe('completed');
+    const own = await policyModel.readPolicyByScope(crowi, { kind: 'page', anchorPageId: b._id });
+    expect(own).not.toBeNull();
+    expect(await pageAt(`/sj-${tag}/dest/b`)).toMatchObject({ effectiveAccessPolicyId: own?._id });
+    expect(await pageAt(`/sj-${tag}/dest/b/c`)).toMatchObject({ effectiveAccessPolicyId: own?._id });
+    // A destination Page that inherited the destination parent now inherits the kept anchor.
+    expect(await collectionOf('pages').findOne({ _id: absorbed._id })).toMatchObject({ effectiveAccessPolicyId: own?._id, accessPolicyTransition: null });
+  });
+
+  it('AC-2: a single anchor rename re-points what it leaves behind to the source parent and what it lands over to itself', async () => {
+    const tag = randomTag();
+    const anchor = await anchorAt(`/sj-${tag}/a`, alice);
+    const remainder = await readyPage(`/sj-${tag}/a/child`, alice, { head: anchor.head });
+    const landing = await readyPage(`/sj-${tag}/b/existing`, alice, { head: root });
+    await armOn('model');
+    const plan = await planFor({
+      command: 'rename',
+      actor: alice,
+      pageId: anchor.id,
+      oldPath: null,
+      newPath: `/sj-${tag}/b`,
+      includeDescendants: false,
+      createRedirect: false,
+      strategy: null,
+    });
+    expect(plan.sameScope).toBe(true);
+    expect(plan.effects).toEqual([
+      { kind: 'source-remainder', visiblePageCount: 1 },
+      { kind: 'destination-absorption', visiblePageCount: 1 },
+      { kind: 'restore-self', visiblePageCount: 0 },
+      { kind: 'flatten', visiblePageCount: 0 },
+    ]);
+    const outcome = await runHierarchyCommand({ command: 'rename', actor: alice, pageId: anchor.id, newPath: `/sj-${tag}/b`, ...confirmationOf(plan) });
+    expect(outcome.kind).toBe('completed');
+    expect(await collectionOf('pages').findOne({ _id: anchor.id })).toMatchObject({ path: `/sj-${tag}/b`, effectiveAccessPolicyId: anchor.head._id });
+    expect(await collectionOf('pages').findOne({ _id: remainder._id })).toMatchObject({ path: `/sj-${tag}/a/child`, effectiveAccessPolicyId: root._id });
+    expect(await collectionOf('pages').findOne({ _id: landing._id })).toMatchObject({ effectiveAccessPolicyId: anchor.head._id });
+  });
+
+  it('AC-2: without MANAGE over a policy the move changes, nothing is written — no operation, no marker, no move', async () => {
+    const tag = randomTag();
+    const top = await readyPage(`/sj-${tag}/top`, bob, { head: root });
+    // bob can read this nested anchor's Page (everyone reads it) but only alice manages it.
+    const nestedId = newId();
+    const nested = await publishPolicy(crowi, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')], {
+      kind: 'page',
+      anchorPageId: nestedId,
+    });
+    await collectionOf('pages').insertOne({
+      _id: nestedId,
+      path: `/sj-${tag}/top/locked`,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: nested._id,
+      accessGeneration: 1,
+      creator: alice._id,
+    });
+    const dest = await anchorAt(`/sj-${tag}/dest`, bob);
+    await armOn('model');
+    const outcome = await runHierarchyCommand({
+      command: 'subtree-rename',
+      actor: bob,
+      pageId: top._id,
+      newPath: `/sj-${tag}/dest/top`,
+      includeDescendants: true,
+      strategy: 'adopt-destination',
+    });
+    expect(outcome).toEqual({ kind: 'refused', refusal: { status: 403 } });
+    expect(await collectionOf('authorizationoperations').countDocuments({})).toBe(0);
+    expect(await collectionOf('pages').countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(0);
+    expect(await pageAt(`/sj-${tag}/top/locked`)).toMatchObject({ effectiveAccessPolicyId: nested._id });
+    void dest;
+  });
+
+  it('AC-6: every Page whose pointer changes is reindexed strictly before its marker goes; one failure keeps every marker', async () => {
+    const tag = randomTag();
+    const anchor = await anchorAt(`/sj-${tag}/a`, alice);
+    const remainder = await readyPage(`/sj-${tag}/a/child`, alice, { head: anchor.head });
+    const landing = await readyPage(`/sj-${tag}/b/existing`, alice, { head: root });
+    await armOn('model');
+    const plan = await planFor({
+      command: 'rename',
+      actor: alice,
+      pageId: anchor.id,
+      oldPath: null,
+      newPath: `/sj-${tag}/b`,
+      includeDescendants: false,
+      createRedirect: false,
+      strategy: null,
+    });
+    const strict = jest
+      .spyOn(searchIndex, 'indexPageInSearchByIdStrict')
+      .mockImplementation(async (_crowi, id) => (id === String(landing._id) ? { ok: false, reason: 'SEARCH_INDEX_WRITE_FAILED' } : { ok: true }));
+    const key = hierarchy.hierarchyKey();
+    const outcome = await runHierarchyCommand({
+      command: 'rename',
+      actor: alice,
+      pageId: anchor.id,
+      newPath: `/sj-${tag}/b`,
+      idempotencyKey: key,
+      ...confirmationOf(plan),
+    });
+    expect(outcome.kind).toBe('pending');
+    const reindexed = new Set(strict.mock.calls.map(([, id]) => id));
+    expect(reindexed.has(String(remainder._id)) || reindexed.has(String(landing._id))).toBe(true);
+    // The domain is written, yet every changed Page keeps its marker until all of them are reindexed.
+    expect(await collectionOf('pages').countDocuments({ _id: { $in: [anchor.id, remainder._id, landing._id] }, accessPolicyTransition: { $ne: null } })).toBe(
+      3,
+    );
+
+    strict.mockImplementation(async () => ({ ok: true }));
+    await collectionOf('authorizationoperations').updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(0) } });
+    const resumed = await runHierarchyCommand({
+      command: 'rename',
+      actor: alice,
+      pageId: anchor.id,
+      newPath: `/sj-${tag}/b`,
+      idempotencyKey: key,
+      ...confirmationOf(plan),
+    });
+    expect(resumed.kind).toBe('completed');
+    const finalIds = new Set(strict.mock.calls.map(([, id]) => id));
+    for (const id of [anchor.id, remainder._id, landing._id]) expect(finalIds.has(String(id))).toBe(true);
+    expect(await collectionOf('pages').countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(0);
+    // Only the moved Page gets a path event; the re-pointed ones get no history of their own.
+    const events = await collectionOf('pagehistoryevents')
+      .find({ kind: 'page_renamed', page: { $in: [anchor.id, remainder._id, landing._id] } })
+      .toArray();
+    expect(events.every((event) => String(event.page) === String(anchor.id))).toBe(true);
+  });
+
+  it('AC-11: under legacy authority the existing viewer set moves; a Page the actor cannot list neither moves nor blocks; only moved Pages end with no pointer', async () => {
+    const tag = randomTag();
+    const top = await readyPage(`/sj-${tag}/top`, alice);
+    await readyPage(`/sj-${tag}/top/mine`, alice);
+    const theirs = await readyPage(`/sj-${tag}/top/theirs`, bob, { grant: 4, grantedUsers: [bob._id] });
+    await collectionOf('pages').updateOne({ _id: theirs._id }, { $set: { effectiveAccessPolicyId: root._id } });
+    // A redirect anyone may unlink sits at one destination: it is replaced, as the existing command does.
+    await rawStub(`/sj-${tag}/moved/mine`, `/sj-${tag}/else`, { creator: alice._id });
+    await armOn('legacy');
+    const outcome = await runHierarchyCommand({
+      command: 'subtree-rename',
+      actor: alice,
+      pageId: top._id,
+      newPath: `/sj-${tag}/moved`,
+      includeDescendants: true,
+      createRedirect: true,
+    });
+    expect(outcome.kind).toBe('completed');
+    expect(await pageAt(`/sj-${tag}/moved`)).toMatchObject({ effectiveAccessPolicyId: null, authorizationPath: `/sj-${tag}/moved` });
+    expect(await pageAt(`/sj-${tag}/moved/mine`)).toMatchObject({ redirectTo: null, effectiveAccessPolicyId: null });
+    // Not listed to alice: it stays where it was, with what it had.
+    expect(await collectionOf('pages').findOne({ _id: theirs._id })).toMatchObject({ path: `/sj-${tag}/top/theirs`, effectiveAccessPolicyId: root._id });
+    // The moved Pages left their redirects (the root with a redirect, a member without a trailing slash).
+    expect(await pageAt(`/sj-${tag}/top`)).toMatchObject({ redirectTo: `/sj-${tag}/moved` });
+  });
+});

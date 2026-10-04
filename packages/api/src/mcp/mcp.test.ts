@@ -993,3 +993,107 @@ describe('MCP server (/api/mcp)', () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 E-5: the move, delete and restore tools with their preview, confirmations and pending answer
+// ---------------------------------------------------------------------------------------------
+
+describe('MCP path operation tools (RFC-0026 E-5) — AC-12', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const operationsModule = require('src/service/page-access/authorization-operations') as typeof import('src/service/page-access/authorization-operations');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { collectionOf } = fixtures;
+  let owner: UserDocument;
+  let token: string;
+  let rpcId = 1000;
+
+  beforeAll(async () => {
+    owner = await createTestUser({ name: 'MCP Mover', username: 'mcp-mover', email: 'mcp-mover@example.com' });
+    const PersonalAccessToken = crowi.model('PersonalAccessToken');
+    const generated = PersonalAccessToken.generateToken();
+    await PersonalAccessToken.create({ tokenHash: generated.tokenHash, userId: owner._id, name: 'mcp-mover', scopes: ['write'] });
+    token = generated.token;
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await hierarchy.armOff();
+    await fixtures.clearCollections('authorizationoperations', 'pagehistoryoperations', 'pointeroperationgates' as never);
+    await collectionOf('pages').deleteMany({ path: { $regex: '^(/trash)?/mcp-hier-' } });
+  });
+
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const res = await callMcp(token, { jsonrpc: '2.0', id: rpcId++, method: 'tools/call', params: { name, arguments: args } });
+    return parseRpc(res).result as { isError?: boolean; content: Array<{ text: string }>; structuredContent?: Record<string, unknown> };
+  };
+
+  it('previews a rename without changing anything, with create_redirect omitted read as false, and executes with the same fields', async () => {
+    const path = `/mcp-hier-${hierarchy.randomTag()}/a`;
+    const page = await hierarchy.readyPage(path, owner);
+    const preview = await call('crowi_rename_page', { page_id: String(page._id), new_path: `${path}-b`, preview: true });
+    expect(preview.isError).toBeFalsy();
+    expect(preview.structuredContent?.preview).toMatchObject({ mode: 'legacy', canExecute: true, previewToken: null });
+    expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path });
+    expect(await collectionOf('authorizationoperations').countDocuments({})).toBe(0);
+
+    const executed = await call('crowi_rename_page', { page_id: String(page._id), new_path: `${path}-b` });
+    expect(executed.isError).toBeFalsy();
+    expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `${path}-b` });
+    // No redirect was asked for.
+    expect(await collectionOf('pages').findOne({ path })).toBeNull();
+  });
+
+  it('sends the given idempotencyKey: the same call twice is the same request, and a different body under it is refused', async () => {
+    const path = `/mcp-hier-${hierarchy.randomTag()}/k`;
+    const page = await hierarchy.readyPage(path, owner);
+    const idempotencyKey = `mcp-test-key-${hierarchy.randomTag()}`;
+    const first = await call('crowi_rename_page', { page_id: String(page._id), new_path: `${path}-b`, idempotencyKey });
+    expect(first.isError).toBeFalsy();
+    const again = await call('crowi_rename_page', { page_id: String(page._id), new_path: `${path}-b`, idempotencyKey });
+    expect(again.isError).toBeFalsy();
+    expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `${path}-b` });
+    const changed = await call('crowi_rename_page', { page_id: String(page._id), new_path: `${path}-c`, idempotencyKey });
+    expect(changed.isError).toBe(true);
+    expect(changed.structuredContent?.error).toMatchObject({ code: 'IDEMPOTENCY_KEY_CONFLICT' });
+    expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `${path}-b` });
+  });
+
+  it('a hard delete needs neither a preview nor a key, and keeps its existing result', async () => {
+    const path = `/mcp-hier-${hierarchy.randomTag()}/h`;
+    const page = await hierarchy.readyPage(path, owner);
+    const deleted = await call('crowi_delete_page', { page_id: String(page._id), completely: true });
+    expect(deleted.isError).toBeFalsy();
+    expect(await collectionOf('pages').countDocuments({ _id: page._id })).toBe(0);
+  });
+
+  it('model: forwards the preview token and the scope confirmation, and reports a pending answer as not finished with the key to continue', async () => {
+    const path = `/mcp-hier-${hierarchy.randomTag()}/m`;
+    const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+    const page = await hierarchy.readyPage(path, owner, { head: root as never });
+    await hierarchy.armOn('model');
+    const preview = await call('crowi_delete_page', { page_id: String(page._id), preview: true });
+    const reviewed = preview.structuredContent?.preview as { previewToken: string; confirmation: { scopeEffect?: { digest: string } } };
+    expect(reviewed.previewToken).toMatch(/^v1\./);
+    const idempotencyKey = `mcp-test-key-${hierarchy.randomTag()}`;
+    const args = {
+      page_id: String(page._id),
+      previewToken: reviewed.previewToken,
+      scopeConfirmationDigest: reviewed.confirmation.scopeEffect?.digest,
+      idempotencyKey,
+    };
+    // The realtime port is not registered: the trash is applied, the operation stays pending.
+    const pending = await call('crowi_delete_page', args);
+    expect(pending.content[0].text).toContain('has not finished');
+    expect(pending.content[0].text).toContain(idempotencyKey);
+    expect(pending.structuredContent).toMatchObject({ outcome: 'pending', idempotency_key: idempotencyKey });
+
+    const defaults = operationsModule.createDefaultAuthorizationPorts;
+    jest.spyOn(operationsModule, 'createDefaultAuthorizationPorts').mockImplementation(() => ({ ...defaults(), invalidationPublisher: async () => undefined }));
+    await collectionOf('authorizationoperations').updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(0) } });
+    const finished = await call('crowi_delete_page', args);
+    expect(finished.isError).toBeFalsy();
+    expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ status: 'deleted' });
+  });
+});

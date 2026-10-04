@@ -16,7 +16,7 @@ import { assertOutboxAllowsContentSave, isWellFormedPendingEntry, PageHistoryOut
 import { mapWithConcurrency, RENAME_TREE_CONCURRENCY } from 'src/util/map-with-concurrency';
 import { escapeRegExp } from 'src/util/regex';
 import { type PopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
-import { type CreationReceipt, creationReceiptSchema, type PageAccessTransition, pageAccessTransitionSchema } from './access-components';
+import { type CreationReceipt, creationReceiptSchema, nullOrValue, type PageAccessTransition, pageAccessTransitionSchema } from './access-components';
 import { AuthorizationModelOperationalError, ensureCollectionAndIndexes, guarded } from './authorization-model-support';
 // Split into their own leaf module (feature-page-history-phase1-model) so
 // `page-history-event.ts` can depend on `GRANTS` without a page.ts <->
@@ -54,7 +54,7 @@ import {
   visiblePageGrantOr,
   visiblePageStatusOr,
 } from './page-visibility';
-import { PageWriteBoundaryError, registerRawPageModel } from './page-write-site';
+import { assertJointPageWriteContext, type JointPageWriteContext, jointPageBaseFilter, PageWriteBoundaryError, registerRawPageModel } from './page-write-site';
 import type { PrepareRevisionOptions, PrepareRevisionPage, RevisionDocument } from './revision';
 import { UserDocument } from './user';
 
@@ -281,6 +281,22 @@ export interface CreatePageOptions {
   format?: string;
   editVia?: string;
   contentType?: PageContentType;
+  /**
+   * RFC-0026 L-3: the typed adapter a joint path operation creates its redirect stub through. The stub is inserted
+   * with a fixed id (so an unknown answer is read back by that id) and with its pointer and authorization path
+   * initialized in the same insert: the source's original pointer and authorization path under model authority, no
+   * pointer and the vacated path under legacy authority. Only with `redirectTo` and the redirect-stub system creation.
+   */
+  redirectStub?: { stubId: Types.ObjectId; effectiveAccessPolicyId: Types.ObjectId | null; authorizationPath: string };
+}
+
+/**
+ * RFC-0026 L-1: what a trash or a restore pins when it resets the collab lineage under its own marker — the exact
+ * marker at N + 1 and the content base the move's child sealed (revision, current revision and epoch, each with raw
+ * presence). The reset and the epoch's base + 1 land in that one compare-and-set.
+ */
+export interface CollabLineageOwner {
+  context: JointPageWriteContext;
 }
 
 export type CreateDraftPageResult =
@@ -421,7 +437,9 @@ export interface PageModel extends Model<PageDocument> {
    * Page model, so reaching them here costs nothing.
    */
   invalidateLiveCollabDoc(pageId: Types.ObjectId | string, reason?: InvalidateReason): void;
-  purgeCollabLineage(pageId: Types.ObjectId | string): Promise<void>;
+  /** `undefined` when the best-effort reset (no owner) failed. */
+  purgeCollabLineage(pageId: Types.ObjectId | string): Promise<'written' | 'zero-match' | undefined>;
+  purgeCollabLineage(pageId: Types.ObjectId | string, owner: CollabLineageOwner): Promise<'written' | 'zero-match'>;
   pushToGrantedUsers(page, userData): any;
   pushRevision(context: PageContentWriteContext, newRevision: RevisionDocument, options?: PushRevisionOptions): Promise<CommittedContentPointerWrite>;
   /** The Page an accepted content write returns: its base row, the exact command set it sent and the Revision it saved. */
@@ -773,14 +791,26 @@ export default (crowi: Crowi) => {
    * only reclaims storage / limits how long deleted content is readable from
    * the append log (privacy). Best-effort: swallow + warn, never throw.
    */
-  async function purgeCollabLineage(pageId: Types.ObjectId | string): Promise<void> {
+  async function purgeCollabLineage(pageId: Types.ObjectId | string, owner?: CollabLineageOwner): Promise<'written' | 'zero-match' | undefined> {
     const PageYjsUpdate = crowi.model('PageYjsUpdate');
+    // The lifecycle-owner profile (a joint trash / restore): the Y.Doc reset and the epoch's sealed base + 1 in one
+    // compare-and-set pinned to the owning marker and the content base. Only the captured epoch's rows are removed,
+    // so an append that already carries the new epoch survives. Without an owner: the best-effort cleanup it always was.
+    if (owner) assertJointPageWriteContext(owner.context);
+    const base = owner ? (nullOrValue(owner.context.source.collabLifecycleVersion) ?? 0) : 0;
+    // A Page a path operation holds is only reset by that operation, through the owner variant.
+    const filter: Record<string, unknown> = owner ? jointPageBaseFilter(owner.context) : { _id: pageId, accessPolicyTransition: null };
+    const rows: Record<string, unknown> = owner
+      ? { pageId: owner.context.pageId, $or: [{ collabLifecycleVersion: { $lte: base } }, { collabLifecycleVersion: { $exists: false } }] }
+      : { pageId };
     try {
-      await Promise.all([
-        Page.updateOne({ _id: pageId }, { $set: { yjsState: null, yjsCheckpointAt: null } }).exec(),
-        PageYjsUpdate.deleteMany({ pageId }).exec(),
-      ]);
+      const written = await Page.updateOne(filter, {
+        $set: { yjsState: null, yjsCheckpointAt: null, ...(owner ? { collabLifecycleVersion: base + 1 } : {}) },
+      }).exec();
+      if (written.matchedCount === 1) await PageYjsUpdate.deleteMany(rows).exec();
+      return written.matchedCount === 1 ? 'written' : 'zero-match';
     } catch (err) {
+      if (owner) throw err;
       debug('purgeCollabLineage failed for page %s: %s', String(pageId), (err as Error)?.message ?? err);
     }
   }
@@ -1911,17 +1941,28 @@ export default (crowi: Crowi) => {
   // reachable from the path-moving command services. The bodies stay where
   // they are so they keep their `crowi` capture.
   pageSchema.statics.invalidateLiveCollabDoc = (pageId: Types.ObjectId | string, reason?: InvalidateReason) => invalidateLiveCollabDoc(pageId, reason);
-  pageSchema.statics.purgeCollabLineage = (pageId: Types.ObjectId | string) => purgeCollabLineage(pageId);
+  pageSchema.statics.purgeCollabLineage = (pageId: Types.ObjectId | string, owner?: CollabLineageOwner) => purgeCollabLineage(pageId, owner);
 
-  pageSchema.statics.updatePageProperty = function (page, updateData, options?: { advanceEpoch?: boolean }) {
+  pageSchema.statics.updatePageProperty = async function (page, updateData, options?: { advanceEpoch?: boolean }) {
     // RFC-0017 Phase 1 §D1/§D10 — a lifecycle caller (rename / soft delete /
-    // revert) folds the `collabLifecycleVersion` epoch `$inc` into THIS SAME
-    // `updateOne` so the field write and the epoch advance land atomically:
-    // there is no window where `path`/`status` is durable but the epoch
-    // hasn't moved yet (or vice versa). Callers that don't pass
-    // `advanceEpoch` (grant changes, metadata edits, …) are unaffected.
-    const update = options?.advanceEpoch ? { $set: updateData, $inc: { collabLifecycleVersion: 1 } } : { $set: updateData };
-    return Page.updateOne({ _id: page._id }, update);
+    // revert) folds the epoch advance into THIS SAME `updateOne` so the field
+    // write and the epoch land atomically. RFC-0026: the advance is the base it
+    // read + 1 as a literal, pinned to that base, so a write that raced it
+    // matches nothing instead of being counted twice; and no write lands on a
+    // Page an authorization or history transition holds.
+    const filter: Record<string, unknown> = { _id: page._id, redirectTo: null, accessPolicyTransition: null, historyTransition: null };
+    const set: Record<string, unknown> = { ...updateData };
+    if (options?.advanceEpoch) {
+      const row = await Page.collection.findOne({ _id: page._id }, { projection: { collabLifecycleVersion: 1 }, readPreference: 'primary' });
+      if (row === null) return { matchedCount: 0, modifiedCount: 0 };
+      const hasEpoch = Object.hasOwn(row, 'collabLifecycleVersion') && row.collabLifecycleVersion !== null;
+      const base = hasEpoch ? Number(row.collabLifecycleVersion) : 0;
+      filter.collabLifecycleVersion = hasEpoch ? base : { $in: [null] };
+      set.collabLifecycleVersion = base + 1;
+    }
+    const written = await Page.updateOne(filter, { $set: set });
+    if (options?.advanceEpoch && written.matchedCount !== 1) throw new Error('Page is being moved by another operation.');
+    return written;
   };
 
   // Instance method でいいのでは
@@ -2115,7 +2156,12 @@ export default (crowi: Crowi) => {
 
     const now = Date.now();
     const grantedUsers: Types.ObjectId[] = user ? [user._id] : [];
+    const stub = options.redirectStub;
+    if (stub && (redirectTo === null || creation.kind !== 'system' || creation.source !== 'redirect-stub')) {
+      throw new PageWriteBoundaryError('profile-violation');
+    }
     const newPage = await insertPage({
+      ...(stub ? { _id: stub.stubId, effectiveAccessPolicyId: stub.effectiveAccessPolicyId, authorizationPath: stub.authorizationPath } : {}),
       path,
       creator: user,
       lastUpdateUser: user,
@@ -2402,7 +2448,7 @@ export default (crowi: Crowi) => {
    * This is danger.
    */
   pageSchema.statics.completelyDeletePage = async function (pageData, user, options) {
-    // Delete Bookmarks, Attachments, Revisions, Pages and emit delete
+    // Delete the Page first, then everything that belongs to it.
     const Bookmark = crowi.model('Bookmark');
     const Attachment = crowi.model('Attachment');
     const Comment = crowi.model('Comment');
@@ -2416,20 +2462,15 @@ export default (crowi: Crowi) => {
 
     debug('Completely delete', pageData.path);
 
-    await Bookmark.removeBookmarksByPageId(pageId);
-    await Attachment.removeAttachmentsByPageId(pageId);
-    await Comment.removeCommentsByPageId(pageId);
-
     // RFC-0021 §5.1/§5.6, DC-5 — same aggregation discipline as
-    // `removePage` (see `attemptCleanupStep`/`throwIfCleanupIncomplete`),
-    // applied to this method's own outer steps. `removePageById` (below) can
-    // throw a `PageCleanupIncompleteError` even though the Page row IS
-    // gone (its own inner cleanup partially failed) — that must not skip
-    // THIS method's redirect-origin / Activity cleanup or the `delete`
-    // event, so it is folded in below rather than left to propagate. Any
-    // OTHER exception here means the Page row itself is not gone (the
-    // failure happened before `deletePageWithMode`'s own `Page.deleteOne`) — that
-    // still propagates immediately, and none of the steps below run.
+    // `removePage` (see `attemptCleanupStep`/`throwIfCleanupIncomplete`).
+    // `removePageById` can throw a `PageCleanupIncompleteError` even though
+    // the Page row IS gone (its own inner cleanup partially failed) — that
+    // must not skip THIS method's steps or the `delete` event, so it is
+    // folded in below rather than left to propagate. Any OTHER exception
+    // means the Page row itself is not gone — that propagates immediately,
+    // and none of the steps below run: a Page that is still there keeps
+    // every bookmark, attachment and comment it had (RFC-0026 D-4).
     const failures: CleanupFailures = { steps: [], causes: [] };
 
     try {
@@ -2448,6 +2489,9 @@ export default (crowi: Crowi) => {
       failures.causes.push(err);
     }
 
+    await attemptCleanupStep(failures, 'bookmarks', () => Bookmark.removeBookmarksByPageId(pageId));
+    await attemptCleanupStep(failures, 'attachments', () => Attachment.removeAttachmentsByPageId(pageId));
+    await attemptCleanupStep(failures, 'comments', () => Comment.removeCommentsByPageId(pageId));
     await attemptCleanupStep(failures, 'redirect-origin', () =>
       Page.removeRedirectOriginPageByPath(pageData.path, { mode: 'redirect_stub_cleanup', actor: user?._id ?? null }),
     );

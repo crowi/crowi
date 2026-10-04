@@ -3,7 +3,9 @@ import Debug from 'debug';
 import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
+import { nullOrValue } from 'src/models/access-components';
 import type { PageDeletionRecordDocument } from 'src/models/page-deletion-record';
+import { assertJointPageWriteContext, type JointPageWriteContext, jointPageBaseFilter } from 'src/models/page-write-site';
 import { purgePageHistoryEvents } from './purge';
 
 const debug = Debug('crowi:service:page-history:deletion');
@@ -28,7 +30,16 @@ export interface PageDeletionInput {
   path: string;
   actor: Types.ObjectId | null;
   mode: PageDeletionMode;
+  /**
+   * A joint path operation's delete: one exact row — the marker it owns, the sealed path, redirect target, pointer and
+   * content base — and nothing else. No record is written and nothing is cleaned here: the operation records its
+   * deletion record before and drives every collection's cleanup after the delete is adopted, each with its own progress.
+   */
+  exact?: JointPageWriteContext;
 }
+
+/** Whether an exact delete took the row: removed now, already gone (a resend after an unknown answer), or a row that is not the sealed one. */
+export type ExactDeleteOutcome = 'deleted' | 'absent' | 'mismatch';
 
 /**
  * Once `Page.deleteOne` commits, cleanup failures cannot roll the Page back.
@@ -51,7 +62,7 @@ export class PageCleanupIncompleteError extends Error {
   }
 }
 
-export async function deletePageWithMode(crowi: Crowi, input: PageDeletionInput, onPageDeleted?: () => void): Promise<void> {
+export async function deletePageWithMode(crowi: Crowi, input: PageDeletionInput, onPageDeleted?: () => void): Promise<ExactDeleteOutcome | undefined> {
   const Page = crowi.model('Page');
   const PageDeletionRecord = crowi.model('PageDeletionRecord');
   const PageYjsUpdate = crowi.model('PageYjsUpdate');
@@ -60,8 +71,10 @@ export async function deletePageWithMode(crowi: Crowi, input: PageDeletionInput,
   const Watcher = crowi.model('Watcher');
   const Like = crowi.model('Like');
   const Seen = crowi.model('Seen');
+  const context = input.exact;
+  if (context) assertJointPageWriteContext(context);
 
-  if (input.mode === 'user_hard_delete') {
+  if (!context && input.mode === 'user_hard_delete') {
     // Losing the Page without its evidence is irreversible. The opposite
     // crash direction intentionally leaves a detectable record beside a Page
     // that still exists.
@@ -74,11 +87,33 @@ export async function deletePageWithMode(crowi: Crowi, input: PageDeletionInput,
     });
   }
 
+  // Arm off: a Page another transition holds is never deleted out from under it — both transitions pinned null. A
+  // joint path operation's delete: one exact row, the marker it owns and the sealed path, redirect target, pointer
+  // and content base, and nothing else; no record and no cleanup here (the operation drives both with progress).
+  const filter: Record<string, unknown> = context
+    ? {
+        ...jointPageBaseFilter(context),
+        path: context.source.path,
+        redirectTo: context.source.redirectTo,
+        status: nullOrValue(context.source.status),
+        effectiveAccessPolicyId: nullOrValue(context.source.effectiveAccessPolicyId),
+      }
+    : { _id: input.pageId, accessPolicyTransition: null, historyTransition: null };
+  let removed: { deletedCount: number };
   try {
-    await Page.deleteOne({ _id: input.pageId });
+    removed = await Page.deleteOne(filter);
   } catch (err) {
     debug('Page.deleteOne failed for page %s', String(input.pageId));
     throw err;
+  }
+  if (removed.deletedCount !== 1) {
+    // An unknown answer is read back by the same id: gone is adopted; a row that is still there was not deleted.
+    const still = await Page.collection.findOne({ _id: input.pageId }, { projection: { _id: 1 }, readPreference: 'primary' });
+    if (context) return still === null ? 'absent' : 'mismatch';
+    if (still !== null) throw new Error('This page is being moved by another operation.');
+  } else if (context) {
+    onPageDeleted?.();
+    return 'deleted';
   }
   onPageDeleted?.();
   // These three are kept out of the steps[]/causes[] aggregation below on
@@ -116,6 +151,88 @@ export async function deletePageWithMode(crowi: Crowi, input: PageDeletionInput,
   if (steps.length > 0) {
     throw new PageCleanupIncompleteError(input.pageId, steps, { cause: causes.length === 1 ? causes[0] : causes });
   }
+  return undefined;
+}
+
+/**
+ * D-4: the deletion record of a hard delete, written once under a fixed id before the root is deleted. A resend that
+ * finds the id taken treats it as written; the operation's own progress, not the record, says it was written, so an
+ * administrator who erased it afterwards does not see it come back.
+ */
+export async function ensurePageDeletionRecord(
+  crowi: Crowi,
+  input: { recordId: Types.ObjectId; pageId: Types.ObjectId; path: string; actor: Types.ObjectId | null },
+): Promise<void> {
+  try {
+    await crowi.model('PageDeletionRecord').create({
+      _id: input.recordId,
+      pageId: input.pageId,
+      path: input.path,
+      actor: input.actor,
+      deletedAt: new Date(),
+      mode: 'user_hard_delete',
+    });
+  } catch (err) {
+    if ((err as { code?: number }).code !== 11000) throw err;
+  }
+}
+
+/** The collections a deleted Page's rows live in, in the order a joint delete cleans them. */
+export const PAGE_RELATION_CLEANUP_STEPS = [
+  'bookmarks',
+  'attachments',
+  'comments',
+  'revisions',
+  'history-events',
+  'yjs-updates',
+  'backlinks',
+  'watchers',
+  'likes',
+  'seens',
+  'activities',
+  'shares',
+] as const;
+export type PageRelationCleanupStep = (typeof PAGE_RELATION_CLEANUP_STEPS)[number];
+
+/**
+ * D-5: remove the rows that belong to a Page whose delete was adopted, one collection at a time, skipping the ones
+ * already done. Each finished step is reported to `record` before the next starts, so a stop resumes at the first step
+ * not recorded. A failed step stays undone and the rest still run; nothing is bounded by a row count.
+ */
+export async function cleanupDeletedPageRelations(
+  crowi: Crowi,
+  input: { pageId: Types.ObjectId; done: readonly string[]; record: (step: PageRelationCleanupStep) => Promise<void> },
+): Promise<{ complete: boolean; failed: PageRelationCleanupStep[] }> {
+  const { pageId } = input;
+  const run: Record<PageRelationCleanupStep, () => Promise<unknown>> = {
+    bookmarks: () => crowi.model('Bookmark').removeBookmarksByPageId(pageId),
+    attachments: async () => {
+      const remaining = await crowi.model('Attachment').removeAttachmentsDurablyByPageId(pageId);
+      if (remaining > 0) throw new Error('attachment storage removal incomplete');
+    },
+    comments: () => crowi.model('Comment').removeCommentsByPageId(pageId),
+    revisions: () => crowi.model('Revision').removeRevisionsByPageId(pageId),
+    'history-events': () => purgePageHistoryEvents(crowi, pageId),
+    'yjs-updates': () => crowi.model('PageYjsUpdate').deleteMany({ pageId }).exec(),
+    backlinks: () => crowi.model('Backlink').removeByPageIdForHardDelete(pageId),
+    watchers: () => crowi.model('Watcher').removeByPageId(pageId),
+    likes: () => crowi.model('Like').removeByPageId(pageId),
+    seens: () => crowi.model('Seen').removeByPageId(pageId),
+    activities: () => crowi.model('Activity').removeByPage(pageId),
+    shares: () => crowi.model('Share').deleteByPageId(pageId),
+  };
+  const failed: PageRelationCleanupStep[] = [];
+  for (const step of PAGE_RELATION_CLEANUP_STEPS) {
+    if (input.done.includes(step)) continue;
+    try {
+      await run[step]();
+      await input.record(step);
+    } catch (err) {
+      debug('%s cleanup failed for page %s: %s', step, String(pageId), (err as Error)?.message ?? err);
+      failed.push(step);
+    }
+  }
+  return { complete: failed.length === 0, failed };
 }
 
 const toView = (record: PageDeletionRecordDocument): PageDeletionRecord => ({

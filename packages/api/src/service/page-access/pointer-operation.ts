@@ -25,7 +25,7 @@ import {
   type StructuralTarget,
   scanRegion,
 } from './anchor-resolver';
-import type { AuthorizationOperationPorts, DurableIntentEvidence, DurableIntentEvidenceInspector } from './authorization-operation-types';
+import type { AuthorizationOperationPorts, DurableIntentEvidence, DurableIntentEvidenceInspector, LeaseRenewer } from './authorization-operation-types';
 import {
   type AuthorizationOperationDispatcher,
   type AuthorizationOperationResumer,
@@ -58,6 +58,7 @@ import {
   markerOwnedBy,
   type PageTransitionFinal,
   type PageTransitionIntent,
+  type PageTransitionKind,
   readPageTransitionIntent,
   setPageAccessTransition,
   writePageUnderAccessTransition,
@@ -225,28 +226,71 @@ export const pointerTargetDigest = (input: { mode: string; anchorPageId: Types.O
 // Extensions (spec-b connects the path moves here)
 // ---------------------------------------------------------------------------------------------
 
+/** One Page an extension operation marked, as the coordinator hands it over: its marker and its current evidence. */
+export interface ExtensionMarkedPage {
+  pageId: Types.ObjectId;
+  evidence: PageVersionEvidence;
+  marker: PageAccessTransition;
+}
+
+/** A refusal an extension reports before any final was written. `details` go to the first response only. */
+export type ExtensionRefusal = { ok: false; code: string; details?: { digest?: string; reason?: string } };
+
 /**
  * A hierarchy operation that plugs into the coordinator under its own `mode`: it says which members its region has,
  * what each ends at, and what must hold before and after the domain closes. The coordinator owns the gate, the
- * markers, the latch, the strict barrier, the release and the terminal; an extension never writes a marker itself.
+ * markers, the latch, the strict barrier, the release and the terminal; an extension never decides when a marker
+ * goes, only how one Page it marked is written and released.
+ *
+ * An extension intent carries a `hierarchy` transition and no fixed target policy: each marked Page's final is the
+ * extension's `finalOf`, computed from the rule its intent fixed and the Page's own marker (its sealed source), so a
+ * resume after any step arrives at the same final.
  */
 export interface HierarchyOperationExtension {
   readonly mode: string;
+  /** The marker kind every marker of this mode carries. */
+  readonly markerKind: PageTransitionKind;
   validate(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<{ ok: true } | { ok: false; code: string }>;
+  /**
+   * Re-check what the request was accepted on: under the gate before the first marker (`before-mark`), and once the
+   * region is marked, before anything is written (`after-mark`). A refusal there ends the operation unapplied.
+   */
+  recheck(
+    crowi: Crowi,
+    operation: AuthorizationOperationDocument,
+    phase: 'before-mark' | 'after-mark',
+  ): Promise<{ ok: true } | ExtensionRefusal | { ok: 'wait' }>;
   scan(
     crowi: Crowi,
     operation: AuthorizationOperationDocument,
     after: Types.ObjectId | null,
   ): Promise<{ members: RegionMember[]; next: Types.ObjectId | null }>;
   prepare(crowi: Crowi, operation: AuthorizationOperationDocument, member: RegionMember): Promise<PageTransitionFinal | null>;
+  /** The fixed final of one marked Page, from the intent's rule and the Page's sealed source; null when it cannot say. */
+  finalOf(crowi: Crowi, operation: AuthorizationOperationDocument, page: ExtensionMarkedPage): Promise<PageTransitionFinal | null>;
   apply(
     crowi: Crowi,
     operation: AuthorizationOperationDocument,
-    member: { pageId: Types.ObjectId; marker: PageAccessTransition; final: PageTransitionFinal },
-  ): Promise<'written' | 'already' | 'conflict'>;
+    member: { pageId: Types.ObjectId; marker: PageAccessTransition; final: PageTransitionFinal; evidence: PageVersionEvidence; renew: LeaseRenewer },
+  ): Promise<'written' | 'already' | 'conflict' | 'pending' | 'lease-lost'>;
   settled(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<boolean>;
   beforeClear(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<'ok' | 'pending'>;
+  /** Release one Page this operation marked, at its final: its marker goes at N + 2, with whatever history entry the Page carries. */
+  release(
+    crowi: Crowi,
+    operation: AuthorizationOperationDocument,
+    page: ExtensionMarkedPage & { final: PageTransitionFinal; renew: LeaseRenewer },
+  ): Promise<'released' | 'pending' | 'conflict' | 'lease-lost'>;
+  /** Give back one marker of an operation that applied nothing, at its source. */
+  abandon(
+    crowi: Crowi,
+    operation: AuthorizationOperationDocument,
+    page: ExtensionMarkedPage,
+    renew?: LeaseRenewer,
+  ): Promise<'cleared' | 'mismatch' | 'lease-lost'>;
   cleanup(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<'done' | 'pending'>;
+  /** The success result the operation terminates with. */
+  result(operation: AuthorizationOperationDocument): Record<string, unknown>;
 }
 
 const extensions = new Map<string, HierarchyOperationExtension>();
@@ -257,10 +301,85 @@ export function registerHierarchyOperationExtension(extension: HierarchyOperatio
   extensions.set(extension.mode, extension);
 }
 
+/** Test seam: disconnect an extension so a test can observe the unregistered build. Refuses to run outside a test process. */
+export function unregisterHierarchyOperationExtensionForTests(mode: string): void {
+  if (process.env.NODE_ENV !== 'test') throw new Error('unregisterHierarchyOperationExtensionForTests is only available under test');
+  extensions.delete(mode);
+}
+
+/** The extension registered for a stored operation's mode, if any. */
+export const extensionOf = (operation: Pick<AuthorizationOperationDocument, 'intent'>): HierarchyOperationExtension | null => {
+  const intent = operation.intent;
+  return isRecord(intent) && typeof intent.mode === 'string' ? (extensions.get(intent.mode) ?? null) : null;
+};
+
 export const isHierarchyExtensionRegistered = (mode: string): boolean => extensions.has(mode);
 
 /** Whether the coordinator can drive `mode`: a core mode or a registered extension. */
 export const isPointerOperationModeKnown = (mode: string): boolean => isCoreMode(mode) || extensions.has(mode);
+
+// ---------------------------------------------------------------------------------------------
+// Extension intents
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * What an extension operation fixes for the coordinator: its transition, who runs it, and the one policy head it
+ * may publish (a move that keeps the root's own grants installs them as the root's snapshot). Everything else —
+ * which Pages it marks and what each ends at — is the extension's own rule.
+ */
+export interface ExtensionOperationIntent {
+  command: string;
+  mode: string;
+  transition: PageTransitionIntent;
+  /** The Page a published head is scoped to; null when the operation publishes nothing. */
+  anchorPageId: Types.ObjectId | null;
+  publish: PointerOperationIntent['publish'];
+  confirmation: OperationConfirmation;
+  actorId: Types.ObjectId;
+  source: string;
+}
+
+/** Read an extension operation's intent; `null` when anything it needs is missing or malformed. */
+export function readExtensionOperationIntent(
+  operation: Pick<AuthorizationOperationDocument, 'intent' | 'command'>,
+  extension: HierarchyOperationExtension,
+): ExtensionOperationIntent | null {
+  const intent = operation.intent;
+  if (!isRecord(intent) || intent.mode !== extension.mode) return null;
+  const transition = readPageTransitionIntent({ intent });
+  if (!transition || transition.kind !== extension.markerKind || transition.region.kind !== 'path-prefix') return null;
+  const pointer = intent.pointer;
+  if (!isRecord(pointer)) return null;
+  const actorId = idOf(pointer.actorId);
+  const confirmation = readIntentConfirmation(intent.confirmation);
+  if (!actorId || !confirmation) return null;
+  const anchorPageId = pointer.anchorPageId === null || pointer.anchorPageId === undefined ? null : idOf(pointer.anchorPageId);
+  if (pointer.anchorPageId != null && !anchorPageId) return null;
+  let publish: PointerOperationIntent['publish'] = null;
+  if (isRecord(intent.policy)) {
+    const policyId = idOf(intent.policy.policyId);
+    const policyRevision = hexOrNull(intent.policy.policyRevision);
+    const bindings = readIntentBindings(intent.bindings);
+    if (!policyId || !policyRevision || !bindings || !anchorPageId) return null;
+    publish = {
+      policyId,
+      policyRevision,
+      expectedHeadRevision: hexOrNull(intent.policy.expectedHeadRevision),
+      newPolicy: pointer.newPolicy === true,
+      bindings,
+    };
+  }
+  return {
+    command: operation.command,
+    mode: extension.mode,
+    transition,
+    anchorPageId,
+    publish,
+    confirmation,
+    actorId,
+    source: typeof pointer.source === 'string' ? pointer.source : 'system',
+  };
+}
 
 // ---------------------------------------------------------------------------------------------
 // Markers of this operation
@@ -313,17 +432,19 @@ const coreFinal = (intent: PointerOperationIntent, path: string): PageTransition
  * operation to resume. After the latch every remaining marker must hold its final value.
  */
 export const inspectPointerOperationEvidence: DurableIntentEvidenceInspector = async (crowi, operation): Promise<DurableIntentEvidence> => {
-  const intent = readPointerOperationIntent(operation);
-  if (!intent) return { kind: 'indeterminate', code: 'corrupt-evidence' };
+  const extension = extensionOf(operation);
+  const coreIntent = extension ? null : readPointerOperationIntent(operation);
+  if (extension ? !readExtensionOperationIntent(operation, extension) : !coreIntent) return { kind: 'indeterminate', code: 'corrupt-evidence' };
   const progress = readOperationProgress(operation);
   const marked = await loadMarkedPages(crowi, operation._id);
   if (progress.domainApplied !== true) {
     if (marked.length > 0) return { kind: 'prepared-only' };
     return progress.applyStarted === true ? { kind: 'indeterminate', code: 'corrupt-evidence' } : { kind: 'absent' };
   }
-  for (const { evidence, marker } of marked) {
-    if (classifyMarkedPage(evidence, marker, 'pointer', coreFinal(intent, evidence.path)) !== 'final')
-      return { kind: 'indeterminate', code: 'corrupt-evidence' };
+  for (const page of marked) {
+    const kind = extension ? extension.markerKind : 'pointer';
+    const final = extension ? await extension.finalOf(crowi, operation, page) : coreFinal(coreIntent as PointerOperationIntent, page.evidence.path);
+    if (!final || classifyMarkedPage(page.evidence, page.marker, kind, final) !== 'final') return { kind: 'indeterminate', code: 'corrupt-evidence' };
   }
   return { kind: 'applied-current' };
 };
@@ -336,14 +457,21 @@ type Step = { kind: 'continue' } | { kind: 'stop'; outcome: ResumeOutcome };
 const CONTINUE: Step = { kind: 'continue' };
 const stop = (outcome: ResumeOutcome): Step => ({ kind: 'stop', outcome });
 
+/** The intent an execution runs: a core pointer mode, or a registered extension with its own rule. */
+type CoordinatorIntent =
+  | ({ extension: null } & PointerOperationIntent)
+  | ({ extension: HierarchyOperationExtension } & ExtensionOperationIntent & { anchorPath: null; historyAction: null });
+
 interface Execution {
   handle: OperationHandle;
   context: DispatchContext;
-  intent: PointerOperationIntent;
+  intent: CoordinatorIntent;
   permit: FreshStartPermit | null;
   /** The first response's details of a refusal: never stored, never replayed. */
   details: { digest?: string; reason?: string } | null;
 }
+
+const markerKindOf = (exec: Execution): PageTransitionKind => (exec.intent.extension ? exec.intent.extension.markerKind : 'pointer');
 
 async function stopForRecovery(exec: Execution, code: string, pageId?: Types.ObjectId): Promise<Step> {
   const marked = await requireRecovery(exec.handle, code, pageId ? { pageId } : {});
@@ -384,21 +512,27 @@ async function failBeforeMarkers(exec: Execution, code: string, details?: { dige
 }
 
 /** Give back every marker of this operation at its source, then refuse. Only before any final was written. */
-async function abandonMarkers(exec: Execution, code: string): Promise<Step> {
+async function abandonMarkers(exec: Execution, code: string, details?: { digest?: string; reason?: string }): Promise<Step> {
   const { handle, intent } = exec;
-  for (const { pageId, marker } of await loadMarkedPages(handle.crowi, handle.id)) {
+  for (const page of await loadMarkedPages(handle.crowi, handle.id)) {
+    if (intent.extension) {
+      const given = await intent.extension.abandon(handle.crowi, handle.operation, page, () => renewOperation(handle));
+      if (given === 'lease-lost') return stop('lease-lost');
+      if (given !== 'cleared') return stopForRecovery(exec, 'marker-source-mismatch', page.pageId);
+      continue;
+    }
     const cleared = await clearPageAccessTransition(handle.crowi, {
-      pageId,
-      marker,
+      pageId: page.pageId,
+      marker: page.marker,
       targetDigest: intent.transition.targetDigest,
       kind: 'pointer',
       mode: 'never-applied',
       renew: () => renewOperation(handle),
     });
     if (cleared.kind === 'lease-lost') return stop('lease-lost');
-    if (cleared.kind !== 'cleared') return stopForRecovery(exec, 'marker-source-mismatch', pageId);
+    if (cleared.kind !== 'cleared') return stopForRecovery(exec, 'marker-source-mismatch', page.pageId);
   }
-  return failBeforeMarkers(exec, code);
+  return failBeforeMarkers(exec, code, details);
 }
 
 /** O-1: take the gate, or wait. A gate this operation already holds is kept. */
@@ -415,6 +549,14 @@ async function holdGate(exec: Execution): Promise<Step> {
 async function recheckExpected(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
   const crowi = handle.crowi;
+  if (intent.extension) {
+    if (handle.progress.extensionSealed === true) return CONTINUE;
+    const checked = await intent.extension.recheck(crowi, handle.operation, 'before-mark');
+    if (checked.ok === 'wait') return stop('pending');
+    if (!checked.ok) return failBeforeMarkers(exec, checked.code, checked.details);
+    // The extension sealed what it was accepted on under the gate; a resume never seals again.
+    return (await advanceOperationProgress(handle, { extensionSealed: true })) === 'recorded' ? CONTINUE : stop('lease-lost');
+  }
   let page: PageVersionEvidence | null;
   try {
     page = await loadRawPageVersionEvidence(crowi, intent.anchorPageId);
@@ -466,7 +608,7 @@ async function recheckExpected(exec: Execution): Promise<Step> {
 async function prepareSnapshot(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
   const publish = intent.publish;
-  if (!publish) return CONTINUE;
+  if (!publish || !intent.anchorPageId) return CONTINUE;
   const validation = await validatePageAccessBindings(handle.crowi, publish.bindings);
   if (validation.kind !== 'ok') return failBeforeMarkers(exec, 'validation-error');
   if (exec.permit) consumeFreshStartPermit(exec.permit);
@@ -490,7 +632,7 @@ async function prepareSnapshot(exec: Execution): Promise<Step> {
 /** A removal's confirmation: the inherited source must keep an actionable manager, or the caller confirmed exactly its digest. */
 async function checkRemovalConfirmation(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
-  if (intent.mode !== 'remove') return CONTINUE;
+  if (intent.extension || intent.mode !== 'remove') return CONTINUE;
   const head = await readCurrentPolicy(handle.crowi, intent.targetPolicyId);
   if (!head) return failBeforeMarkers(exec, 'policy-revision-stale');
   const bindings = await readVerifiedBindings(handle.crowi, head);
@@ -505,8 +647,7 @@ async function checkRemovalConfirmation(exec: Execution): Promise<Step> {
 /** The members a core mode marks: the region of the anchor without other anchors' subtrees, or the one Page of a re-point. */
 async function scanMembers(exec: Execution, after: Types.ObjectId | null): Promise<{ members: RegionMember[]; next: Types.ObjectId | null }> {
   const { handle, intent } = exec;
-  const extension = extensions.get(intent.mode);
-  if (extension) return extension.scan(handle.crowi, handle.operation, after);
+  if (intent.extension) return intent.extension.scan(handle.crowi, handle.operation, after);
   if (intent.mode === 'repoint-one') {
     if (after) return { members: [], next: null };
     return {
@@ -528,7 +669,7 @@ async function markRegion(exec: Execution): Promise<Step> {
       const batch = await scanMembers(exec, after);
       for (const member of batch.members) {
         if ((await renewOperation(handle)) === 'lease-lost') return stop('lease-lost');
-        if (member.kind === 'page' && !member.effectiveAccessPolicyId && !extensions.has(intent.mode)) {
+        if (member.kind === 'page' && !member.effectiveAccessPolicyId && !intent.extension) {
           // A member without a pointer under model authority cannot be re-pointed safely: the region needs repair.
           return stopForRecovery(exec, 'region-pointer-missing', member._id);
         }
@@ -542,7 +683,7 @@ async function markRegion(exec: Execution): Promise<Step> {
         }
         const set = await setPageAccessTransition(handle.crowi, {
           operationId: handle.id,
-          kind: 'pointer',
+          kind: markerKindOf(exec),
           targetDigest: intent.transition.targetDigest,
           pageId: member._id,
         });
@@ -574,6 +715,13 @@ async function markRegion(exec: Execution): Promise<Step> {
 /** R-3 under the gate: the actor holds MANAGE over every pre-change policy (or legacy ACL) of what this operation marked. */
 async function recheckStructure(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
+  if (intent.extension) {
+    // An extension decides its own structural targets (the policies its moves change, the stubs it removes) and the
+    // set it previewed; every refusal here gives back what was marked.
+    const checked = await intent.extension.recheck(handle.crowi, handle.operation, 'after-mark');
+    if (checked.ok === 'wait') return stop('pending');
+    return checked.ok ? CONTINUE : abandonMarkers(exec, checked.code, checked.details);
+  }
   const marked = await loadMarkedPages(handle.crowi, handle.id);
   const targets: StructuralTarget[] = [];
   const heads = new Map<string, PolicySnapshotHead>();
@@ -633,7 +781,7 @@ export async function readPreparedPolicySnapshotRef(
 async function publishHead(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
   const publish = intent.publish;
-  if (!publish || handle.progress.headPublished === true) return CONTINUE;
+  if (!publish || !intent.anchorPageId || handle.progress.headPublished === true) return CONTINUE;
   if ((await renewOperation(handle)) === 'lease-lost') return stop('lease-lost');
   const ref = await readPreparedPolicySnapshotRef(handle.crowi, {
     policyId: publish.policyId,
@@ -661,15 +809,33 @@ async function publishHead(exec: Execution): Promise<Step> {
   return recorded === 'recorded' ? CONTINUE : stop('lease-lost');
 }
 
-const finalOf = (exec: Execution, page: MarkedPage): PageTransitionFinal => coreFinal(exec.intent, page.evidence.path);
+/** The fixed final of one marked Page: the core rule, or the extension's own. `null` when the extension cannot say. */
+const finalOf = async (exec: Execution, page: MarkedPage): Promise<PageTransitionFinal | null> =>
+  exec.intent.extension ? exec.intent.extension.finalOf(exec.handle.crowi, exec.handle.operation, page) : coreFinal(exec.intent, page.evidence.path);
 
-/** Write every marked Page's fixed final under its marker. */
+/** Write every marked Page's fixed final under its marker. An extension writes through its own `apply`. */
 async function applyFinals(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
+  const kind = markerKindOf(exec);
   for (const page of await loadMarkedPages(handle.crowi, handle.id)) {
-    if (!markerFenceMatches(page.marker, { kind: 'pointer', targetDigest: intent.transition.targetDigest, pageId: page.pageId }))
+    if (!markerFenceMatches(page.marker, { kind, targetDigest: intent.transition.targetDigest, pageId: page.pageId }))
       return stopForRecovery(exec, 'marker-conflict', page.pageId);
-    const final = finalOf(exec, page);
+    const final = await finalOf(exec, page);
+    if (!final) return stopForRecovery(exec, 'marker-final-unknown', page.pageId);
+    if (intent.extension) {
+      if (exec.permit) consumeFreshStartPermit(exec.permit);
+      const applied = await intent.extension.apply(handle.crowi, handle.operation, {
+        pageId: page.pageId,
+        marker: page.marker,
+        final,
+        evidence: page.evidence,
+        renew: () => renewOperation(handle),
+      });
+      if (applied === 'lease-lost') return stop('lease-lost');
+      if (applied === 'pending') return stop('pending');
+      if (applied === 'conflict') return stopForRecovery(exec, 'marker-source-mismatch', page.pageId);
+      continue;
+    }
     const state = classifyMarkedPage(page.evidence, page.marker, 'pointer', final);
     if (state === 'final') continue;
     if (state === 'diverged') return stopForRecovery(exec, 'marker-value-diverged', page.pageId);
@@ -686,8 +852,8 @@ async function applyFinals(exec: Execution): Promise<Step> {
   }
   // The latch: every marked Page holds its final; only then may anything after it run.
   for (const page of await loadMarkedPages(handle.crowi, handle.id)) {
-    if (classifyMarkedPage(page.evidence, page.marker, 'pointer', finalOf(exec, page)) !== 'final')
-      return stopForRecovery(exec, 'marker-value-diverged', page.pageId);
+    const final = await finalOf(exec, page);
+    if (!final || classifyMarkedPage(page.evidence, page.marker, kind, final) !== 'final') return stopForRecovery(exec, 'marker-value-diverged', page.pageId);
   }
   const recorded = await advanceOperationProgress(handle, { firstDurableStep: true, domainApplied: true });
   return recorded === 'recorded' ? CONTINUE : stop('lease-lost');
@@ -697,8 +863,7 @@ async function applyFinals(exec: Execution): Promise<Step> {
 async function closeDomain(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
   if (handle.progress.domainClosed !== true) {
-    const extension = extensions.get(intent.mode);
-    if (extension && !(await extension.settled(handle.crowi, handle.operation))) return stop('pending');
+    if (intent.extension && !(await intent.extension.settled(handle.crowi, handle.operation))) return stop('pending');
     if ((await advanceOperationProgress(handle, { domainClosed: true })) === 'lease-lost') return stop('lease-lost');
   }
   return (await releaseGate(exec)) === 'released' ? CONTINUE : stop('lease-lost');
@@ -722,11 +887,19 @@ async function strictBarrier(exec: Execution): Promise<Step> {
 /** Release every marker at N + 2. The anchor's release carries its history entry in the same write (S-3). */
 async function releaseMarkers(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
-  const extension = extensions.get(intent.mode);
+  const extension = intent.extension;
   if (extension && (await extension.beforeClear(handle.crowi, handle.operation)) === 'pending') return stop('pending');
   for (const page of await loadMarkedPages(handle.crowi, handle.id)) {
-    const final = finalOf(exec, page);
+    const final = await finalOf(exec, page);
+    if (!final) return stopForRecovery(exec, 'marker-final-unknown', page.pageId);
     if ((await renewOperation(handle)) === 'lease-lost') return stop('lease-lost');
+    if (extension) {
+      const released = await extension.release(handle.crowi, handle.operation, { ...page, final, renew: () => renewOperation(handle) });
+      if (released === 'lease-lost') return stop('lease-lost');
+      if (released === 'pending') return stop('pending');
+      if (released === 'conflict') return stopForRecovery(exec, 'marker-source-mismatch', page.pageId);
+      continue;
+    }
     if (page.pageId.equals(intent.anchorPageId) && intent.historyAction) {
       const recorded = await runPageEventCommand(handle.crowi, {
         pageId: page.pageId,
@@ -770,6 +943,7 @@ async function releaseMarkers(exec: Execution): Promise<Step> {
 
 function successResult(exec: Execution): Record<string, unknown> {
   const { intent, handle } = exec;
+  if (intent.extension) return intent.extension.result(handle.operation);
   return {
     kind: 'applied',
     operationId: objectIdHex(handle.id),
@@ -819,6 +993,20 @@ async function execute(exec: Execution): Promise<ResumeOutcome> {
 
 export type PointerExecution = { outcome: ResumeOutcome; details: { digest?: string; reason?: string } | null };
 
+/** The intent an execution runs, or the code an unreadable one fails with. A mode nothing registered is not read at all. */
+function readCoordinatorIntent(operation: AuthorizationOperationDocument): CoordinatorIntent | { invalid: string } | 'unknown-mode' {
+  const intent = operation.intent;
+  const mode = isRecord(intent) && typeof intent.mode === 'string' ? intent.mode : null;
+  if (mode !== null && !isPointerOperationModeKnown(mode)) return 'unknown-mode';
+  const extension = extensionOf(operation);
+  if (extension) {
+    const read = readExtensionOperationIntent(operation, extension);
+    return read ? { ...read, extension, anchorPath: null, historyAction: null } : { invalid: 'pointer-intent-invalid' };
+  }
+  const core = readPointerOperationIntent(operation);
+  return core ? { ...core, extension: null } : { invalid: 'pointer-intent-invalid' };
+}
+
 async function run(
   crowi: Crowi,
   operation: AuthorizationOperationDocument,
@@ -826,21 +1014,21 @@ async function run(
   context: DispatchContext | undefined,
   permit: FreshStartPermit | null,
 ): Promise<PointerExecution> {
-  const intent = readPointerOperationIntent(operation);
+  const intent = readCoordinatorIntent(operation);
+  // An extension mode this build has not registered stays pending: nothing here knows what it would write.
+  if (intent === 'unknown-mode') return { outcome: 'pending', details: null };
   const common = parseCommonIntent(operation.intent);
-  if (!intent || !common.ok) {
+  if ('invalid' in intent || !common.ok) {
     const failed = await failAuthorizationOperationInvalidIntent(
       crowi,
       operation,
       token,
-      !intent ? 'pointer-intent-invalid' : common.ok ? 'intent-invalid' : common.code,
+      'invalid' in intent ? intent.invalid : common.ok ? 'intent-invalid' : common.code,
     );
     return { outcome: failed === 'failed' ? 'failed' : 'lease-lost', details: null };
   }
-  if (!isPointerOperationModeKnown(intent.mode)) return { outcome: 'pending', details: null };
-  const extension = extensions.get(intent.mode);
-  if (extension) {
-    const valid = await extension.validate(crowi, operation);
+  if (intent.extension) {
+    const valid = await intent.extension.validate(crowi, operation);
     if (!valid.ok) {
       const failed = await failAuthorizationOperationInvalidIntent(crowi, operation, token, valid.code);
       return { outcome: failed === 'failed' ? 'failed' : 'lease-lost', details: null };
@@ -929,20 +1117,23 @@ export async function finalizeTerminalGateHolder(crowi: Crowi): Promise<Terminal
   if (!gate.operationId) return 'none';
   const holder = await readAuthorizationOperationPrimary(crowi, gate.operationId);
   if (!holder || holder.state === 'pending') return 'kept';
-  const intent = readPointerOperationIntent(holder);
-  if (!intent) return 'kept';
+  const intent = readCoordinatorIntent(holder);
+  if (intent === 'unknown-mode' || 'invalid' in intent) return 'kept';
   const progress = readOperationProgress(holder);
   const marked = await loadMarkedPages(crowi, holder._id);
   if (holder.state === 'succeeded') {
     if (marked.length > 0 || progress.strictDone !== true) return 'kept';
-    const extension = extensions.get(intent.mode);
-    if (extension && !(await extension.settled(crowi, holder))) return 'kept';
+    if (intent.extension && !(await intent.extension.settled(crowi, holder))) return 'kept';
   } else {
     if (progress.domainApplied === true || progress.headPublished === true) return 'kept';
-    for (const { pageId, marker } of marked) {
+    for (const page of marked) {
+      if (intent.extension) {
+        if ((await intent.extension.abandon(crowi, holder, page)) !== 'cleared') return 'kept';
+        continue;
+      }
       const cleared = await clearPageAccessTransition(crowi, {
-        pageId,
-        marker,
+        pageId: page.pageId,
+        marker: page.marker,
         targetDigest: intent.transition.targetDigest,
         kind: 'pointer',
         mode: 'never-applied',

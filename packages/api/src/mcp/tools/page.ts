@@ -58,6 +58,35 @@ const GetRevisionShape = {
   id: z.string().describe('The revision id to fetch (the `revision._id`).'),
 };
 
+/**
+ * RFC-0026 E-5 — what every path-operation tool also takes: a dry-run `preview`, the confirmations a model-authority
+ * execute needs (named like the HTTP fields), and an optional `idempotencyKey` (one is made up when omitted and
+ * returned with a pending answer, so the same call can be sent again).
+ */
+const HierarchyToolFields = {
+  preview: z
+    .boolean()
+    .optional()
+    .describe(
+      'When true, only preview the operation (nothing is changed): returns what it would do, and under page-level permissions the previewToken and confirmations to execute it.',
+    ),
+  previewToken: z.string().optional().describe('The previewToken a preview returned. Required to execute when the preview returned one.'),
+  scopeConfirmationDigest: z.string().optional().describe("The preview's `confirmation.scopeEffect.digest`, confirming the permission change it reported."),
+  confirmDestructive: z
+    .boolean()
+    .optional()
+    .describe("Set with `confirmationDigest` / `confirmationReason` when the preview's `confirmation.destructive` asks for it."),
+  confirmationDigest: z.string().optional(),
+  confirmationReason: z.enum(['no-actionable-manager', 'predecessor-unreadable', 'root-everyone-lowered']).optional(),
+  idempotencyKey: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{16,128}$/)
+    .optional()
+    .describe(
+      'Idempotency-Key for this request. Send the same key with the same arguments to continue a pending operation. A new one is made up when omitted.',
+    ),
+};
+
 /** `crowi_delete_page` — same shape as `contracts/page.ts` DeletePageRequestSchema. */
 const DeletePageShape = {
   page_id: z.string().describe('The page id to delete.'),
@@ -66,11 +95,13 @@ const DeletePageShape = {
     .optional()
     .describe('Latest known revision id for optimistic-lock; recommended to avoid deleting a page edited since you last read it.'),
   completely: z.boolean().optional().describe('When true, hard-delete (skip trash). Defaults to a soft delete into /trash.'),
+  ...HierarchyToolFields,
 };
 
 /** `crowi_revert_page` — restore a soft-deleted page from trash. */
 const RevertPageShape = {
   page_id: z.string().describe('The id of the soft-deleted (trash) page to restore.'),
+  ...HierarchyToolFields,
 };
 
 /**
@@ -137,7 +168,50 @@ const routeCreateVariant: NonNullable<ToolDescriptor['routeFrom']> = (args) => {
     : { method: 'DELETE', path: '/pages/{cancelCreationPageId}/creation' };
 };
 
+/** E-5: the key (and no other dry-run field) leaves the body as the `Idempotency-Key` header. */
+const requestFromIdempotencyKey: NonNullable<ToolDescriptor['requestFrom']> = (args) => {
+  const headers: Record<string, string> = {};
+  if (typeof args.idempotencyKey === 'string') headers['Idempotency-Key'] = args.idempotencyKey;
+  return { headers, omitFromBody: ['idempotencyKey', 'preview'] };
+};
+
+/** E-5: `preview: true` sends the move to its preview with the preview's own fields; an execute keeps its route. */
+const routeMovePreview: NonNullable<ToolDescriptor['routeFrom']> = (args) =>
+  args.preview === true
+    ? { method: 'POST', path: '/pages/move-preview', body: ['page_id', 'new_path', 'include_descendants', 'create_redirect', 'strategy'] }
+    : undefined;
+
+const routeDeletePreview: NonNullable<ToolDescriptor['routeFrom']> = (args) => {
+  if (args.preview !== true) return undefined;
+  // A hard delete has no preview: it is executed, or refused, as it always was.
+  if (args.completely === true)
+    throw new ApiToolError(400, { error: { code: 'VALIDATION_ERROR', message: '`preview` previews a move to the trash; a hard delete has no preview.' } });
+  return { method: 'POST', path: '/pages/trash-preview', body: ['page_id'] };
+};
+
+const routeRevertPreview: NonNullable<ToolDescriptor['routeFrom']> = (args) =>
+  args.preview === true ? { method: 'POST', path: '/pages/restore-preview', body: ['page_id'] } : undefined;
+
 // --- result mappers (RFC-0011 §9) ----------------------------------------
+
+/**
+ * A path operation's answer: a preview as it came, an accepted operation that did not finish (not a success — it says
+ * how to continue), or the page as every other write returns it.
+ */
+const mapHierarchyResult = (body: unknown, args: Record<string, unknown>) => {
+  const record = (body ?? {}) as Json;
+  if (args.preview === true) return okResult(JSON.stringify(record, null, 2), { preview: record });
+  if (record.outcome === 'pending' && typeof record.operationId === 'string') {
+    const key = typeof args.idempotencyKey === 'string' ? args.idempotencyKey : '';
+    return okResult(
+      `The operation was accepted but has not finished (operation ${record.operationId}). Call this tool again with the same arguments and idempotencyKey "${key}" to continue, or ask an administrator to run the repair.`,
+      { outcome: 'pending', operation_id: record.operationId, idempotency_key: key },
+    );
+  }
+  if (record.page === undefined && typeof record.renamed_count === 'number')
+    return okResult(`Moved ${record.renamed_count} pages.`, { renamed_count: record.renamed_count });
+  return mapPageResult(body);
+};
 
 type Json = Record<string, unknown>;
 
@@ -368,34 +442,44 @@ export const pageTools: ToolDescriptor[] = [
   {
     name: 'crowi_rename_page',
     description:
-      'Rename/move a page (`page_id`) to `new_path`. Optionally pass `revision_id` (optimistic lock) and `create_redirect` to leave a redirect at the old path.',
+      'Rename/move a page (`page_id`) to `new_path`. Optionally pass `revision_id` (optimistic lock), `create_redirect` to leave a redirect at the old path (omitted means no redirect), and `include_descendants` to move the whole subtree. Pass `preview: true` first to see what the move would do; when it returns a `previewToken`, execute with that token, a `strategy` from its `allowedStrategies` when it lists any, and the confirmations it asks for. A pending answer is not a success: call again with the same arguments and idempotencyKey.',
     method: 'POST',
     path: '/pages/rename',
-    schema: RenamePageRequestSchema.shape,
+    schema: { ...RenamePageRequestSchema.shape, ...HierarchyToolFields },
     kind: 'body',
     scope: 'pages:write',
-    resultMapper: mapPageResult,
+    resultMapper: mapHierarchyResult,
+    requestFrom: requestFromIdempotencyKey,
+    routeFrom: routeMovePreview,
+    idempotencyKey: 'optional',
   },
   {
     name: 'crowi_delete_page',
     description:
-      'Delete a page (`page_id`). By default a soft delete into /trash (recoverable via `crowi_revert_page`). Pass `completely: true` to hard-delete.',
+      'Delete a page (`page_id`). By default a soft delete into /trash (recoverable via `crowi_revert_page`); pass `preview: true` first to see what it would do, then execute with the `previewToken` and confirmations it returns. Pass `completely: true` to hard-delete (no preview). A pending answer is not a success: call again with the same arguments and idempotencyKey.',
     method: 'DELETE',
     path: '/pages',
     schema: DeletePageShape,
     kind: 'body',
     scope: 'pages:write',
-    resultMapper: mapPageResult,
+    resultMapper: mapHierarchyResult,
+    requestFrom: requestFromIdempotencyKey,
+    routeFrom: routeDeletePreview,
+    idempotencyKey: 'optional',
   },
   {
     name: 'crowi_revert_page',
-    description: 'Restore a soft-deleted (trash) page back to its original path by `page_id`.',
+    description:
+      'Restore a soft-deleted (trash) page back to its original path by `page_id`. Pass `preview: true` first to see what it would do, then execute with the `previewToken` and confirmations it returns. A pending answer is not a success: call again with the same arguments and idempotencyKey.',
     method: 'POST',
     path: '/pages/revert',
     schema: RevertPageShape,
     kind: 'body',
     scope: 'pages:write',
-    resultMapper: mapPageResult,
+    resultMapper: mapHierarchyResult,
+    requestFrom: requestFromIdempotencyKey,
+    routeFrom: routeRevertPreview,
+    idempotencyKey: 'optional',
   },
   {
     name: 'crowi_revert_to_revision',

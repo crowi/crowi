@@ -1073,8 +1073,9 @@ describe('protected Page write gateway', () => {
         'historyTracking',
         'pendingHistoryEntry',
       ]);
+      // The joint path move writes its final pointer and a literal base + 1 epoch through the same site.
       expect(profiles['service/page-history/transition.ts#enterTransition']).toEqual({
-        $set: ['path', 'status', 'historyTransition'],
+        $set: ['path', 'status', 'historyTransition', 'effectiveAccessPolicyId', 'authorizationPath', 'collabLifecycleVersion'],
         $inc: ['collabLifecycleVersion'],
       });
       // The quiet maintenance rewrite is the one generic site that writes content: it is the lifecycle owner of the

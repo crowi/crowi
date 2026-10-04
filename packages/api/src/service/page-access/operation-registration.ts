@@ -3,6 +3,7 @@ import type { AuthorizationOperationDocument } from 'src/models/authorization-op
 import { createPagePolicyEditResumer, isPagePolicyEdit } from './anchor-ops';
 import type { AuthorizationOperationPorts } from './authorization-operation-types';
 import type { AuthorizationOperationResumer, AuthorizationOperationResumerMap } from './authorization-operations';
+import { registerHierarchyMoveExtension } from './hierarchy-operations';
 import { createHierarchyOperationResumer, isPointerOperation, isPointerOperationModeKnown } from './pointer-operation';
 
 /**
@@ -47,6 +48,9 @@ export function registerPageAccessOperationResumers(
   sources: PageAccessResumerSources,
   options: { ports?: AuthorizationOperationPorts } = {},
 ): Pick<AuthorizationOperationResumerMap, 'policy-edit' | 'page-transition' | 'claim-change'> {
+  // The path moves plug into the coordinator here, the one place every dispatcher's resumers are built, so a request
+  // route and the administrator sweep drive `pages.hierarchy.*` operations with the same extension.
+  registerHierarchyMoveExtension();
   const pagePolicyEdit = createPagePolicyEditResumer(options);
   const hierarchy = createHierarchyOperationResumer(options);
   return {

@@ -1,5 +1,12 @@
-import { areHierarchyWritersInterlocked, evaluateHierarchyCreationClosure, isHierarchyCreationReady } from './hierarchy-readiness';
+import { HIERARCHY_MOVE_MODE, registerHierarchyMoveExtension } from './hierarchy-operations';
+import {
+  areHierarchyWritersInterlocked,
+  evaluateHierarchyCreationClosure,
+  isHierarchyCreationReady,
+  REDIRECT_STUB_EXTENSION_MODE,
+} from './hierarchy-readiness';
 import { PAGE_WRITE_COMMANDS, PAGE_WRITE_SITES } from './page-write-registry';
+import { isHierarchyExtensionRegistered, unregisterHierarchyOperationExtensionForTests } from './pointer-operation';
 
 /** A-2: the creation-protocol closure is a build fact, false until the redirect stub port is registered. */
 describe('hierarchy creation readiness', () => {
@@ -23,8 +30,20 @@ describe('hierarchy creation readiness', () => {
     expect(evaluateHierarchyCreationClosure({ ...ready, commands: PAGE_WRITE_COMMANDS.filter((command) => command.id !== 'create-page') })).toBe(false);
   });
 
-  it('stays false in this build, which registers no redirect stub port', async () => {
-    expect(await isHierarchyCreationReady()).toBe(false);
+  it('AC-14: is true only once the hierarchy-move extension (the redirect stub port) is registered, and false while it is not', async () => {
+    expect(HIERARCHY_MOVE_MODE).toBe(REDIRECT_STUB_EXTENSION_MODE);
+    unregisterHierarchyOperationExtensionForTests(HIERARCHY_MOVE_MODE);
+    try {
+      expect(isHierarchyExtensionRegistered(REDIRECT_STUB_EXTENSION_MODE)).toBe(false);
+      expect(await isHierarchyCreationReady()).toBe(false);
+      registerHierarchyMoveExtension();
+      // Registering is idempotent: a second call neither throws nor registers twice.
+      registerHierarchyMoveExtension();
+      expect(isHierarchyExtensionRegistered(REDIRECT_STUB_EXTENSION_MODE)).toBe(true);
+      expect(await isHierarchyCreationReady()).toBe(true);
+    } finally {
+      registerHierarchyMoveExtension();
+    }
   });
 
   it('declares the creation writers landed and interlocked, and the leaf closure false while other pinned writers are not', () => {

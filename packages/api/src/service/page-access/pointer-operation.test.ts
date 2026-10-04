@@ -387,3 +387,209 @@ describe('pointer operations (O)', () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// J-7: the coordinator driving an extension mode
+// ---------------------------------------------------------------------------------------------
+
+describe('the coordinator in extension mode (J-7) — AC-5', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const pointer = require('./pointer-operation') as typeof import('./pointer-operation');
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { clearCollections, collectionOf, hexOf, makeUser, newId } = fixtures;
+  const MODE = 'test-extension';
+  const DIGEST = 'test-extension-digest';
+  const calls: string[] = [];
+  let refuseAfterMark = false;
+  let targetStatus = 'published';
+
+  const extension: import('./pointer-operation').HierarchyOperationExtension = {
+    mode: MODE,
+    markerKind: 'hierarchy',
+    validate: async () => ({ ok: true }),
+    recheck: async (_crowi, _operation, phase) => {
+      calls.push(`recheck:${phase}`);
+      return phase === 'after-mark' && refuseAfterMark ? { ok: false, code: 'preview-stale' } : { ok: true };
+    },
+    scan: async (c, operation, after) => {
+      if (after) return { members: [], next: null };
+      const prefix = (operation.intent as { transition: { region: { prefix: string } } }).transition.region.prefix;
+      const rows = await collectionOf('pages')
+        .find({ path: { $regex: `^${prefix}/` } })
+        .toArray();
+      return {
+        members: rows.map((row) => ({ _id: row._id, kind: 'page' as const, path: row.path, governingPath: row.path, effectiveAccessPolicyId: null })),
+        next: null,
+      };
+    },
+    prepare: async () => null,
+    finalOf: async (_crowi, _operation, page) => {
+      calls.push(`finalOf:${page.marker.sourceDigestInputs.path}`);
+      return { path: page.marker.sourceDigestInputs.path, status: targetStatus };
+    },
+    apply: async (c, _operation, member) => {
+      calls.push('apply');
+      const written = await transitionModule.writePageUnderAccessTransition(c, {
+        pageId: member.pageId,
+        marker: member.marker,
+        targetDigest: DIGEST,
+        kind: 'hierarchy',
+        final: member.final,
+        renew: member.renew,
+      });
+      return written.kind === 'written' ? 'written' : written.kind === 'lease-lost' ? 'lease-lost' : 'conflict';
+    },
+    settled: async () => true,
+    beforeClear: async () => 'ok',
+    release: async (c, _operation, page) => {
+      calls.push('release');
+      const cleared = await transitionModule.clearPageAccessTransition(c, {
+        pageId: page.pageId,
+        marker: page.marker,
+        targetDigest: DIGEST,
+        kind: 'hierarchy',
+        mode: 'applied',
+        final: page.final,
+        renew: page.renew,
+      });
+      return cleared.kind === 'cleared' ? 'released' : 'conflict';
+    },
+    abandon: async (c, _operation, page, renew) => {
+      calls.push('abandon');
+      const cleared = await transitionModule.clearPageAccessTransition(c, {
+        pageId: page.pageId,
+        marker: page.marker,
+        targetDigest: DIGEST,
+        kind: 'hierarchy',
+        mode: 'never-applied',
+        renew,
+      });
+      return cleared.kind === 'cleared' ? 'cleared' : 'mismatch';
+    },
+    cleanup: async () => 'done',
+    result: (operation) => ({ kind: 'applied', operationId: hexOf(operation._id), extension: MODE }),
+  };
+
+  const begin = async (prefix: string, actorId: Types.ObjectId) => {
+    const begun = await operationsModule.beginAuthorizationOperation(crowi, {
+      kind: 'page-transition',
+      actorKey: hexOf(actorId),
+      command: 'pages.hierarchy.test',
+      idempotencyKey: `ext-${newId().toHexString()}`,
+      requestFingerprint: 'a'.repeat(64),
+      intent: {
+        version: 1,
+        mode: MODE,
+        transition: { kind: 'hierarchy', targetDigest: DIGEST, region: { kind: 'path-prefix', prefix } },
+        pointer: { anchorPageId: null, actorId: hexOf(actorId), source: 'web' },
+        confirmation: { destructive: false },
+        audit: null,
+        invalidation: { kind: 'page-transition-operation', operationId: hexOf(newId()) },
+      },
+      owner: 'ext-test',
+    });
+    if (begun.kind !== 'created') throw new Error(`not created: ${begun.kind}`);
+    return begun;
+  };
+  const context = () => ({
+    ports: { ...operationsModule.createDefaultAuthorizationPorts(), invalidationPublisher: async () => undefined },
+    portNotRegistered: () => undefined,
+  });
+
+  beforeAll(() => {
+    pointer.registerHierarchyOperationExtension(extension);
+  });
+
+  afterAll(() => {
+    pointer.unregisterHierarchyOperationExtensionForTests(MODE);
+  });
+
+  beforeEach(() => {
+    calls.length = 0;
+    refuseAfterMark = false;
+    targetStatus = 'published';
+  });
+
+  afterEach(async () => {
+    await clearCollections('pages', 'authorizationoperations');
+    await gates().deleteMany({});
+  });
+
+  it('marks with the extension kind, writes and latches each final the extension gives, releases through it and ends with its result', async () => {
+    const alice = await makeUser(crowi);
+    const prefix = `/ext-${newId().toHexString()}`;
+    for (const name of ['a', 'b'])
+      await collectionOf('pages').insertOne({ path: `${prefix}/${name}`, status: 'wip', grant: 1, redirectTo: null, creator: alice._id });
+    targetStatus = 'published';
+    const begun = await begin(prefix, alice._id);
+    const executed = await pointer.beginPointerOperation(crowi, begun.operation, begun.token, begun.freshStartPermit, context());
+    expect(executed.outcome).toBe('completed');
+    expect(calls.filter((call) => call === 'apply')).toHaveLength(2);
+    expect(calls.filter((call) => call === 'release')).toHaveLength(2);
+    expect(calls.indexOf('recheck:before-mark')).toBeLessThan(calls.indexOf('recheck:after-mark'));
+    expect(calls.indexOf('recheck:after-mark')).toBeLessThan(calls.indexOf('apply'));
+    const rows = await collectionOf('pages')
+      .find({ path: { $regex: `^${prefix}/` } })
+      .toArray();
+    for (const row of rows) expect(row).toMatchObject({ status: 'published', accessPolicyTransition: null, accessGeneration: 2 });
+    const stored = await collectionOf('authorizationoperations').findOne({ _id: begun.operation._id });
+    expect(stored).toMatchObject({ state: 'succeeded', result: { kind: 'applied', extension: MODE } });
+    expect((await readPointerOperationGate(crowi)).operationId).toBeNull();
+  });
+
+  it('gives back only its own markers when the after-mark recheck refuses, and leaves another operation marker alone', async () => {
+    const alice = await makeUser(crowi);
+    const prefix = `/ext-${newId().toHexString()}`;
+    await collectionOf('pages').insertOne({ path: `${prefix}/mine`, status: 'wip', grant: 1, redirectTo: null, creator: alice._id });
+    const foreignOperation = newId();
+    const foreignMarker = { operationId: foreignOperation, kind: 'pointer', fence: 'x', sourceDigestInputs: { sourceGeneration: 0 } };
+    const foreign = await collectionOf('pages').insertOne({
+      path: `/elsewhere-${newId().toHexString()}`,
+      status: 'wip',
+      grant: 1,
+      redirectTo: null,
+      accessPolicyTransition: foreignMarker,
+      accessGeneration: 1,
+    });
+    refuseAfterMark = true;
+    const begun = await begin(prefix, alice._id);
+    const executed = await pointer.beginPointerOperation(crowi, begun.operation, begun.token, begun.freshStartPermit, context());
+    expect(executed.outcome).toBe('failed');
+    expect(calls).toContain('abandon');
+    expect(calls).not.toContain('apply');
+    expect(await collectionOf('pages').findOne({ path: `${prefix}/mine` })).toMatchObject({ accessPolicyTransition: null, accessGeneration: 2, status: 'wip' });
+    expect(await collectionOf('pages').findOne({ _id: foreign.insertedId })).toMatchObject({ accessPolicyTransition: { operationId: foreignOperation } });
+    expect(await collectionOf('authorizationoperations').findOne({ _id: begun.operation._id })).toMatchObject({
+      state: 'failed',
+      result: { failure: { code: 'preview-stale' } },
+    });
+    expect((await readPointerOperationGate(crowi)).operationId).toBeNull();
+  });
+
+  it('reads its evidence through the extension final, and hands back the gate of a terminal holder through the extension', async () => {
+    const alice = await makeUser(crowi);
+    const prefix = `/ext-${newId().toHexString()}`;
+    await collectionOf('pages').insertOne({ path: `${prefix}/x`, status: 'wip', grant: 1, redirectTo: null, creator: alice._id });
+    const begun = await begin(prefix, alice._id);
+    // Stop right after the first marker: the operation holds the gate and one marker at its source.
+    const set = jest.spyOn(transitionModule, 'setPageAccessTransition');
+    const real = transitionModule.writePageUnderAccessTransition;
+    const write = jest.spyOn(transitionModule, 'writePageUnderAccessTransition').mockRejectedValueOnce(new Error('stopped'));
+    await expect(pointer.beginPointerOperation(crowi, begun.operation, begun.token, begun.freshStartPermit, context())).rejects.toThrow('stopped');
+    expect(set).toHaveBeenCalled();
+    write.mockImplementation(real);
+    const pending = await collectionOf('authorizationoperations').findOne({ _id: begun.operation._id });
+    expect(await pointer.inspectPointerOperationEvidence(crowi, pending as never)).toEqual({ kind: 'prepared-only' });
+
+    // Marked as failed before anything applied: the finalizer gives the marker back through the extension, then the gate.
+    await collectionOf('authorizationoperations').updateOne(
+      { _id: begun.operation._id },
+      { $set: { state: 'failed', 'progress.applyStarted': false, 'progress.domainApplied': false } },
+    );
+    calls.length = 0;
+    expect(await pointer.finalizeTerminalGateHolder(crowi)).toBe('released');
+    expect(calls).toEqual(['abandon']);
+    expect(await collectionOf('pages').findOne({ path: `${prefix}/x` })).toMatchObject({ accessPolicyTransition: null });
+  });
+});

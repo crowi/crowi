@@ -140,7 +140,7 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
         });
       });
 
-      describe('lets only the three mutation-side member enumerations use the user overload of findListByStartWith', () => {
+      describe('lets only the mutation-side member enumerations use the user overload of findListByStartWith', () => {
         it('D-8のproduction呼び出し厳密inventoryとR-1のimport方向・normalizer再export同一性', () => {
           const sites: string[] = [];
           for (const file of productionFiles()) {
@@ -153,6 +153,8 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
               'hono/handlers/page.ts user',
               'hono/handlers/page.ts user',
               'models/page.ts viewer',
+              // The legacy move preview counts exactly the members the legacy subtree rename would enumerate.
+              'service/page-access/move-preview.ts request.actor',
               'service/page-history/commands/subtree-rename.ts input.user as UserDocument',
             ].sort(),
           );

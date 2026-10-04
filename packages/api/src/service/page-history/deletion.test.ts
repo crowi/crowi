@@ -491,3 +491,273 @@ describe('service/page-history/deletion', () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 D: the permanent delete under the activation arm
+// ---------------------------------------------------------------------------------------------
+
+describe('permanent delete under the activation arm (RFC-0026 D) — AC-9 / AC-10', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const policyModel = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  const deletionModule = require('./deletion') as typeof import('./deletion');
+  const operations = require('src/service/page-access/authorization-operations') as typeof import('src/service/page-access/authorization-operations');
+  const searchIndex = require('src/util/page-search-index') as typeof import('src/util/page-search-index');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { binding, clearCollections, collectionOf, makeUser, newId, publishPolicy, resetNonRootPolicies } = fixtures;
+  const { armOff, armOn, confirmationOf, planFor, randomTag, rawStub, readyPage, runHierarchyCommand } = hierarchy;
+
+  let alice: { _id: Types.ObjectId };
+  let bob: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+    bob = await makeUser(crowi);
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await armOff();
+    await clearCollections(
+      'pages',
+      'authorizationoperations',
+      'pagehistoryoperations',
+      'pagedeletionrecords',
+      'bookmarks',
+      'attachments',
+      'pointeroperationgates' as never,
+    );
+    await resetNonRootPolicies();
+  });
+
+  const expireLeases = () => collectionOf('authorizationoperations').updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(0) } });
+  const exists = async (id: Types.ObjectId) => (await collectionOf('pages').countDocuments({ _id: id })) > 0;
+  const anchorAt = async (path: string, manager: { _id: Types.ObjectId }) => {
+    const id = newId();
+    const head = await publishPolicy(crowi, [binding('user', manager._id, 'manage')], { kind: 'page', anchorPageId: id });
+    await collectionOf('pages').insertOne({
+      _id: id,
+      path,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: head._id,
+      accessGeneration: 1,
+      creator: manager._id,
+      authorizationPath: path,
+    });
+    return { id, head };
+  };
+  const bookmark = (pageId: Types.ObjectId) => collectionOf('bookmarks').insertOne({ page: pageId, user: alice._id, createdAt: new Date() });
+
+  it('removes what names the deleted page own policy and what redirects into it, after a real move and trash, and leaves the re-pointed child', async () => {
+    const tag = randomTag();
+    const a = await anchorAt(`/hd-${tag}/a`, alice);
+    const child = await readyPage(`/hd-${tag}/a/c`, alice, { head: a.head });
+    await armOn('model');
+    const move = await planFor({
+      command: 'subtree-rename',
+      actor: alice,
+      pageId: a.id,
+      oldPath: null,
+      newPath: `/hd-${tag}/b`,
+      includeDescendants: true,
+      createRedirect: true,
+      strategy: null,
+    });
+    expect(
+      (
+        await runHierarchyCommand({
+          command: 'subtree-rename',
+          actor: alice,
+          pageId: a.id,
+          newPath: `/hd-${tag}/b`,
+          includeDescendants: true,
+          createRedirect: true,
+          ...confirmationOf(move),
+        })
+      ).kind,
+    ).toBe('completed');
+    const trash = await planFor({
+      command: 'trash',
+      actor: alice,
+      pageId: a.id,
+      oldPath: null,
+      newPath: null,
+      includeDescendants: false,
+      createRedirect: true,
+      strategy: null,
+    });
+    expect((await runHierarchyCommand({ command: 'trash', actor: alice, pageId: a.id, ...confirmationOf(trash) })).kind).toBe('completed');
+    // What is left: the trashed anchor, the stubs it left at /a, /a/c and /b (all naming P), and /b/c re-pointed to the root.
+    const root = await policyModel.readPolicyByScope(crowi, { kind: 'root' });
+    expect(await collectionOf('pages').findOne({ _id: child._id })).toMatchObject({ path: `/hd-${tag}/b/c`, effectiveAccessPolicyId: root?._id });
+    // One more stub, under another policy alice manages, redirects to one of those stubs: it goes too.
+    const other = await anchorAt(`/hd-${tag}/other`, alice);
+    const predecessor = await rawStub(`/hd-${tag}/older`, `/hd-${tag}/a`, { head: other.head, creator: alice._id });
+
+    await bookmark(a.id);
+    const deleted = await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: a.id });
+    expect(deleted.kind).toBe('completed');
+    expect(await exists(a.id)).toBe(false);
+    for (const path of [`/hd-${tag}/a`, `/hd-${tag}/a/c`, `/hd-${tag}/b`, `/hd-${tag}/older`]) expect(await collectionOf('pages').findOne({ path })).toBeNull();
+    expect(await exists(predecessor)).toBe(false);
+    expect(await collectionOf('pages').findOne({ _id: child._id })).toMatchObject({ path: `/hd-${tag}/b/c` });
+    // Nothing names P any more, and nothing redirects to a deleted path.
+    expect(await collectionOf('pages').countDocuments({ effectiveAccessPolicyId: a.head._id })).toBe(0);
+    expect(await collectionOf('pages').countDocuments({ redirectTo: { $in: [`/trash/hd-${tag}/b`, `/hd-${tag}/a`, `/hd-${tag}/b`] } })).toBe(0);
+    expect(await collectionOf('bookmarks').countDocuments({ page: a.id })).toBe(0);
+    // The policy row itself is kept: nothing collects it.
+    expect(await collectionOf('pageaccesspolicies').findOne({ _id: a.head._id })).not.toBeNull();
+  });
+
+  it('refuses with POLICY_IN_USE while a real or trashed Page still names the policy, and with 403 for a stub under a policy the actor cannot manage — writing nothing', async () => {
+    const tag = randomTag();
+    const a = await anchorAt(`/hd-${tag}/a`, alice);
+    const live = await readyPage(`/hd-${tag}/elsewhere`, alice, { head: a.head });
+    await armOn('model');
+    await bookmark(a.id);
+    const inUse = await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: a.id });
+    expect(inUse).toMatchObject({ kind: 'failed', code: 'policy-in-use' });
+    await collectionOf('pages').updateOne({ _id: live._id }, { $set: { status: 'deleted', path: `/trash/hd-${tag}/elsewhere` } });
+    expect(await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: a.id })).toMatchObject({ kind: 'failed', code: 'policy-in-use' });
+    await collectionOf('pages').deleteOne({ _id: live._id });
+
+    // A stub redirecting into /a under a policy only bob manages: alice may not remove it.
+    const bobs = await anchorAt(`/hd-${tag}/bobs`, bob);
+    const foreignStub = await rawStub(`/hd-${tag}/link`, `/hd-${tag}/a`, { head: bobs.head, creator: bob._id });
+    expect(await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: a.id })).toEqual({ kind: 'refused', refusal: { status: 403 } });
+    expect(await exists(a.id)).toBe(true);
+    expect(await exists(foreignStub)).toBe(true);
+    expect(await collectionOf('bookmarks').countDocuments({ page: a.id })).toBe(1);
+    expect(await collectionOf('authorizationoperations').countDocuments({})).toBe(0);
+    expect(await collectionOf('pagedeletionrecords').countDocuments({})).toBe(0);
+  });
+
+  it('refuses with POLICY_UNUSABLE while a Page that cannot be verified as a stub still names the policy — writing nothing', async () => {
+    const tag = randomTag();
+    const a = await anchorAt(`/hd-${tag}/a`, alice);
+    const unverifiable = await rawStub(`/hd-${tag}/odd`, `/hd-${tag}/a`, { head: a.head, creator: alice._id });
+    await collectionOf('pages').updateOne({ _id: unverifiable }, { $set: { collabLifecycleVersion: 'not-a-number' } });
+    await armOn('model');
+    await bookmark(a.id);
+    expect(await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: a.id })).toEqual({
+      kind: 'refused',
+      refusal: { status: 409, code: 'POLICY_UNUSABLE' },
+    });
+    expect(await exists(a.id)).toBe(true);
+    expect(await exists(unverifiable)).toBe(true);
+    expect(await collectionOf('bookmarks').countDocuments({ page: a.id })).toBe(1);
+    expect(await collectionOf('authorizationoperations').countDocuments({})).toBe(0);
+    expect(await collectionOf('pagedeletionrecords').countDocuments({})).toBe(0);
+  });
+
+  it('refuses a root whose base moved before the first mark with PAGE_TRANSITION_IN_PROGRESS, removing no stub and no row', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/hd-${tag}/a`, alice);
+    const stub = await rawStub(`/hd-${tag}/old`, `/hd-${tag}/a`, { creator: alice._id });
+    await armOn('legacy');
+    await bookmark(page._id);
+    const begin = operations.beginAuthorizationOperation;
+    jest.spyOn(operations, 'beginAuthorizationOperation').mockImplementationOnce(async (c, input) => {
+      // Someone edits the page between the request and the gate.
+      await collectionOf('pages').updateOne({ _id: page._id }, { $set: { revision: newId() } });
+      return begin(c, input);
+    });
+    const outcome = await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: page._id });
+    expect(outcome).toMatchObject({ kind: 'failed', code: 'page-transition-in-progress' });
+    expect(await exists(page._id)).toBe(true);
+    expect(await exists(stub)).toBe(true);
+    expect(await collectionOf('bookmarks').countDocuments({ page: page._id })).toBe(1);
+    expect(await collectionOf('pages').countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(0);
+  });
+
+  it('resumes from every stop with the same owner — after a stub, with the root delete answer unknown — and never removes a row of a Page that may still exist', async () => {
+    const tag = randomTag();
+    const a = await anchorAt(`/hd-${tag}/a`, alice);
+    const s1 = await rawStub(`/hd-${tag}/s1`, `/hd-${tag}/a`, { head: a.head, creator: alice._id });
+    const s2 = await rawStub(`/hd-${tag}/s2`, `/hd-${tag}/s1`, { head: a.head, creator: alice._id });
+    await armOn('model');
+    await bookmark(a.id);
+    const real = deletionModule.deletePageWithMode;
+    let calls = 0;
+    const spy = jest.spyOn(deletionModule, 'deletePageWithMode').mockImplementation(async (c, input, after) => {
+      calls += 1;
+      // The second stub delete is never answered; then the root delete is not answered either.
+      if (calls === 2 || calls === 4) throw new Error('no answer');
+      return real(c, input, after);
+    });
+    const key = hierarchy.hierarchyKey();
+    await expect(runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: a.id, idempotencyKey: key })).rejects.toThrow('no answer');
+    // One stub is gone, the root and its rows are untouched, and the remaining stub is hidden behind the marker.
+    expect([await exists(s1), await exists(s2)].filter(Boolean)).toHaveLength(1);
+    expect(await exists(a.id)).toBe(true);
+    expect(await collectionOf('bookmarks').countDocuments({ page: a.id })).toBe(1);
+    expect(await collectionOf('pages').countDocuments({ _id: { $in: [s1, s2] }, accessPolicyTransition: { $ne: null } })).toBe(1);
+
+    await expireLeases();
+    await expect(runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: a.id, idempotencyKey: key })).rejects.toThrow('no answer');
+    // The stubs are both gone now; the root delete's answer was lost: nothing of the root's is removed yet.
+    expect(await exists(s1)).toBe(false);
+    expect(await exists(s2)).toBe(false);
+    expect(await collectionOf('bookmarks').countDocuments({ page: a.id })).toBe(1);
+
+    spy.mockImplementation(real);
+    await expireLeases();
+    expect((await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: a.id, idempotencyKey: key })).kind).toBe('completed');
+    expect(await exists(a.id)).toBe(false);
+    expect(await collectionOf('bookmarks').countDocuments({ page: a.id })).toBe(0);
+    expect(await collectionOf('pagedeletionrecords').countDocuments({ pageId: a.id })).toBe(1);
+  });
+
+  it('removes an attachment row only after its files are gone from storage, retries what failed, and finishes after a strict removal failure', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/hd-${tag}/a`, alice);
+    await armOn('legacy');
+    const attachment = await collectionOf('attachments').insertOne({
+      page: page._id,
+      creator: alice._id,
+      filePath: `attachment/${page._id}/x.png`,
+      fileName: 'x.png',
+      fileFormat: 'image/png',
+      createdAt: new Date(),
+    });
+    // More related rows than the operation limit: the cleanup never refuses over a row count.
+    await collectionOf('bookmarks').insertMany(Array.from({ length: 4100 }, (_, i) => ({ page: page._id, user: newId(), createdAt: new Date(i) })));
+    const storage = crowi.getPlugins().active.storage;
+    const remove = jest.spyOn(storage, 'delete').mockRejectedValue(new Error('storage down'));
+    const strict = jest.spyOn(searchIndex, 'indexPageInSearchByIdStrict').mockResolvedValue({ ok: false, reason: 'SEARCH_INDEX_REMOVE_FAILED' });
+    const key = hierarchy.hierarchyKey();
+    expect((await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: page._id, idempotencyKey: key })).kind).toBe('pending');
+    expect(await exists(page._id)).toBe(false);
+    expect(await collectionOf('attachments').countDocuments({ _id: attachment.insertedId })).toBe(1);
+    expect(await collectionOf('bookmarks').countDocuments({ page: page._id })).toBe(0);
+
+    remove.mockResolvedValue(undefined);
+    await expireLeases();
+    expect((await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: page._id, idempotencyKey: key })).kind).toBe('pending');
+    expect(await collectionOf('attachments').countDocuments({ _id: attachment.insertedId })).toBe(0);
+
+    strict.mockResolvedValue({ ok: true });
+    await expireLeases();
+    expect((await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: page._id, idempotencyKey: key })).kind).toBe('completed');
+  });
+
+  it('AC-10: resumes the cleanup from the operation after the record was erased, and never writes the erased record again', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/hd-${tag}/a`, alice);
+    await armOn('legacy');
+    const strict = jest.spyOn(searchIndex, 'indexPageInSearchByIdStrict').mockResolvedValue({ ok: false, reason: 'SEARCH_INDEX_REMOVE_FAILED' });
+    const key = hierarchy.hierarchyKey();
+    expect((await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: page._id, idempotencyKey: key })).kind).toBe('pending');
+    const record = await collectionOf('pagedeletionrecords').findOne({ pageId: page._id });
+    expect(record).toMatchObject({ mode: 'user_hard_delete', path: `/hd-${tag}/a` });
+    await deletionModule.erasePageDeletionRecords(crowi, { actorId: String(alice._id), selector: { recordId: String(record?._id) } });
+
+    strict.mockResolvedValue({ ok: true });
+    await expireLeases();
+    expect((await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: page._id, idempotencyKey: key })).kind).toBe('completed');
+    expect(await collectionOf('pagedeletionrecords').countDocuments({ pageId: page._id })).toBe(0);
+  });
+});

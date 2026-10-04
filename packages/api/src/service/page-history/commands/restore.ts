@@ -5,8 +5,12 @@ import { type PageDocument, STATUS_PUBLISHED } from 'src/models/page';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
 
+import type { JointPageWriteContext } from 'src/models/page-write-site';
+import type { UserDocument } from 'src/models/user';
+
 import { type StrandedTransitionAction, hasOperationCompletionEvidence } from '../operation';
 import { type PageTransitionOutcome, runPageTransition } from '../transition';
+import { resetJointLineage } from './trash';
 
 /**
  * RFC-0021 Phase 2c-2a — restore from the trash as a history-producing command.
@@ -90,4 +94,30 @@ export async function resumeRestoreCommand(crowi: Crowi, operation: PageHistoryO
   });
   if (outcome.status !== 'committed' && outcome.status !== 'already-settled') return 'blocked';
   return (await hasOperationCompletionEvidence(crowi, operation)) ? 'resumed' : 'blocked';
+}
+
+/**
+ * RFC-0026 L-2: the stub a restore replaces is removed alone. The stub at the original path is the one this Page's
+ * own trash left (it redirects to the trash path); removing it must not also remove the other redirects that point at
+ * the original path — a Page returning to that path is exactly what they lead to. So the removal is the single-row
+ * removal, never the hard delete that walks the inbound chain.
+ */
+export async function removeRestoreOccupantStub(crowi: Crowi, occupant: PageDocument, user: UserDocument): Promise<void> {
+  await crowi.model('Page').removePage(occupant, {
+    invalidation: { mode: 'skip', reason: 'revert-deleted' },
+    deletion: { mode: 'redirect_stub_cleanup', actor: user._id },
+  });
+}
+
+/**
+ * RFC-0026 L-1: what a restore does to the Page once a joint path operation moved it back under its own marker: the
+ * lifecycle-owner Y.Doc reset with the epoch's base + 1, then the display-only revision path.
+ */
+export async function runJointRestoreEffects(
+  crowi: Crowi,
+  input: { context: JointPageWriteContext; fromPath: string; toPath: string; lineageAlreadyReset: boolean },
+): Promise<'done' | 'conflict'> {
+  if (!input.lineageAlreadyReset && !(await resetJointLineage(crowi, input.context))) return 'conflict';
+  await crowi.model('Revision').updateRevisionListByPath(input.fromPath, { path: input.toPath });
+  return 'done';
 }

@@ -279,6 +279,47 @@ describe('transitions (RFC-0021 Phase 2c-2a)', () => {
   });
 });
 
+describe('joint path operations (RFC-0026 J-3) — AC-4', () => {
+  it('reports a child handed to its parent, even with its page gone or its event present, and settles nothing on its own', () => {
+    const { lines, exitCode } = formatRepairReport({
+      transitions: {
+        scannedOperations: 3,
+        reports: [
+          // The page was already removed by the parent's hard delete: the child is still the parent's to finish.
+          { operationId: 'child-gone', pageId: 'page-gone', path: null, action: 'completed', reason: 'joint-parent-succeeded' },
+          // The child's event exists, but only the parent's finalizer ends it: its cleanup is still owed.
+          { operationId: 'child-evented', pageId: 'page-1', path: '/moved', action: 'blocked', reason: 'joint-parent-pending' },
+          { operationId: 'child-orphan', pageId: 'page-2', path: '/orphan', action: 'blocked', reason: 'joint-parent-missing' },
+        ],
+        failed: [],
+        lastOperationId: 'child-orphan',
+      },
+    });
+    expect(exitCode).toBe(2);
+    expect(lines).toContain('transition sweep: scanned=3 resumed=0 completed=1 blocked=2 failed=0 lastOperationId=child-orphan');
+    expect(lines).toContain('    operation child-gone page page-gone path (none): completed — joint-parent-succeeded');
+    expect(lines).toContain('    operation child-evented page page-1 path /moved: joint-parent-pending');
+    expect(lines).toContain('    operation child-orphan page page-2 path /orphan: joint-parent-missing');
+  });
+
+  it('reports the retention settled after a stop between the parent end and the children, and a live parent left to its holder', () => {
+    const { lines, exitCode } = formatRepairReport({
+      transitions: {
+        scannedOperations: 2,
+        reports: [
+          { operationId: 'child-ttl', pageId: 'page-3', path: '/done', action: 'completed', reason: 'joint-parent-failed' },
+          { operationId: 'child-live', pageId: 'page-4', path: '/live', action: 'blocked', reason: 'joint-parent-running' },
+        ],
+        failed: [],
+        lastOperationId: 'child-live',
+      },
+    });
+    expect(exitCode).toBe(2);
+    expect(lines).toContain('    operation child-ttl page page-3 path /done: completed — joint-parent-failed');
+    expect(lines).toContain('    operation child-live page page-4 path /live: joint-parent-running');
+  });
+});
+
 describe('formatFatalErrorLine', () => {
   it('routes the error through the provided redaction function and never touches err.message/stack directly', () => {
     const secretLookingValue = 'someone-secret@example.com';

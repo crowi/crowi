@@ -1,0 +1,447 @@
+import type { Types } from 'mongoose';
+import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
+import { binding, clearCollections, collectionOf, makeUser, newId, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
+import { armOff, armOn, confirmationOf, loadUser, planFor, randomTag, rawStub, readyPage, runHierarchyCommand } from 'src/test/hierarchy-fixtures';
+import { crowi } from 'src/test/setup';
+import * as adminOperations from './admin-operations';
+import { buildMovePlan, buildRestorePreview, buildTrashPreview, checkMoveConfirmation, toMovePreview, verifyMovePreviewToken } from './move-preview';
+
+/**
+ * M (AC-1 / AC-3): the preview a path operation answers — its type and visible counts by authority, scope and root —
+ * and the token that binds an execute to exactly what was previewed.
+ */
+
+async function rootHead(): Promise<PolicySnapshotHead> {
+  const root = await readPolicyByScope(crowi, { kind: 'root' });
+  if (!root) throw new Error('no root policy');
+  return root;
+}
+
+const plan = async (input: Parameters<typeof planFor>[0]) => {
+  const built = await buildMovePlan(crowi, { ...input, actor: await loadUser(input.actor._id) });
+  return built;
+};
+
+describe('move preview (M) — AC-1', () => {
+  let alice: { _id: Types.ObjectId };
+  let bob: { _id: Types.ObjectId };
+  let root: PolicySnapshotHead;
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+    bob = await makeUser(crowi);
+    root = await rootHead();
+  });
+
+  afterEach(async () => {
+    await armOff();
+    await clearCollections('pages', 'authorizationoperations', 'pagehistoryoperations');
+    await resetNonRootPolicies();
+  });
+
+  it('answers 404 with no detail for a page the caller cannot read, and counts only readable pages', async () => {
+    const tag = randomTag();
+    const anchorId = newId();
+    const aliceOnly = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: anchorId });
+    await armOn('model');
+    const hidden = await readyPage(`/mp-${tag}/secret`, alice, { head: aliceOnly });
+    await collectionOf('pages').updateOne({ _id: hidden._id }, { $set: { _id: hidden._id } });
+    const refused = await plan({
+      command: 'rename',
+      actor: bob,
+      pageId: hidden._id,
+      oldPath: null,
+      newPath: `/mp-${tag}/x`,
+      includeDescendants: false,
+      createRedirect: false,
+      strategy: null,
+    });
+    expect(refused).toEqual({ ok: false, refusal: { status: 404 } });
+
+    // A subtree whose one member bob cannot read: that member moves, and is counted nowhere.
+    const top = await readyPage(`/mp-${tag}/top`, bob, { head: root });
+    await readyPage(`/mp-${tag}/top/visible`, bob, { head: root });
+    await readyPage(`/mp-${tag}/top/hidden`, alice, { head: aliceOnly });
+    const subtree = await planFor({
+      command: 'subtree-rename',
+      actor: bob,
+      pageId: top._id,
+      oldPath: null,
+      newPath: `/mp-${tag}/moved`,
+      includeDescendants: true,
+      createRedirect: false,
+      strategy: null,
+    });
+    expect(subtree.pages.filter((page) => page.class === 'mover')).toHaveLength(3);
+    expect(toMovePreview(subtree)).toMatchObject({ mode: 'model', visiblePageCount: 2 });
+    expect(JSON.stringify(toMovePreview(subtree))).not.toContain('hidden');
+  });
+
+  it('compares the source and destination parent policies, never the root page own anchor', async () => {
+    const tag = randomTag();
+    await armOn('model');
+    // /a is an anchor of its own, under the root; moving it anywhere else under the root keeps its scope.
+    const anchorId = newId();
+    const own = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: anchorId });
+    await collectionOf('pages').insertOne({
+      _id: anchorId,
+      path: `/mp-${tag}/a`,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: own._id,
+      accessGeneration: 1,
+      creator: alice._id,
+    });
+    const same = await planFor({
+      command: 'rename',
+      actor: alice,
+      pageId: anchorId,
+      oldPath: null,
+      newPath: `/mp-${tag}/b`,
+      includeDescendants: false,
+      createRedirect: false,
+      strategy: null,
+    });
+    expect(same.sameScope).toBe(true);
+    expect(same.allowedStrategies).toEqual([]);
+    expect(same.canExecute).toBe(true);
+
+    // Under another anchor the destination parent differs: two strategies, nothing executable until one is chosen.
+    const otherId = newId();
+    const other = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: otherId });
+    await collectionOf('pages').insertOne({
+      _id: otherId,
+      path: `/mp-${tag}/other`,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: other._id,
+      accessGeneration: 1,
+      creator: alice._id,
+    });
+    const moved = await planFor({
+      command: 'rename',
+      actor: alice,
+      pageId: anchorId,
+      oldPath: null,
+      newPath: `/mp-${tag}/other/a`,
+      includeDescendants: false,
+      createRedirect: false,
+      strategy: null,
+    });
+    expect(moved.sameScope).toBe(false);
+    expect(moved.allowedStrategies).toEqual([
+      { strategy: 'adopt-destination', allowed: true, reason: null },
+      { strategy: 'keep-original', allowed: true, reason: null },
+    ]);
+    expect(moved.canExecute).toBe(false);
+    const chosen = await planFor({
+      command: 'rename',
+      actor: alice,
+      pageId: anchorId,
+      oldPath: null,
+      newPath: `/mp-${tag}/other/a`,
+      includeDescendants: false,
+      createRedirect: false,
+      strategy: 'adopt-destination',
+    });
+    expect(chosen.canExecute).toBe(true);
+    expect(chosen.effects.map((effect) => effect.kind)).toEqual(['source-remainder', 'destination-absorption', 'restore-self', 'flatten']);
+  });
+
+  it('answers legacy, a same-scope move, a trash and a restore without any strategy, executable as they are', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/mp-${tag}/page`, alice);
+    await armOn('legacy');
+    const legacy = await planFor({
+      command: 'rename',
+      actor: alice,
+      pageId: page._id,
+      oldPath: null,
+      newPath: `/mp-${tag}/moved`,
+      includeDescendants: false,
+      createRedirect: true,
+      strategy: null,
+    });
+    expect(toMovePreview(legacy)).toEqual({
+      mode: 'legacy',
+      sameScope: true,
+      visiblePageCount: 1,
+      visibleAnchorCount: 0,
+      canExecute: true,
+      allowedStrategies: [],
+      previewToken: null,
+      effects: [],
+      confirmation: {},
+    });
+
+    await armOff();
+    const root2 = await rootHead();
+    const modelPage = await readyPage(`/mp-${tag}/model`, alice, { head: root2 });
+    await armOn('model');
+    const trash = await buildTrashPreview(crowi, { actor: await loadUser(alice._id), pageId: modelPage._id });
+    if (!trash.ok) throw new Error('trash preview refused');
+    expect(toMovePreview(trash.plan)).toMatchObject({ mode: 'model', allowedStrategies: [], canExecute: true });
+    expect(trash.plan.previewToken).toMatch(/^v1\.[A-Za-z0-9_-]+$/);
+
+    const trashed = await runHierarchyCommand({ command: 'trash', actor: alice, pageId: modelPage._id, ...confirmationOf(trash.plan) });
+    expect(trashed.kind).toBe('completed');
+    const restore = await buildRestorePreview(crowi, { actor: await loadUser(alice._id), pageId: modelPage._id });
+    if (!restore.ok) throw new Error('restore preview refused');
+    expect(toMovePreview(restore.plan)).toMatchObject({ mode: 'model', allowedStrategies: [], canExecute: true });
+    expect(restore.plan.effects.find((effect) => effect.kind === 'restore-self')?.visiblePageCount).toBe(1);
+  });
+
+  it('marks keep-original unavailable for a folder with no page of its own, and never creates one', async () => {
+    const tag = randomTag();
+    const otherId = newId();
+    const other = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: otherId });
+    await readyPage(`/mp-${tag}/folder/child`, alice, { head: root });
+    await armOn('model');
+    await collectionOf('pages').insertOne({
+      _id: otherId,
+      path: `/mp-${tag}/dest`,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: other._id,
+      accessGeneration: 1,
+      creator: alice._id,
+    });
+    const before = await collectionOf('pages').countDocuments({});
+    const folder = await planFor({
+      command: 'subtree-rename',
+      actor: alice,
+      pageId: null,
+      oldPath: `/mp-${tag}/folder/`,
+      newPath: `/mp-${tag}/dest/folder`,
+      includeDescendants: true,
+      createRedirect: false,
+      strategy: 'keep-original',
+    });
+    expect(folder.allowedStrategies).toEqual([
+      { strategy: 'adopt-destination', allowed: true, reason: null },
+      { strategy: 'keep-original', allowed: false, reason: 'root-page-required' },
+    ]);
+    expect(folder.canExecute).toBe(false);
+    expect(checkMoveConfirmation(folder, { strategy: 'keep-original', previewToken: folder.previewToken ?? undefined })).toEqual({
+      code: 'POLICY_CHOICE_REQUIRED',
+    });
+    expect(await collectionOf('pages').countDocuments({})).toBe(before);
+  });
+});
+
+describe('move preview token (M-6 / M-7) — AC-3', () => {
+  let alice: { _id: Types.ObjectId };
+  let bob: { _id: Types.ObjectId };
+  let root: PolicySnapshotHead;
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+    bob = await makeUser(crowi);
+    root = await rootHead();
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await armOff();
+    await clearCollections('pages', 'authorizationoperations', 'pagehistoryoperations', 'pointeroperationgates' as never);
+    await resetNonRootPolicies();
+  });
+
+  const request = (pageId: Types.ObjectId | null, tag: string, over: Partial<Parameters<typeof planFor>[0]> = {}): Parameters<typeof planFor>[0] => ({
+    command: 'rename',
+    actor: alice,
+    pageId,
+    oldPath: null,
+    newPath: `/mt-${tag}/b`,
+    includeDescendants: false,
+    createRedirect: false,
+    strategy: null,
+    ...over,
+  });
+
+  it('signs one canonical v1 HMAC form that a tampered or foreign token never matches', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/mt-${tag}/a`, alice, { head: root });
+    await armOn('model');
+    const first = await planFor(request(page._id, tag));
+    const second = await planFor(request(page._id, tag));
+    expect(first.previewToken).toMatch(/^v1\.[A-Za-z0-9_-]{43}$/);
+    expect(second.previewToken).toBe(first.previewToken);
+    expect(verifyMovePreviewToken(first, first.previewToken)).toBe(true);
+    expect(verifyMovePreviewToken(first, `${first.previewToken}x`)).toBe(false);
+    expect(verifyMovePreviewToken(first, `v2.${(first.previewToken as string).slice(3)}`)).toBe(false);
+    expect(verifyMovePreviewToken(first, undefined)).toBe(false);
+  });
+
+  it('changes with the actor, the destination, the strategy, the redirect choice and the descendants choice; an omitted redirect equals false', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/mt-${tag}/a`, alice, { head: root });
+    await readyPage(`/mt-${tag}/a/child`, alice, { head: root });
+    await armOn('model');
+    const base = (await planFor(request(page._id, tag))).previewToken;
+    const tokens = [
+      (await planFor(request(page._id, tag, { actor: bob }))).previewToken,
+      (await planFor(request(page._id, tag, { newPath: `/mt-${tag}/c` }))).previewToken,
+      (await planFor(request(page._id, tag, { createRedirect: true }))).previewToken,
+      (await planFor(request(page._id, tag, { command: 'subtree-rename', includeDescendants: true }))).previewToken,
+    ];
+    for (const token of tokens) expect(token).not.toBe(base);
+    expect(new Set(tokens).size).toBe(tokens.length);
+    // The execute reads an omitted redirect as false, as the preview does: the same request signs the same.
+    expect((await planFor(request(page._id, tag, { createRedirect: false }))).previewToken).toBe(base);
+
+    // A portal destination suppresses the stub of a subtree member, but the redirect choice still signs apart.
+    const portalTrue = await planFor(
+      request(page._id, tag, { command: 'subtree-rename', includeDescendants: true, newPath: `/mt-${tag}/p/`, createRedirect: true }),
+    );
+    const portalFalse = await planFor(
+      request(page._id, tag, { command: 'subtree-rename', includeDescendants: true, newPath: `/mt-${tag}/p/`, createRedirect: false }),
+    );
+    expect(portalTrue.previewToken).not.toBe(portalFalse.previewToken);
+  });
+
+  it('goes stale when a target revision, its generation, the set, an anchor head or the occupant changes, and the execute applies nothing', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/mt-${tag}/a`, alice, { head: root });
+    await armOn('model');
+    const stale = async (change: () => Promise<void>) => {
+      const before = await planFor(request(page._id, tag, { command: 'subtree-rename', includeDescendants: true }));
+      await change();
+      const outcome = await runHierarchyCommand({
+        command: 'subtree-rename',
+        actor: alice,
+        pageId: page._id,
+        newPath: `/mt-${tag}/b`,
+        includeDescendants: true,
+        ...confirmationOf(before),
+      });
+      expect(outcome).toMatchObject({ kind: 'confirmation', code: 'PREVIEW_STALE' });
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/mt-${tag}/a` });
+    };
+    await stale(async () => {
+      await collectionOf('pages').updateOne({ _id: page._id }, { $set: { revision: newId() } });
+    });
+    await stale(async () => {
+      await collectionOf('pages').updateOne({ _id: page._id }, { $inc: { accessGeneration: 1 } });
+    });
+    await stale(async () => {
+      await readyPage(`/mt-${tag}/a/new-${randomTag()}`, alice, { head: root });
+    });
+    await stale(async () => {
+      await rawStub(`/mt-${tag}/b`, `/mt-${tag}/elsewhere`, { head: root, creator: alice._id });
+    });
+    await stale(async () => {
+      await collectionOf('pages').updateOne({ path: `/mt-${tag}/b` }, { $set: { updatedAt: new Date(), accessGeneration: 7 } });
+    });
+    expect(await collectionOf('authorizationoperations').countDocuments({})).toBe(0);
+  });
+
+  it('asks for the scope confirmation by digest, and a kept snapshot with no manager for the destructive one', async () => {
+    const tag = randomTag();
+    await armOn('model');
+    // /a is under the root; /dest is an anchor alice manages: a move between them changes scope.
+    const destId = newId();
+    const dest = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: destId });
+    await collectionOf('pages').insertOne({
+      _id: destId,
+      path: `/mt-${tag}/dest`,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: dest._id,
+      accessGeneration: 1,
+      creator: alice._id,
+    });
+    await armOff();
+    const page = await readyPage(`/mt-${tag}/a`, alice, { head: root });
+    await armOn('model');
+    const adopt = await planFor(request(page._id, tag, { newPath: `/mt-${tag}/dest/a`, strategy: 'adopt-destination' }));
+    expect(adopt.confirmation.scopeEffect?.digest).toBe(adopt.previewToken);
+    expect(checkMoveConfirmation(adopt, { strategy: 'adopt-destination', previewToken: adopt.previewToken ?? undefined })).toEqual({
+      code: 'HIERARCHY_CONFIRMATION_REQUIRED',
+      digest: adopt.previewToken,
+    });
+    expect(checkMoveConfirmation(adopt, { strategy: 'adopt-destination', ...confirmationOf(adopt) })).toBeNull();
+    // A confirmation is not MANAGE: bob, who cannot manage the destination, is refused before any confirmation.
+    const refused = await buildMovePlan(crowi, {
+      ...request(page._id, tag, { newPath: `/mt-${tag}/dest/a`, strategy: 'adopt-destination' }),
+      actor: await loadUser(bob._id),
+    });
+    expect(refused.ok).toBe(false);
+
+    // A kept snapshot that would leave no actionable manager asks for its destructive confirmation by digest and
+    // reason, after the scope confirmation; a confirmation never stands in for the MANAGE that was checked first.
+    const keepish = { ...adopt, confirmation: { ...adopt.confirmation, destructive: { digest: 'd'.repeat(64), reason: 'no-actionable-manager' as const } } };
+    expect(
+      checkMoveConfirmation(keepish, {
+        strategy: 'adopt-destination',
+        previewToken: adopt.previewToken ?? undefined,
+        scopeConfirmationDigest: adopt.previewToken ?? undefined,
+      }),
+    ).toEqual({
+      code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED',
+      digest: 'd'.repeat(64),
+      reason: 'no-actionable-manager',
+    });
+    expect(
+      checkMoveConfirmation(keepish, {
+        strategy: 'adopt-destination',
+        previewToken: adopt.previewToken ?? undefined,
+        scopeConfirmationDigest: adopt.previewToken ?? undefined,
+        confirmDestructive: true,
+        confirmationDigest: 'd'.repeat(64),
+        confirmationReason: 'root-everyone-lowered',
+      }),
+    ).toMatchObject({ code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED' });
+    // The order of E-7: a missing strategy is reported before a stale token, a stale token before a confirmation.
+    expect(checkMoveConfirmation(keepish, { strategy: null })).toEqual({ code: 'POLICY_CHOICE_REQUIRED' });
+    expect(checkMoveConfirmation(keepish, { strategy: 'adopt-destination', previewToken: 'v1.other' })).toEqual({ code: 'PREVIEW_STALE' });
+  });
+
+  it('resumes an accepted operation from its stored intent without a new preview', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/mt-${tag}/a`, alice, { head: root });
+    await armOn('model');
+    const preview = await planFor(request(page._id, tag));
+    // The invalidation port refuses once: the operation is accepted and stays pending.
+    const real = adminOperations.createAdminAuthorizationDispatcher;
+    let refuse = true;
+    jest.spyOn(adminOperations, 'createAdminAuthorizationDispatcher').mockImplementation((c, ports) =>
+      real(c, {
+        invalidationPublisher: async () => {
+          if (refuse) throw new Error('down');
+        },
+        ...ports,
+      }),
+    );
+    const key = `resume-${tag}-0000000000`;
+    const dispatcher = () => adminOperations.createAdminAuthorizationDispatcher(crowi);
+    const first = await runHierarchyCommand({
+      command: 'rename',
+      actor: alice,
+      pageId: page._id,
+      newPath: `/mt-${tag}/b`,
+      idempotencyKey: key,
+      dispatcher: dispatcher(),
+      ...confirmationOf(preview),
+    });
+    expect(first.kind).toBe('pending');
+    // The state the preview read has changed since (the Page moved); the resend continues and never re-previews.
+    refuse = false;
+    await collectionOf('authorizationoperations').updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(0) } });
+    const again = await runHierarchyCommand({
+      command: 'rename',
+      actor: alice,
+      pageId: page._id,
+      newPath: `/mt-${tag}/b`,
+      idempotencyKey: key,
+      dispatcher: dispatcher(),
+      ...confirmationOf(preview),
+    });
+    expect(again).toMatchObject({ kind: 'completed' });
+    expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/mt-${tag}/b`, accessPolicyTransition: null });
+  });
+});

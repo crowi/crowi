@@ -577,3 +577,86 @@ describe('Page creation sites under the marker arm (RFC-0026 C, AC-21)', () => {
     expect(await Page.countDocuments({})).toBe(before);
   });
 });
+
+describe('the writers a path operation owns (RFC-0026 row 8b, AC-14)', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const writeSite = require('./page-write-site') as typeof import('./page-write-site');
+  const transition = require('src/service/page-history/transition') as typeof import('src/service/page-history/transition');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { collectionOf, makeUser } = fixtures;
+  const OWNER = 'feature-rbac-phase4-hierarchy-operations';
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await hierarchy.armOff();
+    await collectionOf('pages').deleteMany({ path: { $regex: '^(/trash)?/ac14-' } });
+  });
+
+  it('declares each writer as one landed, interlocked site owned by this leaf, and the commands that reach them as landed', () => {
+    const site = (key: string) => PAGE_WRITE_SITES.find((entry) => entry.key === key);
+    for (const key of [
+      'packages/api/src/models/page.ts#purgeCollabLineage:updateOne',
+      'packages/api/src/models/page.ts#updatePageProperty:updateOne',
+      'packages/api/src/service/page-history/deletion.ts#deletePageWithMode:deleteOne',
+      'service/page-access/hierarchy-operations.ts#markRedirectStub',
+    ]) {
+      expect({ key, landed: site(key)?.landed, interlocked: site(key)?.interlocked, owner: site(key)?.ownerLeaf }).toEqual({
+        key,
+        landed: true,
+        interlocked: true,
+        owner: OWNER,
+      });
+    }
+    // The stub goes through the Page create site; a draft has its own.
+    expect(site('packages/api/src/models/page.ts#createPage:create')?.closure).toContain('typed redirect-stub adapter');
+    expect(site('packages/api/src/models/page.ts#createDraftPage:create')).toBeDefined();
+    for (const id of ['rename', 'purge-collab-lineage', 'hard-delete']) {
+      expect({ id, landed: PAGE_WRITE_COMMANDS.find((command) => command.id === id)?.landed }).toEqual({ id, landed: true });
+    }
+  });
+
+  it('a rename writes the epoch as the base it read + 1 in the same update, pinned to that base', async () => {
+    const user = await makeUser(crowi);
+    const Page = crowi.model('Page');
+    const page = await hierarchy.readyPage(`/ac14-${hierarchy.randomTag()}/a`, user);
+    const from = page.path;
+    await collectionOf('pages').updateOne({ _id: page._id }, { $set: { collabLifecycleVersion: 7 } });
+    const actor = await hierarchy.loadUser(user._id);
+    // A base read that a concurrent write already moved past: the pinned update matches nothing and nothing is counted.
+    const findOne = Page.collection.findOne.bind(Page.collection);
+    const stale = jest.spyOn(Page.collection, 'findOne').mockImplementationOnce((async () => ({ _id: page._id, collabLifecycleVersion: 6 })) as never);
+    await expect(Page.rename(page, `${from}-b`, actor, { invalidation: { mode: 'skip', reason: 'test' } } as never)).rejects.toThrow();
+    expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: from, collabLifecycleVersion: 7 });
+    stale.mockImplementation(findOne as never);
+
+    await Page.rename(page, `${from}-b`, actor, { invalidation: { mode: 'skip', reason: 'test' } } as never);
+    expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `${from}-b`, collabLifecycleVersion: 8 });
+  });
+
+  it('the plain writers refuse a Page a path operation holds, and the joint writers refuse anything but a context the verifier issued', async () => {
+    const user = await makeUser(crowi);
+    const Page = crowi.model('Page');
+    const page = await hierarchy.readyPage(`/ac14-${hierarchy.randomTag()}/held`, user);
+    await collectionOf('pages').updateOne(
+      { _id: page._id },
+      { $set: { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'hierarchy', fence: 'f' } } },
+    );
+    await expect(
+      Page.rename(page, `${page.path}-b`, await hierarchy.loadUser(user._id), { invalidation: { mode: 'skip', reason: 'test' } } as never),
+    ).rejects.toThrow();
+    await collectionOf('pages').updateOne({ _id: page._id }, { $set: { yjsState: Buffer.from('held') } });
+    expect(await Page.purgeCollabLineage(page._id)).toBe('zero-match');
+    expect((await collectionOf('pages').findOne({ _id: page._id }))?.yjsState).not.toBeNull();
+    expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: page.path });
+
+    const forged = { pageId: page._id } as never;
+    expect(() => writeSite.assertJointPageWriteContext(forged)).toThrow(PageWriteBoundaryError);
+    await expect(
+      transition.enterJointTransition(crowi, forged, { final: { path: '/ac14-forged', status: 'published' }, advanceEpoch: true }),
+    ).rejects.toBeInstanceOf(PageWriteBoundaryError);
+    await expect(Page.purgeCollabLineage(page._id, forged)).rejects.toBeInstanceOf(PageWriteBoundaryError);
+    expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: page.path });
+  });
+});

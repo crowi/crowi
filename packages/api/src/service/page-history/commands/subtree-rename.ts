@@ -381,3 +381,14 @@ function deriveDestinationPath(fromPath: string, oldBase: string, newBase: strin
   const descendantPrefix = `${oldBase}/`;
   return fromPath.startsWith(descendantPrefix) ? `${newBase}${fromPath.slice(oldBase.length)}` : null;
 }
+
+/**
+ * RFC-0026 J-2: the fixed event group of a joint subtree move. Every member's `page_renamed` event is filed under it,
+ * and the member's evidence looks for it there; it is derived from the parent operation, never chosen per attempt.
+ */
+export function jointSubtreeGroupOperationId(parentAuthorizationOperationId: Types.ObjectId): string {
+  const digest = createHash('sha256')
+    .update(`crowi-hierarchy-subtree-group-v1\0${String(parentAuthorizationOperationId)}`)
+    .digest('hex');
+  return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
+}

@@ -623,8 +623,9 @@ describe('Page write and Revision read registry gate', () => {
   it('registers enterTransition as one set plus inc site and excludes delegated exitTransition from the site bijection', () => {
     const enter = PAGE_WRITE_SITES.find((site) => site.key === 'service/page-history/transition.ts#enterTransition');
     expect(enter).toMatchObject({ kind: 'site-writer', landed: true, writesPinnedFields: true });
+    // The history claim's `$inc`, and the joint move's final path / status / pointer with its literal base + 1 epoch.
     expect(PAGE_WRITE_SITE_PROFILES['service/page-history/transition.ts#enterTransition']).toEqual({
-      $set: ['path', 'status', 'historyTransition'],
+      $set: ['path', 'status', 'historyTransition', 'effectiveAccessPolicyId', 'authorizationPath', 'collabLifecycleVersion'],
       $inc: ['collabLifecycleVersion'],
     });
     // exitTransition hands its write to runPageEventCommand: a delegate, never a site of its own.

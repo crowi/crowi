@@ -251,3 +251,102 @@ describe('service/page-history/commands/trash (RFC-0021 Phase 2c-2a)', () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 L-1 / AC-5 / AC-7: the trash under the activation arm
+// ---------------------------------------------------------------------------------------------
+
+describe('trash under the activation arm (RFC-0026 L-1)', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const policyModel = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { binding, clearCollections, collectionOf, makeUser, newId, publishPolicy, resetNonRootPolicies } = fixtures;
+  const { armOff, armOn, confirmationOf, planFor, randomTag, rawStub, readyPage, runHierarchyCommand } = hierarchy;
+
+  let alice: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+  });
+
+  afterEach(async () => {
+    await armOff();
+    await clearCollections('pages', 'authorizationoperations', 'pagehistoryoperations', 'pageyjsupdates', 'pointeroperationgates' as never);
+    await resetNonRootPolicies();
+  });
+
+  it('AC-5: resets the Y.Doc and moves the epoch to base + 1 in one lifecycle-owner write, removing only the captured epoch rows', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/tj-${tag}/a`, alice);
+    await collectionOf('pages').updateOne(
+      { _id: page._id },
+      { $set: { yjsState: Buffer.from('state'), yjsCheckpointAt: new Date(), collabLifecycleVersion: 4 } },
+    );
+    // One row of the captured epoch and one already appended under the next: only the first goes.
+    await collectionOf('pageyjsupdates').insertMany([
+      { pageId: page._id, payload: Buffer.from('old'), createdAt: new Date(), collabLifecycleVersion: 4 },
+      { pageId: page._id, payload: Buffer.from('older'), createdAt: new Date() },
+      { pageId: page._id, payload: Buffer.from('new'), createdAt: new Date(), collabLifecycleVersion: 5 },
+    ]);
+    await armOn('legacy');
+    const outcome = await runHierarchyCommand({ command: 'trash', actor: alice, pageId: page._id });
+    expect(outcome.kind).toBe('completed');
+    const row = await collectionOf('pages').findOne({ _id: page._id });
+    expect(row).toMatchObject({ path: `/trash/tj-${tag}/a`, status: 'deleted', yjsState: null, yjsCheckpointAt: null, collabLifecycleVersion: 5 });
+    const left = await collectionOf('pageyjsupdates').find({ pageId: page._id }).toArray();
+    expect(left.map((update) => update.collabLifecycleVersion)).toEqual([5]);
+    // Legacy authority: the moved Page ends with no pointer, governed by the path it was trashed from.
+    expect(row).toMatchObject({ effectiveAccessPolicyId: null, authorizationPath: `/tj-${tag}/a` });
+  });
+
+  it('AC-7: keeps the pointer and authorization path of a trashed anchor, re-points what it governed at the source, and leaves an existing stub alone', async () => {
+    const tag = randomTag();
+    const root = await policyModel.readPolicyByScope(crowi, { kind: 'root' });
+    const anchorId = newId();
+    const own = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: anchorId });
+    await collectionOf('pages').insertOne({
+      _id: anchorId,
+      path: `/tj-${tag}/a`,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: own._id,
+      accessGeneration: 1,
+      creator: alice._id,
+      authorizationPath: `/tj-${tag}/a`,
+    });
+    const child = await readyPage(`/tj-${tag}/a/child`, alice, { head: own });
+    const keptStub = await rawStub(`/tj-${tag}/old-link`, `/tj-${tag}/a`, { head: own, creator: alice._id });
+    await armOn('model');
+    const plan = await planFor({
+      command: 'trash',
+      actor: alice,
+      pageId: anchorId,
+      oldPath: null,
+      newPath: null,
+      includeDescendants: false,
+      createRedirect: true,
+      strategy: null,
+    });
+    expect(plan.effects.find((effect) => effect.kind === 'source-remainder')?.visiblePageCount).toBe(1);
+    const outcome = await runHierarchyCommand({ command: 'trash', actor: alice, pageId: anchorId, ...confirmationOf(plan) });
+    expect(outcome.kind).toBe('completed');
+    expect(await collectionOf('pages').findOne({ _id: anchorId })).toMatchObject({
+      path: `/trash/tj-${tag}/a`,
+      status: 'deleted',
+      effectiveAccessPolicyId: own._id,
+      authorizationPath: `/tj-${tag}/a`,
+      accessPolicyTransition: null,
+    });
+    expect(await collectionOf('pages').findOne({ _id: child._id })).toMatchObject({ path: `/tj-${tag}/a/child`, effectiveAccessPolicyId: root?._id });
+    expect(await collectionOf('pages').findOne({ _id: keptStub })).toMatchObject({ effectiveAccessPolicyId: own._id, redirectTo: `/tj-${tag}/a` });
+    // The stub the trash leaves starts from the source's original pointer and authorization path.
+    expect(await collectionOf('pages').findOne({ path: `/tj-${tag}/a` })).toMatchObject({
+      redirectTo: `/trash/tj-${tag}/a`,
+      effectiveAccessPolicyId: own._id,
+      authorizationPath: `/tj-${tag}/a`,
+    });
+  });
+});

@@ -332,7 +332,7 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     reachability: 'user',
     ownerLeaf: PHASE4,
     closure:
-      'under page-marker-producers the insert is the hierarchy creation: internal path, creation marker and prepared receipt, published by the exact creation-publication CAS of pushRevision; redirect stubs keep the marker-null seed',
+      'under page-marker-producers the insert is the hierarchy creation: internal path, creation marker and prepared receipt, published by the exact creation-publication CAS of pushRevision; redirect stubs keep the marker-null seed, and the stub a joint path move leaves goes through the typed redirect-stub adapter (fixed id, pointer and authorization path initialized in the same insert)',
     landed: true,
     interlocked: true,
   }),
@@ -343,11 +343,14 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     operation: 'updateOne',
     receiverKind: 'model',
     operators: ['$set'],
-    fields: ['yjsState', 'yjsCheckpointAt'],
+    fields: ['yjsState', 'yjsCheckpointAt', 'collabLifecycleVersion'],
     writesPinnedFields: false,
     reachability: 'user',
     ownerLeaf: PHASE4,
-    closure: 'lifecycle-owner profile owned by trash / restore',
+    closure:
+      'lifecycle-owner profile owned by trash / restore: under a joint path move the Y.Doc reset and the epoch base + 1 in one CAS pinned to the owned marker and the sealed revision / currentRevision / epoch; only the captured epoch rows are purged',
+    landed: true,
+    interlocked: true,
   }),
   terminal({
     key: 'packages/api/src/models/page.ts#updatePageProperty:updateOne',
@@ -362,7 +365,9 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     reachability: 'user',
     ownerLeaf: PHASE4,
     closure:
-      'rename is live, delete / revert are dead profiles of this one site; $inc becomes a base + 1 $set; redirectTo null and both transition fields null in the interlock',
+      'rename is live, delete / revert are dead profiles of this one site; the epoch is the base it read + 1 as a literal $set pinned to that base; redirectTo null and both transition fields null in the interlock (a joint path move writes through its own exact-marker variants instead)',
+    landed: true,
+    interlocked: true,
   }),
   terminal({
     key: 'packages/api/src/models/page.ts#pushToGrantedUsers:save',
@@ -414,8 +419,17 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     writesPinnedFields: true,
     reachability: 'user',
     ownerLeaf: PHASE4,
-    closure: 'hard delete with redirect-stub cleanup; redirectTo pinned and both transition fields null in the interlock',
+    closure:
+      'arm off: the hard delete with both transition fields null in the interlock; arm on: the joint exact delete pinned to the owned marker, the sealed path / redirectTo / pointer and content base, with every collection cleaned after the delete was adopted',
+    landed: true,
+    interlocked: true,
   }),
+  siteWriter(
+    'service/page-access/hierarchy-operations.ts#markRedirectStub',
+    true,
+    'D-4: a hard delete marks every redirect stub it removes before it removes any (marker and generation N + 1, pinned to the sealed path, redirectTo, generation and both transitions null), and gives the marker back on a stub it never removed',
+    { ownerLeaf: PHASE4, interlocked: true },
+  ),
 
   siteWriter(
     'service/page-access/hierarchy-creation.ts#fenceProvisionalCreation',
@@ -934,7 +948,7 @@ export const PAGE_WRITE_COMMANDS: readonly PageWriteCommand[] = [
     sites: ['packages/api/src/models/page.ts#updatePageProperty:updateOne'],
     staticName: 'rename',
     ownerLeaf: PHASE4,
-    landed: false,
+    landed: true,
     liveness: 'live',
     effects: ['live-doc-invalidation', 'page-update-event'],
     shape: '$set { path, ... } + $inc { collabLifecycleVersion: 1 } (becomes a base + 1 $set)',
@@ -944,7 +958,7 @@ export const PAGE_WRITE_COMMANDS: readonly PageWriteCommand[] = [
     sites: ['packages/api/src/models/page.ts#purgeCollabLineage:updateOne'],
     staticName: null,
     ownerLeaf: PHASE4,
-    landed: false,
+    landed: true,
     liveness: 'live',
     effects: ['page-yjs-update-purge-by-page'],
     shape: '$set { yjsState: null, yjsCheckpointAt: null }',
@@ -954,7 +968,7 @@ export const PAGE_WRITE_COMMANDS: readonly PageWriteCommand[] = [
     sites: ['packages/api/src/service/page-history/deletion.ts#deletePageWithMode:deleteOne'],
     staticName: 'completelyDeletePage',
     ownerLeaf: PHASE4,
-    landed: false,
+    landed: true,
     liveness: 'live',
     effects: ['multi-collection-cleanup', 'share-cleanup'],
     shape: 'deleteOne by id with the cleanup of eight collections',

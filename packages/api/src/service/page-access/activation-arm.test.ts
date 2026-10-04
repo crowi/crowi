@@ -55,7 +55,10 @@ describe('activation arm', () => {
     });
 
     it('answers false for every closure whose mechanism has not landed', async () => {
-      const notConnected: ActivationClosure[] = ['page-write-source-gate', 'creation-protocol', 'user-pinned-writers-interlocked', 'recovery-repair-resumer'];
+      const notConnected: ActivationClosure[] = ['page-write-source-gate', 'user-pinned-writers-interlocked', 'recovery-repair-resumer'];
+      // The creation protocol holds: its check registers the path-move extension (the redirect stub port) itself,
+      // so a process that builds no dispatcher answers for the same build a replica would.
+      expect(await runActivationClosureCheck(crowi, 'creation-protocol')).toBe(true);
       for (const closure of notConnected) expect({ closure, holds: await runActivationClosureCheck(crowi, closure) }).toEqual({ closure, holds: false });
       // The structural ones hold in any build that passed CI.
       expect(await runActivationClosureCheck(crowi, 'revision-read-source-gate')).toBe(true);

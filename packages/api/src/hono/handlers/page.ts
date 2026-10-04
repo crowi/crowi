@@ -35,22 +35,26 @@ import {
   likePageRoute,
   listPageChildrenRoute,
   listPagesRoute,
+  movePagePreviewRoute,
   type PageContentType,
   PageGrantEnum,
   renamePageRoute,
   renameSubtreeRoute,
+  restorePagePreviewRoute,
   resumePageCreationRoute,
   revertDeletedPageRoute,
   revertToRevisionRoute,
   seenPageRoute,
   setPageGrantRoute,
   setWatchStatusRoute,
+  trashPagePreviewRoute,
   type UserPublic,
   unlikePageRoute,
   updatePageRoute,
 } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
+import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { Types } from 'mongoose';
 
@@ -66,6 +70,7 @@ import {
 } from 'src/artifact/ingest';
 import { type ArtifactPolicySnapshot, isArtifactWriteEnabled, resolveArtifactPolicySnapshot } from 'src/artifact/policy';
 import type Crowi from 'src/crowi';
+import { readAuthorizationOperationByIdentity } from 'src/models/authorization-operation';
 import {
   creatorPageListMatch,
   isTransitionalPageStatus,
@@ -81,16 +86,41 @@ import { DECISION_PAGE_FIELDS } from 'src/models/page-read-evidence';
 import type { SeenDocument } from 'src/models/seen';
 import type { UserDocument } from 'src/models/user';
 import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
+import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
 import { CreationNotPublishedError, cancelHierarchyCreation, finishHierarchyCreation } from 'src/service/page-access/hierarchy-creation';
+import {
+  executeHierarchyCommand,
+  HIERARCHY_OPERATION_COMMANDS,
+  type HierarchyCommandName,
+  type HierarchyCommandOutcome,
+  type HierarchyCommandRequest,
+  hierarchyRequestFingerprint,
+} from 'src/service/page-access/hierarchy-operations';
+import { listJointChildren } from 'src/service/page-access/joint-hierarchy';
+import {
+  buildMovePreview,
+  buildRestorePreview,
+  buildTrashPreview,
+  isHierarchyBusy,
+  type MoveExecuteConfirmation,
+  type MovePlanResult,
+  toMovePreview,
+} from 'src/service/page-access/move-preview';
 import { runLegacyVisibilityOperation } from 'src/service/page-access/mutation-operations';
 import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
 import { authorizePageRead, readViewer } from 'src/service/page-authorization-read';
 import { authorizePageMutation, userPageCreation, validatedStoredContentType, withPageWriteAuthorization } from 'src/service/page-authorization-write';
 import { renamePageCommand } from 'src/service/page-history/commands/rename';
-import { restorePageCommand } from 'src/service/page-history/commands/restore';
+import { removeRestoreOccupantStub, restorePageCommand } from 'src/service/page-history/commands/restore';
 import { type SubtreeRenameInput, subtreeRenameCommand } from 'src/service/page-history/commands/subtree-rename';
 import { trashPageCommand } from 'src/service/page-history/commands/trash';
-import { completeOperation, createPageHistoryOperation, hasOperationCompletionEvidence, resolvePageHistoryOperation } from 'src/service/page-history/operation';
+import {
+  completeOperation,
+  createPageHistoryOperation,
+  hasOperationCompletionEvidence,
+  type OperationKey,
+  resolvePageHistoryOperation,
+} from 'src/service/page-history/operation';
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
 import { computeRevisionRenderArtifactsAsync, type EnrichedPage, isPopulatedRevision, pageToResponse, populatePageRelationData } from 'src/util/page-response';
 import { indexPageInSearchById } from 'src/util/page-search-index';
@@ -105,6 +135,7 @@ import { applyScope } from '../middleware/require-scope';
 
 import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from './page-creation-responses';
+import { answerOutcome, answerRefusal, hierarchyConflictBody, sendHierarchyAnswer } from './page-hierarchy-responses';
 
 const debug = Debug('crowi:hono:handlers:page');
 
@@ -400,6 +431,92 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
     return null;
   };
 
+  // RFC-0026 row 8b — the path operations under the activation arm. The arm is read from the boot snapshot; a
+  // snapshot that is not loaded throws, and this answers null so the route answers 500 rather than treat an unknown
+  // arm as off.
+  const readMarkerArm = (): boolean | null => {
+    try {
+      return getActivationSnapshot(crowi).arms['page-marker-producers'];
+    } catch {
+      return null;
+    }
+  };
+
+  /**
+   * E-2: whose operation a key names. An old history operation is answered by its own (HEAD) path in the mode it was
+   * stored with; a key that names both an old history operation and an authorization operation, each matching its
+   * own fingerprint, cannot be resolved and is refused. Otherwise the authorization operation (or a new one) decides.
+   */
+  const resolveHierarchyOwner = async (input: {
+    history: { key: OperationKey; fingerprint: string } | null;
+    command: HierarchyCommandName;
+    actorId: Types.ObjectId;
+    idempotencyKey: string;
+    fingerprint: string;
+  }): Promise<'history' | 'identity-conflict' | 'hierarchy'> => {
+    const history = input.history ? await resolvePageHistoryOperation(crowi, input.history.key, input.history.fingerprint) : { kind: 'miss' as const };
+    const authorization = await readAuthorizationOperationByIdentity(crowi, {
+      actorKey: input.actorId.toHexString(),
+      command: HIERARCHY_OPERATION_COMMANDS[input.command],
+      idempotencyKey: input.idempotencyKey,
+    });
+    const historyMatches = history.kind === 'settled' || history.kind === 'in-flight';
+    if (historyMatches && authorization && authorization.requestFingerprint === input.fingerprint) return 'identity-conflict';
+    if (historyMatches) return 'history';
+    if (history.kind === 'fingerprint-mismatch' && !authorization) return 'history';
+    return 'hierarchy';
+  };
+
+  /** The confirmation fields an execute body carries, as they enter both its fingerprint and its request. */
+  const executeConfirmationOf = (body: Omit<MoveExecuteConfirmation, 'strategy'>): Omit<MoveExecuteConfirmation, 'strategy'> => ({
+    previewToken: body.previewToken,
+    scopeConfirmationDigest: body.scopeConfirmationDigest,
+    confirmDestructive: body.confirmDestructive,
+    confirmationDigest: body.confirmationDigest,
+    confirmationReason: body.confirmationReason,
+  });
+
+  /** Run one path operation under the arm; the dispatcher is the shared one, so a request resumes what the sweep would. */
+  const runHierarchy = (request: Omit<HierarchyCommandRequest, 'dispatcher'>): Promise<HierarchyCommandOutcome> =>
+    executeHierarchyCommand(crowi, { ...request, dispatcher: createAdminAuthorizationDispatcher(crowi) });
+
+  /**
+   * A preview's answer: its refusal, a busy topology over the regions it would touch (decided after the root's own
+   * visibility), or the plan as the caller may see it.
+   */
+  const sendHierarchyAnswerOrPreview = async (c: Context, result: MovePlanResult): Promise<Response> => {
+    if (!result.ok) return sendHierarchyAnswer(c, answerRefusal(result.refusal));
+    const regions = result.plan.command === 'trash' ? [result.plan.rootFrom] : [result.plan.rootFrom, result.plan.rootTo];
+    if (await isHierarchyBusy(crowi, regions)) return sendHierarchyAnswer(c, answerRefusal({ status: 409, code: 'AUTHORIZATION_OPERATION_IN_PROGRESS' }));
+    return c.json(toMovePreview(result.plan), 200);
+  };
+
+  /** How many Pages a subtree operation moved: its member children (none left once their retention ended). */
+  const movedCountOf = async (operationId: string): Promise<number> => {
+    const children = await listJointChildren(crowi, new Types.ObjectId(operationId));
+    return children.filter((child) => child.command === 'hierarchy_subtree_rename_member').length;
+  };
+
+  /** E-3: the Page an answer returns is read again under the caller's current READ; none means 404. */
+  const readCurrentForAnswer = async (pageId: string, user: UserDocument): Promise<PageDocument | null> => {
+    try {
+      return (await Page.findPageByIdForReentry(pageId, user)) as PageDocument | null;
+    } catch {
+      return null;
+    }
+  };
+
+  /**
+   * The Page a completed operation answers with, read again under the caller's current READ (null means 404). A
+   * replay is marked on the response.
+   */
+  const completedPageResponse = async (c: Context, pageId: string, user: UserDocument, replay: boolean) => {
+    const current = await readCurrentForAnswer(pageId, user);
+    if (!current) return null;
+    if (replay) c.header('Idempotency-Replayed', 'true');
+    return pageToResponse(await populateAndEnrich(current, user));
+  };
+
   // Mutation-endpoint convenience: `Page.populatePageData` (revision /
   // creator / lastUpdateUser) followed by `enrichOne` (D-2 relation
   // counts) is the shape every single-Page mutation response needs.
@@ -437,6 +554,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
   applyScope(app, revertToRevisionRoute, 'pages:write');
   applyScope(app, renamePageRoute, 'pages:write');
   applyScope(app, renameSubtreeRoute, 'pages:write');
+  applyScope(app, movePagePreviewRoute, 'pages:write');
+  applyScope(app, trashPagePreviewRoute, 'pages:write');
+  applyScope(app, restorePagePreviewRoute, 'pages:write');
 
   // feature-restricted-grant-share-banner Phase 1 — grant-on-first-access
   // is confined to web sessions (RFC-0010 `authContext.kind`). This is the
@@ -1358,9 +1478,68 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       // --------------------------------------------------------------
       .openapi(deletePageRoute, async (c) => {
         const user = c.get('user');
-        const { page_id, revision_id, completely } = c.req.valid('json');
+        const body = c.req.valid('json');
+        const { page_id, revision_id, completely } = body;
 
         debug('deletePage called with:', { page_id, revision_id, completely, userId: user._id });
+
+        const armOn = readMarkerArm();
+
+        if (armOn === null) return c.json(INTERNAL_ERROR_BODY, 500);
+
+        // RFC-0026 D-1: under the arm a hard delete is an operation with an optional Idempotency-Key (one is made up
+        // when none is sent). A resend of the same key and body resumes it even after the Page is gone.
+        if (armOn && completely === true) {
+          const header = c.req.header('idempotency-key');
+          if (header !== undefined && !IDEMPOTENCY_KEY_PATTERN.test(header)) {
+            return c.json(pageBadRequestBody('PAGE_DELETE_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);
+          }
+          if (!isValidObjectId(page_id)) return c.json(PAGE_NOT_FOUND_BODY, 404);
+          try {
+            const idempotencyKey = header ?? `hard-delete-${randomUUID()}`;
+            const fingerprint = hierarchyRequestFingerprint({ command: 'hard-delete', page_id: String(page_id) });
+            const existing = header
+              ? await readAuthorizationOperationByIdentity(crowi, {
+                  actorKey: user._id.toHexString(),
+                  command: HIERARCHY_OPERATION_COMMANDS['hard-delete'],
+                  idempotencyKey,
+                })
+              : null;
+            // The snapshot the first completion answers with: the Page as this request was allowed to delete it.
+            let snapshot: PageDocument | null = null;
+            if (!existing) {
+              try {
+                snapshot = (await Page.findPageByIdAndGrantedUser(page_id, user)) as PageDocument | null;
+              } catch {
+                return c.json(PAGE_NOT_FOUND_BODY, 404);
+              }
+              if (!snapshot) return c.json(PAGE_NOT_FOUND_BODY, 404);
+            }
+            const outcome = await runHierarchy({
+              command: 'hard-delete',
+              actor: user,
+              idempotencyKey,
+              fingerprint,
+              source: toPageHistoryEventSource(c.get('authContext')?.kind),
+              pageId: new Types.ObjectId(page_id),
+              oldPath: null,
+              newPath: null,
+              includeDescendants: false,
+              createRedirect: false,
+              strategy: null,
+            });
+            if (outcome.kind === 'completed') {
+              // Only the request that deleted it answers with the Page; a later resend finds nothing to show.
+              if (!snapshot || outcome.replay) return c.json(PAGE_NOT_FOUND_BODY, 404);
+              const enrichedDeleted = await enrichOne(crowi, snapshot, user);
+              return c.json({ page: pageToResponse(enrichedDeleted) }, 200);
+            }
+            return sendHierarchyAnswer(c, answerOutcome(outcome)) as never;
+          } catch (err) {
+            debug('Error hard-deleting page under the arm: %s', (err as Error).name);
+            return c.json(INTERNAL_ERROR_BODY, 500);
+          }
+        }
 
         try {
           // Hard delete has no Idempotency-Key / operation record of its own
@@ -1409,6 +1588,45 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             .update(JSON.stringify({ page_id: String(pageData._id), completely: false }))
             .digest('hex');
           const trashKeyTuple = { actor: user._id, command: 'trash' as const, idempotencyKey: trashKey };
+
+          // RFC-0026: under the arm a new trash is an authorization operation; an old history operation keeps its path.
+          if (armOn) {
+            const fingerprint = hierarchyRequestFingerprint({
+              command: 'trash',
+              page_id: String(pageData._id),
+              ...executeConfirmationOf(body),
+            });
+            const owner = await resolveHierarchyOwner({
+              history: { key: trashKeyTuple, fingerprint: trashFingerprint },
+              command: 'trash',
+              actorId: user._id,
+              idempotencyKey: trashKey,
+              fingerprint,
+            });
+            if (owner === 'identity-conflict') return c.json(hierarchyConflictBody('OPERATION_IDENTITY_CONFLICT'), 409);
+            if (owner === 'hierarchy') {
+              const outcome = await runHierarchy({
+                command: 'trash',
+                actor: user,
+                idempotencyKey: trashKey,
+                fingerprint,
+                source: trashSource,
+                pageId: pageData._id,
+                oldPath: null,
+                newPath: null,
+                includeDescendants: false,
+                createRedirect: true,
+                strategy: null,
+                ...executeConfirmationOf(body),
+              });
+              if (outcome.kind === 'completed') {
+                const page = await completedPageResponse(c, String(pageData._id), user, outcome.replay);
+                if (!page) return c.json(PAGE_NOT_FOUND_BODY, 404);
+                return c.json({ page }, 200);
+              }
+              return sendHierarchyAnswer(c, answerOutcome(outcome)) as never;
+            }
+          }
           const inProgressBody = { error: { code: 'PAGE_TRANSITION_IN_PROGRESS' as const, message: 'This page is being moved by another operation.' } };
           const keyConflictBody = {
             error: { code: 'IDEMPOTENCY_KEY_CONFLICT' as const, message: 'This Idempotency-Key was already used for a different request.' },
@@ -1559,9 +1777,14 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       // --------------------------------------------------------------
       .openapi(revertDeletedPageRoute, async (c) => {
         const user = c.get('user');
-        const { page_id } = c.req.valid('json');
+        const body = c.req.valid('json');
+        const { page_id } = body;
 
         debug('revertDeletedPage called with:', { page_id, userId: user._id });
+
+        const armOn = readMarkerArm();
+
+        if (armOn === null) return c.json(INTERNAL_ERROR_BODY, 500);
 
         try {
           const pageData = (await Page.findPageByIdForReentry(page_id, user)) as PageDocument | null;
@@ -1583,6 +1806,45 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             .update(JSON.stringify({ page_id: String(pageData._id) }))
             .digest('hex');
           const restoreKeyTuple = { actor: user._id, command: 'restore' as const, idempotencyKey: restoreKey };
+
+          // RFC-0026: under the arm a new restore is an authorization operation; an old history operation keeps its path.
+          if (armOn) {
+            const fingerprint = hierarchyRequestFingerprint({
+              command: 'restore',
+              page_id: String(pageData._id),
+              ...executeConfirmationOf(body),
+            });
+            const owner = await resolveHierarchyOwner({
+              history: { key: restoreKeyTuple, fingerprint: restoreFingerprint },
+              command: 'restore',
+              actorId: user._id,
+              idempotencyKey: restoreKey,
+              fingerprint,
+            });
+            if (owner === 'identity-conflict') return c.json(hierarchyConflictBody('OPERATION_IDENTITY_CONFLICT'), 409);
+            if (owner === 'hierarchy') {
+              const outcome = await runHierarchy({
+                command: 'restore',
+                actor: user,
+                idempotencyKey: restoreKey,
+                fingerprint,
+                source: restoreSource,
+                pageId: pageData._id,
+                oldPath: null,
+                newPath: null,
+                includeDescendants: false,
+                createRedirect: false,
+                strategy: null,
+                ...executeConfirmationOf(body),
+              });
+              if (outcome.kind === 'completed') {
+                const page = await completedPageResponse(c, String(pageData._id), user, outcome.replay);
+                if (!page) return c.json(PAGE_NOT_FOUND_BODY, 404);
+                return c.json({ page }, 200);
+              }
+              return sendHierarchyAnswer(c, answerOutcome(outcome)) as never;
+            }
+          }
           const restoreInProgress = { error: { code: 'PAGE_TRANSITION_IN_PROGRESS' as const, message: 'This page is being moved by another operation.' } };
           const restoreKeyConflict = {
             error: { code: 'IDEMPOTENCY_KEY_CONFLICT' as const, message: 'This Idempotency-Key was already used for a different request.' },
@@ -1679,11 +1941,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
                 400,
               );
             }
-            // Internal repair, not a user-facing hard delete — no prompt.
-            await Page.completelyDeletePage(occupant, user, {
-              invalidation: { mode: 'skip', reason: 'revert-deleted' },
-              deletion: { mode: 'redirect_stub_cleanup', actor: user._id },
-            });
+            // Internal repair, not a user-facing hard delete — no prompt. Only this stub goes: the other redirects that
+            // point at the original path lead to the Page that is coming back, and stay (RFC-0026 L-2).
+            await removeRestoreOccupantStub(crowi, occupant, user);
           }
 
           const restoreOperationId = randomUUID();
@@ -1828,11 +2088,65 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         }
       })
       // --------------------------------------------------------------
+      // POST /pages/move-preview, /pages/trash-preview, /pages/restore-preview
+      //
+      // RFC-0026 M: what a path operation would do, decided as its execute decides it, and nothing written. Counts
+      // cover only Pages the caller can read. Under model authority the answer carries the token, the strategies and
+      // the confirmations an execute needs; under legacy authority it is informational.
+      // --------------------------------------------------------------
+      .openapi(movePagePreviewRoute, async (c) => {
+        const user = c.get('user');
+        const body = c.req.valid('json');
+        try {
+          const byId = 'page_id' in body;
+          if (byId && !isValidObjectId(body.page_id)) return c.json(INVALID_PAGE_ID_BODY, 400);
+          const newPath = Page.normalizePath(body.new_path);
+          const result = await buildMovePreview(crowi, {
+            actor: user,
+            pageId: byId ? new Types.ObjectId(body.page_id) : null,
+            oldPath: byId ? null : body.old_path,
+            newPath,
+            includeDescendants: byId ? body.include_descendants === true : true,
+            createRedirect: body.create_redirect === true,
+            strategy: body.strategy ?? null,
+          });
+          return sendHierarchyAnswerOrPreview(c, result) as never;
+        } catch (err) {
+          debug('movePagePreview failed: %s', (err as Error).name);
+          return c.json(INTERNAL_ERROR_BODY, 500);
+        }
+      })
+      .openapi(trashPagePreviewRoute, async (c) => {
+        const user = c.get('user');
+        const { page_id } = c.req.valid('json');
+        try {
+          if (!isValidObjectId(page_id)) return c.json(INVALID_PAGE_ID_BODY, 400);
+          const result = await buildTrashPreview(crowi, { actor: user, pageId: new Types.ObjectId(page_id) });
+          return sendHierarchyAnswerOrPreview(c, result) as never;
+        } catch (err) {
+          debug('trashPagePreview failed: %s', (err as Error).name);
+          return c.json(INTERNAL_ERROR_BODY, 500);
+        }
+      })
+      .openapi(restorePagePreviewRoute, async (c) => {
+        const user = c.get('user');
+        const { page_id } = c.req.valid('json');
+        try {
+          if (!isValidObjectId(page_id)) return c.json(INVALID_PAGE_ID_BODY, 400);
+          const result = await buildRestorePreview(crowi, { actor: user, pageId: new Types.ObjectId(page_id) });
+          return sendHierarchyAnswerOrPreview(c, result) as never;
+        } catch (err) {
+          debug('restorePagePreview failed: %s', (err as Error).name);
+          return c.json(INTERNAL_ERROR_BODY, 500);
+        }
+      })
+      // --------------------------------------------------------------
       // POST /pages/rename — renamePage
       // --------------------------------------------------------------
       .openapi(renamePageRoute, async (c) => {
         const user = c.get('user');
-        const { page_id, new_path, revision_id, create_redirect, include_descendants } = c.req.valid('json');
+        const body = c.req.valid('json');
+        const { page_id, new_path, revision_id, create_redirect, include_descendants } = body;
 
         debug('renamePage called with:', { page_id, new_path, revision_id, create_redirect, include_descendants, userId: user._id });
 
@@ -1854,6 +2168,85 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         // can't be hijacked by renaming another page onto it.
         if (!Page.isCreatableName(newPagePath) || !Page.isRenamableName(newPagePath)) {
           return c.json(pageBadRequestBody('PAGE_INVALID_NAME', `Cannot rename to this page name (${newPagePath})`), 400);
+        }
+
+        const armOn = readMarkerArm();
+
+        if (armOn === null) return c.json(INTERNAL_ERROR_BODY, 500);
+
+        // RFC-0026: under the arm a new move is an authorization operation driven by the topology coordinator. An old
+        // history operation under the same key keeps its own path below, in the mode it was stored with.
+        if (armOn) {
+          const idempotencyKey = c.req.header('idempotency-key');
+          if (!idempotencyKey) {
+            return c.json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' } }, 400);
+          }
+          if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+            return c.json(pageBadRequestBody('PAGE_RENAME_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);
+          }
+          if (!isValidObjectId(page_id)) return c.json(PAGE_NOT_FOUND_BODY, 404);
+          try {
+            const command = include_descendants ? ('subtree-rename' as const) : ('rename' as const);
+            const historyFingerprint = createHash('sha256')
+              .update(JSON.stringify({ page_id: String(page_id), new_path: newPagePath, create_redirect: Boolean(create_redirect) }))
+              .digest('hex');
+            const fingerprint = hierarchyRequestFingerprint({
+              command,
+              page_id: String(page_id),
+              new_path: newPagePath,
+              include_descendants: Boolean(include_descendants),
+              create_redirect: Boolean(create_redirect),
+              strategy: body.strategy,
+              ...executeConfirmationOf(body),
+            });
+            const owner = await resolveHierarchyOwner({
+              history: {
+                key: { actor: user._id, command: include_descendants ? 'subtree_rename' : 'rename', idempotencyKey },
+                fingerprint: historyFingerprint,
+              },
+              command,
+              actorId: user._id,
+              idempotencyKey,
+              fingerprint,
+            });
+            if (owner === 'identity-conflict') return c.json(hierarchyConflictBody('OPERATION_IDENTITY_CONFLICT'), 409);
+            if (owner === 'hierarchy') {
+              const existing = await readAuthorizationOperationByIdentity(crowi, {
+                actorKey: user._id.toHexString(),
+                command: HIERARCHY_OPERATION_COMMANDS[command],
+                idempotencyKey,
+              });
+              // The root's revision precondition is the existing one, judged for a new request only.
+              if (!existing && revision_id) {
+                const current = await readCurrentForAnswer(String(page_id), user);
+                if (current && !current.isUpdatable(revision_id)) return c.json(pageRevisionConflictBody(), 409);
+              }
+              const outcome = await runHierarchy({
+                command,
+                actor: user,
+                idempotencyKey,
+                fingerprint,
+                source: toPageHistoryEventSource(c.get('authContext')?.kind),
+                pageId: new Types.ObjectId(page_id),
+                oldPath: null,
+                newPath: newPagePath,
+                includeDescendants: Boolean(include_descendants),
+                createRedirect: Boolean(create_redirect),
+                strategy: body.strategy ?? null,
+                ...executeConfirmationOf(body),
+              });
+              if (outcome.kind === 'completed') {
+                const page = await completedPageResponse(c, String(page_id), user, outcome.replay);
+                if (!page) return c.json(PAGE_NOT_FOUND_BODY, 404);
+                const renamedCount = include_descendants ? await movedCountOf(outcome.operationId) : 1;
+                return c.json({ page, renamed_count: renamedCount }, 200);
+              }
+              return sendHierarchyAnswer(c, answerOutcome(outcome)) as never;
+            }
+          } catch (err) {
+            debug('Error renaming page under the arm: %s', (err as Error).name);
+            return c.json(INTERNAL_ERROR_BODY, 500);
+          }
         }
 
         const subtreeFingerprint = include_descendants
@@ -2243,7 +2636,8 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       // --------------------------------------------------------------
       .openapi(renameSubtreeRoute, async (c) => {
         const user = c.get('user');
-        const { old_path, new_path, create_redirect } = c.req.valid('json');
+        const body = c.req.valid('json');
+        const { old_path, new_path, create_redirect } = body;
 
         debug('renameSubtree called with:', { old_path, new_path, create_redirect, userId: user._id });
 
@@ -2268,6 +2662,55 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         const requestFingerprint = createHash('sha256')
           .update(JSON.stringify({ old_path: oldBase, new_path: newBase, create_redirect: Boolean(create_redirect) }))
           .digest('hex');
+
+        const armOn = readMarkerArm();
+
+        if (armOn === null) return c.json(INTERNAL_ERROR_BODY, 500);
+        if (armOn) {
+          try {
+            const fingerprint = hierarchyRequestFingerprint({
+              command: 'subtree-rename',
+              old_path: oldBase,
+              new_path: newBase,
+              create_redirect: Boolean(create_redirect),
+              strategy: body.strategy,
+              ...executeConfirmationOf(body),
+            });
+            const owner = await resolveHierarchyOwner({
+              history: { key: { actor: user._id, command: 'subtree_rename', idempotencyKey }, fingerprint: requestFingerprint },
+              command: 'subtree-rename',
+              actorId: user._id,
+              idempotencyKey,
+              fingerprint,
+            });
+            if (owner === 'identity-conflict') return c.json(hierarchyConflictBody('OPERATION_IDENTITY_CONFLICT'), 409);
+            if (owner === 'hierarchy') {
+              const outcome = await runHierarchy({
+                command: 'subtree-rename',
+                actor: user,
+                idempotencyKey,
+                fingerprint,
+                source: toPageHistoryEventSource(c.get('authContext')?.kind),
+                pageId: null,
+                oldPath: oldBase,
+                newPath: newBase,
+                includeDescendants: true,
+                createRedirect: Boolean(create_redirect),
+                strategy: body.strategy ?? null,
+                ...executeConfirmationOf(body),
+              });
+              if (outcome.kind === 'completed') {
+                if (outcome.replay) c.header('Idempotency-Replayed', 'true');
+                return c.json({ renamed_count: await movedCountOf(outcome.operationId) }, 200);
+              }
+              return sendHierarchyAnswer(c, answerOutcome(outcome)) as never;
+            }
+          } catch (err) {
+            debug('Error moving a subtree under the arm: %s', (err as Error).name);
+            return c.json(INTERNAL_ERROR_BODY, 500);
+          }
+        }
+
         const rootResolution = await resolvePageHistoryOperation(crowi, { actor: user._id, command: 'subtree_rename', idempotencyKey }, requestFingerprint);
         if (rootResolution.kind === 'fingerprint-mismatch') {
           return c.json(

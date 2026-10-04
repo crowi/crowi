@@ -8,6 +8,7 @@ import type { PageHistoryOperationDocument } from 'src/models/page-history-opera
 import { type StrandedTransitionAction, hasOperationCompletionEvidence } from '../operation';
 import { type PageTransitionOutcome, runPageTransition } from '../transition';
 import type { UserDocument } from 'src/models/user';
+import type { JointPageWriteContext } from 'src/models/page-write-site';
 import { systemPageCreation } from 'src/service/page-authorization-write';
 
 /**
@@ -129,4 +130,31 @@ export async function resumeTrashCommand(crowi: Crowi, operation: PageHistoryOpe
   });
   if (outcome.status !== 'committed' && outcome.status !== 'already-settled') return 'blocked';
   return (await hasOperationCompletionEvidence(crowi, operation)) ? 'resumed' : 'blocked';
+}
+
+/**
+ * RFC-0026 L-1: what a trash does to the Page once a joint path operation moved it under its own marker. The Y.Doc
+ * reset and the epoch's base + 1 land in one lifecycle-owner compare-and-set (only the captured epoch's queued rows
+ * are removed, so a new append survives); then the reload prompt, the share links and the display-only revision path.
+ * `already` when the reset had landed before (a resume). `conflict` when the Page is not at the sealed base any more.
+ */
+export async function runJointTrashEffects(
+  crowi: Crowi,
+  input: { context: JointPageWriteContext; fromPath: string; toPath: string; lineageAlreadyReset: boolean },
+): Promise<'done' | 'conflict'> {
+  const Page = crowi.model('Page');
+  if (!input.lineageAlreadyReset && !(await resetJointLineage(crowi, input.context))) return 'conflict';
+  Page.invalidateLiveCollabDoc(input.context.pageId, 'page-deleted');
+  await crowi.model('Share').deleteByPageId(input.context.pageId);
+  await crowi.model('Revision').updateRevisionListByPath(input.fromPath, { path: input.toPath });
+  return 'done';
+}
+
+/** The lifecycle-owner reset, accepting a replay whose epoch already moved to the sealed base + 1. */
+export async function resetJointLineage(crowi: Crowi, context: JointPageWriteContext): Promise<boolean> {
+  const Page = crowi.model('Page');
+  if ((await Page.purgeCollabLineage(context.pageId, { context })) === 'written') return true;
+  const base = context.source.collabLifecycleVersion.present ? (context.source.collabLifecycleVersion.value ?? 0) : 0;
+  const row = await Page.collection.findOne({ _id: context.pageId }, { projection: { collabLifecycleVersion: 1 }, readPreference: 'primary' });
+  return row !== null && row.collabLifecycleVersion === base + 1;
 }

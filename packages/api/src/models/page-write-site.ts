@@ -1,5 +1,6 @@
 import type { mongo, Types } from 'mongoose';
 import type Crowi from 'src/crowi';
+import type { RawFieldEvidence } from './access-components';
 import { PAGE_WRITE_SITE_PROFILES, type PageWriteSiteKey, type PageWriteSiteProfile, type PluginMetadataSiteKey } from './page-write-site-keys';
 import type { PageDocument, PageModel } from './page';
 import { type PluginMetadataNamespace, pluginMetadataField } from './plugin-metadata-namespace';
@@ -147,4 +148,74 @@ export function acquirePluginMetadataWriter(key: PluginMetadataSiteKey): PluginM
         .exec();
     },
   });
+}
+
+// ---------------------------------------------------------------------------------------------
+// The joint path operation's write context
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * What a joint path operation pins on every Page write it issues outside the marker helpers (the move with its epoch,
+ * the lifecycle-owner lineage reset, an exact delete): the marker it owns at N + 1, and the Page's source and content
+ * base as its child sealed them once. Only `service/page-access/joint-hierarchy.ts` mints one, after it verified the
+ * parent, the child's seal and the marker against each other; a writer refuses anything it did not mint.
+ */
+export interface JointPageWriteContext {
+  readonly pageId: Types.ObjectId;
+  readonly marker: Readonly<{ operationId: Types.ObjectId; fence: string; kind: string; generation: number }>;
+  readonly source: Readonly<{
+    path: string;
+    redirectTo: string | null;
+    status: RawFieldEvidence<string | null>;
+    effectiveAccessPolicyId: RawFieldEvidence<Types.ObjectId | null>;
+    creator: RawFieldEvidence<Types.ObjectId | null>;
+    grant: RawFieldEvidence<number | null>;
+    grantedUsers: RawFieldEvidence<readonly Types.ObjectId[]>;
+    revision: RawFieldEvidence<Types.ObjectId | null>;
+    currentRevision: RawFieldEvidence<Types.ObjectId | null>;
+    collabLifecycleVersion: RawFieldEvidence<number | null>;
+  }>;
+}
+
+const mintedJointContexts = new WeakSet<object>();
+
+/** Internal surface of `joint-hierarchy.ts`: freeze and remember a context it verified. */
+export function mintJointPageWriteContext<T extends JointPageWriteContext>(context: T): T {
+  const frozen = Object.freeze(context);
+  mintedJointContexts.add(frozen);
+  return frozen;
+}
+
+/** Refuse a joint write whose context was not minted by the verifier. */
+export function assertJointPageWriteContext(context: unknown): asserts context is JointPageWriteContext {
+  if (typeof context !== 'object' || context === null || !mintedJointContexts.has(context)) throw new PageWriteBoundaryError('profile-violation');
+}
+
+/** A raw field as a predicate: an absent field as absent, a present one (null included) as its value. */
+const rawFieldClause = (field: string, evidence: RawFieldEvidence<unknown>): Record<string, unknown> =>
+  evidence.present ? { [field]: Array.isArray(evidence.value) ? [...evidence.value] : evidence.value } : { [field]: { $exists: false } };
+
+/**
+ * The filter every joint write starts from: the exact marker at its generation, the sealed identity fields
+ * (creator / grant / listed users) and the content base (revision, current revision and the collab epoch, each with
+ * its raw presence). The caller adds the fields it moves, as source or final.
+ */
+export function jointPageBaseFilter(context: JointPageWriteContext): Record<string, unknown> {
+  const { marker, source } = context;
+  return {
+    _id: context.pageId,
+    'accessPolicyTransition.operationId': marker.operationId,
+    'accessPolicyTransition.fence': marker.fence,
+    'accessPolicyTransition.kind': marker.kind,
+    accessGeneration: marker.generation,
+    historyTransition: null,
+    $and: [
+      rawFieldClause('creator', source.creator),
+      rawFieldClause('grant', source.grant),
+      rawFieldClause('grantedUsers', source.grantedUsers),
+      rawFieldClause('revision', source.revision),
+      rawFieldClause('currentRevision', source.currentRevision),
+      rawFieldClause('collabLifecycleVersion', source.collabLifecycleVersion),
+    ],
+  };
 }

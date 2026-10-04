@@ -359,3 +359,169 @@ describe('service/page-history/transition — runPageTransition (RFC-0021 Phase 
     });
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 J-4: the joint variants run under the exact marker the parent owns, on the sealed base
+// ---------------------------------------------------------------------------------------------
+
+describe('joint move under the parent marker (RFC-0026 J-4) — AC-5', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const joint = require('src/service/page-access/joint-hierarchy') as typeof import('src/service/page-access/joint-hierarchy');
+  const transitionMarker = require('src/service/page-access/page-transition') as typeof import('src/service/page-access/page-transition');
+  const evaluator = require('src/service/page-authorization-evaluator') as typeof import('src/service/page-authorization-evaluator');
+  const writeSite = require('src/models/page-write-site') as typeof import('src/models/page-write-site');
+  const jointTransition = require('./transition') as typeof import('./transition');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { collectionOf, makeUser, newId } = fixtures;
+
+  /** A Page sealed by a child of `parentId` and marked by that parent, and the context the verifier issues for it. */
+  async function sealedAndMarked(path: string, parentId = newId()) {
+    const user = await makeUser(crowi);
+    const page = await hierarchy.readyPage(path, user);
+    const sealedEvidence = await evaluator.loadRawPageVersionEvidence(crowi, page._id);
+    const child = {
+      operationId: 'child-op',
+      parentAuthorizationOperationId: parentId,
+      sealedSource: joint.sealSourceOf(sealedEvidence as never),
+      page: page._id,
+    };
+    const set = await transitionMarker.setPageAccessTransition(crowi, {
+      operationId: parentId,
+      kind: 'hierarchy',
+      targetDigest: 'joint-test',
+      pageId: page._id,
+    });
+    expect(set.kind).toBe('set');
+    const evidence = await evaluator.loadRawPageVersionEvidence(crowi, page._id);
+    const marker = evidence?.accessPolicyTransition;
+    if (!evidence || !marker) throw new Error('not marked');
+    return { page, parentId, child, marker, evidence, base: sealedEvidence?.collabLifecycleVersion ?? 0 };
+  }
+
+  const issue = (input: Awaited<ReturnType<typeof sealedAndMarked>>) =>
+    joint.acquireJointHierarchyContext({
+      parent: { _id: input.parentId, state: 'pending' },
+      child: input.child,
+      page: { pageId: input.page._id, marker: input.marker, evidence: input.evidence },
+    });
+
+  it('moves the path, status and pointer with the epoch at the sealed base + 1, and a resend of the same write changes nothing', async () => {
+    const sealed = await sealedAndMarked(`/jt-${hierarchy.randomTag()}/a`);
+    const context = issue(sealed);
+    if (!context) throw new Error('no context');
+    const final = { path: `${sealed.page.path}-b`, status: 'published', effectiveAccessPolicyId: null, authorizationPath: `${sealed.page.path}-b` };
+    expect(await jointTransition.enterJointTransition(crowi, context, { final, advanceEpoch: true })).toBe('written');
+    expect(await collectionOf('pages').findOne({ _id: sealed.page._id })).toMatchObject({ path: final.path, collabLifecycleVersion: sealed.base + 1 });
+    // The literal base + 1 is pinned to the base: a resend matches nothing and never counts twice.
+    expect(await jointTransition.enterJointTransition(crowi, context, { final, advanceEpoch: true })).toBe('zero-match');
+    expect(await collectionOf('pages').findOne({ _id: sealed.page._id })).toMatchObject({ collabLifecycleVersion: sealed.base + 1 });
+  });
+
+  it('matches nothing when the content revision or the epoch moved since the seal (raw presence included)', async () => {
+    const revisionMoved = await sealedAndMarked(`/jt-${hierarchy.randomTag()}/r`);
+    const revisionContext = issue(revisionMoved);
+    await collectionOf('pages').updateOne({ _id: revisionMoved.page._id }, { $set: { revision: newId() } });
+    const final = { path: `${revisionMoved.page.path}-b`, status: 'published' };
+    expect(await jointTransition.enterJointTransition(crowi, revisionContext as never, { final, advanceEpoch: true })).toBe('zero-match');
+
+    const epochMoved = await sealedAndMarked(`/jt-${hierarchy.randomTag()}/e`);
+    const epochContext = issue(epochMoved);
+    await collectionOf('pages').updateOne({ _id: epochMoved.page._id }, { $inc: { collabLifecycleVersion: 1 } });
+    expect(
+      await jointTransition.enterJointTransition(crowi, epochContext as never, {
+        final: { path: `${epochMoved.page.path}-b`, status: 'published' },
+        advanceEpoch: true,
+      }),
+    ).toBe('zero-match');
+
+    // An absent epoch field is pinned as absent: a present 0 is not the sealed base.
+    const absent = await sealedAndMarked(`/jt-${hierarchy.randomTag()}/x`);
+    await collectionOf('pages').updateOne({ _id: absent.page._id }, { $unset: { collabLifecycleVersion: '' } });
+    const resealedEvidence = await evaluator.loadRawPageVersionEvidence(crowi, absent.page._id);
+    const absentContext = joint.acquireJointHierarchyContext({
+      parent: { _id: absent.parentId, state: 'pending' },
+      child: {
+        ...absent.child,
+        sealedSource: { ...joint.sealSourceOf(resealedEvidence as never), generation: absent.marker.sourceDigestInputs.sourceGeneration },
+      },
+      page: { pageId: absent.page._id, marker: absent.marker, evidence: resealedEvidence as never },
+    });
+    await collectionOf('pages').updateOne({ _id: absent.page._id }, { $set: { collabLifecycleVersion: 0 } });
+    expect(
+      await jointTransition.enterJointTransition(crowi, absentContext as never, {
+        final: { path: `${absent.page.path}-b`, status: 'published' },
+        advanceEpoch: true,
+      }),
+    ).toBe('zero-match');
+    for (const sealed of [revisionMoved, epochMoved, absent])
+      expect(await collectionOf('pages').findOne({ _id: sealed.page._id })).toMatchObject({ path: sealed.page.path });
+  });
+
+  it('issues no context for a foreign marker, a child of another parent, a finished parent or a source the marker does not match', async () => {
+    const sealed = await sealedAndMarked(`/jt-${hierarchy.randomTag()}/f`);
+    const base = { pageId: sealed.page._id, marker: sealed.marker, evidence: sealed.evidence };
+    expect(joint.acquireJointHierarchyContext({ parent: { _id: newId(), state: 'pending' }, child: sealed.child, page: base })).toBeNull();
+    expect(
+      joint.acquireJointHierarchyContext({
+        parent: { _id: sealed.parentId, state: 'pending' },
+        child: { ...sealed.child, parentAuthorizationOperationId: newId() },
+        page: base,
+      }),
+    ).toBeNull();
+    expect(joint.acquireJointHierarchyContext({ parent: { _id: sealed.parentId, state: 'succeeded' }, child: sealed.child, page: base })).toBeNull();
+    const otherSource = { ...(sealed.child.sealedSource as object), generation: 99 };
+    expect(
+      joint.acquireJointHierarchyContext({
+        parent: { _id: sealed.parentId, state: 'pending' },
+        child: { ...sealed.child, sealedSource: otherSource },
+        page: base,
+      }),
+    ).toBeNull();
+    expect(
+      joint.acquireJointHierarchyContext({
+        parent: { _id: sealed.parentId, state: 'pending' },
+        child: { ...sealed.child, sealedSource: { broken: true } },
+        page: base,
+      }),
+    ).toBeNull();
+  });
+
+  it('refuses a context the verifier did not issue, before anything is written (fail closed)', async () => {
+    const sealed = await sealedAndMarked(`/jt-${hierarchy.randomTag()}/u`);
+    const forged = { ...(issue(sealed) as object) } as never;
+    await expect(
+      jointTransition.enterJointTransition(crowi, forged, { final: { path: '/forged', status: 'published' }, advanceEpoch: true }),
+    ).rejects.toBeInstanceOf(writeSite.PageWriteBoundaryError);
+    await expect(
+      jointTransition.exitJointTransition(crowi, forged, {
+        actor: null,
+        source: 'web',
+        eventOperationId: 'x',
+        final: { path: '/forged', status: 'published' },
+        event: null,
+      }),
+    ).rejects.toBeInstanceOf(writeSite.PageWriteBoundaryError);
+    expect(await collectionOf('pages').findOne({ _id: sealed.page._id })).toMatchObject({ path: sealed.page.path });
+  });
+
+  it('releases the marker at N + 2 with the path event in the same write, filed under the given event id', async () => {
+    const sealed = await sealedAndMarked(`/jt-${hierarchy.randomTag()}/x`);
+    const context = issue(sealed);
+    if (!context) throw new Error('no context');
+    const final = { path: `${sealed.page.path}-b`, status: 'published' };
+    await jointTransition.enterJointTransition(crowi, context, { final, advanceEpoch: true });
+    const released = await jointTransition.exitJointTransition(crowi, context, {
+      actor: null,
+      source: 'web',
+      eventOperationId: 'event-under-test',
+      final,
+      event: { kind: 'page_renamed', payload: { fromPath: sealed.page.path, toPath: final.path, redirectCreated: false, subtree: false } },
+    });
+    expect(released.status).toBe('committed');
+    const row = await collectionOf('pages').findOne({ _id: sealed.page._id });
+    expect(row).toMatchObject({ accessPolicyTransition: null, accessGeneration: sealed.marker.sourceDigestInputs.sourceGeneration + 2 });
+    expect(await collectionOf('pagehistoryevents').findOne({ page: sealed.page._id, operationId: 'event-under-test', kind: 'page_renamed' })).not.toBeNull();
+  });
+});

@@ -3882,3 +3882,159 @@ describe('Page content and claim commands (RFC-0026 mutation leaf)', () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 D-2 / D-3 / D-4: what a permanent delete removes, and when
+// ---------------------------------------------------------------------------------------------
+
+describe('permanent delete: the Page first, then its rows; the stub closure under model authority — AC-9 / AC-10', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { clearCollections, collectionOf, newId, resetNonRootPolicies } = fixtures;
+  const { armOff, armOn, randomTag, rawStub, readyPage, runHierarchyCommand } = hierarchy;
+
+  let alice: { _id: Types.ObjectId };
+  let bob: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+    bob = await makeUser(crowi);
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await armOff();
+    await clearCollections(
+      'pages',
+      'authorizationoperations',
+      'pagehistoryoperations',
+      'pagedeletionrecords',
+      'bookmarks',
+      'comments',
+      'pointeroperationgates' as never,
+    );
+    await resetNonRootPolicies();
+  });
+
+  const anchorAt = async (path: string, manager: { _id: Types.ObjectId }) => {
+    const id = newId();
+    const head = await publishPolicy(crowi, [binding('user', manager._id, 'manage')], { kind: 'page', anchorPageId: id });
+    await collectionOf('pages').insertOne({
+      _id: id,
+      path,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: head._id,
+      accessGeneration: 1,
+      creator: manager._id,
+    });
+    return { id, head };
+  };
+  const exists = async (id: Types.ObjectId) => (await collectionOf('pages').countDocuments({ _id: id })) > 0;
+
+  it('arm off: a Page whose delete fails keeps its bookmarks and comments (they are removed only after the Page is gone)', async () => {
+    const Page = crowi.model('Page');
+    const page = await readyPage(`/pd-${randomTag()}/a`, alice);
+    await collectionOf('bookmarks').insertOne({ page: page._id, user: alice._id, createdAt: new Date() });
+    await collectionOf('comments').insertOne({ page: page._id, creator: alice._id, comment: 'c', revision: newId(), createdAt: new Date() });
+    jest.spyOn(Page, 'deleteOne').mockRejectedValueOnce(new Error('delete failed'));
+    await expect(Page.completelyDeletePage(page, alice as never, { deletion: { mode: 'user_hard_delete', actor: alice._id } })).rejects.toThrow(
+      'delete failed',
+    );
+    expect(await exists(page._id)).toBe(true);
+    expect(await collectionOf('bookmarks').countDocuments({ page: page._id })).toBe(1);
+    expect(await collectionOf('comments').countDocuments({ page: page._id })).toBe(1);
+  });
+
+  it('model: closes over several inbound stubs and a cycle, and refuses (writing nothing) when one of them sits under a policy the actor cannot manage', async () => {
+    const tag = randomTag();
+    const a = await anchorAt(`/pd-${tag}/a`, alice);
+    const first = await rawStub(`/pd-${tag}/s1`, `/pd-${tag}/a`, { head: a.head, creator: alice._id });
+    const second = await rawStub(`/pd-${tag}/s2`, `/pd-${tag}/a`, { head: a.head, creator: alice._id });
+    // A cycle hanging off the set: c1 redirects to s1, c2 to c1, and c1 back to c2 cannot also be true, so c2 → c1 → s1.
+    const c1 = await rawStub(`/pd-${tag}/c1`, `/pd-${tag}/s1`, { head: a.head, creator: alice._id });
+    const c2 = await rawStub(`/pd-${tag}/c2`, `/pd-${tag}/c1`, { head: a.head, creator: alice._id });
+    await collectionOf('pages').updateOne({ _id: c1 }, { $set: { redirectTo: `/pd-${tag}/c2` } });
+    await armOn('model');
+
+    // First a stub under bob's policy redirects into the set: the whole delete is refused and nothing is written.
+    const bobs = await anchorAt(`/pd-${tag}/bob`, bob);
+    const foreign = await rawStub(`/pd-${tag}/foreign`, `/pd-${tag}/s2`, { head: bobs.head, creator: bob._id });
+    expect(await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: a.id })).toEqual({ kind: 'refused', refusal: { status: 403 } });
+    for (const id of [a.id, first, second, c1, c2, foreign]) expect(await exists(id)).toBe(true);
+    expect(await collectionOf('pages').countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(0);
+
+    await collectionOf('pages').deleteOne({ _id: foreign });
+    expect((await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: a.id })).kind).toBe('completed');
+    for (const id of [a.id, first, second, c1, c2]) expect(await exists(id)).toBe(false);
+  });
+
+  it('model: a retained page policy the root no longer points at is still the one whose references are checked; a root without one removes no null-pointer Page', async () => {
+    const tag = randomTag();
+    const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+    // The root's own policy P is retained (the root points at the root policy now) and a stub still names P.
+    const rootId = newId();
+    const retained = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: rootId });
+    await collectionOf('pages').insertOne({
+      _id: rootId,
+      path: `/pd-${tag}/r`,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: root?._id,
+      accessGeneration: 1,
+      creator: alice._id,
+    });
+    const naming = await rawStub(`/pd-${tag}/naming`, `/pd-${tag}/elsewhere`, { head: retained, creator: alice._id });
+    // Pages with no pointer at all are not "the same pointer" as anything: they are left alone.
+    const unrelated = await collectionOf('pages').insertOne({
+      path: `/pd-${tag}/unrelated`,
+      redirectTo: `/pd-${tag}/nowhere`,
+      status: 'published',
+      grant: 1,
+      effectiveAccessPolicyId: null,
+    });
+    await armOn('model');
+    expect((await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: rootId })).kind).toBe('completed');
+    expect(await exists(rootId)).toBe(false);
+    expect(await exists(naming)).toBe(false);
+    expect(await exists(unrelated.insertedId as unknown as Types.ObjectId)).toBe(true);
+  });
+
+  it('model: a stub replaced at the same path by another Page before its removal is never deleted in its place', async () => {
+    const tag = randomTag();
+    const a = await anchorAt(`/pd-${tag}/a`, alice);
+    const stub = await rawStub(`/pd-${tag}/s`, `/pd-${tag}/a`, { head: a.head, creator: alice._id });
+    await armOn('model');
+    const deletion = await import('src/service/page-history/deletion');
+    const real = deletion.deletePageWithMode;
+    let replaced = false;
+    jest.spyOn(deletion, 'deletePageWithMode').mockImplementation(async (c, input, after) => {
+      if (!replaced && input.exact && input.pageId.equals(stub)) {
+        replaced = true;
+        // Between the seal and the delete the stub row is swapped for a different Page at the same path.
+        await collectionOf('pages').deleteOne({ _id: stub });
+        await collectionOf('pages').insertOne({ path: `/pd-${tag}/s`, redirectTo: null, status: 'published', grant: 1, creator: bob._id });
+      }
+      return real(c, input, after);
+    });
+    await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: a.id }).catch(() => undefined);
+    expect(await collectionOf('pages').findOne({ path: `/pd-${tag}/s` })).toMatchObject({ redirectTo: null, creator: bob._id });
+  });
+
+  it('AC-10: prompts local editors to reload right after the root delete was adopted, even when the cleanup that follows fails', async () => {
+    const Page = crowi.model('Page');
+    const page = await readyPage(`/pd-${randomTag()}/a`, alice);
+    await collectionOf('bookmarks').insertOne({ page: page._id, user: alice._id, createdAt: new Date() });
+    await armOn('legacy');
+    const invalidate = jest.spyOn(Page, 'invalidateLiveCollabDoc');
+    jest.spyOn(crowi.model('Bookmark'), 'removeBookmarksByPageId').mockRejectedValue(new Error('bookmarks down'));
+    const outcome = await runHierarchyCommand({ command: 'hard-delete', actor: alice, pageId: page._id });
+    expect(outcome.kind).toBe('pending');
+    expect(await exists(page._id)).toBe(false);
+    expect(invalidate).toHaveBeenCalledWith(page._id, 'page-deleted');
+  });
+});

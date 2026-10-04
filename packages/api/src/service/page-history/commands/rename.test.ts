@@ -686,3 +686,205 @@ describe('service/page-history/commands/rename (RFC-0021 Phase 2c-2a)', () => {
     });
   });
 });
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 J-5 / L-3: the rename under the activation arm
+// ---------------------------------------------------------------------------------------------
+
+describe('rename under the activation arm (RFC-0026 J-5 / L-3)', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const policyModel = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  const searchIndex = require('src/util/page-search-index') as typeof import('src/util/page-search-index');
+  const renameModule = require('./rename') as typeof import('./rename');
+  const writeHelpers = require('src/test/page-write-helpers') as typeof import('src/test/page-write-helpers');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { clearCollections, collectionOf, makeUser, newId, resetNonRootPolicies } = fixtures;
+  const { armOff, armOn, confirmationOf, planFor, randomTag, readyPage, runHierarchyCommand } = hierarchy;
+
+  let alice: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await armOff();
+    await clearCollections('pages', 'revisions', 'authorizationoperations', 'pagehistoryoperations', 'pagehistoryevents', 'pointeroperationgates' as never);
+    await resetNonRootPolicies();
+  });
+
+  /** An untracked Page whose current Revision is its own (or `foreign`'s), written raw so nothing promoted it yet. */
+  async function untrackedWithRevision(path: string, options: { foreign?: boolean; missing?: boolean } = {}) {
+    const Page = crowi.model('Page');
+    const Revision = crowi.model('Revision');
+    const inserted = await Page.collection.insertOne({
+      path,
+      status: 'published',
+      grant: 1,
+      creator: alice._id,
+      grantedUsers: [alice._id],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const owner = options.foreign ? newId() : inserted.insertedId;
+    const revision = options.missing ? { _id: newId() } : await Revision.create({ page: owner, path, body: 'v0', format: 'markdown', author: alice._id });
+    await Page.collection.updateOne({ _id: inserted.insertedId }, { $set: { revision: revision._id } });
+    return inserted.insertedId;
+  }
+
+  it('AC-6: promotes an untracked Page whose Revision is its own before the move, so the move records its event', async () => {
+    const tag = randomTag();
+    const pageId = await untrackedWithRevision(`/rn-${tag}/a`);
+    await armOn('legacy');
+    expect((await runHierarchyCommand({ command: 'rename', actor: alice, pageId, newPath: `/rn-${tag}/b` })).kind).toBe('completed');
+    expect(await collectionOf('pages').findOne({ _id: pageId })).toMatchObject({ path: `/rn-${tag}/b`, historyTracking: { state: 'ready' } });
+    expect(await collectionOf('pagehistoryevents').findOne({ page: pageId, kind: 'page_renamed' })).not.toBeNull();
+  });
+
+  it('AC-6: a missing or foreign Revision stays untracked and still moves, with no event', async () => {
+    const tag = randomTag();
+    const foreign = await untrackedWithRevision(`/rn-${tag}/f`, { foreign: true });
+    const missing = await untrackedWithRevision(`/rn-${tag}/m`, { missing: true });
+    await armOn('legacy');
+    for (const [pageId, name] of [
+      [foreign, 'f'],
+      [missing, 'm'],
+    ] as const) {
+      expect((await runHierarchyCommand({ command: 'rename', actor: alice, pageId, newPath: `/rn-${tag}/${name}2` })).kind).toBe('completed');
+      const row = await collectionOf('pages').findOne({ _id: pageId });
+      expect(row?.path).toBe(`/rn-${tag}/${name}2`);
+      expect(row?.historyTracking?.state ?? 'untracked').toBe('untracked');
+      expect(await collectionOf('pagehistoryevents').findOne({ page: pageId })).toBeNull();
+    }
+  });
+
+  it('AC-6: a strict reindex failure keeps the marker; once it is repaired the event and the release land together, and an edit right after follows them', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/rn-${tag}/a`, alice);
+    await armOn('legacy');
+    const strict = jest.spyOn(searchIndex, 'indexPageInSearchByIdStrict').mockResolvedValue({ ok: false, reason: 'SEARCH_INDEX_WRITE_FAILED' });
+    const key = hierarchy.hierarchyKey();
+    expect((await runHierarchyCommand({ command: 'rename', actor: alice, pageId: page._id, newPath: `/rn-${tag}/b`, idempotencyKey: key })).kind).toBe(
+      'pending',
+    );
+    const held = await collectionOf('pages').findOne({ _id: page._id });
+    expect(held?.path).toBe(`/rn-${tag}/b`);
+    expect(held?.accessPolicyTransition).not.toBeNull();
+    expect(await collectionOf('pagehistoryevents').findOne({ page: page._id, kind: 'page_renamed' })).toBeNull();
+
+    strict.mockResolvedValue({ ok: true });
+    await collectionOf('authorizationoperations').updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(0) } });
+    expect((await runHierarchyCommand({ command: 'rename', actor: alice, pageId: page._id, newPath: `/rn-${tag}/b`, idempotencyKey: key })).kind).toBe(
+      'completed',
+    );
+    const released = await collectionOf('pages').findOne({ _id: page._id });
+    expect(released?.accessPolicyTransition).toBeNull();
+    const renamed = await collectionOf('pagehistoryevents').findOne({ page: page._id, kind: 'page_renamed' });
+    expect(renamed).not.toBeNull();
+    // The next edit is accepted right away, and its history comes after the move's.
+    await armOff();
+    await writeHelpers.updatePageForTest(page._id, 'after the move', alice);
+    const latest = await collectionOf('revisions').find({ page: page._id }).sort({ historySequence: -1 }).limit(1).next();
+    expect(latest?.body).toBe('after the move');
+    expect(latest?.historySequence).toBeGreaterThan(renamed?.sequence as number);
+  });
+
+  it('AC-8: the stub keeps the existing rules (public, the acting user as creator and listed user) even for a private source', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/rn-${tag}/private`, alice, { grant: 4, grantedUsers: [alice._id] });
+    await armOn('legacy');
+    expect((await runHierarchyCommand({ command: 'rename', actor: alice, pageId: page._id, newPath: `/rn-${tag}/moved`, createRedirect: true })).kind).toBe(
+      'completed',
+    );
+    const stub = await collectionOf('pages').findOne({ path: `/rn-${tag}/private` });
+    expect(stub).toMatchObject({
+      redirectTo: `/rn-${tag}/moved`,
+      grant: 1,
+      creator: alice._id,
+      grantedUsers: [alice._id],
+      effectiveAccessPolicyId: null,
+      authorizationPath: `/rn-${tag}/private`,
+    });
+    // A stub is not a creation: it never enters the creation protocol.
+    expect(stub?.creationReceipt).toBeUndefined();
+  });
+
+  it('AC-8: under model authority the stub starts from the source original pointer and authorization path', async () => {
+    const tag = randomTag();
+    const root = await policyModel.readPolicyByScope(crowi, { kind: 'root' });
+    const page = await readyPage(`/rn-${tag}/a`, alice, { head: root });
+    await armOn('model');
+    const plan = await planFor({
+      command: 'rename',
+      actor: alice,
+      pageId: page._id,
+      oldPath: null,
+      newPath: `/rn-${tag}/b`,
+      includeDescendants: false,
+      createRedirect: true,
+      strategy: null,
+    });
+    expect(
+      (await runHierarchyCommand({ command: 'rename', actor: alice, pageId: page._id, newPath: `/rn-${tag}/b`, createRedirect: true, ...confirmationOf(plan) }))
+        .kind,
+    ).toBe('completed');
+    expect(await collectionOf('pages').findOne({ path: `/rn-${tag}/a` })).toMatchObject({
+      redirectTo: `/rn-${tag}/b`,
+      effectiveAccessPolicyId: root?._id,
+      authorizationPath: `/rn-${tag}/a`,
+    });
+  });
+
+  it('AC-8: an unknown answer is read back by the fixed id, and a path someone else took gets no stub', async () => {
+    const tag = randomTag();
+    const stubId = newId();
+    const Page = crowi.model('Page');
+    // The insert lands but the answer is lost: the read-back by the fixed id says it was made.
+    const realCreate = Page.createPage.bind(Page);
+    jest.spyOn(Page, 'createPage').mockImplementationOnce(async (...args: Parameters<typeof Page.createPage>) => {
+      await realCreate(...args);
+      throw new Error('answer lost');
+    });
+    expect(
+      await renameModule.createJointRedirectStub(crowi, {
+        stubId,
+        fromPath: `/rn-${tag}/gone`,
+        toPath: `/rn-${tag}/here`,
+        user: await hierarchy.loadUser(alice._id),
+        authority: 'legacy',
+        sourcePointer: null,
+        sourceAuthorizationPath: null,
+      }),
+    ).toBe(true);
+    expect(await collectionOf('pages').findOne({ _id: stubId })).toMatchObject({ path: `/rn-${tag}/gone`, redirectTo: `/rn-${tag}/here` });
+    // A resend of the same stub finds its own row and reports it made, without a second insert.
+    expect(
+      await renameModule.createJointRedirectStub(crowi, {
+        stubId,
+        fromPath: `/rn-${tag}/gone`,
+        toPath: `/rn-${tag}/here`,
+        user: await hierarchy.loadUser(alice._id),
+        authority: 'legacy',
+        sourcePointer: null,
+        sourceAuthorizationPath: null,
+      }),
+    ).toBe(true);
+    // A different occupant is never overwritten.
+    const occupant = await readyPage(`/rn-${tag}/taken`, alice);
+    expect(
+      await renameModule.createJointRedirectStub(crowi, {
+        stubId: newId(),
+        fromPath: `/rn-${tag}/taken`,
+        toPath: `/rn-${tag}/x`,
+        user: await hierarchy.loadUser(alice._id),
+        authority: 'legacy',
+        sourcePointer: null,
+        sourceAuthorizationPath: null,
+      }),
+    ).toBe(false);
+    expect(await collectionOf('pages').findOne({ _id: occupant._id })).toMatchObject({ redirectTo: null });
+  });
+});
