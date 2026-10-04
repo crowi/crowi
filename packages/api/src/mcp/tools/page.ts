@@ -288,10 +288,11 @@ export const pageTools: ToolDescriptor[] = [
   // --------------------------------------------------------------- writes
   {
     name: 'crowi_create_page',
-    description: `Create a new wiki page at \`path\` with \`body\` (markdown by default; optional \`grant\` visibility). Fails if a page already exists at \`path\`. Paths are slash-separated hierarchies; date-based pages nest by slash, not hyphens — use \`/parent/YYYY/MM/DD/title\` (e.g. /crowi/qa/2026/06/08/mcp-server), not \`/parent/2026-06-08-title\`. ${ARTIFACT_DESCRIPTION_NOTE}`,
+    description: `Create a new wiki page at \`path\` with \`body\` (markdown by default; optional \`grant\` sets the new page's initial visibility: 1 public, 2 restricted, 3 specified, 4 owner). Fails if a page already exists at \`path\`. Paths are slash-separated hierarchies; date-based pages nest by slash, not hyphens — use \`/parent/YYYY/MM/DD/title\` (e.g. /crowi/qa/2026/06/08/mcp-server), not \`/parent/2026-06-08-title\`. ${ARTIFACT_DESCRIPTION_NOTE}`,
     method: 'POST',
     path: '/pages',
-    schema: { ...CreatePageRequestSchema.shape, content_type: ContentTypeField },
+    // The whole strict object, not its shape: an unknown key (a stray `revision_id`, a typo) is refused by the SDK.
+    schema: CreatePageRequestSchema.extend({ content_type: ContentTypeField }).strict(),
     kind: 'body',
     scope: 'pages:write',
     resultMapper: mapPageResult,
@@ -299,10 +300,11 @@ export const pageTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_update_page',
-    description: `Update a page (\`page_id\`) with a new \`body\`. ALWAYS pass \`revision_id\` (the page's current revision, from \`crowi_get_page\`) for optimistic locking — a stale \`revision_id\` returns a 409 conflict and you must re-fetch the page and retry. The returned \`revision_id\` is the new one for chaining edits. Omitting \`content_type\` keeps the page's current kind. ${ARTIFACT_DESCRIPTION_NOTE}`,
+    description: `Update a page (\`page_id\`) with a new \`body\`. ALWAYS pass \`revision_id\` (the page's current revision, from \`crowi_get_page\`) for optimistic locking — a stale \`revision_id\` returns a 409 conflict and you must re-fetch the page and retry. The returned \`revision_id\` is the new one for chaining edits. Omitting \`content_type\` keeps the page's current kind. This changes the body only: \`grant\` and any other unknown argument are rejected, and an existing page's visibility changes only through the dedicated \`PUT /pages/grant\` API. ${ARTIFACT_DESCRIPTION_NOTE}`,
     method: 'PUT',
     path: '/pages',
-    schema: { ...UpdatePageRequestSchema.shape, content_type: ContentTypeField },
+    // The whole strict object: `grant`, like any other unknown key, is refused before anything is dispatched.
+    schema: UpdatePageRequestSchema.extend({ content_type: ContentTypeField }).strict(),
     kind: 'body',
     scope: 'pages:write',
     resultMapper: mapPageResult,

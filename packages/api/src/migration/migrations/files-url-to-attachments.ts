@@ -205,6 +205,8 @@ function resolveAppOrigins(ctx: MigrationContext): string[] {
 /** A page that actually changes under the rewrite, paired with its new body. */
 interface RewritablePage {
   pageId: string;
+  /** The revision the new body was derived from. */
+  sourceRevisionId: string;
   newBody: string;
   counts: FilesUrlRewriteCounts;
 }
@@ -227,7 +229,7 @@ async function scanFilesUrls(ctx: MigrationContext, origins: readonly string[]):
   // `forEachPublishedCurrentRevision` streams the published-page walk and
   // batch-fetches revisions (`$in`, default batch size) so memory stays
   // constant on large installs and there is no per-page `findById`.
-  await forEachPublishedCurrentRevision(ctx, { projection: 'body' }, ({ revision, pageId }) => {
+  await forEachPublishedCurrentRevision(ctx, { projection: 'body' }, ({ revision, pageId, revisionId }) => {
     const body = (revision as { body?: unknown }).body;
     if (typeof body !== 'string') return;
     if (!body.includes(FILES_SUBSTRING_PROBE)) return;
@@ -236,7 +238,7 @@ async function scanFilesUrls(ctx: MigrationContext, origins: readonly string[]):
     totals.selfHostAbsolute += result.counts.selfHostAbsolute;
     totals.externalSkipped += result.counts.externalSkipped;
     if (result.body === body) return;
-    rewritable.push({ pageId, newBody: result.body, counts: result.counts });
+    rewritable.push({ pageId, sourceRevisionId: revisionId, newBody: result.body, counts: result.counts });
   });
   return { rewritable, totals };
 }
@@ -327,7 +329,7 @@ export const filesUrlToAttachments = defineMigration({
         // live page, prepares a revision, and pushes it via the updatePage
         // path so yjsState / yjsCheckpointAt are nulled).
         for (const page of pages) {
-          await ctx.rewritePageBody(page.pageId, page.newBody, { userId: actingUserId });
+          await ctx.rewritePageBody(page.pageId, page.newBody, { userId: actingUserId, sourceRevisionId: page.sourceRevisionId });
           rewritten += 1;
           ctx.progress.increment();
         }

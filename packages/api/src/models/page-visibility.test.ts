@@ -83,7 +83,7 @@ describe('page-visibility', () => {
       describe('routes every authenticated point read through the read adapter and keeps the draft helper for the internal no-user branch only', () => {
         it('D-8 の古いsource gate更新とshared draft rule維持', () => {
           const pageSource = stripComments(read('models/page.ts'));
-          for (const name of ['findPageByIdAndGrantedUser', 'findPageByIdForReentry', 'findPageByIdForSharedLinkAccess', 'findPage']) {
+          for (const name of ['findPageByIdAndGrantedUser', 'findPageByIdForReentry', 'findPage']) {
             const body = sliceBetween(pageSource, new RegExp(`pageSchema\\.statics\\.${name} = async function`), /pageSchema\.statics\.\w+ = /);
             expect({ name, adapter: body.includes('authorizeFetchedPage('), legacy: /isGrantedFor\(|isCreator\(/.test(body) }).toEqual({
               name,
@@ -91,6 +91,12 @@ describe('page-visibility', () => {
               legacy: false,
             });
           }
+          // The shared-link entry hands its whole authenticated branch to the claim operation, which decides through the facade.
+          const sharedLink = sliceBetween(pageSource, /pageSchema\.statics\.findPageByIdForSharedLinkAccess = async function/, /pageSchema\.statics\.\w+ = /);
+          expect({ delegates: sharedLink.includes('runClaimChangeOperation('), legacy: /isGrantedFor\(|isCreator\(/.test(sharedLink) }).toEqual({
+            delegates: true,
+            legacy: false,
+          });
           // The no-user branches of the by-id statics still collapse drafts through the shared helper.
           expect(pageSource).toContain('isDraftStatusHiddenFrom(page.status');
 

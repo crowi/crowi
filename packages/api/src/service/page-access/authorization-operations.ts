@@ -36,6 +36,8 @@ import type {
 } from './authorization-operation-types';
 import { markerFenceMatches, markerOwnedBy, readPageTransitionIntent, repairTerminalPageTransition } from './page-transition';
 import type { CompletePolicySnapshotRef } from './policy-bindings';
+import { getActivationSnapshot } from './activation-snapshot';
+import { sweepStagedRevisions } from './revision-staging';
 
 export type {
   AuditAppender,
@@ -216,12 +218,26 @@ export interface OperationProgress {
   invalidation?: { accepted: boolean; attempts: number; lastFailureCode?: string };
   /** Page transition: the marking phase is over and the apply phase has begun; never abandoned after this. */
   applyStarted?: boolean;
-  /** Page transition: every marked Page was observed at the final values. */
+  /** Page transition: every marked Page was observed at the final values. The HTTP-visible latch of a visibility change and a link claim. */
   domainApplied?: boolean;
+  /** Visibility: the domain write under the marker landed (or was found already at the target). */
+  visibilityWritten?: boolean;
+  /**
+   * Visibility: the removal barrier of each claimant, by lowercase user id — the generation the step expected, the
+   * generation the barrier produced, and whether its relations were brought to it.
+   */
+  claimants?: Record<string, { expectedGeneration: number; generation?: number; applied: boolean }>;
+  /** Link claim: the reservation the claim holds, fixed once `reservationAccepted` latched. */
+  reservation?: { pageId: string; reservationId: string; sourceGeneration: number };
+  /** Link claim: the reservation is held; the operation never goes back to reserving. */
+  reservationAccepted?: boolean;
+  /** Link claim: the actor's claim and its relation reached their target (or were superseded, with `claimSuperseded`). */
+  claimActorDone?: boolean;
+  claimSuperseded?: boolean;
   [key: string]: unknown;
 }
 
-const MONOTONIC_FLAGS = ['firstDurableStep', 'applyStarted', 'domainApplied'] as const;
+const MONOTONIC_FLAGS = ['firstDurableStep', 'applyStarted', 'domainApplied', 'visibilityWritten', 'reservationAccepted', 'claimActorDone'] as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -1070,19 +1086,36 @@ async function sweepMarkerGroup(state: SweepState, group: { operationId: Types.O
 }
 
 /**
+ * One bounded batch of the staged-Revision scan: a canonical staged Revision whose publish was lost is published
+ * under its own stage id; any other staged row stays invisible and is never deleted here.
+ */
+async function sweepRevisionsStage(
+  state: SweepState,
+  cursor: SweepStageCursor<{ pageId: Types.ObjectId; revisionId: Types.ObjectId }>,
+): Promise<SweepStageCursor<{ pageId: Types.ObjectId; revisionId: Types.ObjectId }>> {
+  if (cursor.done) return cursor;
+  const batch = await sweepStagedRevisions(state.crowi, { after: cursor.after, batchSize: state.batchSize });
+  state.counts.publishedRevisions += batch.published;
+  for (const issue of batch.issues) pushIssue(state, issue);
+  return batch.next ? { done: false, after: batch.next } : { done: true };
+}
+
+/**
  * One administrator-invoked pass over the three things a crash can leave behind: expired operations,
  * Page markers, and staged Revisions. Nothing calls it at boot or on a timer. The operation stage walks
  * the whole expired set in `(lease.until, _id)` order against a database-clock snapshot, and repeats from
  * the start (a fresh snapshot each time) until a full pass reclaims nothing, at most three passes; if work
  * keeps appearing it says so and hands back a cursor that still carries the other stages' progress. The
- * marker stage advances one batch per invocation. The Revision stage has nothing to do until staging is
- * activated, and reports done.
+ * marker stage advances one batch per invocation, and so does the Revision stage — which has nothing to do, and
+ * reports done, unless the `revision-staging` arm is on.
  */
 export async function sweepAuthorizationOperations(
   crowi: Crowi,
   dispatcher: AuthorizationOperationDispatcher,
   options: AuthorizationSweepOptions = {},
 ): Promise<AuthorizationSweepResult> {
+  // The arms this process booted with decide the Revision stage; an unloaded snapshot refuses before any stage runs.
+  const staging = getActivationSnapshot(crowi).arms['revision-staging'];
   const cursor = options.cursor === undefined ? freshSweepCursor() : validateSweepCursor(options.cursor);
   const batchSize = options.batchSize ?? SWEEP_DEFAULT_BATCH;
   if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > SWEEP_DEFAULT_BATCH) throw new AuthorizationSweepCursorError();
@@ -1098,8 +1131,9 @@ export async function sweepAuthorizationOperations(
 
   const operations = await sweepOperationsStage(state, cursor.operations);
   const markers = await sweepMarkersStage(state, cursor.markers);
-  // Revisions are never staged while the staging arm is inactive, so there is nothing to scan.
-  const revisions: SweepStageCursor<{ pageId: Types.ObjectId; revisionId: Types.ObjectId }> = { done: true };
+  // Revisions are staged only under the `revision-staging` arm this process booted with; without it there is
+  // nothing staged to publish and the stage is done.
+  const revisions = staging ? await sweepRevisionsStage(state, cursor.revisions) : ({ done: true } as const);
 
   const notQuiescent = 'notQuiescent' in operations && operations.notQuiescent === true;
   const nextOperations: SweepStageCursor<{ until: string; id: string }> = operations.done ? { done: true } : { done: false, after: operations.after };

@@ -3,6 +3,7 @@ import { STATUS_DELETED, STATUS_PUBLISHED, STATUS_RENAMING } from 'src/models/pa
 import { deletePageRowAfterPrepareRevision } from 'src/test/authorization-fixtures';
 import { crowi, Fixture } from 'src/test/setup';
 import { resumeTrashCommand, trashPageCommand } from './trash';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0021 Phase 2c-2a — soft delete as a command (AC-1..AC-7).
@@ -44,7 +45,7 @@ describe('service/page-history/commands/trash (RFC-0021 Phase 2c-2a)', () => {
       grantedUsers: [user._id],
     });
     const revision = await Revision.prepareRevision(page, 'body', user, { format: 'markdown' });
-    await Page.pushRevision(page, revision, user);
+    await pushRevisionForTest(page, revision, user);
     return Page.findById(page._id);
   }
 

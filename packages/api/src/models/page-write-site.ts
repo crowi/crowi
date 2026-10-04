@@ -1,7 +1,8 @@
-import type { mongo } from 'mongoose';
+import type { mongo, Types } from 'mongoose';
 import type Crowi from 'src/crowi';
-import { PAGE_WRITE_SITE_PROFILES, type PageWriteSiteKey, type PageWriteSiteProfile } from './page-write-site-keys';
+import { PAGE_WRITE_SITE_PROFILES, type PageWriteSiteKey, type PageWriteSiteProfile, type PluginMetadataSiteKey } from './page-write-site-keys';
 import type { PageDocument, PageModel } from './page';
+import { type PluginMetadataNamespace, pluginMetadataField } from './plugin-metadata-namespace';
 
 /**
  * The narrow, per-site write path into the Page collection. A file that writes Pages outside
@@ -109,6 +110,41 @@ export function acquirePageWriteSite<K extends PageWriteSiteKey>(key: K): Sancti
       const Page = resolveRawPageModel(crowi);
       assertUpdateWithinProfile(profile, update);
       return Page.findOneAndUpdate(filter as Record<string, unknown>, update as Record<string, unknown>, { returnDocument: options.returnDocument }).exec();
+    },
+  });
+}
+
+/**
+ * The plugin metadata writer: one `$set` or `$unset` of the single field a plugin's namespace names, by Page id and
+ * nothing else. The field is derived here from the opaque namespace; a caller can pass neither a path nor an
+ * operator, and a namespace that was not minted for a loaded plugin is refused before a query is built. Metadata
+ * never touches authorization or content fields.
+ */
+export interface PluginMetadataWriter {
+  readonly key: PluginMetadataSiteKey;
+  set(crowi: Crowi, pageId: Types.ObjectId, namespace: PluginMetadataNamespace, value: unknown): Promise<mongo.UpdateResult>;
+  remove(crowi: Crowi, pageId: Types.ObjectId, namespace: PluginMetadataNamespace): Promise<mongo.UpdateResult>;
+}
+
+export function acquirePluginMetadataWriter(key: PluginMetadataSiteKey): PluginMetadataWriter {
+  const fieldOf = (namespace: PluginMetadataNamespace): string => {
+    const field = pluginMetadataField(namespace);
+    if (!field) throw new PageWriteBoundaryError('profile-violation');
+    return field;
+  };
+  return Object.freeze({
+    key,
+    async set(crowi: Crowi, pageId: Types.ObjectId, namespace: PluginMetadataNamespace, value: unknown) {
+      const field = fieldOf(namespace);
+      return resolveRawPageModel(crowi)
+        .updateOne({ _id: pageId }, { $set: { [field]: value } })
+        .exec();
+    },
+    async remove(crowi: Crowi, pageId: Types.ObjectId, namespace: PluginMetadataNamespace) {
+      const field = fieldOf(namespace);
+      return resolveRawPageModel(crowi)
+        .updateOne({ _id: pageId }, { $unset: { [field]: '' } })
+        .exec();
     },
   });
 }

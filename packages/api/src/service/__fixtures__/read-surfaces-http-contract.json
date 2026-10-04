@@ -130,7 +130,7 @@
   "POST /oauth/device/verify": "8460b138e0957f59ca02d299c3d70a8a2076421c05809513aada9826d2ae9d46",
   "POST /oauth/revoke": "c7505dc111785fd4ff2e6885a18301e1d433bedf675a4e73c9a51d8c8764086f",
   "POST /oauth/token": "f3daeecf1b0be4c600254bbb5fa2cc1e5ee433632aae9a5bd666aeeff96291ac",
-  "POST /pages": "213c2f7fb25c5a045d599e6ab27a7bc29c5f0ef6667fa644bf4d97b2b314be53",
+  "POST /pages": "dae2c5324dad739cd7aca614b2087d2c3e36223c8baf7dc01210cdb7e2fbc003",
   "POST /pages/drafts": "a0b1b1f5991baf85eb1111531890931d19345b5273c80253f9a31231597a75e2",
   "POST /pages/like": "88f57dafb9b4bdf36d1bc2de0bb3e4b7226ec199d533f01139fdc4f1c65e9a41",
   "POST /pages/link-access": "ac6c5a0793bd8de16b986fc5743f1de317f7a19aed62179590f1648f99e1e920",
@@ -158,7 +158,7 @@
   "PUT /admin/users/{id}/status/suspended": "9ddfb639b2d0345740bace3072be26d0a8549e43875b297c55f8dd871364bf91",
   "PUT /me": "6d5725c0b1d5575aa95c6c3e70c58717366572c2e1b7d631aed9878f1c52f649",
   "PUT /me/password": "cb399b281b8de64af3831b9c77137a3436a90e6c07782013b023c2bd6986c178",
-  "PUT /pages": "c24667a77024b37b056259402d6ebd129841237869b12cc04a04a9f792c9692b",
+  "PUT /pages": "265bc98ee3149beede822f4c817a085333ce1e8985e38fab5239c1826535d522",
   "PUT /pages/grant": "3affeb62541c99fc5d6a9e5b8c4076d460fd835a45cec718f6d8813d018a3887",
   "PUT /pages/watch": "c9d9b495762136b14b61146ffb3dadf6bf05209133eea8b2c47743af53eaf908"
 }

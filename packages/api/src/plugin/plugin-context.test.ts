@@ -252,3 +252,43 @@ describe('createPluginContext — ctx.crypto removal regression (feature-plugin-
     expect(Object.hasOwn(ctx, 'crypto')).toBe(false);
   });
 });
+
+describe('createPluginContext — Page metadata under the plugin namespace (RFC-0026 mutation leaf)', () => {
+  describe('W-3 のnpm名中のdot/dollar/slash、namespace分離、get/set/remove永続化、profile外field拒否', () => {
+    it('keeps one opaque field per plugin whatever its package name, persists get/set/remove, and refuses anything outside the namespace', async () => {
+      const { crowi } = await import('src/test/setup');
+      const mongoose = (await import('mongoose')).default;
+      const { setPagePluginMetadata } = await import('src/service/page-access/plugin-page-metadata');
+      const { PageWriteBoundaryError } = await import('src/models/page-write-site');
+      const pages = mongoose.connection.collection('pages');
+      const pageId = new mongoose.Types.ObjectId();
+      await pages.insertOne({ _id: pageId, path: `/plugin-metadata-${pageId}`, grant: 2, grantedUsers: [], status: 'published', redirectTo: null });
+
+      const tricky = createPluginContext(stubPlugin({ name: '@vendor/plugin.with$odd/name' }), crowi, noopLookup);
+      const plain = createPluginContext(stubPlugin({ name: '@vendor/plugin' }), crowi, noopLookup);
+      await tricky.pageMetadata.set(String(pageId), { a: 1 });
+      await plain.pageMetadata.set(String(pageId), 'plain');
+      expect(await tricky.pageMetadata.get(String(pageId))).toEqual({ a: 1 });
+      expect(await plain.pageMetadata.get(String(pageId))).toBe('plain');
+
+      // Each plugin owns one top-level key under `metadata`; no dot, `$` or slash of the name became a path or an operator.
+      const row = await pages.findOne({ _id: pageId });
+      const keys = Object.keys(row?.metadata ?? {});
+      expect(keys.sort()).toEqual(
+        [Buffer.from('@vendor/plugin.with$odd/name', 'utf8').toString('base64url'), Buffer.from('@vendor/plugin', 'utf8').toString('base64url')].sort(),
+      );
+      for (const key of keys) expect(key).toMatch(/^[A-Za-z0-9_-]+$/);
+      // Nothing outside the namespace moved.
+      expect(row).toMatchObject({ grant: 2, grantedUsers: [], status: 'published' });
+
+      await tricky.pageMetadata.remove(String(pageId));
+      expect(await tricky.pageMetadata.get(String(pageId))).toBeNull();
+      expect(await plain.pageMetadata.get(String(pageId))).toBe('plain');
+
+      // A namespace that was not minted for a loaded plugin, or a malformed Page id, never reaches a query.
+      await expect(setPagePluginMetadata(crowi, String(pageId), {} as never, 'x')).rejects.toBeInstanceOf(PageWriteBoundaryError);
+      await expect(plain.pageMetadata.set('not-an-id', 'x')).rejects.toBeInstanceOf(PageWriteBoundaryError);
+      await pages.deleteOne({ _id: pageId });
+    });
+  });
+});

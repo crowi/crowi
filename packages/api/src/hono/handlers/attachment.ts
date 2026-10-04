@@ -93,7 +93,12 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { AttachmentDocument } from 'src/models/attachment';
 import type { PageDocument } from 'src/models/page';
+import type { UserDocument } from 'src/models/user';
+import { isCanonicalPointerRow, requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
+import { authorizeRevisionPage } from 'src/service/page-authorization-read';
+import { authorizePageMutation } from 'src/service/page-authorization-write';
 import FileUploader from 'src/util/file-uploader';
+import { isPopulatedRevision } from 'src/util/page-response';
 import { generateDisplayDerivativeForUpload } from 'src/util/image-display-derivative';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
@@ -495,6 +500,9 @@ const rejectOversizedContentLength = (maxBytes: number, tooLargeBody: () => Reco
 export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
   const Attachment = crowi.model('Attachment');
   const Page = crowi.model('Page');
+  // M-6: adding, uploading and removing an attachment need `edit` on its Page, over every lifecycle a reader reaches.
+  const canEdit = async (page: PageDocument, user: UserDocument): Promise<boolean> =>
+    (await authorizePageMutation(crowi, page, user._id, 'edit', { lifecycle: 'any' })) === 'allow';
   const fileUploader = FileUploader(crowi);
 
   // Resolved here (not at module load, see the doc comment above
@@ -565,12 +573,13 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         const user = c.get('user');
         const { pageId } = c.req.valid('param');
 
-        const grant = await loadGrantedPage(Page, pageId, user);
-        if ('error' in grant) {
-          if (grant.error.status === 400) return c.json(INVALID_PAGE_ID_FOR_ATTACHMENT_BODY, 400);
-          return c.json(PAGE_NOT_FOUND_FOR_ATTACHMENT_BODY, 404);
-        }
-        const page = grant.page;
+        if (!isValidObjectId(pageId)) return c.json(INVALID_PAGE_ID_FOR_ATTACHMENT_BODY, 400);
+        // R-C: the Page is authorized once, as version evidence, and the history scan below runs under exactly that
+        // evidence — a staged candidate that did not win is never scanned, and "latest" is the pointer of the
+        // snapshot that was authorized.
+        const authorized = await authorizeRevisionPage(crowi, new Types.ObjectId(pageId), user._id, 'read', { lifecycle: 'any' });
+        if (authorized.decision !== 'allow') return c.json(PAGE_NOT_FOUND_FOR_ATTACHMENT_BODY, 404);
+        const evidence = authorized.evidence;
 
         try {
           const Revision = crowi.model('Revision');
@@ -583,9 +592,11 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           // otherwise lose track of this page's own past revisions, and a
           // path later reused by an unrelated page would otherwise pull in
           // that page's revision metadata here.
-          const revisions = (await Revision.find({ page: page._id })
+          requireRevisionReaderSnapshot(crowi);
+          const revisions = (await Revision.find({ $and: [{ page: evidence.pageId }, revisionReachabilityClause(evidence)] })
             .select('_id body createdAt author contentType')
-            .sort({ createdAt: -1 })
+            .sort({ createdAt: -1, _id: -1 })
+            .read('primary')
             .populate('author')) as Array<{
             _id: Types.ObjectId;
             body?: string;
@@ -594,16 +605,7 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
             contentType?: string;
           }>;
 
-          // `page.revision` may be a bare ObjectId or a populated
-          // Revision document (findPageById populates it). Normalise to
-          // the hex id.
-          const rawRevision = page.revision as unknown;
-          const latestRevisionId =
-            rawRevision == null
-              ? null
-              : typeof rawRevision === 'object' && rawRevision !== null && '_id' in rawRevision
-                ? toStringId((rawRevision as { _id: Types.ObjectId | string })._id)
-                : toStringId(rawRevision as Types.ObjectId | string);
+          const latestRevisionId = evidence.revision ? evidence.revision.toHexString() : null;
 
           let latestIds: Set<string> = new Set();
           const referencedByPast = new Map<
@@ -661,7 +663,7 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
             });
           }
 
-          return c.json({ pagePath: page.path, latest, past }, 200);
+          return c.json({ pagePath: evidence.path, latest, past }, 200);
         } catch (err) {
           debug('getAttachmentUsage error', err);
           return c.json(INTERNAL_ERROR_BODY, 500);
@@ -689,11 +691,19 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           // the body and scan it once. Missing / empty revision falls
           // back to `inUse: true` for every attachment rather than
           // hiding files while reference state is undetermined.
-          const revisionId = grant.page.revision;
+          const pointer = grant.page.revision as unknown;
+          const revisionId = isPopulatedRevision(pointer) ? pointer._id : (pointer as Types.ObjectId | null | undefined);
           let referencedIds: Set<string> | null = null;
           if (revisionId) {
             const Revision = crowi.model('Revision');
-            const revision = (await Revision.findById(revisionId).select('body contentType')) as { body?: string; contentType?: string } | null;
+            // R-B: the Page's own pointer from the read just made; a row naming another Page is never scanned, and a
+            // staged one only when its stage names this Page.
+            const found = (await Revision.findById(revisionId).select('body contentType page authorizationStage').read('primary').lean()) as {
+              _id: Types.ObjectId;
+              body?: string;
+              contentType?: string;
+            } | null;
+            const revision = found && isCanonicalPointerRow(found, grant.page._id) ? found : null;
             // RFC-0020 §1 — artifact bodies are never scanned; every
             // attachment is classified not-in-use for this page (distinct
             // from the missing/empty-body fallback below, which defaults
@@ -736,6 +746,8 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           return c.json(PAGE_NOT_FOUND_FOR_ATTACHMENT_BODY, 404);
         }
         const pageData: PageDocument = grant.page;
+        // M-6: attaching a file edits the Page; decided before the body is parsed or any blob is stored.
+        if (!(await canEdit(pageData, user))) return c.json(PAGE_NOT_FOUND_FOR_ATTACHMENT_BODY, 404);
 
         let parsed: Record<string, string | File | (string | File)[]>;
         try {
@@ -876,10 +888,10 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           return c.json(uploadErrorBody('DISALLOWED_MIME', disallowedMimeMessage(fileType), { mimeType: fileType }), 415);
         }
 
-        // Permission: a caller who can view the page can attach to it
-        // (same posture as `addAttachment`). Grant failure → 403.
+        // M-6: attaching a file edits the Page (same rule as `addAttachment`), decided before anything is stored.
+        // Any refusal → 403.
         const grant = await loadGrantedPage(Page, pageId, user);
-        if ('error' in grant) {
+        if ('error' in grant || !(await canEdit(grant.page, user))) {
           return c.json(uploadErrorBody('no_permission', 'You do not have permission to attach files to this page.'), 403);
         }
         const pageData: PageDocument = grant.page;
@@ -965,10 +977,8 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
       // DELETE /attachments/:id
       // --------------------------------------------------------------
       //
-      // Wiki policy: any authenticated user who can view the owning
-      // page may delete an attachment. The caller still has to pass
-      // the page grant check (so an attachment on a page they cannot
-      // see stays a 404).
+      // M-6: removing an attachment needs `edit` on the owning Page; a Page
+      // the caller cannot see stays a 404.
       .openapi(removeAttachmentRoute, async (c) => {
         const user = c.get('user');
         const { id } = c.req.valid('param');
@@ -989,7 +999,8 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         }
 
         const grant = await loadGrantedPage(Page, attachment.page.toString(), user);
-        if ('error' in grant) {
+        // M-6: removing a file edits its Page; decided before the blob is deleted.
+        if ('error' in grant || !(await canEdit(grant.page, user))) {
           return c.json(ATTACHMENT_NOT_FOUND_BODY, 404);
         }
 

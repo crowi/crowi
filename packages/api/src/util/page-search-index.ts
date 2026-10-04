@@ -6,6 +6,7 @@ import Debug from 'debug';
 import { createLogger } from './logger';
 import { isPopulatedUser, toStringId } from './ts-rest-helpers';
 import { type PageLike, isPopulatedRevision } from './page-response';
+import { populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
 
 const MODULE = 'crowi:util:page-search-index';
 const debug = Debug(MODULE);
@@ -209,9 +210,17 @@ export async function removePageFromSearch(crowi: Crowi, page: PageLike): Promis
   }
 }
 
+/**
+ * R-B: the Page read fresh from the primary, and its revision populated from that same read's canonical pointer —
+ * a staged row attached only when its stage names the Page — so the search document is built
+ * from one snapshot of the Page.
+ */
 async function refetchPopulated(crowi: Crowi, id: string): Promise<PageLike | null> {
   const Page = crowi.model('Page');
-  return (await Page.findById(id).populate('revision').populate('creator')) as PageLike | null;
+  const page = await Page.findById(id).read('primary').populate('creator');
+  if (!page) return null;
+  const [populated] = await populateCanonicalRevisions(crowi, [page]);
+  return populated as unknown as PageLike;
 }
 
 /**

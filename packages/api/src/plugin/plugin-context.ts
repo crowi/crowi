@@ -3,6 +3,8 @@ import type { CrowiPlugin, PageMetadataAccessor, PluginContext, PluginLogger, St
 import type Crowi from 'src/crowi';
 import { authorizationModelNamesList, isAuthorizationModel } from './authorization-models';
 import { credentialVaultModelNamesList, isCredentialVaultModel } from './credential-vault-models';
+import { createPluginMetadataNamespace } from 'src/models/plugin-metadata-namespace';
+import { getPagePluginMetadata, removePagePluginMetadata, setPagePluginMetadata } from 'src/service/page-access/plugin-page-metadata';
 import { formatPluginConfigKey, pluginConfigKeyPrefix } from './plugin-namespace';
 
 /**
@@ -170,32 +172,15 @@ function readPluginConfigNamespace(crowi: Crowi, pluginName: string): Record<str
 }
 
 /**
- * Build a `PageMetadataAccessor` that scopes reads / writes to the
- * plugin's namespace on `Page.metadata`. The namespace is the plugin
- * name itself; collisions across plugins are impossible because npm
- * names are unique.
+ * The plugin's Page metadata accessor. Every call goes through the metadata commands under this plugin's own
+ * namespace — minted here, from the loaded plugin's package name — so a plugin reads and writes exactly one field per
+ * Page and can name neither a path nor another plugin's slot.
  */
 function makePageMetadataAccessor(pluginName: string, crowi: Crowi): PageMetadataAccessor {
+  const namespace = createPluginMetadataNamespace(pluginName);
   return {
-    async get<T>(pageId: string): Promise<T | null> {
-      // biome-ignore lint/suspicious/noExplicitAny: Crowi.model<K> requires a literal
-      const Page = (crowi.model as any)('Page');
-      const doc = await Page.findOne({ _id: pageId }).select('metadata').lean();
-      if (!doc?.metadata || typeof doc.metadata !== 'object') return null;
-      const slot = (doc.metadata as Record<string, unknown>)[pluginName];
-      return (slot as T | undefined) ?? null;
-    },
-
-    async set<T>(pageId: string, value: T): Promise<void> {
-      // biome-ignore lint/suspicious/noExplicitAny: Crowi.model<K> requires a literal
-      const Page = (crowi.model as any)('Page');
-      await Page.updateOne({ _id: pageId }, { $set: { [`metadata.${pluginName}`]: value } });
-    },
-
-    async remove(pageId: string): Promise<void> {
-      // biome-ignore lint/suspicious/noExplicitAny: Crowi.model<K> requires a literal
-      const Page = (crowi.model as any)('Page');
-      await Page.updateOne({ _id: pageId }, { $unset: { [`metadata.${pluginName}`]: '' } });
-    },
+    get: <T>(pageId: string): Promise<T | null> => getPagePluginMetadata<T>(crowi, pageId, namespace),
+    set: <T>(pageId: string, value: T): Promise<void> => setPagePluginMetadata(crowi, pageId, namespace, value),
+    remove: (pageId: string): Promise<void> => removePagePluginMetadata(crowi, pageId, namespace),
   };
 }

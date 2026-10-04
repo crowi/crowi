@@ -6,6 +6,7 @@ import { PAGE_WRITE_DELEGATES, PAGE_WRITE_SITES } from 'src/service/page-access/
 import { crowi, Fixture } from 'src/test/setup';
 import { classifyResume, enterTransition, runPageTransition } from './transition';
 import type { PageTransitionInput } from './transition';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0021 Phase 2c-2a — the shared path-move runner (AC-9..AC-19).
@@ -45,7 +46,7 @@ describe('service/page-history/transition — runPageTransition (RFC-0021 Phase 
       grantedUsers: [user._id],
     });
     const revision = await Revision.prepareRevision(page, 'body', user, { format: 'markdown' });
-    await Page.pushRevision(page, revision, user);
+    await pushRevisionForTest(page, revision, user);
     return Page.findById(page._id);
   }
 

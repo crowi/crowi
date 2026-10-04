@@ -18,7 +18,7 @@
  *     becomes the query / body.
  */
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { ZodRawShape } from 'zod';
+import type { ZodObject, ZodRawShape } from 'zod';
 
 import type { Dispatch, DispatchInit } from './dispatch';
 import { type McpToolResult, okResult, runTool } from './result';
@@ -71,9 +71,13 @@ Linking to a page:
 Editing:
 - Before crowi_update_page, call crowi_get_page to read the current revision_id
   (optimistic lock). A stale revision_id returns a 409 conflict — refetch and retry.
+- crowi_update_page changes the body only. It accepts no \`grant\`, and any
+  argument it does not know is rejected rather than ignored.
 
 Visibility (\`grant\` on create): 1 = public, 2 = restricted, 3 = specified users,
-4 = owner only. Omit to default to public.`;
+4 = owner only. Omit to default to public. The grant is the new page's initial
+visibility, set when it is created. An existing page's visibility is changed only
+through the dedicated \`PUT /pages/grant\` API, never through these tools.`;
 
 /** How a tool's validated input is turned into a dispatch request. */
 export type ToolKind = 'query' | 'body';
@@ -96,8 +100,12 @@ export interface ToolDescriptor {
    * removed from the query / body after substitution.
    */
   path: string;
-  /** Input schema shape passed to `registerTool` for boundary validation. */
-  schema: ZodRawShape;
+  /**
+   * Input schema passed to `registerTool` for boundary validation: a raw shape, or a whole object schema when
+   * the tool must refuse unknown keys. A `.strict()` object is handed to the SDK as is, so the SDK parses the
+   * original `tools/call` arguments against it; a shape would let the SDK drop unknown keys before the tool sees them.
+   */
+  schema: ZodRawShape | ZodObject;
   /**
    * Whether the non-path input becomes the query string (GET) or the
    * JSON body (POST/PUT/DELETE).

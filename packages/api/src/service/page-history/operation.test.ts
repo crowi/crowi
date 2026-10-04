@@ -5,6 +5,7 @@ import { completeOperation, createPageHistoryOperation, resolvePageHistoryOperat
 import type { CreateOperationInput } from './operation';
 import { enterTransition } from './transition';
 import type { PageTransitionInput } from './transition';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0021 Phase 2c-2a — the operation record and the operator's sweep
@@ -51,7 +52,7 @@ describe('service/page-history/operation (RFC-0021 Phase 2c-2a)', () => {
       grantedUsers: [user._id],
     });
     const revision = await Revision.prepareRevision(page, 'body', user, { format: 'markdown' });
-    await Page.pushRevision(page, revision, user);
+    await pushRevisionForTest(page, revision, user);
     return Page.findById(page._id);
   }
 

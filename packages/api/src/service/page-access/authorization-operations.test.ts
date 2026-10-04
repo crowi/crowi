@@ -58,6 +58,7 @@ import {
   failAuthorizationOperationBeforeStart,
   failAuthorizationOperationInvalidIntent,
   inspectPolicyIntentEvidence,
+  readOperationProgress,
   reclaimAuthorizationOperation,
   renewAuthorizationOperation,
   runActorStateStep,
@@ -68,6 +69,9 @@ import {
   sweepAuthorizationOperations,
   validateSweepCursor,
 } from './authorization-operations';
+import { creationFor, enableArmsForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
+import { findReachableRevision, findReachableRevisions } from 'src/service/page-access/revision-reachability';
+import { loadRawPageVersionEvidence } from 'src/service/page-authorization-evaluator';
 
 const operations = () => collectionOf('authorizationoperations');
 
@@ -1697,25 +1701,27 @@ describe('authorization operations', () => {
       expect(await operations().findOne({ _id: begun.operation._id })).toMatchObject({ state: 'pending', progress: { recovery: 'required' } });
     });
 
-    it('leaves noncanonical-pointer revision egress unchanged in stage-less phase one and defers staging fault injection to phase three', async () => {
+    it('keeps a noncanonical committed Revision reachable for its own Page while revision staging is off, and writes no stage', async () => {
       const Page = crowi.model('Page');
       const Revision = crowi.model('Revision');
       const author = await makeUser(crowi);
       const path = `/authz-egress-${hexOf(newId())}`;
-      const page = await Page.createPage(path, 'one', author, {});
-      const second = await Page.updatePage(await Page.findById(page._id), 'two', author, {});
+      const page = await Page.createPage(path, 'one', author, { creation: creationFor(author) });
+      const second = await updatePageForTest(await Page.findById(page._id), 'two', author, {});
       const revisionIds = (await Revision.find({ page: page._id }).sort({ createdAt: 1 }).lean()).map((row) => row._id);
       expect(revisionIds).toHaveLength(2);
 
-      // The older revision — not the canonical pointer — is read exactly as before: no stage, no reachability filter.
-      const older = await Revision.findRevision(revisionIds[0]);
+      // The older revision — not the canonical pointer — is a committed row of this Page, so it stays reachable.
+      const evidence = await loadRawPageVersionEvidence(crowi, page._id);
+      if (!evidence) throw new Error('setup: the Page must be readable');
+      const older = await findReachableRevision(crowi, revisionIds[0], evidence);
       expect(String(older?._id)).toBe(String(revisionIds[0]));
-      const batch = await Revision.findRevisions(revisionIds);
+      const batch = await findReachableRevisions(crowi, revisionIds, evidence);
       expect(batch).toHaveLength(2);
       expect(String(second.revision._id ?? second.revision)).toBe(String(revisionIds[1]));
-      // Nothing wrote a stage and the schema has no such path yet.
+      // With the arm off nothing wrote a stage, though the schema has the path.
       expect(await collectionOf('revisions').countDocuments({ authorizationStage: { $exists: true } })).toBe(0);
-      expect(Object.keys(Revision.schema.paths)).not.toContain('authorizationStage');
+      expect(Object.keys(Revision.schema.paths)).toContain('authorizationStage');
       await Page.deleteMany({ path });
       await Revision.deleteMany({ page: page._id });
     });
@@ -1728,10 +1734,12 @@ describe('authorization operations', () => {
       const head = await publishPolicy(crowi, [binding('user', member._id, 'read')], { kind: 'root' }).catch(async () =>
         (await import('src/models/page-access-policy')).readPolicyByScope(crowi, { kind: 'root' }),
       );
-      const created = await Promise.all(Array.from({ length: 40 }, (_, i) => Page.createPage(`/authz-active-${i}-${hexOf(newId())}`, 'body', author, {})));
+      const created = await Promise.all(
+        Array.from({ length: 40 }, (_, i) => Page.createPage(`/authz-active-${i}-${hexOf(newId())}`, 'body', author, { creation: creationFor(author) })),
+      );
 
       // 40 concurrent saves under one root policy while the policy head and an actor generation move.
-      const saves = created.map(async (page, i) => Page.updatePage(await Page.findById(page._id), `edited ${i}`, author, {}));
+      const saves = created.map(async (page, i) => updatePageForTest(await Page.findById(page._id), `edited ${i}`, author, {}));
       const before = await readUserAuthorizationState(crowi, member._id);
       const moved = compareAndSetRoleIds(crowi, {
         kind: 'add-only',
@@ -1776,3 +1784,98 @@ describe('authorization operations', () => {
 function createDefaultPublisher() {
   return createDefaultAuthorizationPorts().invalidationPublisher;
 }
+
+describe('authorization operations — visibility obligations and the Revision stage (RFC-0026 mutation leaf)', () => {
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await resetArmsForTest();
+  });
+
+  describe('V-1手順5: own markerからHTTP再入/admin sweep、audit:null、port未登録/一時失敗でmarker解放とN+2・最終方針でread可否・completionだけpending、後のport成功でdomain/actor/event再実行ゼロ', () => {
+    it('releases the marker at N+2 under the final policy even when the invalidation fails, leaves only completion pending, and never redoes the domain on the later success', async () => {
+      const { runLegacyVisibilityOperation, runClaimChangeOperation } = await import('./mutation-operations');
+      const { createAdminAuthorizationDispatcher } = await import('./admin-operations');
+      const { authorizePageRead } = await import('src/service/page-authorization-read');
+      const { snapshotOfEvidence } = await import('src/service/page-authorization');
+      const visibility = await import('src/service/page-history/commands/visibility');
+      const Page = crowi.model('Page');
+      const owner = await makeUser(crowi);
+      const claimant = await makeUser(crowi);
+      await enableArmsForTest('page-marker-producers');
+      const recording = createRecordingPorts();
+      const page = await Page.createPage(`/authz-v1-step5-${hexOf(newId())}`, '# v1', owner as never, { creation: creationFor(owner), grant: 2 });
+      expect((await runClaimChangeOperation(crowi, { pageId: page._id, actorId: claimant._id, action: 'add' }, { ports: recording.ports })).kind).toBe(
+        'applied',
+      );
+      const generation = (await collectionOf('pages').findOne({ _id: page._id }))?.accessGeneration ?? 0;
+
+      // The invalidation fails: the change is applied, the marker released at N+2, and only completion is pending.
+      recording.failInvalidations(1);
+      const domainWrites = jest.spyOn(visibility, 'changePageVisibility');
+      expect((await runLegacyVisibilityOperation(crowi, { pageId: page._id, actorId: owner._id, toGrant: 4 }, { ports: recording.ports })).kind).toBe(
+        'applied',
+      );
+      const row = await collectionOf('pages').findOne({ _id: page._id });
+      expect(row).toMatchObject({ grant: 4, accessPolicyTransition: null, accessGeneration: generation + 2 });
+      const operation = await collectionOf('authorizationoperations').findOne({ kind: 'page-transition', command: 'legacy-visibility' }, { sort: { _id: -1 } });
+      expect(operation?.state).toBe('pending');
+      expect(operation?.intent.audit).toBeNull();
+      expect(readOperationProgress(operation as never)).toMatchObject({ domainApplied: true });
+      // The final policy decides: the removed claimant can no longer read the Page.
+      const evidence = await loadRawPageVersionEvidence(crowi, page._id);
+      expect(await authorizePageRead(crowi, snapshotOfEvidence(evidence as never), claimant._id)).not.toBe('allow');
+      expect(await authorizePageRead(crowi, snapshotOfEvidence(evidence as never), owner._id)).toBe('allow');
+      const writesBefore = domainWrites.mock.calls.length;
+      const generationBefore = (await readUserAuthorizationState(crowi, claimant._id)).generation;
+      const eventsBefore = await crowi.model('PageHistoryEvent').countDocuments({ page: page._id });
+
+      // The admin sweep with the port working: the obligation completes; nothing of the domain, the actors or the event is redone.
+      await expireLease(collectionOf('authorizationoperations') as never, operation?._id as Types.ObjectId);
+      const report = await sweepAuthorizationOperations(crowi, createAdminAuthorizationDispatcher(crowi, recording.ports), { batchSize: 10 });
+      expect(report.counts.completed).toBeGreaterThanOrEqual(1);
+      expect((await collectionOf('authorizationoperations').findOne({ _id: operation?._id }))?.state).toBe('succeeded');
+      expect(domainWrites.mock.calls.length).toBe(writesBefore);
+      expect((await readUserAuthorizationState(crowi, claimant._id)).generation).toBe(generationBefore);
+      expect(await crowi.model('PageHistoryEvent').countDocuments({ page: page._id })).toBe(eventsBefore);
+      expect(recording.publications.length).toBeGreaterThanOrEqual(1);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ grant: 4, accessGeneration: generation + 2 });
+    });
+  });
+
+  describe('W-2/W-5 のarm off revisions done、on bounded cursor/再開/canonical publish、他段budget維持', () => {
+    it('reports the Revision stage done with the arm off, and with it on walks staged rows in bounded batches, resumes from the cursor and publishes only canonical stages', async () => {
+      const { createAdminAuthorizationDispatcher } = await import('./admin-operations');
+      const dispatcher = createAdminAuthorizationDispatcher(crowi, createRecordingPorts().ports);
+      const revisions = mongoose.connection.collection('revisions');
+      // Off: nothing to do, whatever staged rows exist.
+      const pageId = newId();
+      const staged = Array.from({ length: 3 }, () => newId());
+      const orphan = newId();
+      await insertRawPage({ _id: pageId, status: 'published', grant: 1, redirectTo: null, revision: staged[2], currentRevision: staged[1] });
+      await revisions.insertMany([
+        ...staged.map((_id) => ({ _id, page: pageId, path: '/authz-sweep', body: 'b', authorizationStage: { id: newId(), pageId, accessVectorDigest: 'd' } })),
+        { _id: orphan, page: pageId, path: '/authz-sweep', body: 'o', authorizationStage: { id: newId(), pageId, accessVectorDigest: 'd' } },
+      ]);
+      const off = await sweepAuthorizationOperations(crowi, dispatcher, { batchSize: 1 });
+      expect(off.counts.publishedRevisions).toBe(0);
+      expect(off.nextCursor === null || off.nextCursor.revisions.done).toBe(true);
+
+      // On: one batch at a time, carried in the cursor next to the other stages, publishing only the Page's canonical pointers.
+      await enableArmsForTest('revision-staging');
+      let cursor: AuthorizationSweepCursorV1 | undefined;
+      let published = 0;
+      for (let pass = 0; pass < 10; pass++) {
+        const result = await sweepAuthorizationOperations(crowi, dispatcher, { batchSize: 1, cursor });
+        published += result.counts.publishedRevisions;
+        expect(result.counts.publishedRevisions).toBeLessThanOrEqual(1);
+        if (!result.nextCursor) break;
+        cursor = result.nextCursor;
+      }
+      expect(published).toBe(2);
+      for (const id of [staged[1], staged[2]]) expect(Object.hasOwn((await revisions.findOne({ _id: id })) ?? {}, 'authorizationStage')).toBe(false);
+      // A staged row that is no pointer stays staged: nothing deletes a candidate an active writer may still own.
+      for (const id of [staged[0], orphan]) expect(Object.hasOwn((await revisions.findOne({ _id: id })) ?? {}, 'authorizationStage')).toBe(true);
+      await revisions.deleteMany({ page: pageId });
+    });
+  });
+});

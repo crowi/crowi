@@ -52,7 +52,7 @@ async function pageWrite<T>(run: () => Promise<T>): Promise<T> {
 /** How many times marker installation re-reads the Page after its source changed under it: 8 re-derivations, stopping on the 9th miss. */
 export const PAGE_TRANSITION_MARKER_ATTEMPTS = 9;
 
-export type PageTransitionKind = 'pointer' | 'lifecycle' | 'hierarchy';
+export type PageTransitionKind = 'pointer' | 'lifecycle' | 'hierarchy' | 'visibility';
 
 /** A marker's identity: the fence and the Page-local source it was derived from. */
 export type AccessFence = Readonly<{ fence: string; sourceDigestInputs: PageTransitionSourceDigestInputs }>;
@@ -62,6 +62,8 @@ export const PAGE_TRANSITION_OVERWRITES = {
   pointer: ['effectiveAccessPolicyId', 'authorizationPath'],
   lifecycle: ['status'],
   hierarchy: ['path', 'status', 'effectiveAccessPolicyId', 'authorizationPath'],
+  // A legacy visibility change: the Page's own grant and its whole listed-user array, nothing else.
+  visibility: ['grant', 'grantedUsers'],
 } as const satisfies Record<PageTransitionKind, readonly string[]>;
 
 /** The values an operation writes to a Page. Only the kind's own fields may be present. */
@@ -70,6 +72,8 @@ export type PageTransitionFinal = {
   authorizationPath?: string | null;
   status?: string | null;
   path?: string;
+  grant?: number | null;
+  grantedUsers?: readonly Types.ObjectId[];
 };
 
 export class PageTransitionInputError extends Error {
@@ -237,9 +241,20 @@ const fieldValuesOf = (inputs: PageTransitionSourceDigestInputs): Record<SourceF
   grantedUsers: inputs.grantedUsers.present ? inputs.grantedUsers.value : null,
 });
 
-const finalFieldPredicate = (field: 'effectiveAccessPolicyId' | 'path' | 'status', value: unknown): Record<string, unknown> => ({
-  [field]: value === undefined ? null : value,
+type FinalField = 'effectiveAccessPolicyId' | 'path' | 'status' | 'grant' | 'grantedUsers';
+
+/** A final value as a predicate; an array is matched whole, in the order the operation writes it. */
+const finalFieldPredicate = (field: FinalField, value: unknown): Record<string, unknown> => ({
+  [field]: value === undefined ? null : Array.isArray(value) ? [...value] : value,
 });
+
+/**
+ * Whether a source field is one the kind writes and the caller has a final value for. `creator` is never
+ * written by any kind, and `grant` / `grantedUsers` belong to the visibility kind alone: every other kind keeps
+ * them pinned to their source.
+ */
+const isOwnedField = (kind: PageTransitionKind, field: SourceField, final: PageTransitionFinal | null): boolean =>
+  final !== null && field !== 'creator' && (PAGE_TRANSITION_OVERWRITES[kind] as readonly string[]).includes(field) && field in final;
 
 /**
  * The filter of a write or a clear under a marker: the marker's identity (operation id, fence and kind) and
@@ -259,14 +274,14 @@ function underMarkerFilter(
   const clauses: Record<string, unknown>[] = [];
   for (const field of SOURCE_FIELDS) {
     const sourceClause = sourceFieldPredicate(source, field);
-    const owned = overwritten.has(field) && final !== null && field in final && field !== 'grantedUsers' && field !== 'creator' && field !== 'grant';
-    if (mode === 'source' || !owned) {
+    const owned = isOwnedField(kind, field, final);
+    if (mode === 'source' || !owned || final === null) {
       clauses.push(sourceClause);
     } else if (mode === 'final') {
-      clauses.push(finalFieldPredicate(field as 'effectiveAccessPolicyId' | 'path' | 'status', final[field as keyof PageTransitionFinal]));
+      clauses.push(finalFieldPredicate(field as FinalField, final[field as keyof PageTransitionFinal]));
     } else {
       clauses.push({
-        $or: [sourceClause, finalFieldPredicate(field as 'effectiveAccessPolicyId' | 'path' | 'status', final[field as keyof PageTransitionFinal])],
+        $or: [sourceClause, finalFieldPredicate(field as FinalField, final[field as keyof PageTransitionFinal])],
       });
     }
   }
@@ -386,6 +401,65 @@ export async function setPageAccessTransition(crowi: Crowi, input: SetPageAccess
   return { kind: 'source-mismatch-exhausted' };
 }
 
+/**
+ * Install a visibility marker from the source the operation fixed when it was accepted, never from a fresh read: one
+ * conditional write pinned to that source (every field, the stored-order listed-user array and the generation), a
+ * real Page, both transitions null and a seeded content pointer (W-3b). A Page whose source moved since — another
+ * link claim changed its array, say — matches nothing and is reported as `source-moved`: this operation cannot
+ * proceed on it, and the caller starts a new one from the current source. A replay of an install that already
+ * landed reads back the same marker.
+ */
+export async function setPageAccessTransitionFromSource(
+  crowi: Crowi,
+  input: SetPageAccessTransitionInput & { source: PageTransitionSourceDigestInputs },
+): Promise<SetPageAccessTransitionResult | { kind: 'source-moved' }> {
+  const source = input.source;
+  const fence = computeFence({
+    operationId: input.operationId,
+    kind: input.kind,
+    targetDigest: input.targetDigest,
+    pageId: input.pageId,
+    sourceDigestInputs: source,
+  });
+  const filter: Record<string, unknown> = {
+    _id: input.pageId,
+    redirectTo: null,
+    accessPolicyTransition: null,
+    historyTransition: null,
+    revision: { $type: 'objectId' },
+    ...generationPredicate(source.sourceGeneration),
+    $and: SOURCE_FIELDS.map((field) => sourceFieldPredicate(source, field)),
+  };
+  const write = await pageWrite(() =>
+    setWriter.updateOne(crowi, filter, {
+      $set: {
+        accessPolicyTransition: { operationId: input.operationId, kind: input.kind, fence, sourceDigestInputs: source },
+        accessGeneration: source.sourceGeneration + 1,
+      },
+    }),
+  );
+  if (write.matchedCount === 1) return { kind: 'set', fence: { fence, sourceDigestInputs: source }, generation: source.sourceGeneration + 1, replay: false };
+
+  let evidence: PageVersionEvidence | null;
+  try {
+    evidence = await loadRawPageVersionEvidence(crowi, input.pageId);
+  } catch (err) {
+    if (err instanceof PageEvidenceMalformedError) return { kind: 'malformed' };
+    throw err;
+  }
+  if (!evidence) return { kind: 'missing' };
+  const held = evidence.accessPolicyTransition;
+  if (held) {
+    const replay = held.operationId.equals(input.operationId) && held.fence === fence && evidence.accessGeneration === source.sourceGeneration + 1;
+    return replay
+      ? { kind: 'set', fence: { fence, sourceDigestInputs: source }, generation: evidence.accessGeneration, replay: true }
+      : { kind: 'busy', heldBy: { operationId: held.operationId } };
+  }
+  if (evidence.historyTransition != null) return { kind: 'busy', heldBy: 'history' };
+  if (evidence.redirectTo !== null) return { kind: 'redirect-stub' };
+  return { kind: 'source-moved' };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Writing under the marker, and releasing it
 // ---------------------------------------------------------------------------------------------
@@ -480,6 +554,8 @@ export interface PageTransitionIntent {
   targetDigest: string;
   /** Lifecycle: the status every Page ends at. */
   status?: string | null;
+  /** Visibility: the grant and the whole listed-user array the one Page ends at, fixed when the operation was accepted. */
+  target?: { grant: number; grantedUsers: readonly Types.ObjectId[] };
   region: { kind: 'pages'; pageIds: readonly string[] } | { kind: 'path-prefix'; prefix: string };
 }
 
@@ -489,17 +565,25 @@ export function readPageTransitionIntent(operation: { intent: unknown }): PageTr
   const transition = intent?.transition;
   if (!transition || typeof transition !== 'object') return null;
   const kind = transition.kind;
-  if (kind !== 'pointer' && kind !== 'lifecycle' && kind !== 'hierarchy') return null;
+  if (kind !== 'pointer' && kind !== 'lifecycle' && kind !== 'hierarchy' && kind !== 'visibility') return null;
   if (typeof transition.targetDigest !== 'string' || transition.targetDigest.length === 0) return null;
   // The fixed lifecycle status is validated here, before any marker or Page write: a value the Page schema would
   // cast into a status nobody reads must end the operation as an invalid intent, not become the Page's status.
   if (kind === 'lifecycle' && !isSettledFinalStatus(transition.status)) return null;
   const region = transition.region as Record<string, unknown> | undefined;
   if (!region) return null;
-  const common: Pick<PageTransitionIntent, 'kind' | 'targetDigest' | 'status'> = {
+  let target: PageTransitionIntent['target'];
+  if (kind === 'visibility') {
+    const raw = transition.target as { grant?: unknown; grantedUsers?: unknown } | undefined;
+    if (!raw || typeof raw.grant !== 'number' || ![1, 2, 3, 4].includes(raw.grant)) return null;
+    if (!Array.isArray(raw.grantedUsers) || !raw.grantedUsers.every(isObjectId)) return null;
+    target = { grant: raw.grant, grantedUsers: raw.grantedUsers as Types.ObjectId[] };
+  }
+  const common: Pick<PageTransitionIntent, 'kind' | 'targetDigest' | 'status' | 'target'> = {
     kind,
     targetDigest: transition.targetDigest,
     ...(kind === 'lifecycle' ? { status: transition.status as string | null } : {}),
+    ...(target ? { target } : {}),
   };
   if (region.kind === 'pages') {
     const pageIds = region.pageIds;
@@ -534,6 +618,12 @@ export async function resolveFinalForPage(
   ports: { pointerFinalResolver: PointerFinalResolver; hierarchyFinalResolver: HierarchyFinalResolver },
 ): Promise<ResolvedFinals> {
   if (intent.kind === 'lifecycle') return { final: { status: intent.status ?? null }, unavailable: false };
+  // A visibility change's final is the target fixed in its intent; nothing is resolved anew.
+  if (intent.kind === 'visibility') {
+    return intent.target
+      ? { final: { grant: intent.target.grant, grantedUsers: [...intent.target.grantedUsers] }, unavailable: false }
+      : { final: null, unavailable: true };
+  }
 
   if (intent.kind === 'pointer') {
     const pointer = await ports.pointerFinalResolver(crowi, page);
@@ -585,7 +675,7 @@ export function classifyMarkedPage(
     const isSource = equal(current, sourceByField[field]);
     if (!isSource) allSource = false;
     if (final !== null) {
-      if (overwritten.has(field) && field in final) {
+      if (overwritten.has(field) && field in final && field !== 'creator') {
         const wanted = final[field as keyof PageTransitionFinal] ?? null;
         if (!equal(current, wanted)) allFinal = false;
       } else if (!isSource) {

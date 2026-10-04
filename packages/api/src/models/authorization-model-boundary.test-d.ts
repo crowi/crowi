@@ -204,4 +204,4 @@ export const readableFields = [
 const legacyPage = crowi.model('Page');
 legacyPage.updateOne({}, {});
 legacyPage.updatePageProperty({}, {});
-legacyPage.createPage('/x', 'body', {}, {});
+legacyPage.createPage('/x', 'body', null, {} as Parameters<typeof legacyPage.createPage>[3]);

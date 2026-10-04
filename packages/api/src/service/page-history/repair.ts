@@ -5,6 +5,9 @@ import type { PendingHistoryEntry } from 'src/models/page';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import { materializePendingEntry } from './materialize';
 import { isObjectIdLike } from './pending-entry-shape';
+import { acquirePageWriteSite } from 'src/models/page-write-site';
+import { requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
+import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
 
 /**
  * RFC-0021 §6.4/§13.2a (`feature-page-history-phase1-model`, Phase 1) —
@@ -406,6 +409,51 @@ class ClaimedSequenceMaterializeError extends Error {
  * failed, so the sequence this call allocated is never lost from the
  * caller's error report.
  */
+// The repair claim's terminal write: the allocator advance and the outbox entry, and nothing else.
+const sequenceClaimWriter = acquirePageWriteSite('service/page-history/repair.ts#commitRepairSequenceClaim');
+
+/**
+ * The one conditional write of a repair claim. It pins the allocator value and an empty outbox slot (no other claim
+ * landed in between), the content pointers the candidate was found reachable under, and both transitions null —
+ * a Page whose pointer moved, or that a transition holds, is not claimed. The entry is well-formed by construction:
+ * every field is a literal here.
+ */
+async function commitRepairSequenceClaim(
+  crowi: Crowi,
+  input: {
+    pageId: Types.ObjectId;
+    expectedSequence: number;
+    nextSequence: number;
+    revisionId: Types.ObjectId;
+    pointers: { revision: Types.ObjectId | null; currentRevision: Types.ObjectId | null };
+  },
+) {
+  return sequenceClaimWriter.updateOne(
+    crowi,
+    {
+      _id: input.pageId,
+      historySequence: input.expectedSequence,
+      pendingHistoryEntry: null,
+      revision: input.pointers.revision,
+      currentRevision: input.pointers.currentRevision,
+      historyTransition: null,
+      accessPolicyTransition: null,
+    },
+    {
+      $set: {
+        historySequence: input.nextSequence,
+        pendingHistoryEntry: {
+          entryId: new Types.ObjectId(),
+          type: 'migration_revision',
+          revisionId: input.revisionId,
+          sequence: input.nextSequence,
+          migrationOwner: REPAIR_MIGRATION_OWNER,
+        },
+      },
+    },
+  );
+}
+
 async function claimAndAssignSequence(crowi: Crowi, pageId: Types.ObjectId, revisionId: Types.ObjectId): Promise<number | null> {
   const Page = crowi.model('Page');
   const Revision = crowi.model('Revision');
@@ -452,7 +500,23 @@ async function claimAndAssignSequence(crowi: Crowi, pageId: Types.ObjectId, revi
     // `{ historySequence: null }` CAS filter (MongoDB's own equality rule for
     // `null`); treating an explicit `null` as "already assigned" would leave
     // that Revision unsequenced forever.
-    const currentRevision = await Revision.findById(revisionId).select('historySequence').lean().exec();
+    // W-2: the Page's own pointers as the primary shows them now; the candidate must belong to this Page and be
+    // reachable under them (a staged candidate that did not win is never sequenced), and the claim below is pinned
+    // to these pointers and to no transition, so a pointer that moves before the claim makes it retry.
+    let evidence: PageVersionEvidence | null;
+    try {
+      evidence = await loadRawPageVersionEvidence(crowi, pageId);
+    } catch (err) {
+      if (err instanceof PageEvidenceMalformedError) return null;
+      throw err;
+    }
+    if (evidence == null) return null;
+    requireRevisionReaderSnapshot(crowi);
+    const currentRevision = await Revision.findOne({ $and: [{ _id: revisionId, page: pageId }, revisionReachabilityClause(evidence)] })
+      .select('historySequence')
+      .read('primary')
+      .lean()
+      .exec();
     if (currentRevision == null || currentRevision.historySequence != null) {
       return null;
     }
@@ -465,30 +529,14 @@ async function claimAndAssignSequence(crowi: Crowi, pageId: Types.ObjectId, revi
     // `Idempotency-Key` follows. It is the ONLY field
     // `drainPendingHistoryEntry` (materialize.ts) matches on to clear this
     // claim's slot.
-    const claim = await Page.updateOne(
-      { _id: pageId, historySequence: expectedSequence, pendingHistoryEntry: null },
-      {
-        $set: {
-          historySequence: nextSequence,
-          pendingHistoryEntry: {
-            entryId: new Types.ObjectId(),
-            type: 'migration_revision',
-            revisionId,
-            sequence: nextSequence,
-            migrationOwner: REPAIR_MIGRATION_OWNER,
-          },
-        },
-      },
-      // Defense-in-depth only — `assertWellFormedPendingEntry`
-      // (materialize.ts) is the enforcement this repair path actually
-      // depends on, since mongoose update validators do not run document
-      // `pre('validate')` middleware (`pendingHistoryEntrySchema`'s hook).
-      // This entry is always well-formed by construction anyway (every
-      // field is a literal above); kept for parity with any FUTURE caller
-      // of this same CAS shape.
-      { runValidators: true },
-    ).exec();
-    if (claim.modifiedCount !== 1) {
+    const claim = await commitRepairSequenceClaim(crowi, {
+      pageId,
+      expectedSequence,
+      nextSequence,
+      revisionId,
+      pointers: { revision: evidence.revision, currentRevision: evidence.currentRevision },
+    });
+    if (claim.matchedCount !== 1) {
       // Lost the race (someone else advanced historySequence or claimed the
       // slot between the read and this write) — retry.
       continue;
@@ -715,7 +763,17 @@ async function scanOneReadyPage(
   if (trackingStartedAt != null) {
     createdAtFilter.$gte = trackingStartedAt as Date;
   }
-  const missingRevisions = await Revision.find({ page: pageId, historySequence: null, createdAt: createdAtFilter })
+  // R-C: only Revisions reachable for this Page are candidates; a staged candidate that did not win is never sequenced.
+  let scanEvidence: PageVersionEvidence | null = null;
+  try {
+    scanEvidence = await loadRawPageVersionEvidence(crowi, pageId);
+  } catch (err) {
+    if (!(err instanceof PageEvidenceMalformedError)) throw err;
+  }
+  requireRevisionReaderSnapshot(crowi);
+  const reachable = scanEvidence ? revisionReachabilityClause(scanEvidence) : { authorizationStage: { $exists: false } };
+  const missingRevisions = await Revision.find({ page: pageId, historySequence: null, createdAt: createdAtFilter, $and: [reachable] })
+    .read('primary')
     .sort({ createdAt: 1, _id: 1 })
     .select('_id')
     .lean()

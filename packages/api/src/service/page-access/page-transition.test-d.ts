@@ -23,11 +23,12 @@ type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ?
 type Expect<T extends true> = T;
 type HasKey<T, K extends PropertyKey> = K extends keyof T ? true : false;
 
-// Case: exports the marker pinned event predicate contract without a phase one runtime overload or history-operation AccessFence overload
+// Case: the marker pinned event predicate names the marker's operation, fence, kind and generation; the runner takes it as `marker`
 
 export const pinned: MarkerPinnedPageEventExpected = {
   'accessPolicyTransition.operationId': operationId,
   'accessPolicyTransition.fence': 'f'.repeat(64),
+  'accessPolicyTransition.kind': 'visibility',
   accessGeneration: 3,
 };
 
@@ -35,12 +36,24 @@ export const pinned: MarkerPinnedPageEventExpected = {
 export const noGeneration: MarkerPinnedPageEventExpected = {
   'accessPolicyTransition.operationId': operationId,
   'accessPolicyTransition.fence': 'f'.repeat(64),
+  'accessPolicyTransition.kind': 'visibility',
+};
+// @ts-expect-error the kind is part of the predicate
+export const noKind: MarkerPinnedPageEventExpected = {
+  'accessPolicyTransition.operationId': operationId,
+  'accessPolicyTransition.fence': 'f',
+  accessGeneration: 3,
 };
 // @ts-expect-error the fence is part of the predicate
-export const noFence: MarkerPinnedPageEventExpected = { 'accessPolicyTransition.operationId': operationId, accessGeneration: 3 };
+export const noFence: MarkerPinnedPageEventExpected = {
+  'accessPolicyTransition.operationId': operationId,
+  'accessPolicyTransition.kind': 'visibility',
+  accessGeneration: 3,
+};
 export const exclusive: MarkerPinnedPageEventExpected = {
   'accessPolicyTransition.operationId': operationId,
   'accessPolicyTransition.fence': 'f'.repeat(64),
+  'accessPolicyTransition.kind': 'visibility',
   accessGeneration: 3,
   // @ts-expect-error exclusive with the ordinary accessPolicyTransition: null predicate
   accessPolicyTransition: null,
@@ -48,20 +61,20 @@ export const exclusive: MarkerPinnedPageEventExpected = {
 
 export type ContractSurface = Expect<Equal<keyof MarkerPinnedPageEventCommandContract, 'expected' | 'plan'>>;
 
-// The runner has no marker-aware form: its input names neither the contract nor a fence, and it takes no third argument.
-export type NoMarkerInInput = Expect<
-  Equal<HasKey<PageEventCommandInput, 'expected' | 'fence' | 'marker' | 'markerPinned' | 'accessFence' | 'operation'>, false>
->;
+// The runner's marker-aware form is the optional `marker` predicate on its input, and nothing else.
+export type MarkerInInput = Expect<Equal<HasKey<PageEventCommandInput, 'marker'>, true>>;
+export type NoOtherMarkerForm = Expect<Equal<HasKey<PageEventCommandInput, 'expected' | 'fence' | 'markerPinned' | 'accessFence' | 'operation'>, false>>;
+export const markerInput: PageEventCommandInput['marker'] = pinned;
 // @ts-expect-error no history-operation AccessFence overload
 runPageEventCommand(crowi, input, fence);
 // @ts-expect-error no marker-pinned contract overload
 runPageEventCommand(crowi, contract);
 
 // The clear helper the marker-pinned command will share is the only one, and takes the kinds of this module.
-export const kinds: PageTransitionKind[] = ['pointer', 'lifecycle', 'hierarchy'];
+export const kinds: PageTransitionKind[] = ['pointer', 'lifecycle', 'hierarchy', 'visibility'];
 // @ts-expect-error policy and actor operations have no Page marker kind
 export const notAKind: PageTransitionKind = 'policy';
 export const clear = clearPageAccessTransition;
 
 /** The assertions above, gathered under the name the implementation map gives them. */
-export type PageTransitionTypeAssertions = [ContractSurface, NoMarkerInInput];
+export type PageTransitionTypeAssertions = [ContractSurface, MarkerInInput, NoOtherMarkerForm];

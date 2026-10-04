@@ -20,7 +20,19 @@ export type PageWriteSiteKey =
   | 'service/page-history/page-event-command.ts#runPageEventCommand:noEvent'
   | 'service/page-history/materialize.ts#drainPendingHistoryEntry'
   | 'service/page-history/transition.ts#enterTransition'
-  | 'service/page-history/content-sequence.ts#allocateContentSequence';
+  | 'service/page-history/content-sequence.ts#allocateContentSequence'
+  | 'service/page-access/maintenance-page-write.ts#commitQuietMaintenancePage'
+  | 'service/page-access/mutation-operations.ts#commitLinkClaimPage'
+  | 'service/page-history/repair.ts#commitRepairSequenceClaim';
+
+/**
+ * The key of the plugin metadata writer. It is not a profile row: its one field is derived from the plugin's opaque
+ * namespace at write time, and the writer accepts no field name from its caller.
+ */
+export type PluginMetadataSiteKey = 'service/page-access/plugin-page-metadata.ts#pluginPageMetadata';
+
+/** The closed operator contract of the plugin metadata writer: `$set` or `$unset` of exactly one `metadata.<encoded>` field. */
+export const PLUGIN_METADATA_SITE_PROFILE = { $set: ['metadata.<namespace>'], $unset: ['metadata.<namespace>'] } as const;
 
 /** The operators a write may use and, per operator, the fields it may name. */
 export interface PageWriteSiteProfile {
@@ -58,5 +70,17 @@ export const PAGE_WRITE_SITE_PROFILES = {
   },
   'service/page-history/content-sequence.ts#allocateContentSequence': {
     $set: ['historySequence', 'historyTracking', 'pendingHistoryEntry'],
+  },
+  // The quiet maintenance rewrite: the lifecycle-owner content fields of the maintenance-rewrite profile, no timestamps.
+  'service/page-access/maintenance-page-write.ts#commitQuietMaintenancePage': {
+    $set: ['revision', 'currentRevision', 'contentType', 'yjsState', 'yjsCheckpointAt', 'collabLifecycleVersion'],
+  },
+  // The link claim's Page write: the whole canonical `grantedUsers` array, never an array atomic.
+  'service/page-access/mutation-operations.ts#commitLinkClaimPage': {
+    $set: ['grantedUsers'],
+  },
+  // The repair scan's sequence claim for a reachable, canonical Revision.
+  'service/page-history/repair.ts#commitRepairSequenceClaim': {
+    $set: ['historySequence', 'pendingHistoryEntry'],
   },
 } as const satisfies Record<PageWriteSiteKey, PageWriteSiteProfile>;

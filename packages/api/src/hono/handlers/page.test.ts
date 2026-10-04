@@ -7,15 +7,15 @@ import { ARTIFACT_HARD_MAX_BYTES, ARTIFACT_MIN_MAX_BYTES, ARTIFACT_SCRIPT_DIGEST
 import * as artifactIngest from 'src/artifact/ingest';
 import * as artifactPolicy from 'src/artifact/policy';
 import { PageContentTypeConflictError } from 'src/models/page';
-import { deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure } from 'src/test/authorization-fixtures';
-import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
-import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
-import { app, crowi, Fixture } from 'src/test/setup';
+import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
+import { deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure } from 'src/test/authorization-fixtures';
+import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
+import { enableArmsForTest, pushRevisionForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
+import { app, crowi, Fixture, responseBarrier } from 'src/test/setup';
 import { authHeaders, createPageViaApi, createTestUser, idempotencyKey } from 'src/test/test-helpers';
 import { waitForModel } from 'src/test/wait-for-model';
 import { createJwtUtil } from 'src/util/jwt';
-import * as pageResponseModule from 'src/util/page-response';
 import * as pageSearchIndex from 'src/util/page-search-index';
 import request from 'supertest';
 
@@ -262,7 +262,7 @@ describe('Routes /api/pages (Hono updatePage)', () => {
       expect(pageDoc.revision.body).toBe('# private');
     });
 
-    it('returns 400 INVALID_GRANT for out-of-range grant values', async () => {
+    it('rejects any grant on a body update with 400 VALIDATION_ERROR and writes nothing', async () => {
       const path = `${PATH_PREFIX}bad-grant`;
       const headers = authHeaders(accessToken);
 
@@ -270,9 +270,14 @@ describe('Routes /api/pages (Hono updatePage)', () => {
       expect(createRes.status).toBe(200);
       const pageId = createRes.body.page._id;
 
-      const res = await request(app).put('/api/pages').set(headers).send({ page_id: pageId, body: '# updated', grant: 99 });
-      expect(res.status).toBe(400);
-      expect(res.body.error.code).toBe('INVALID_GRANT');
+      const revisionBefore = createRes.body.page.revision._id;
+      for (const grant of [99, 1, 4]) {
+        const res = await request(app).put('/api/pages').set(headers).send({ page_id: pageId, body: '# updated', grant });
+        expect({ grant, status: res.status, code: res.body.error?.code }).toEqual({ grant, status: 400, code: 'VALIDATION_ERROR' });
+      }
+      const after = await crowi.model('Page').findById(pageId).lean();
+      expect(String(after.revision)).toBe(revisionBefore);
+      expect(after.grant).toBe(1);
     });
   });
 });
@@ -3917,7 +3922,7 @@ describe('Routes /api/pages/revert-to-revision (Hono revertToRevision)', () => {
       expect(pageDoc.revision.body).toBe('# private v2');
     });
 
-    it('returns 400 when the revision belongs to a different page', async () => {
+    it('returns 404 when the revision belongs to a different page', async () => {
       const { pageId } = await seedWithHistory('target');
       // A revision from an unrelated page.
       const other = await seedWithHistory('source');
@@ -3927,8 +3932,8 @@ describe('Routes /api/pages/revert-to-revision (Hono revertToRevision)', () => {
         .set(authHeaders(accessToken))
         .send({ page_id: pageId, revision_id: other.v1RevisionId });
 
-      expect(res.status).toBe(400);
-      expect(res.body.error.code).toBe('PAGE_REVERT_TO_REVISION_FAILED');
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
     });
 
     it('returns 400 for a malformed revision_id', async () => {
@@ -3943,7 +3948,7 @@ describe('Routes /api/pages/revert-to-revision (Hono revertToRevision)', () => {
       expect(res.body.error.code).toBe('PAGE_REVERT_TO_REVISION_FAILED');
     });
 
-    it('DC-5 (feature-revision-page-ref): returns 400 — not the leaked body — when revision_id belongs to a page whose path was later reused by a different page', async () => {
+    it('DC-5 (feature-revision-page-ref): returns 404 — not the leaked body — when revision_id belongs to a page whose path was later reused by a different page', async () => {
       const path = `${PATH_PREFIX}reused-path`;
       const ownerHeaders = authHeaders(accessToken);
 
@@ -3973,8 +3978,8 @@ describe('Routes /api/pages/revert-to-revision (Hono revertToRevision)', () => {
         .set(authHeaders(otherAccessToken))
         .send({ page_id: pageBId, revision_id: revisionAId });
 
-      expect(res.status).toBe(400);
-      expect(res.body.error.code).toBe('PAGE_REVERT_TO_REVISION_FAILED');
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
 
       // Page B is untouched.
       const pageBDoc = await Page.findById(pageBId).populate<{ revision: { body: string } }>('revision');
@@ -4014,7 +4019,7 @@ describe('RFC-0020 §1 — content type discriminator (Hono page routes)', () =>
   const createArtifactPage = async (path: string, body: string) => {
     const page = await Page.create({ path, creator: userId, lastUpdateUser: userId });
     const newRevision = await Revision.prepareRevision(page, body, user, { contentType: 'artifact' });
-    return Page.pushRevision(page, newRevision, user);
+    return pushRevisionForTest(page, newRevision, user);
   };
 
   afterEach(() => cleanupPathPrefix(PATH_PREFIX));
@@ -5130,26 +5135,22 @@ describe('feature-html-artifact-write-path (RFC-0020 phase 2a-2 — Page write i
       expect(JSON.stringify(res.body)).not.toContain('parser detail');
     });
 
-    it('a non-null but unpopulated current Revision on update is classified as a fixed 500 (internal invariant broken), never a generic PAGE_UPDATE_FAILED', async () => {
+    it('a non-null base pointer whose Revision is missing on update is classified as a fixed 500 (internal invariant broken), never a Markdown fallback', async () => {
       await enableArtifactDelivery();
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}unpopulated-revision`, '# v1');
+      await Revision.deleteOne({ _id: page.revision._id });
 
-      const isPopulatedSpy = jest.spyOn(pageResponseModule, 'isPopulatedRevision').mockReturnValue(false);
-      let res;
-      try {
-        res = await request(app)
-          .put('/api/pages')
-          .set(authHeaders(accessToken))
-          .set('X-Crowi-Page-Content-Type', 'artifact')
-          .send({ page_id: page._id, body: VALID_ARTIFACT_HTML });
-      } finally {
-        isPopulatedSpy.mockRestore();
-      }
+      const res = await request(app)
+        .put('/api/pages')
+        .set(authHeaders(accessToken))
+        .set('X-Crowi-Page-Content-Type', 'artifact')
+        .send({ page_id: page._id, body: VALID_ARTIFACT_HTML });
       expect(res.status).toBe(500);
       expect(res.body.error.code).toBe('INTERNAL_ERROR');
+      expect(await Revision.countDocuments({ page: new Types.ObjectId(page._id) })).toBe(0);
     });
 
-    it('a non-null but unpopulated current Revision on revert is classified as a fixed 500 (internal invariant broken), never a generic PAGE_REVERT_TO_REVISION_FAILED', async () => {
+    it('a non-null base pointer whose Revision is missing on revert is classified as a fixed 500 (internal invariant broken), never a generic PAGE_REVERT_TO_REVISION_FAILED', async () => {
       await enableArtifactDelivery();
       const createRes = await request(app)
         .post('/api/pages')
@@ -5166,16 +5167,12 @@ describe('feature-html-artifact-write-path (RFC-0020 phase 2a-2 — Page write i
         contentType: 'artifact',
       });
 
-      const isPopulatedSpy = jest.spyOn(pageResponseModule, 'isPopulatedRevision').mockReturnValue(false);
-      let res;
-      try {
-        res = await request(app)
-          .post('/api/pages/revert-to-revision')
-          .set(authHeaders(accessToken))
-          .send({ page_id: pageId, revision_id: targetRevision._id.toString() });
-      } finally {
-        isPopulatedSpy.mockRestore();
-      }
+      await Revision.deleteOne({ _id: createRes.body.page.revision._id });
+
+      const res = await request(app)
+        .post('/api/pages/revert-to-revision')
+        .set(authHeaders(accessToken))
+        .send({ page_id: pageId, revision_id: targetRevision._id.toString() });
       expect(res.status).toBe(500);
       expect(res.body.error.code).toBe('INTERNAL_ERROR');
     });
@@ -6036,7 +6033,7 @@ describe('Routes /api/pages/children (Hono listPageChildren — depth)', () => {
   });
 });
 
-describe('Routes /api/pages (explicit update target missing, RFC-0026 phase 1)', () => {
+describe('Routes /api/pages (a Page that vanishes or a write that loses its answer, RFC-0026)', () => {
   const PATH_PREFIX = '/hono-page-target-missing-test/';
   let Page;
   let Revision;
@@ -6059,32 +6056,38 @@ describe('Routes /api/pages (explicit update target missing, RFC-0026 phase 1)',
       expect({ secret, leaked: text.includes(secret) }).toEqual({ secret, leaked: false });
   };
 
-  it('maps deletion after load to four hundred PAGE_UPDATE_FAILED without exposing ids filters or commands', async () => {
+  it('maps deletion after the base was read to four hundred PAGE_UPDATE_FAILED with the fixed retry message, without exposing ids filters or commands', async () => {
     const page = await createPageViaApi(accessToken, `${PATH_PREFIX}update`, '# v1');
     deletePageRowAfterPrepareRevision(crowi, (target) => String(target._id) === page._id);
 
     const res = await request(app).put('/api/pages').set(authHeaders(accessToken)).send({ page_id: page._id, body: '# v2' });
     expect(res.status).toBe(400);
-    expect(res.body.error).toMatchObject({ code: 'PAGE_UPDATE_FAILED', message: 'page write target missing' });
+    expect(res.body.error).toMatchObject({
+      code: 'PAGE_UPDATE_FAILED',
+      message: 'The page was changed while this request was being applied. Reload the page and try again.',
+    });
     expectSanitized(res, [page._id, page.path]);
     expect(await Page.countDocuments({ path: page.path })).toBe(0);
   });
 
-  it('maps a driver failure of the explicit pointer update to four hundred PAGE_UPDATE_FAILED without any driver text in the body', async () => {
+  it('judges a driver failure of the pointer update from the primary and maps the unmoved pointer to four hundred PAGE_UPDATE_FAILED without any driver text in the body', async () => {
     const page = await createPageViaApi(accessToken, `${PATH_PREFIX}driver-failure`, '# v1');
     const failing = failNativeCalls('pages', 'updateOne', newDriverFailure());
     const res = await request(app).put('/api/pages').set(authHeaders(accessToken)).send({ page_id: page._id, body: '# v2' });
     failing.restore();
 
     expect(res.status).toBe(400);
-    expect(res.body.error).toMatchObject({ code: 'PAGE_UPDATE_FAILED', message: 'authorization model operation failed in page' });
+    expect(res.body.error).toMatchObject({
+      code: 'PAGE_UPDATE_FAILED',
+      message: 'The page was changed while this request was being applied. Reload the page and try again.',
+    });
     const text = JSON.stringify(res.body);
     for (const leaked of ['not authorized', 'crowi_test', '0123456789abcdef', 'MongoServerError', page._id]) {
       expect({ leaked, present: text.includes(leaked) }).toEqual({ leaked, present: false });
     }
   });
 
-  it('maps deletion after load to four hundred PAGE_REVERT_TO_REVISION_FAILED on revert', async () => {
+  it('maps deletion after the base was read to four hundred PAGE_REVERT_TO_REVISION_FAILED on revert', async () => {
     const page = await createPageViaApi(accessToken, `${PATH_PREFIX}revert`, '# v1');
     const created = await Page.findById(page._id).lean();
     const target = await Revision.create({
@@ -6101,18 +6104,21 @@ describe('Routes /api/pages (explicit update target missing, RFC-0026 phase 1)',
       .set(authHeaders(accessToken))
       .send({ page_id: page._id, revision_id: target._id.toString() });
     expect(res.status).toBe(400);
-    expect(res.body.error).toMatchObject({ code: 'PAGE_REVERT_TO_REVISION_FAILED', message: 'page write target missing' });
+    expect(res.body.error).toMatchObject({
+      code: 'PAGE_REVERT_TO_REVISION_FAILED',
+      message: 'The page was changed while this request was being applied. Reload the page and try again.',
+    });
     expectSanitized(res, [page._id, String(target._id), page.path]);
     expect(await Page.countDocuments({ path: page.path })).toBe(0);
   });
 
-  it('deletes the Page in the real database after load and before create-path update maps the result to four hundred PAGE_CREATE_FAILED and leaves only the orphan Revision', async () => {
+  it('deletes the Page in the real database after the insert and before the seed, maps the seed conflict to four hundred PAGE_CREATE_FAILED and leaves only the orphan Revision', async () => {
     const path = `${PATH_PREFIX}create`;
     deletePageRowAfterPrepareRevision(crowi, (target) => target.path === path);
 
     const res = await request(app).post('/api/pages').set(authHeaders(accessToken)).send({ path, body: '# created then deleted' });
     expect(res.status).toBe(400);
-    expect(res.body.error).toMatchObject({ code: 'PAGE_CREATE_FAILED', message: 'page write target missing' });
+    expect(res.body.error).toMatchObject({ code: 'PAGE_CREATE_FAILED', message: 'page write conflict' });
     expectSanitized(res, [path]);
     // The Page is gone, and the Revision that was made durable first is the only trace left.
     expect(await Page.countDocuments({ path })).toBe(0);
@@ -6581,6 +6587,572 @@ describe('Routes /api/pages/list — read surfaces (RFC-0026)', () => {
           expect(await Page.findOne({ path: `${PATH_PREFIX}m1-path-moved/sibling`, redirectTo: null })).not.toBeNull();
         });
       });
+    });
+  });
+});
+
+describe('Routes /api/pages — mutation levels (RFC-0026 mutation leaf)', () => {
+  const PATH_PREFIX = '/hono-page-mutation-levels/';
+  let Page;
+  let Revision;
+  let PageHistoryEvent;
+  let owner: { _id: Types.ObjectId };
+  let ownerToken: string;
+  let other: { _id: Types.ObjectId };
+  let otherToken: string;
+  let n = 0;
+  const nextPath = (label: string) => `${PATH_PREFIX}${label}-${(n += 1)}`;
+  const pages = () => crowi.model('Page').collection;
+  const operationsCollection = () => crowi.model('Page').db.collection('authorizationoperations');
+
+  beforeAll(async () => {
+    Page = crowi.model('Page');
+    Revision = crowi.model('Revision');
+    PageHistoryEvent = crowi.model('PageHistoryEvent');
+    const a = await createTestUser({ name: 'Levels Owner', username: 'levelsOwner', email: 'levels-owner@example.com' });
+    const b = await createTestUser({ name: 'Levels Other', username: 'levelsOther', email: 'levels-other@example.com' });
+    owner = a.user;
+    ownerToken = a.accessToken;
+    other = b.user;
+    otherToken = b.accessToken;
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await resetArmsForTest();
+    await cleanupPathPrefix(PATH_PREFIX);
+  });
+
+  const put = (token: string, payload: Record<string, unknown>, headers: Record<string, string> = {}) =>
+    request(app).put('/api/pages').set(authHeaders(token)).set(headers).send(payload);
+  const putGrant = (token: string, pageId: string, grant: number) =>
+    request(app).put('/api/pages/grant').set(authHeaders(token)).send({ page_id: pageId, grant });
+  const claim = (token: string, pageId: string) => request(app).post('/api/pages/link-access').set(authHeaders(token)).send({ page_id: pageId });
+  const rowOf = (id: string | Types.ObjectId) => pages().findOne({ _id: new Types.ObjectId(String(id)) });
+  const revisionCount = (id: string | Types.ObjectId) => Revision.countDocuments({ page: new Types.ObjectId(String(id)) });
+
+  describe('M-1〜M-4/M-7/M-9 の route 宣言、権限拒否時 writeゼロ、read-only reentryとmatching operation再開', () => {
+    it('refuses every mutation route to an actor without the level and writes nothing, keeps read routes at read, and replays a matching operation', async () => {
+      const created = await createPageViaApi(ownerToken, nextPath('denied'), '# private', 4);
+      const before = await rowOf(created._id);
+      const revisions = await revisionCount(created._id);
+      const revisionId = String(before?.revision);
+      const attempts = [
+        ['update (M-1)', () => put(otherToken, { page_id: created._id, body: '# stolen' })],
+        [
+          'revert (M-1)',
+          () => request(app).post('/api/pages/revert-to-revision').set(authHeaders(otherToken)).send({ page_id: created._id, revision_id: revisionId }),
+        ],
+        ['grant (M-3)', () => putGrant(otherToken, created._id, 1)],
+        [
+          'delete (M-4)',
+          () => request(app).delete('/api/pages').set(authHeaders(otherToken)).set('Idempotency-Key', idempotencyKey()).send({ page_id: created._id }),
+        ],
+        [
+          'rename (M-4)',
+          () =>
+            request(app)
+              .post('/api/pages/rename')
+              .set(authHeaders(otherToken))
+              .set('Idempotency-Key', idempotencyKey())
+              .send({ page_id: created._id, new_path: nextPath('stolen') }),
+        ],
+        ['seen (M-7)', () => request(app).post('/api/pages/seen').set(authHeaders(otherToken)).send({ page_id: created._id })],
+        ['like (M-7)', () => request(app).post('/api/pages/like').set(authHeaders(otherToken)).send({ page_id: created._id })],
+        ['link-access (M-9)', () => claim(otherToken, created._id)],
+      ] as const;
+      for (const [label, attempt] of attempts) {
+        const res = await attempt();
+        expect({ label, refused: res.status === 404 || res.status === 403 }).toEqual({ label, refused: true });
+      }
+      const after = await rowOf(created._id);
+      expect({
+        grant: after?.grant,
+        grantedUsers: after?.grantedUsers?.map(String),
+        revision: String(after?.revision),
+        path: after?.path,
+        status: after?.status,
+      }).toEqual({
+        grant: before?.grant,
+        grantedUsers: before?.grantedUsers?.map(String),
+        revision: revisionId,
+        path: before?.path,
+        status: before?.status,
+      });
+      expect(await revisionCount(created._id)).toBe(revisions);
+
+      // The owner's rename replays under the same key: the accepted operation is continued, not decided again.
+      const key = idempotencyKey();
+      const target = nextPath('renamed');
+      const send = () =>
+        request(app).post('/api/pages/rename').set(authHeaders(ownerToken)).set('Idempotency-Key', key).send({ page_id: created._id, new_path: target });
+      const first = await send();
+      expect(first.status).toBe(200);
+      const replay = await send();
+      expect(replay.status).toBe(200);
+      expect(replay.body.page.path).toBe(target);
+    });
+  });
+
+  describe('W-1a: handler が R0 を読んだ後に別 writer が R1 commit→begin が R1 を固定→revision_id=R0 は409かつ write/effectゼロ、header不正よりconflict優先、revision_id省略の base CAS', () => {
+    it('answers a stale revision_id with 409 before anything else, writes nothing, and pins the base when revision_id is omitted', async () => {
+      const created = await createPageViaApi(ownerToken, nextPath('lock'), '# r0');
+      const r0 = String((await rowOf(created._id))?.revision);
+      expect((await put(ownerToken, { page_id: created._id, body: '# r1' })).status).toBe(200);
+      const r1 = String((await rowOf(created._id))?.revision);
+      const revisions = await revisionCount(created._id);
+      const emitted: unknown[] = [];
+      const listener = (page: unknown) => emitted.push(page);
+      crowi.event('Page').on('update', listener);
+      try {
+        const stale = await put(ownerToken, { page_id: created._id, body: '# from r0', revision_id: r0 });
+        expect(stale.status).toBe(409);
+        expect(stale.body.error.code).toBe('PAGE_REVISION_ERROR');
+        // The lock is compared before the content-type header is even validated.
+        const both = await put(ownerToken, { page_id: created._id, body: '# from r0', revision_id: r0 }, { 'X-Crowi-Page-Content-Type': 'Markdown' });
+        expect(both.status).toBe(409);
+      } finally {
+        crowi.event('Page').off('update', listener);
+      }
+      expect(emitted).toEqual([]);
+      expect(String((await rowOf(created._id))?.revision)).toBe(r1);
+      expect(await revisionCount(created._id)).toBe(revisions);
+
+      // Without revision_id the write is still pinned to the base the attempt began from.
+      const writes: Record<string, unknown>[] = [];
+      const collection = crowi.model('Page').collection;
+      const original = collection.updateOne.bind(collection);
+      jest.spyOn(collection, 'updateOne').mockImplementation(((
+        filter: Record<string, unknown>,
+        update: { $set?: Record<string, unknown> },
+        ...rest: unknown[]
+      ) => {
+        if (update?.$set && 'revision' in update.$set) writes.push(filter);
+        return (original as (...args: unknown[]) => unknown)(filter, update, ...rest);
+      }) as never);
+      expect((await put(ownerToken, { page_id: created._id, body: '# r2' })).status).toBe(200);
+      expect(String(writes[0]?.revision)).toBe(r1);
+    });
+  });
+
+  describe('W-1b: markdown/artifact 各ページで header省略の kind保持、明示不一致、pointerless、missing/foreign/corrupt base Revision、handler先行readとbaseが異なるkindでもbaseだけを採用', () => {
+    it('takes the kind from the base Revision: header omission keeps it, a mismatch is AI-D02, a pointerless Page adopts the header, and a broken base is a fixed 500', async () => {
+      jest.spyOn(crowi, 'getArtifactDeliveryEnv').mockReturnValue({ artifactOrigin: 'https://artifacts.test', crowiOrigin: 'http://localhost:13001' });
+      const markdown = await createPageViaApi(ownerToken, nextPath('kind-md'), '# md');
+      const omitted = await put(ownerToken, { page_id: markdown._id, body: '# md 2' });
+      expect(omitted.status).toBe(200);
+      expect(omitted.body.page.contentType).toBe('markdown');
+      const mismatch = await put(ownerToken, { page_id: markdown._id, body: VALID_ARTIFACT_HTML }, { 'X-Crowi-Page-Content-Type': 'artifact' });
+      expect(mismatch.status).toBe(400);
+      expect(mismatch.body.error.ruleId).toBe('AI-D02');
+
+      // The Page hint says artifact but the base Revision is Markdown: the base decides.
+      await pages().updateOne({ _id: new Types.ObjectId(markdown._id) }, { $set: { contentType: 'artifact' } });
+      const hinted = await put(ownerToken, { page_id: markdown._id, body: '# still markdown' });
+      expect(hinted.status).toBe(200);
+      expect(hinted.body.page.contentType).toBe('markdown');
+
+      // A pointerless Page takes the declared kind.
+      const pointerless = await Page.create({
+        path: nextPath('kind-pointerless'),
+        creator: owner._id,
+        grant: 1,
+        grantedUsers: [owner._id],
+        status: 'published',
+      });
+      const adopted = await put(ownerToken, { page_id: String(pointerless._id), body: '# first' }, { 'X-Crowi-Page-Content-Type': 'markdown' });
+      expect(adopted.status).toBe(200);
+
+      // A base pointer whose Revision belongs to another Page, or carries a corrupt kind, refuses the write.
+      const foreign = await createPageViaApi(ownerToken, nextPath('kind-foreign'), '# foreign');
+      const victim = await createPageViaApi(ownerToken, nextPath('kind-victim'), '# victim');
+      await pages().updateOne({ _id: new Types.ObjectId(victim._id) }, { $set: { revision: (await rowOf(foreign._id))?.revision } });
+      expect((await put(ownerToken, { page_id: victim._id, body: '# x' })).status).toBe(500);
+      const corrupt = await createPageViaApi(ownerToken, nextPath('kind-corrupt'), '# corrupt');
+      await Revision.collection.updateOne({ _id: (await rowOf(corrupt._id))?.revision }, { $set: { contentType: 'pdf' } });
+      expect((await put(ownerToken, { page_id: corrupt._id, body: '# x' })).status).toBe(500);
+    });
+  });
+
+  describe('W-5 の全 arm=false: D-1 の edit拒否、R0表示→別要求R1保存→revision_id=R0で409かつwrite/effectゼロ、W-1b のheader省略/不一致、D-5 のunknown/update grant拒否とW-3aの初回insert非公開grant保持、delete/renameの既存isUpdatable回帰', () => {
+    it('applies the arm-independent rules with every arm off', async () => {
+      const { getActivationSnapshot } = await import('src/service/page-access/activation-arm');
+      expect(getActivationSnapshot(crowi).arms).toEqual({ 'revision-staging': false, 'page-marker-producers': false, 'model-authority': false });
+      const created = await createPageViaApi(ownerToken, nextPath('arms-off'), '# r0', 4);
+      // W-3a: the private grant is on the very first insert row.
+      const inserted: Record<string, unknown>[] = [];
+      const collection = crowi.model('Page').collection;
+      const originalInsert = collection.insertOne.bind(collection);
+      jest.spyOn(collection, 'insertOne').mockImplementation(((doc: Record<string, unknown>, ...rest: unknown[]) => {
+        inserted.push(doc);
+        return (originalInsert as (...args: unknown[]) => unknown)(doc, ...rest);
+      }) as never);
+      const privateCreate = await request(app)
+        .post('/api/pages')
+        .set(authHeaders(ownerToken))
+        .send({ path: nextPath('arms-off-private'), body: '# p', grant: 4 });
+      jest.restoreAllMocks();
+      expect(privateCreate.status).toBe(200);
+      expect(inserted[0]).toMatchObject({ grant: 4 });
+      expect((inserted[0].grantedUsers as Types.ObjectId[]).map(String)).toEqual([String(owner._id)]);
+
+      // D-1: no edit, nothing written.
+      expect((await put(otherToken, { page_id: created._id, body: '# x' })).status).toBe(404);
+      // W-1a: the stale lock.
+      const r0 = String((await rowOf(created._id))?.revision);
+      expect((await put(ownerToken, { page_id: created._id, body: '# r1' })).status).toBe(200);
+      expect((await put(ownerToken, { page_id: created._id, body: '# r0 again', revision_id: r0 })).status).toBe(409);
+      // W-1b: omission keeps markdown, a mismatch is refused.
+      expect((await put(ownerToken, { page_id: created._id, body: '# r2' })).body.page.contentType).toBe('markdown');
+      expect((await put(ownerToken, { page_id: created._id, body: VALID_ARTIFACT_HTML }, { 'X-Crowi-Page-Content-Type': 'artifact' })).status).toBe(400);
+      // D-5: an unknown key or a grant on update is a validation error.
+      for (const extra of [{ grant: 1 }, { unknown: true }]) {
+        const res = await put(ownerToken, { page_id: created._id, body: '# r3', ...extra });
+        expect({ extra, status: res.status, code: res.body.error?.code }).toEqual({ extra, status: 400, code: 'VALIDATION_ERROR' });
+      }
+      expect((await rowOf(created._id))?.grant).toBe(4);
+      // delete / rename keep their own revision_id check.
+      const r = String((await rowOf(created._id))?.revision);
+      const staleDelete = await request(app)
+        .delete('/api/pages')
+        .set(authHeaders(ownerToken))
+        .set('Idempotency-Key', idempotencyKey())
+        .send({ page_id: created._id, revision_id: r0 });
+      expect(staleDelete.status).toBe(409);
+      const staleRename = await request(app)
+        .post('/api/pages/rename')
+        .set(authHeaders(ownerToken))
+        .set('Idempotency-Key', idempotencyKey())
+        .send({ page_id: created._id, new_path: nextPath('arms-off-moved'), revision_id: r0 });
+      expect(staleRename.status).toBe(409);
+      expect(String((await rowOf(created._id))?.revision)).toBe(r);
+    });
+  });
+
+  describe('W-1c: AのCAS成功直後にBが保存し、Aのresponse/enrichmentとeventはAの固定base+commandSet+candidate、DBはBの値となることをrevision-staging=false/trueで検証', () => {
+    it("answers and announces A's own committed snapshot even when B saves right after A's compare-and-set", async () => {
+      const contentSequence = await import('src/service/page-history/content-sequence');
+      for (const staging of [false, true]) {
+        if (staging) await enableArmsForTest('revision-staging');
+        const created = await createPageViaApi(ownerToken, nextPath(`w1c-${staging}`), '# base');
+        const real = contentSequence.allocateContentSequence;
+        let bRevision: string | null = null;
+        jest.spyOn(contentSequence, 'allocateContentSequence').mockImplementationOnce(async (c, pageId, revisionId) => {
+          const result = await real(c, pageId, revisionId);
+          // B saves right after A's write was accepted.
+          const b = await updatePageForTest(new Types.ObjectId(created._id), '# by B', owner);
+          bRevision = String((b.revision as unknown as { _id: Types.ObjectId })._id);
+          return result;
+        });
+        const announced: { revision: unknown; grant: unknown }[] = [];
+        const listener = (page: { revision: unknown; grant: unknown }) => announced.push({ revision: page.revision, grant: page.grant });
+        crowi.event('Page').on('update', listener);
+        let res;
+        try {
+          res = await put(ownerToken, { page_id: created._id, body: '# by A' });
+        } finally {
+          crowi.event('Page').off('update', listener);
+          jest.restoreAllMocks();
+        }
+        expect(res.status).toBe(200);
+        expect(res.body.page.revision.body).toBe('# by A');
+        const aRevision = String(res.body.page.revision._id);
+        expect(aRevision).not.toBe(bRevision);
+        // A's own event carries A's candidate; the database holds B's.
+        const aEvent = announced.find((entry) => String((entry.revision as { _id?: unknown })?._id ?? entry.revision) === aRevision);
+        expect(aEvent).toBeDefined();
+        expect(String((await rowOf(created._id))?.revision)).toBe(bRevision);
+        expect(Object.hasOwn(res.body.page.revision, 'authorizationStage')).toBe(false);
+        await resetArmsForTest();
+      }
+    });
+  });
+
+  describe('D-5/W-3a の grant付きcreate成功・初期grant/grantedUsersとseedの同一CAS・非公開createのevent/search/通知でpublic露出ゼロ、update grantは400でwriteゼロ、正常更新と専用grant成功', () => {
+    it('creates a private Page private from its first write, with the seed and the initial visibility in one compare-and-set', async () => {
+      const seeds: Record<string, unknown>[] = [];
+      const collection = crowi.model('Page').collection;
+      const original = collection.updateOne.bind(collection);
+      jest.spyOn(collection, 'updateOne').mockImplementation(((
+        filter: Record<string, unknown>,
+        update: { $set?: Record<string, unknown> },
+        ...rest: unknown[]
+      ) => {
+        if (update?.$set && 'revision' in update.$set && 'grant' in update.$set) seeds.push(update.$set);
+        return (original as (...args: unknown[]) => unknown)(filter, update, ...rest);
+      }) as never);
+      const driver = buildMockSearchDriver();
+      const created: Record<string, unknown>[] = [];
+      const listener = (page: { grant: unknown }) => created.push({ grant: page.grant });
+      crowi.event('Page').on('create', listener);
+      let res;
+      try {
+        await withMockSearchDriver(driver, async () => {
+          res = await request(app)
+            .post('/api/pages')
+            .set(authHeaders(ownerToken))
+            .send({ path: nextPath('private-create'), body: '# private', grant: 4 });
+          await crowi.drainSideEffects();
+        });
+      } finally {
+        crowi.event('Page').off('create', listener);
+        jest.restoreAllMocks();
+      }
+      expect(res.status).toBe(200);
+      expect(res.body.page.grant).toBe(4);
+      expect(seeds).toHaveLength(1);
+      expect(seeds[0]).toMatchObject({ grant: 4 });
+      expect((seeds[0].grantedUsers as Types.ObjectId[]).map(String)).toEqual([String(owner._id)]);
+      // Nothing announced or indexed the Page as public.
+      expect(created.every((page) => page.grant === 4)).toBe(true);
+      expect(driver.indexed.every((doc) => (doc as { grant?: number }).grant !== 1)).toBe(true);
+
+      const pageId = res.body.page._id;
+      const revisions = await revisionCount(pageId);
+      expect((await put(ownerToken, { page_id: pageId, body: '# x', grant: 1 })).status).toBe(400);
+      expect(await revisionCount(pageId)).toBe(revisions);
+      expect((await put(ownerToken, { page_id: pageId, body: '# updated' })).status).toBe(200);
+      const granted = await putGrant(ownerToken, pageId, 1);
+      expect(granted.status).toBe(200);
+      expect(granted.body.page.grant).toBe(1);
+    });
+  });
+
+  describe('W-3b: createのPage insert直後/seed Revision保存後かつseed CAS前で停止しclaimとvisibilityを並行要求。revision missing/nullで404/400・ACL/operation/予約/marker不変、再開したseed成功と本文/初期ACL保持、seed後の新要求成功をarm off/onで検証', () => {
+    it('refuses claims and visibility changes on a Page whose seed has not landed, and lets the seed finish with its own ACL', async () => {
+      const protectedWrite = await import('src/service/page-access/protected-page-write');
+      for (const markerArm of [false, true]) {
+        if (markerArm) await enableArmsForTest('page-marker-producers');
+        const path = nextPath(`w3b-${markerArm}`);
+        const real = protectedWrite.commitCreationPageSeed;
+        let during: { claim: number; grant: number; pageId: string } | null = null;
+        jest.spyOn(protectedWrite, 'commitCreationPageSeed').mockImplementationOnce(async (c, input) => {
+          const row = await pages().findOne({ path });
+          const pageId = String(row?._id);
+          const [claimed, granted] = await Promise.all([claim(otherToken, pageId), putGrant(ownerToken, pageId, 1)]);
+          during = { claim: claimed.status, grant: granted.status, pageId };
+          const untouched = await pages().findOne({ path });
+          expect({
+            grant: untouched?.grant,
+            listed: untouched?.grantedUsers?.map(String),
+            marker: untouched?.accessPolicyTransition ?? null,
+            revision: untouched?.revision ?? null,
+          }).toEqual({
+            grant: 2,
+            listed: [String(owner._id)],
+            marker: null,
+            revision: null,
+          });
+          return real(c, input);
+        });
+        const res = await request(app).post('/api/pages').set(authHeaders(ownerToken)).send({ path, body: '# seeded', grant: 2 });
+        jest.restoreAllMocks();
+        expect(res.status).toBe(200);
+        expect(during).toMatchObject({ claim: 404, grant: 400 });
+        const pageId = (during as unknown as { pageId: string }).pageId;
+        expect(await operationsCollection().countDocuments({ 'intent.pageId': pageId })).toBe(0);
+        const seeded = await rowOf(pageId);
+        expect({ grant: seeded?.grant, listed: seeded?.grantedUsers?.map(String) }).toEqual({ grant: 2, listed: [String(owner._id)] });
+        expect(res.body.page.revision.body).toBe('# seeded');
+        // After the seed, a new request goes through.
+        expect((await claim(otherToken, pageId)).status).toBe(200);
+        expect((await putGrant(ownerToken, pageId, 4)).status).toBe(200);
+        await resetArmsForTest();
+      }
+    });
+  });
+
+  describe('V-1 の ready/different-valid grantでevent1件、same/untracked/invalidで0件、marker off互換分岐', () => {
+    it('records one visibility event only for a tracked Page moving to a different valid grant', async () => {
+      const events = (pageId: string) => PageHistoryEvent.countDocuments({ page: new Types.ObjectId(pageId), kind: 'visibility_changed' });
+      const ready = await createPageViaApi(ownerToken, nextPath('v1-ready'), '# ready');
+      expect((await putGrant(ownerToken, ready._id, 4)).status).toBe(200);
+      expect(await events(ready._id)).toBe(1);
+      expect((await putGrant(ownerToken, ready._id, 4)).status).toBe(200);
+      expect(await events(ready._id)).toBe(1);
+
+      const untracked = await Page.create({
+        path: nextPath('v1-untracked'),
+        creator: owner._id,
+        grant: 1,
+        grantedUsers: [owner._id],
+        status: 'published',
+        revision: new Types.ObjectId(),
+      });
+      expect((await putGrant(ownerToken, String(untracked._id), 4)).status).toBe(200);
+      expect(await events(String(untracked._id))).toBe(0);
+
+      const invalid = await createPageViaApi(ownerToken, nextPath('v1-invalid'), '# invalid');
+      // A stored grant that is no valid grant value (a legacy null): the change applies, and no event is made up for it.
+      await pages().updateOne({ _id: new Types.ObjectId(invalid._id) }, { $set: { grant: null } });
+      const res = await putGrant(ownerToken, invalid._id, 4);
+      expect(res.status).toBe(200);
+      expect(await events(invalid._id)).toBe(0);
+      // The compatibility branch placed no marker and started no operation.
+      expect(await operationsCollection().countDocuments({ 'intent.pageId': ready._id })).toBe(0);
+    });
+  });
+
+  describe('W-3b/D-4cを除くlegacyで許可されるactor集合と M-7、compatibility分岐の応答比較。D-6 の marker on/port未登録・一時失敗でもvisibility適用後200とtarget ACL、claim初回追加/掲載済み補完のPage・actor/relation反映後200、未達obligationはpending、domain未達は既存拒否', () => {
+    it('keeps the legacy actor set and responses, and with the marker arm answers 200 once the domain change applied even when obligations are left pending', async () => {
+      const restricted = await createPageViaApi(ownerToken, nextPath('d6-legacy'), '# r', 2);
+      // Legacy: the link claimant is added and can read; the creator manages; others cannot change visibility.
+      const off = await claim(otherToken, restricted._id);
+      expect(off.status).toBe(200);
+      expect(off.body.granted).toBe(true);
+      expect((await request(app).post('/api/pages/seen').set(authHeaders(otherToken)).send({ page_id: restricted._id })).status).toBe(200);
+      expect((await putGrant(otherToken, restricted._id, 1)).status).toBe(200);
+
+      await enableArmsForTest('page-marker-producers');
+      // Visibility with no invalidation port registered: applied (200) with the target ACL, the operation still pending.
+      const marked = await createPageViaApi(ownerToken, nextPath('d6-marked'), '# m', 2);
+      const changed = await putGrant(ownerToken, marked._id, 4);
+      expect(changed.status).toBe(200);
+      expect(changed.body.page.grant).toBe(4);
+      expect((await rowOf(marked._id))?.accessPolicyTransition ?? null).toBeNull();
+      const operation = await operationsCollection().findOne({ 'intent.pageId': marked._id });
+      expect(operation?.state).toBe('pending');
+
+      // A first claim and a listed actor missing its claim both answer 200 once the actor side holds the claim.
+      const listed = await createPageViaApi(ownerToken, nextPath('d6-claim'), '# c', 2);
+      const firstClaim = await claim(otherToken, listed._id);
+      expect(firstClaim.status).toBe(200);
+      expect(firstClaim.body.granted).toBe(true);
+      const third = await createTestUser({ name: 'Levels Listed', username: 'levelsListed', email: 'levels-listed@example.com' });
+      await pages().updateOne({ _id: new Types.ObjectId(listed._id) }, { $push: { grantedUsers: third.user._id } } as never);
+      const completed = await claim(third.accessToken, listed._id);
+      expect(completed.status).toBe(200);
+      expect(completed.body.granted).toBe(false);
+      const { readUserAuthorizationState } = await import('src/models/user-authorization-state');
+      expect((await readUserAuthorizationState(crowi, third.user._id)).claims.map((entry) => String(entry.pageId))).toContain(listed._id);
+      // A change that never reached its domain is refused as before.
+      expect((await putGrant(otherToken, marked._id, 1)).status).toBe(404);
+    });
+  });
+
+  describe('D-6: latch後のobligation進捗保存失敗・publisher無応答でもPUT /pages/grant と link-access は200、operationはpendingのままsweepで完了', () => {
+    it('answers 200 with the applied Page when the obligations after the latch fail to save or never return, and the sweep completes them', async () => {
+      const operations = await import('src/service/page-access/authorization-operations');
+      const operationModel = await import('src/models/authorization-operation');
+      const { createRecordingPorts } = await import('src/test/authorization-operation-fixtures');
+      const { createAdminAuthorizationDispatcher } = await import('src/service/page-access/admin-operations');
+      const { runAdminAuthorizationSweep } = await import('src/service/page-access/admin-sweep');
+      const { readUserAuthorizationState } = await import('src/models/user-authorization-state');
+      const Operation = operationsCollection();
+      const latest = async (filter: Record<string, unknown>) => Operation.find(filter).sort({ _id: -1 }).limit(1).next();
+      const sweep = async () => {
+        await Operation.updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(Date.now() - 1000) } });
+        await runAdminAuthorizationSweep(crowi, createAdminAuthorizationDispatcher(crowi, createRecordingPorts().ports), { batchSize: 100 });
+      };
+      const claimsOf = async (userId: Types.ObjectId) => (await readUserAuthorizationState(crowi, userId)).claims.map((entry) => String(entry.pageId));
+      await enableArmsForTest('page-marker-producers');
+
+      for (const failure of ['unsaved', 'hung'] as const) {
+        let release: () => void = () => undefined;
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        // A failed assertion must not leave the hung publisher holding the harness's final drain.
+        const releaseLater = setTimeout(() => release(), 15000);
+        const arrange = () => {
+          const recording = createRecordingPorts().ports;
+          jest
+            .spyOn(operations, 'createDefaultAuthorizationPorts')
+            .mockReturnValue(failure === 'hung' ? { ...recording, invalidationPublisher: async () => released } : recording);
+          if (failure === 'unsaved') {
+            const realRecord = operationModel.recordProgress;
+            jest.spyOn(operationModel, 'recordProgress').mockImplementation(async (c, input) => {
+              if (typeof input.progress === 'object' && input.progress !== null && 'invalidation' in input.progress) throw newDriverFailure();
+              return realRecord(c, input);
+            });
+          }
+        };
+
+        // The harness otherwise holds every response until the request's tracked work settles — the very wait under test.
+        const answer = async <T>(send: () => Promise<T>): Promise<T> => {
+          responseBarrier.enabled = false;
+          try {
+            return await send();
+          } finally {
+            responseBarrier.enabled = true;
+            jest.restoreAllMocks();
+          }
+        };
+
+        // Every fixture is made first: a later request would otherwise wait on the hung work through the harness's drain.
+        const created = await createPageViaApi(ownerToken, nextPath(`d6-follow-up-${failure}`), '# f', 2);
+        const shared = await createPageViaApi(ownerToken, nextPath(`d6-follow-up-claim-${failure}`), '# c', 2);
+        const claimer = await createTestUser({
+          name: `Levels Follow ${failure}`,
+          username: `levelsFollow${failure}`,
+          email: `levels-follow-${failure}@example.com`,
+        });
+
+        // Visibility: 200 with the target grant; the operation is left pending and the sweep completes it.
+        arrange();
+        const changed = await answer(() => putGrant(ownerToken, created._id, 4));
+        expect({ failure, status: changed.status, grant: changed.body.page?.grant }).toEqual({ failure, status: 200, grant: 4 });
+        expect((await latest({ 'intent.pageId': created._id }))?.state).toBe('pending');
+
+        // A first claim: 200 once the actor holds the claim, the operation left to the sweep.
+        arrange();
+        const claimed = await answer(() => claim(claimer.accessToken, shared._id));
+        expect({ failure, status: claimed.status, granted: claimed.body.granted }).toEqual({ failure, status: 200, granted: true });
+        expect(await claimsOf(claimer.user._id)).toEqual([shared._id]);
+        expect((await latest({ command: 'link-claim-add', actorKey: String(claimer.user._id) }))?.state).toBe('pending');
+
+        await sweep();
+        expect((await latest({ 'intent.pageId': created._id }))?.state).toBe('succeeded');
+        expect((await rowOf(created._id))?.accessPolicyTransition ?? null).toBeNull();
+        expect((await latest({ command: 'link-claim-add', actorKey: String(claimer.user._id) }))?.state).toBe('succeeded');
+        release();
+        clearTimeout(releaseLater);
+        await crowi.drainSideEffects();
+        expect((await latest({ 'intent.pageId': created._id }))?.state).toBe('succeeded');
+        expect((await rowOf(created._id))?.grant).toBe(4);
+      }
+    });
+  });
+
+  describe('E-1: Aのgrant=4がlatch/marker解放済みpending→Bのgrant=1成功→Aのgrant=4は新keyで再適用して200時restricted、旧opはobligationだけ進める。latch前は同入力resume・異入力400で新op/writeゼロ、latch後は異入力も新key', () => {
+    it('starts a new visibility operation after a latched one and resumes or refuses an unlatched one by its input', async () => {
+      await enableArmsForTest('page-marker-producers');
+      const Operation = operationsCollection();
+      const created = await createPageViaApi(ownerToken, nextPath('e1'), '# e1', 2);
+      // A: grant=4 latches and releases its marker; its invalidation is left pending.
+      expect((await putGrant(ownerToken, created._id, 4)).status).toBe(200);
+      const a = await Operation.find({ 'intent.pageId': created._id }).sort({ _id: -1 }).limit(1).next();
+      expect(a?.state).toBe('pending');
+      // B: grant=1 is a new operation.
+      expect((await putGrant(ownerToken, created._id, 1)).status).toBe(200);
+      // A again: a new key, and the Page ends restricted.
+      const again = await putGrant(ownerToken, created._id, 4);
+      expect(again.status).toBe(200);
+      expect((await rowOf(created._id))?.grant).toBe(4);
+      const keys = (await Operation.find({ 'intent.pageId': created._id }).toArray()).map((op) => op.idempotencyKey);
+      expect(new Set(keys).size).toBe(3);
+
+      // An unlatched attempt: a different input is refused (400) with no new operation or write; the same input resumes it.
+      const visibility = await import('src/service/page-history/commands/visibility');
+      jest.spyOn(visibility, 'changePageVisibility').mockRejectedValueOnce(new Error('simulated crash'));
+      const crashed = await putGrant(ownerToken, created._id, 1);
+      jest.restoreAllMocks();
+      expect(crashed.status).toBe(400);
+      const unlatched = await Operation.find({ 'intent.pageId': created._id }).sort({ _id: -1 }).limit(1).next();
+      await Operation.updateOne({ _id: unlatched?._id }, { $set: { 'lease.until': new Date(Date.now() - 1000) } });
+      const count = await Operation.countDocuments({ 'intent.pageId': created._id });
+      const different = await putGrant(ownerToken, created._id, 2);
+      expect(different.status).toBe(400);
+      expect(different.body.error.code).toBe('PAGE_GRANT_UPDATE_FAILED');
+      expect(await Operation.countDocuments({ 'intent.pageId': created._id })).toBe(count);
+      expect((await rowOf(created._id))?.grant).toBe(4);
+      const same = await putGrant(ownerToken, created._id, 1);
+      expect(same.status).toBe(200);
+      expect((await rowOf(created._id))?.grant).toBe(1);
+      expect(await Operation.countDocuments({ 'intent.pageId': created._id })).toBe(count);
+      // After that latch, a different input is a new operation again.
+      expect((await putGrant(ownerToken, created._id, 2)).status).toBe(200);
+      expect(await Operation.countDocuments({ 'intent.pageId': created._id })).toBe(count + 1);
     });
   });
 });

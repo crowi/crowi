@@ -4,6 +4,7 @@ import request from 'supertest';
 import { app, crowi, Fixture } from 'src/test/setup';
 import type { UserDocument } from 'src/models/user';
 import { createMailTokenUtil } from 'src/util/mail-token';
+import { creationFor } from 'src/test/page-write-helpers';
 
 const jsonHeaders = { 'Content-Type': 'application/json' };
 
@@ -55,7 +56,7 @@ describe('Routes /api/auth/activate (Hono)', () => {
       const Page = crowi.model('Page');
       const PageHistoryEvent = crowi.model('PageHistoryEvent');
       const userPagePath = Page.getUserPagePath(user);
-      const manualPage = await Page.createPage(userPagePath, 'manual page', user, {});
+      const manualPage = await Page.createPage(userPagePath, 'manual page', user, { creation: creationFor(user) });
 
       const res = await request(app).post('/api/auth/activate').set(jsonHeaders).send({ token });
       await crowi.drainSideEffects();

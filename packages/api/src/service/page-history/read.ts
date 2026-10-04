@@ -12,6 +12,8 @@ import {
 } from 'src/models/page-history-event';
 import type { RevisionDocument } from 'src/models/revision';
 import type { UserDocument, UserModel } from 'src/models/user';
+import { requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
+import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
 
 interface CursorBase {
   v: 1;
@@ -260,6 +262,16 @@ export async function readPageHistory(crowi: Crowi, options: ReadPageHistoryOpti
   const pageIdString = String(options.pageId);
   const page = (await Page.findById(options.pageId).select('historySequence historyTracking pendingHistoryEntry').lean().exec()) as PageLean | null;
   if (page == null) return { entries: [], nextCursor: null, tracking: { state: 'untracked' } };
+  // R-C: both Revision walks below carry reachability, so a staged candidate that did not win never takes a slot in
+  // the window, the cursor or `hasMore`. A Page whose evidence cannot be read reaches committed rows only.
+  let evidence: PageVersionEvidence | null = null;
+  try {
+    evidence = await loadRawPageVersionEvidence(crowi, options.pageId);
+  } catch (err) {
+    if (!(err instanceof PageEvidenceMalformedError)) throw err;
+  }
+  requireRevisionReaderSnapshot(crowi);
+  const reachable = evidence ? revisionReachabilityClause(evidence) : { authorizationStage: { $exists: false } };
 
   const startedAt = page.historyTracking?.state === 'ready' ? page.historyTracking.trackingStartedAt : undefined;
   const readyWalk = options.cursor?.boundary != null || (options.cursor == null && startedAt != null);
@@ -287,7 +299,7 @@ export async function readPageHistory(crowi: Crowi, options: ReadPageHistoryOpti
 
     const continuation = options.cursor?.region === 'sequenced' ? options.cursor : null;
     const eventFilter: Record<string, unknown> = { page: options.pageId, sequence: { $lte: upper } };
-    const revisionFilter: Record<string, unknown> = { page: options.pageId, historySequence: { $ne: null, $lte: upper } };
+    const revisionFilter: Record<string, unknown> = { page: options.pageId, historySequence: { $ne: null, $lte: upper }, $and: [reachable] };
     if (continuation != null) {
       Object.assign(eventFilter, sequencedAfter(continuation, KIND_RANK_EVENT, 'sequence'));
       Object.assign(revisionFilter, sequencedAfter(continuation, KIND_RANK_CONTENT, 'historySequence'));
@@ -301,6 +313,7 @@ export async function readPageHistory(crowi: Crowi, options: ReadPageHistoryOpti
         .lean()
         .exec() as Promise<EventLean[]>,
       Revision.find(revisionFilter)
+        .read('primary')
         .select('_id createdAt author historySequence savedBy contributors editVia')
         .sort({ historySequence: -1, _id: -1 })
         .limit(fetchLimit)
@@ -321,13 +334,14 @@ export async function readPageHistory(crowi: Crowi, options: ReadPageHistoryOpti
     pageId: pageIdString,
   }).window;
 
-  const unsequencedFilter: Record<string, unknown> = { page: options.pageId };
+  const unsequencedFilter: Record<string, unknown> = { page: options.pageId, $and: [reachable] };
   if (readyWalk && boundary != null) {
     unsequencedFilter.historySequence = null;
     unsequencedFilter.createdAt = { $lt: boundary };
   }
   if (options.cursor?.region === 'unsequenced') Object.assign(unsequencedFilter, unsequencedAfter(options.cursor));
   const revisions = (await Revision.find(unsequencedFilter)
+    .read('primary')
     .select('_id createdAt author savedBy contributors editVia')
     .sort({ createdAt: -1, _id: -1 })
     .limit(fetchLimit)

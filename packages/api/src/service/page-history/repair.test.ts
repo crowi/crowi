@@ -4,6 +4,7 @@ import { crowi, Fixture } from 'src/test/setup';
 import { drainPendingHistoryEntry, materializePendingEntry } from './materialize';
 import { PageHistoryOutboxMalformedError } from './pending-entry-shape';
 import { repairPendingEntries, scanUnsequencedRevisions } from './repair';
+import { creationFor } from 'src/test/page-write-helpers';
 
 /**
  * feature-page-history-phase1-model (RFC-0021 §6.4/§13.2a/§16.1, Phase 1) —
@@ -85,7 +86,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
 
   describe('materializePendingEntry — idempotency (AC-5)', () => {
     test('page_event: repeated calls create exactly one PageHistoryEvent and converge on the same state', async () => {
-      const page = await Page.createPage('/repair/materialize-page-event', 'v1', user, {});
+      const page = await Page.createPage('/repair/materialize-page-event', 'v1', user, { creation: creationFor(user) });
       const eventId = new Types.ObjectId();
       const entry = {
         type: 'page_event',
@@ -117,7 +118,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('content_revision: repeated calls set historySequence/historyOperationId exactly once', async () => {
-      const page = await Page.createPage('/repair/materialize-content-revision', 'v1', user, {});
+      const page = await Page.createPage('/repair/materialize-content-revision', 'v1', user, { creation: creationFor(user) });
       const revision = await Revision.create({ page: page._id, path: page.path, body: 'v2', format: 'markdown', author: user._id, createdAt: new Date() });
       const entry = { type: 'content_revision', revisionId: revision._id, sequence: 7, occurredAt: new Date(), operationId: 'op-materialize-2' };
       await claimOutbox(page._id, entry);
@@ -137,7 +138,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('migration_revision: repeated calls set historySequence only, without touching the Page revision pointer', async () => {
-      const page = await Page.createPage('/repair/materialize-migration-revision', 'v1', user, {});
+      const page = await Page.createPage('/repair/materialize-migration-revision', 'v1', user, { creation: creationFor(user) });
       const revision = await Revision.create({ page: page._id, path: page.path, body: 'v2', format: 'markdown', author: user._id, createdAt: new Date() });
       const entry = { type: 'migration_revision', revisionId: revision._id, sequence: 3, migrationOwner: 'test-migration' };
       await claimOutbox(page._id, entry);
@@ -157,7 +158,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('materializing an empty outbox is a no-op', async () => {
-      const page = await Page.createPage('/repair/materialize-empty-outbox', 'v1', user, {});
+      const page = await Page.createPage('/repair/materialize-empty-outbox', 'v1', user, { creation: creationFor(user) });
       const result = await materializePendingEntry(crowi, page._id);
       expect(result.drained).toBe(false);
     });
@@ -183,7 +184,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     }
 
     test('page_event: crash before drain leaves the outbox occupied but the event already durable; repair converges with no duplicate', async () => {
-      const page = await Page.createPage('/repair/crash-page-event', 'v1', user, {});
+      const page = await Page.createPage('/repair/crash-page-event', 'v1', user, { creation: creationFor(user) });
       const eventId = new Types.ObjectId();
       const entry = {
         type: 'page_event',
@@ -232,7 +233,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
      * draining an already-durable event, permanently blocking recovery.
      */
     test('page_event: crash before drain, then the STAGED outbox copy gets a schema-unknown payload field — recovery still converges (it never re-validates an already-materialized event)', async () => {
-      const page = await Page.createPage('/repair/crash-page-event-then-corrupted', 'v1', user, {});
+      const page = await Page.createPage('/repair/crash-page-event-then-corrupted', 'v1', user, { creation: creationFor(user) });
       const eventId = new Types.ObjectId();
       const entry = {
         type: 'page_event',
@@ -275,7 +276,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('content_revision: crash before drain leaves historySequence set but the outbox occupied; repair drains without re-writing', async () => {
-      const page = await Page.createPage('/repair/crash-content-revision', 'v1', user, {});
+      const page = await Page.createPage('/repair/crash-content-revision', 'v1', user, { creation: creationFor(user) });
       const revision = await Revision.create({ page: page._id, path: page.path, body: 'v2', format: 'markdown', author: user._id, createdAt: new Date() });
       const entry = { type: 'content_revision', revisionId: revision._id, sequence: 4, occurredAt: new Date(), operationId: 'op-crash-2' };
       await claimOutbox(page._id, entry);
@@ -298,7 +299,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('migration_revision: crash before drain leaves historySequence set but the outbox occupied; repair drains without touching the Page revision pointer', async () => {
-      const page = await Page.createPage('/repair/crash-migration-revision', 'v1', user, {});
+      const page = await Page.createPage('/repair/crash-migration-revision', 'v1', user, { creation: creationFor(user) });
       const revision = await Revision.create({ page: page._id, path: page.path, body: 'v2', format: 'markdown', author: user._id, createdAt: new Date() });
       const entry = { type: 'migration_revision', revisionId: revision._id, sequence: 6, migrationOwner: 'test-migration-crash' };
       await claimOutbox(page._id, entry);
@@ -338,9 +339,9 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
      * coverage the codex review (attempt 2) flagged.
      */
     test('three Pages, one pending entry each (page_event / content_revision / migration_revision), none ever materialized: one repairPendingEntries() pass completes all three', async () => {
-      const pageA = await Page.createPage('/repair/multi-variant-page-event', 'v1', user, {});
-      const pageB = await Page.createPage('/repair/multi-variant-content-revision', 'v1', user, {});
-      const pageC = await Page.createPage('/repair/multi-variant-migration-revision', 'v1', user, {});
+      const pageA = await Page.createPage('/repair/multi-variant-page-event', 'v1', user, { creation: creationFor(user) });
+      const pageB = await Page.createPage('/repair/multi-variant-content-revision', 'v1', user, { creation: creationFor(user) });
+      const pageC = await Page.createPage('/repair/multi-variant-migration-revision', 'v1', user, { creation: creationFor(user) });
 
       const eventId = new Types.ObjectId();
       const pageEventEntry = {
@@ -390,7 +391,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
 
   describe('materializePendingEntry — verify-before-drain catches corruption instead of draining over it', () => {
     test('a malformed entry (missing a required field for its type) is rejected before any write, and the outbox stays occupied', async () => {
-      const page = await Page.createPage('/repair/malformed-entry', 'v1', user, {});
+      const page = await Page.createPage('/repair/malformed-entry', 'v1', user, { creation: creationFor(user) });
       // `content_revision` requires revisionId/sequence/operationId — this
       // one is missing `operationId`.
       const malformed = { type: 'content_revision', revisionId: new Types.ObjectId(), sequence: 1, occurredAt: new Date() };
@@ -403,7 +404,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('a content_revision entry missing `occurredAt` is rejected before any write, and the outbox stays occupied (codex review attempt 3)', async () => {
-      const page = await Page.createPage('/repair/malformed-entry-no-occurredat', 'v1', user, {});
+      const page = await Page.createPage('/repair/malformed-entry-no-occurredat', 'v1', user, { creation: creationFor(user) });
       const revision = await Revision.create({ page: page._id, path: page.path, body: 'v2', format: 'markdown', author: user._id, createdAt: new Date() });
       // revisionId/sequence/operationId are all present — only `occurredAt` is missing.
       const malformed = { type: 'content_revision', revisionId: revision._id, sequence: 1, operationId: 'op-no-occurredat' };
@@ -418,7 +419,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('content_revision target Revision no longer exists: rejected, not silently drained', async () => {
-      const page = await Page.createPage('/repair/revision-gone', 'v1', user, {});
+      const page = await Page.createPage('/repair/revision-gone', 'v1', user, { creation: creationFor(user) });
       const entry = { type: 'content_revision', revisionId: new Types.ObjectId(), sequence: 1, occurredAt: new Date(), operationId: 'op-gone' };
       await claimOutbox(page._id, entry);
 
@@ -429,7 +430,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test("page_event target _id already holds ANOTHER Page's event: the outbox is not drained and the foreign event is never overwritten (shared identity classifier)", async () => {
-      const page = await Page.createPage('/repair/page-event-collision', 'v1', user, {});
+      const page = await Page.createPage('/repair/page-event-collision', 'v1', user, { creation: creationFor(user) });
       const eventId = new Types.ObjectId();
       // A PageHistoryEvent already occupies this _id under a DIFFERENT Page, with a totally different
       // sequence/kind/payload than the pending entry below. The event id is the idempotency key, so an
@@ -474,7 +475,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('page_event entry whose event.page does not match the outbox-owning Page is rejected BEFORE any write (codex review attempt 3)', async () => {
-      const owningPage = await Page.createPage('/repair/page-event-wrong-owner', 'v1', user, {});
+      const owningPage = await Page.createPage('/repair/page-event-wrong-owner', 'v1', user, { creation: creationFor(user) });
       const foreignPageId = new Types.ObjectId();
       const eventId = new Types.ObjectId();
       const entry = {
@@ -502,8 +503,8 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('content_revision entry pointing at a Revision owned by a DIFFERENT Page is rejected BEFORE any write (codex review attempt 3)', async () => {
-      const pageA = await Page.createPage('/repair/content-revision-wrong-owner-a', 'v1', user, {});
-      const pageB = await Page.createPage('/repair/content-revision-wrong-owner-b', 'v1', user, {});
+      const pageA = await Page.createPage('/repair/content-revision-wrong-owner-a', 'v1', user, { creation: creationFor(user) });
+      const pageB = await Page.createPage('/repair/content-revision-wrong-owner-b', 'v1', user, { creation: creationFor(user) });
       const revisionOnB = await Revision.create({
         page: pageB._id,
         path: pageB.path,
@@ -525,7 +526,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('content_revision entry pointing at an ORPHAN Revision (no `page` at all) is rejected — legacy-orphan allowance does not extend to this outbox path (codex review attempt 3)', async () => {
-      const page = await Page.createPage('/repair/content-revision-orphan-revision', 'v1', user, {});
+      const page = await Page.createPage('/repair/content-revision-orphan-revision', 'v1', user, { creation: creationFor(user) });
       // `Revision.page` is optional at the schema level (legacy orphans,
       // `models/revision.ts`'s doc comment) — deliberately omitted here.
       const orphanRevision = await Revision.create({
@@ -547,7 +548,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('migration_revision entry pointing at an ORPHAN Revision (no `page` at all) is rejected — same as content_revision (codex review attempt 3)', async () => {
-      const page = await Page.createPage('/repair/migration-revision-orphan-revision', 'v1', user, {});
+      const page = await Page.createPage('/repair/migration-revision-orphan-revision', 'v1', user, { creation: creationFor(user) });
       const orphanRevision = await Revision.create({
         path: '/repair/migration-revision-orphan-revision',
         body: 'orphan',
@@ -569,7 +570,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
 
   describe('operator report redaction — no raw field value ever reaches `failed[].reason` (AC-8b)', () => {
     test('a corrupt payload value that fails Mongoose validation is reported by FIELD NAME only — the raw (secret-shaped) value never appears in the report', async () => {
-      const page = await Page.createPage('/repair/redaction-payload-enum', 'v1', user, {});
+      const page = await Page.createPage('/repair/redaction-payload-enum', 'v1', user, { creation: creationFor(user) });
       const eventId = new Types.ObjectId();
       const secretValue = 'someone-secret@example.com';
       const entry = {
@@ -613,7 +614,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('an entry whose `type` discriminator is corrupted to a secret-shaped, unrecognized value is reported by FIELD NAME only (codex review attempt 5/2)', async () => {
-      const page = await Page.createPage('/repair/redaction-unknown-type', 'v1', user, {});
+      const page = await Page.createPage('/repair/redaction-unknown-type', 'v1', user, { creation: creationFor(user) });
       const secretValue = 'someone-secret@example.com';
       await claimOutbox(page._id, {
         type: 'content_revision',
@@ -644,7 +645,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('a content_revision historyOperationId mismatch (verify-after-write) is reported without either the expected or durably-stored operationId value (codex review attempt 5/2)', async () => {
-      const page = await Page.createPage('/repair/redaction-operationid-mismatch', 'v1', user, {});
+      const page = await Page.createPage('/repair/redaction-operationid-mismatch', 'v1', user, { creation: creationFor(user) });
       const alreadyCommittedOperationId = 'already-committed-op';
       const revision = await Revision.create({
         page: page._id,
@@ -676,7 +677,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('a content_revision historySequence mismatch (verify-after-write) is reported without the durably-stored value, even when that value was native-driver-corrupted to a secret-shaped string (codex review attempt 5/2, advisor follow-up)', async () => {
-      const page = await Page.createPage('/repair/redaction-historysequence-mismatch', 'v1', user, {});
+      const page = await Page.createPage('/repair/redaction-historysequence-mismatch', 'v1', user, { creation: creationFor(user) });
       const revision = await Revision.create({ page: page._id, path: page.path, body: 'v2', format: 'markdown', author: user._id, createdAt: new Date() });
       const secretValue = 'someone-secret@example.com';
       // Native driver bypass — `verifyRevisionMaterialized` reads the target
@@ -703,7 +704,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('a native-driver-injected, secret-shaped `sequence` on the outbox entry itself is never surfaced in the structured `failed[].sequence` field (codex review attempt 5/2, advisor follow-up)', async () => {
-      const page = await Page.createPage('/repair/redaction-failed-sequence-field', 'v1', user, {});
+      const page = await Page.createPage('/repair/redaction-failed-sequence-field', 'v1', user, { creation: creationFor(user) });
       const secretValue = 'someone-secret@example.com';
       // Missing `operationId` — `assertWellFormedPendingEntry` rejects this
       // regardless, landing the Page in `failed[]`. `repairPendingEntries`
@@ -724,7 +725,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('a page_event upsert colliding on {page, operationId, kind} with an existing DIFFERENT-_id event surfaces a redacted, field-name-only reason — never the raw operationId (codex review attempt 2, round 6)', async () => {
-      const page = await Page.createPage('/repair/redaction-e11000-operationid', 'v1', user, {});
+      const page = await Page.createPage('/repair/redaction-e11000-operationid', 'v1', user, { creation: creationFor(user) });
       const secretOperationId = 'someone-secret@example.com';
       // A pre-existing event already occupies `{page, operationId, kind}` —
       // the compound unique index (`pageHistoryEvent_page_operationId_kind_unique`).
@@ -796,8 +797,8 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
 
   describe('repairPendingEntries — one corrupt Page does not abort the rest of the batch', () => {
     test('a malformed entry on one Page is reported in `failed`, while a valid pending entry on another Page still gets repaired in the SAME pass', async () => {
-      const badPage = await Page.createPage('/repair/batch-bad', 'v1', user, {});
-      const goodPage = await Page.createPage('/repair/batch-good', 'v1', user, {});
+      const badPage = await Page.createPage('/repair/batch-bad', 'v1', user, { creation: creationFor(user) });
+      const goodPage = await Page.createPage('/repair/batch-good', 'v1', user, { creation: creationFor(user) });
 
       await claimOutbox(badPage._id, { type: 'content_revision', revisionId: new Types.ObjectId(), sequence: 1, occurredAt: new Date() }); // missing operationId
       const eventId = new Types.ObjectId();
@@ -850,7 +851,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
      * explicitly rather than left to incidental driver/BSON cast behavior.
      */
     test('an entry with no entryId is rejected outright — never silently drains an unrelated newer entry', async () => {
-      const page = await Page.createPage('/repair/drain-missing-entryid', 'v1', user, {});
+      const page = await Page.createPage('/repair/drain-missing-entryid', 'v1', user, { creation: creationFor(user) });
       const newerEntry = {
         entryId: new Types.ObjectId(),
         type: 'content_revision',
@@ -874,7 +875,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
       expect(reloaded.pendingHistoryEntry?.entryId?.toString()).toBe(newerEntry.entryId.toString());
     });
     test('(a) draining a stale entryId does not clear the slot after it was replaced by a fresh entry, however similar the rest of the fields are', async () => {
-      const page = await Page.createPage('/repair/drain-identity-stale', 'v1', user, {});
+      const page = await Page.createPage('/repair/drain-identity-stale', 'v1', user, { creation: creationFor(user) });
       const revisionId = new Types.ObjectId();
       // Identical in every field EXCEPT entryId — content equality is no
       // longer relevant to drain identity at all.
@@ -909,7 +910,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('(b) draining with the CORRECT entryId still clears the slot even when a native-driver-injected, schema-unknown field is present — content is never compared', async () => {
-      const page = await Page.createPage('/repair/drain-identity-extra-field', 'v1', user, {});
+      const page = await Page.createPage('/repair/drain-identity-extra-field', 'v1', user, { creation: creationFor(user) });
       const revisionId = new Types.ObjectId();
       const entry = {
         entryId: new Types.ObjectId(),
@@ -935,7 +936,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('(b, page_event) draining with the CORRECT entryId still clears the slot even when the nested payload gained a native-driver-injected, schema-unknown field', async () => {
-      const page = await Page.createPage('/repair/drain-identity-extra-payload-field', 'v1', user, {});
+      const page = await Page.createPage('/repair/drain-identity-extra-payload-field', 'v1', user, { creation: creationFor(user) });
       const eventId = new Types.ObjectId();
       const entry = {
         entryId: new Types.ObjectId(),
@@ -977,7 +978,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
      * — not `drainPendingHistoryEntry` — end to end.
      */
     test('(b, end-to-end via materializePendingEntry) a native-driver-injected, schema-unknown field on the claimed content_revision entry does not prevent materialize+drain', async () => {
-      const page = await Page.createPage('/repair/drain-identity-e2e-content-revision', 'v1', user, {});
+      const page = await Page.createPage('/repair/drain-identity-e2e-content-revision', 'v1', user, { creation: creationFor(user) });
       const revision = await Revision.create({ page: page._id, path: page.path, body: 'v2', format: 'markdown', author: user._id, createdAt: new Date() });
       await claimOutbox(page._id, {
         type: 'content_revision',
@@ -1004,7 +1005,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test('(b, page_event, end-to-end via materializePendingEntry) a native-driver-injected, schema-unknown top-level field on the claimed entry does not prevent materialize+drain', async () => {
-      const page = await Page.createPage('/repair/drain-identity-e2e-page-event', 'v1', user, {});
+      const page = await Page.createPage('/repair/drain-identity-e2e-page-event', 'v1', user, { creation: creationFor(user) });
       const eventId = new Types.ObjectId();
       await claimOutbox(page._id, {
         type: 'page_event',
@@ -1045,7 +1046,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     });
 
     test("(payload, end-to-end via repairPendingEntries) a native-driver-injected, schema-unknown field INSIDE event.payload — the reviewer's original injection point — is REJECTED, not silently drained, with a redacted reason and the outbox left occupied", async () => {
-      const page = await Page.createPage('/repair/drain-identity-e2e-page-event-payload-rejected', 'v1', user, {});
+      const page = await Page.createPage('/repair/drain-identity-e2e-page-event-payload-rejected', 'v1', user, { creation: creationFor(user) });
       const eventId = new Types.ObjectId();
       await claimOutbox(page._id, {
         type: 'page_event',
@@ -1091,7 +1092,7 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
 
   describe('repairPendingEntries — background outbox scan', () => {
     test('a Page with no pending entry is not visited', async () => {
-      const page = await Page.createPage('/repair/no-pending', 'v1', user, {});
+      const page = await Page.createPage('/repair/no-pending', 'v1', user, { creation: creationFor(user) });
       const result = await repairPendingEntries(crowi);
       expect(result.repairedPageIds).not.toContain(String(page._id));
     });
@@ -1268,6 +1269,97 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
       // before it could drain the marker — so it doesn't linger for later
       // tests sharing this database.
       await Page.updateOne({ _id: page._id }, { $unset: { pendingHistoryEntry: '' } });
+    });
+  });
+
+  describe('scanUnsequencedRevisions — reachability and the pinned claim (RFC-0026 mutation leaf)', () => {
+    describe('W-2 のreachable scan、pointer移動/markerでCAS失敗、accepted stageのみ採番', () => {
+      test('sequences committed and canonical staged Revisions only, and loses its claim to a moved pointer or a marker', async () => {
+        const anchor = Date.now() - 3_600_000;
+        const page = await createReadyPage(`/repair/reachable-${new Types.ObjectId()}`, 'v0');
+        const seed = await Revision.findOne({ page: page._id }).exec();
+        await Revision.updateOne({ _id: seed._id }, { $set: { createdAt: new Date(anchor), historySequence: 1 } });
+        await Page.updateOne({ _id: page._id }, { $set: { 'historyTracking.trackingStartedAt': new Date(anchor), historySequence: 1 } });
+        const stage = () => ({ id: new Types.ObjectId(), pageId: page._id, accessVectorDigest: 'd' });
+        const committed = await Revision.collection.insertOne({
+          page: page._id,
+          path: page.path,
+          body: 'c',
+          author: user._id,
+          createdAt: new Date(anchor + 10_000),
+        });
+        const orphan = await Revision.collection.insertOne({
+          page: page._id,
+          path: page.path,
+          body: 'o',
+          author: user._id,
+          createdAt: new Date(anchor + 20_000),
+          authorizationStage: stage(),
+        });
+        const canonical = await Revision.collection.insertOne({
+          page: page._id,
+          path: page.path,
+          body: 'p',
+          author: user._id,
+          createdAt: new Date(anchor + 30_000),
+          authorizationStage: stage(),
+        });
+        await Page.updateOne({ _id: page._id }, { $set: { revision: canonical.insertedId } });
+
+        await scanUnsequencedRevisions(crowi, { minAgeMs: 0 });
+        const sequenceOf = async (id: Types.ObjectId) => (await Revision.collection.findOne({ _id: id }))?.historySequence;
+        expect(await sequenceOf(committed.insertedId)).toBe(2);
+        expect(await sequenceOf(canonical.insertedId)).toBe(3);
+        expect(await sequenceOf(orphan.insertedId)).toBeUndefined();
+
+        // A marker lands between the re-check and the claim: every claim is pinned to "no transition" and loses.
+        const late = await Revision.collection.insertOne({
+          page: page._id,
+          path: page.path,
+          body: 'l',
+          author: user._id,
+          createdAt: new Date(anchor + 40_000),
+        });
+        const originalFindOne = Revision.findOne.bind(Revision);
+        jest.spyOn(Revision, 'findOne').mockImplementation((filter, ...rest) => {
+          const query = originalFindOne(filter, ...rest);
+          if (!JSON.stringify(filter ?? {}).includes(String(late.insertedId))) return query;
+          const originalExec = query.exec.bind(query);
+          query.exec = async (...args) => {
+            const result = await originalExec(...args);
+            await Page.collection.updateOne(
+              { _id: page._id },
+              { $set: { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'pointer', fence: 'f', sourceDigestInputs: {} } } },
+            );
+            return result;
+          };
+          return query;
+        });
+        await scanUnsequencedRevisions(crowi, { minAgeMs: 0 });
+        jest.restoreAllMocks();
+        expect(await sequenceOf(late.insertedId)).toBeUndefined();
+        expect((await Page.findById(page._id).lean()).historySequence).toBe(3);
+
+        // The pointer moves between the re-check and the claim: that claim misses, and a later pass sequences the Revision.
+        await Page.collection.updateOne({ _id: page._id }, { $set: { accessPolicyTransition: null } });
+        const claims: number[] = [];
+        const collection = Page.collection;
+        const originalUpdate = collection.updateOne.bind(collection);
+        let moved = false;
+        jest.spyOn(collection, 'updateOne').mockImplementation((async (filter, update, ...rest) => {
+          if (update?.$set && 'historySequence' in update.$set && 'pendingHistoryEntry' in update.$set && !moved) {
+            moved = true;
+            await originalUpdate({ _id: page._id }, { $set: { currentRevision: new Types.ObjectId() } });
+          }
+          const result = await originalUpdate(filter, update, ...rest);
+          if (update?.$set && 'historySequence' in update.$set && 'pendingHistoryEntry' in update.$set) claims.push(result.matchedCount);
+          return result;
+        }) as never);
+        await scanUnsequencedRevisions(crowi, { minAgeMs: 0 });
+        jest.restoreAllMocks();
+        expect(claims[0]).toBe(0);
+        expect(await sequenceOf(late.insertedId)).toBe(4);
+      });
     });
   });
 
@@ -1532,16 +1624,18 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
       // `historySequence` (still unset) inside its claim loop, and before A
       // issues anything else a second scan runs its whole claim cycle for
       // the same Revision to completion (CAS, materialize, drain). The hook
-      // fires on the first `Revision.findById(target)` the outer scan
+      // fires on the first `Revision.findOne` naming `target` the outer scan
       // issues — the claim loop's own re-check — and runs the competing
       // scan right there, so A resumes against a Page whose allocator has
-      // moved and whose outbox slot is empty again.
+      // moved and whose outbox slot is empty again. The re-check is the
+      // reachable read of the Revision by its id under the Page's evidence.
       let injected = false;
       let competing: Awaited<ReturnType<typeof scanUnsequencedRevisions>> | undefined;
-      const originalFindById = Revision.findById.bind(Revision);
-      const spy = jest.spyOn(Revision, 'findById').mockImplementation((id, ...rest) => {
-        const query = originalFindById(id, ...rest);
-        if (injected || String(id) !== String(target._id)) {
+      const originalFindOne = Revision.findOne.bind(Revision);
+      const isRecheckOf = (filter: unknown) => JSON.stringify(filter ?? {}).includes(String(target._id));
+      const spy = jest.spyOn(Revision, 'findOne').mockImplementation((filter, ...rest) => {
+        const query = originalFindOne(filter, ...rest);
+        if (injected || !isRecheckOf(filter)) {
           return query;
         }
         const originalExec = query.exec.bind(query);
@@ -1655,7 +1749,9 @@ describe('service/page-history (RFC-0021 Phase 1, feature-page-history-phase1-mo
     }
 
     test('a batchSize smaller than the pending set still repairs every Page (multiple internal batches)', async () => {
-      const pages = await Promise.all(Array.from({ length: 5 }, (_, i) => Page.createPage(`/repair/batching-multi-${i}`, 'v1', user, {})));
+      const pages = await Promise.all(
+        Array.from({ length: 5 }, (_, i) => Page.createPage(`/repair/batching-multi-${i}`, 'v1', user, { creation: creationFor(user) })),
+      );
       for (const [i, page] of pages.entries()) {
         await claimPageEventOutbox(page._id, `op-batching-multi-${i}`);
       }

@@ -8,6 +8,7 @@
 import { mintArtifactUrlRoute } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
+import { Types } from 'mongoose';
 
 import {
   ARTIFACT_TOKEN_TTL_SECONDS,
@@ -19,8 +20,9 @@ import {
 import { resolveArtifactPolicySnapshot } from 'src/artifact/policy';
 import { resolveTargetRevision } from 'src/artifact/revision-lookup';
 import type Crowi from 'src/crowi';
-import type { RevisionDocument } from 'src/models/revision';
-import { loadGrantedPage } from 'src/util/ts-rest-helpers';
+import { findRevisionOwnerRef } from 'src/service/page-access/revision-reachability';
+import { authorizeRevisionPage } from 'src/service/page-authorization-read';
+import { isValidObjectId } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { applyScope } from '../middleware/require-scope';
@@ -38,9 +40,6 @@ const INVALID_REVISION_ID_BODY = {
 };
 
 export const registerArtifactRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
-  const Page = crowi.model('Page');
-  const Revision = crowi.model('Revision');
-
   // Minting a URL grants the same effective read access as fetching the
   // page itself, so this must require the same scope explicitly —
   // otherwise a token scoped only to e.g. attachments:read could mint a
@@ -52,33 +51,24 @@ export const registerArtifactRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
     const { id: pageId } = c.req.valid('param');
     const { revisionId } = c.req.valid('json');
 
-    // `loadGrantedPage` owns both the `isValidObjectId` shape check
-    // (400 INVALID_PAGE_ID) and the throw-swallowing existence/grant check
-    // (404 PAGE_NOT_FOUND); this handler distinguishes only those 2
-    // statuses, same as `handlers/attachment.ts`'s `getAttachmentUsageRoute`.
-    const loaded = await loadGrantedPage(Page, pageId, user);
-    if ('error' in loaded) {
-      if (loaded.error.status === 400) return c.json(INVALID_PAGE_ID_BODY, 400);
-      return c.json(PAGE_NOT_FOUND_BODY, 404);
-    }
-
-    // `loadGrantedPage`'s `isValidObjectId` gate already forces `pageId`
-    // lowercase, so this and `pageId` are the same string today — but the
-    // URL/token this handler mints is built from the loaded document's own
-    // id rather than re-threading `pageId`, so a future change to that gate
-    // (or to `loadGrantedPage` itself) can't silently start minting a
-    // case-mismatched pair.
-    const normalizedPageId = loaded.page._id.toString();
+    if (!isValidObjectId(pageId)) return c.json(INVALID_PAGE_ID_BODY, 400);
+    // The URL/token is built from the normalized id, so a case-mismatched pair can never be minted.
+    const normalizedPageId = new Types.ObjectId(pageId).toHexString();
 
     // Populated once target revision is resolved so errors can be classified
     // without logging details; used only for categorization, never in response.
     let resolvedRevisionId: string | undefined;
     try {
-      // `loadGrantedPage` -> `findPageByIdAndGrantedUser` -> `findPageById`
-      // -> `populatePageData` already populates `revision` into a live
-      // document; a pointerless Page leaves it unset.
-      const currentRevision = loaded.page.revision as unknown as RevisionDocument | undefined;
-      const resolved = await resolveTargetRevision(Revision, revisionId, currentRevision, normalizedPageId);
+      // R-A: a named Revision's owner is read first (id and Page only) and must be this Page; then the Page is
+      // authorized as version evidence; then the target is read under that very evidence. No body is read before
+      // the authorization, and nothing after it substitutes a fresher Page.
+      if (revisionId !== undefined && isValidObjectId(revisionId)) {
+        const owner = await findRevisionOwnerRef(crowi, new Types.ObjectId(revisionId));
+        if (owner.kind !== 'ok' || !owner.ref.page || owner.ref.page.toHexString() !== normalizedPageId) return c.json(PAGE_NOT_FOUND_BODY, 404);
+      }
+      const authorized = await authorizeRevisionPage(crowi, new Types.ObjectId(pageId), user._id, 'read', { lifecycle: 'any' });
+      if (authorized.decision !== 'allow') return c.json(PAGE_NOT_FOUND_BODY, 404);
+      const resolved = await resolveTargetRevision(crowi, revisionId, authorized, normalizedPageId);
       if (!resolved.ok) {
         // invalid-id is the only reason with its own status/body; 'not-found'
         // and 'pointerless' both collapse into PAGE_NOT_FOUND_BODY.

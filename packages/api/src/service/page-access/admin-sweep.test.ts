@@ -71,9 +71,10 @@ describe('admin sweep', () => {
   it('D-7 の4 kind の登録と残り default、recovery-required skip、既存 counts / issues / nextCursor', async () => {
     const dispatcher = createAdminAuthorizationDispatcher(crowi);
     const registered = AUTHORIZATION_OPERATION_KINDS.filter((kind) => dispatcher.isRegistered(kind));
-    expect(registered.sort()).toEqual(['membership-change', 'policy-edit', 'role-delete', 'role-write']);
-    // The other kinds keep the default placeholder: nothing is stubbed to succeed.
-    for (const kind of ['page-transition', 'recovery-repair', 'claim-change'] as const) expect(dispatcher.isRegistered(kind)).toBe(false);
+    // The four admin kinds, plus the visibility / link-claim resumers the HTTP re-entry and the sweep share.
+    expect(registered.sort()).toEqual(['claim-change', 'membership-change', 'page-transition', 'policy-edit', 'role-delete', 'role-write']);
+    // The other kind keeps the default placeholder: nothing is stubbed to succeed.
+    expect(dispatcher.isRegistered('recovery-repair')).toBe(false);
 
     const admin = await makeUser(crowi);
     // A role-write left pending (no invalidation port) that the sweep can resume but not finish without the port.
@@ -108,7 +109,7 @@ describe('admin sweep', () => {
         progress: { recovery: 'required', recoveryCode: 'corrupt-evidence' },
         lease: expired,
       },
-      { ...base, _id: transition, kind: 'page-transition', idempotencyKey: 't', state: 'pending', progress: {}, lease: expired },
+      { ...base, _id: transition, kind: 'recovery-repair', idempotencyKey: 't', state: 'pending', progress: {}, lease: expired },
     ]);
     await expireLease(operations(), pendingId);
 

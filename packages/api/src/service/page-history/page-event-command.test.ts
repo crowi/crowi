@@ -10,6 +10,7 @@ import * as pageEventCommandModule from './page-event-command';
 import { runPageEventCommand } from './page-event-command';
 import type { PageCommandPlan } from './page-event-command';
 import { repairPendingEntries, scanUnsequencedRevisions } from './repair';
+import { creationFor, pushRevisionForTest, updatePageForTest } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0021 §6.2/§6.3 (Phase 2c-1) — `runPageEventCommand`/`changePageVisibility`/
@@ -52,6 +53,8 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
       grant,
       status,
       grantedUsers: [user._id],
+      // A published Page carries a content pointer (it is seeded); the draft shape below never got one.
+      ...(status === STATUS_DRAFT ? {} : { revision: new Types.ObjectId() }),
     });
   }
 
@@ -69,7 +72,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
   async function createReadyDraftPage(path: string) {
     const draft = await createUntrackedPage(path, Page.GRANT_PUBLIC, STATUS_DRAFT);
     const seedRevision = await Revision.prepareRevision(draft, 'seed body', user, { format: 'markdown' });
-    await Page.pushRevision(draft, seedRevision, user);
+    await pushRevisionForTest(draft, seedRevision, user);
     return draft;
   }
 
@@ -93,7 +96,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
 
     test('rejects a nonnull access policy transition in both the event terminal CAS and the untracked no event terminal CAS', async () => {
       // A tracked Page holds the marker: the event-appending CAS is issued for real and matches nothing.
-      const tracked = await Page.createPage('/pec/marker-tracked', 'v1', user, {});
+      const tracked = await Page.createPage('/pec/marker-tracked', 'v1', user, { creation: creationFor(user) });
       expect((await Page.findById(tracked._id)).historyTracking.state).toBe('ready');
       await Page.collection.updateOne({ _id: tracked._id }, { $set: { accessPolicyTransition: marker(), accessGeneration: 2 } });
       const trackedBefore = await Page.collection.findOne({ _id: tracked._id });
@@ -147,7 +150,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
         return (original as (...args: unknown[]) => unknown)(filter, update, ...rest);
       }) as never);
 
-      const tracked = await Page.createPage('/pec/owner-profile-tracked', 'v1', user, {});
+      const tracked = await Page.createPage('/pec/owner-profile-tracked', 'v1', user, { creation: creationFor(user) });
       const untracked = await createUntrackedPage('/pec/owner-profile-untracked');
       writes.length = 0;
       expect(
@@ -184,7 +187,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
 
   describe('operationId', () => {
     test('persists a caller-supplied operationId on the materialized event', async () => {
-      const created = await Page.createPage('/pec/operation-id-supplied', 'v1', user, {});
+      const created = await Page.createPage('/pec/operation-id-supplied', 'v1', user, { creation: creationFor(user) });
       const operationId = 'caller-operation-id';
 
       const outcome = await runPageEventCommand(crowi, {
@@ -201,7 +204,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
     });
 
     test('generates an operationId when the caller omits it', async () => {
-      const created = await Page.createPage('/pec/operation-id-generated', 'v1', user, {});
+      const created = await Page.createPage('/pec/operation-id-generated', 'v1', user, { creation: creationFor(user) });
 
       const outcome = await runPageEventCommand(crowi, {
         pageId: created._id,
@@ -217,7 +220,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
     });
 
     test('preserves a caller-supplied operationId after a lost CAS race retries', async () => {
-      const created = await Page.createPage('/pec/operation-id-retry', 'v1', user, {});
+      const created = await Page.createPage('/pec/operation-id-retry', 'v1', user, { creation: creationFor(user) });
       const operationId = 'caller-operation-id-after-retry';
       const findOneAndUpdateSpy = jest
         .spyOn(Page, 'findOneAndUpdate')
@@ -257,7 +260,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
 
   describe('AC-1/AC-2: ready Page grant change — event + no-event (same-grant) branches', () => {
     test('AC-1: confirms grant/grantedUsers and appends a visibility_changed event in one CAS', async () => {
-      const created = await Page.createPage('/pec/ac1', 'v1', user, {});
+      const created = await Page.createPage('/pec/ac1', 'v1', user, { creation: creationFor(user) });
       // `allocateContentSequence` (Phase 2a) promotes the Page via a SEPARATE
       // DB write after `pushRevision` commits — never a mutation of the
       // in-memory object `createPage` resolves with. Re-fetch to observe it.
@@ -288,7 +291,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
     });
 
     test('AC-2: a same-grant call rebuilds grantedUsers but creates no event and leaves historySequence untouched', async () => {
-      const created = await Page.createPage('/pec/ac2', 'v1', user, {});
+      const created = await Page.createPage('/pec/ac2', 'v1', user, { creation: creationFor(user) });
       // `created.grantedUsers[0]` is the in-memory-populated `user` Document
       // `createPage` was called with (not yet cast to a bare ObjectId) —
       // read back via `.lean()` to see the stored (plain ObjectId) value.
@@ -331,7 +334,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
   });
 
   test('AC-4: a ready Page with `grant` unset at the driver level still commits — no schema-default pin, no event', async () => {
-    const created = await Page.createPage('/pec/ac4', 'v1', user, {});
+    const created = await Page.createPage('/pec/ac4', 'v1', user, { creation: creationFor(user) });
     await Page.collection.updateOne({ _id: created._id }, { $unset: { grant: '' } });
     const beforeLean = await Page.findById(created._id).lean();
     expect(beforeLean?.grant).toBeUndefined();
@@ -350,7 +353,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
   });
 
   test('AC-4: a ready Page with `grant` stored as `null` at the driver level still commits — same no-event branch as the missing-field case', async () => {
-    const created = await Page.createPage('/pec/ac4-null', 'v1', user, {});
+    const created = await Page.createPage('/pec/ac4-null', 'v1', user, { creation: creationFor(user) });
     await Page.collection.updateOne({ _id: created._id }, { $set: { grant: null } });
     const beforeLean = await Page.findById(created._id).lean();
     expect(beforeLean?.grant).toBeNull();
@@ -369,10 +372,11 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
     expect(await PageHistoryEvent.countDocuments({ page: created._id })).toBe(0);
   });
 
-  describe('AC-5: Page.updatePage body+grant integration (DC-11 sequence-is-allocation-order)', () => {
+  describe('AC-5: a body update followed by a visibility change (DC-11 sequence-is-allocation-order)', () => {
     test('AC-5a: content sequence and visibility sequence become consecutive when content allocation succeeds inline', async () => {
-      const created = await Page.createPage('/pec/ac5a', 'v1', user, {});
-      const updated = await Page.updatePage(created, 'v2', user, { grant: Page.GRANT_RESTRICTED });
+      const created = await Page.createPage('/pec/ac5a', 'v1', user, { creation: creationFor(user) });
+      const updated = await updatePageForTest(created, 'v2', user, {});
+      expect((await changePageVisibility(crowi, { pageId: created._id, toGrant: Page.GRANT_RESTRICTED, actor: user._id })).status).toBe('committed');
 
       const reloadedPage = await Page.findById(created._id).lean();
       expect(reloadedPage?.historySequence).toBe(3); // 1 (create) -> 2 (content) -> 3 (visibility)
@@ -387,15 +391,16 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
     });
 
     test('AC-5b: when content allocation fails inline, the visibility event is assigned first and repair later assigns the content Revision a LARGER sequence', async () => {
-      const created = await Page.createPage('/pec/ac5b', 'v1', user, {});
+      const created = await Page.createPage('/pec/ac5b', 'v1', user, { creation: creationFor(user) });
       const spy = jest.spyOn(contentSequenceModule, 'allocateContentSequence').mockResolvedValueOnce({ allocated: false, reason: 'contended' });
 
       let updated: Awaited<ReturnType<typeof Page.updatePage>>;
       try {
-        updated = await Page.updatePage(created, 'v2', user, { grant: Page.GRANT_RESTRICTED });
+        updated = await updatePageForTest(created, 'v2', user, {});
       } finally {
         spy.mockRestore();
       }
+      expect((await changePageVisibility(crowi, { pageId: created._id, toGrant: Page.GRANT_RESTRICTED, actor: user._id })).status).toBe('committed');
 
       const unsequencedRevision = await Revision.findById(updated.revision).lean();
       expect(unsequencedRevision?.historySequence).toBeUndefined();
@@ -419,7 +424,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
   });
 
   test('AC-6: a jammed outbox blocks the grant change entirely after attempting to drain — grant/grantedUsers/historySequence/outbox all untouched', async () => {
-    const created = await Page.createPage('/pec/ac6', 'v1', user, {});
+    const created = await Page.createPage('/pec/ac6', 'v1', user, { creation: creationFor(user) });
     await stageJammedOutbox(created._id);
     const before = await Page.findById(created._id).lean();
 
@@ -436,7 +441,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
   });
 
   test('AC-7: a materialize failure after the CAS commits still reports success; the grant change is durable and repair completes materialization exactly once', async () => {
-    const created = await Page.createPage('/pec/ac7', 'v1', user, {});
+    const created = await Page.createPage('/pec/ac7', 'v1', user, { creation: creationFor(user) });
     const materializeSpy = jest.spyOn(materializeModule, 'materializePendingEntry').mockImplementationOnce(async () => {
       throw new Error('injected materialize failure');
     });
@@ -468,7 +473,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
   });
 
   test('AC-14: the persisted visibility_changed payload has ONLY fromGrant/toGrant — no grantedUsers/user id/path/body', async () => {
-    const created = await Page.createPage('/pec/ac14', 'v1', user, {});
+    const created = await Page.createPage('/pec/ac14', 'v1', user, { creation: creationFor(user) });
     await changePageVisibility(crowi, { pageId: created._id, toGrant: Page.GRANT_RESTRICTED, actor: user._id });
 
     const event = await PageHistoryEvent.findOne({ page: created._id }).lean();
@@ -477,7 +482,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
   });
 
   test("AC-15: this spec's writers never create a PageHistoryOperation row", async () => {
-    const created = await Page.createPage('/pec/ac15', 'v1', user, {});
+    const created = await Page.createPage('/pec/ac15', 'v1', user, { creation: creationFor(user) });
     await changePageVisibility(crowi, { pageId: created._id, toGrant: Page.GRANT_RESTRICTED, actor: user._id });
     await changePageVisibility(crowi, { pageId: created._id, toGrant: Page.GRANT_PUBLIC, actor: user._id });
 
@@ -486,14 +491,14 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
 
   describe('AC-16: grant-preserving ACL writes never create an event', () => {
     test('Page.pushToGrantedUsers (membership-only) creates no event', async () => {
-      const created = await Page.createPage('/pec/ac16-push', 'v1', user, {});
+      const created = await Page.createPage('/pec/ac16-push', 'v1', user, { creation: creationFor(user) });
       await Page.pushToGrantedUsers(created, otherUser._id);
 
       expect(await PageHistoryEvent.countDocuments({ page: created._id })).toBe(0);
     });
 
     test('the link-access claim ($addToSet on grantedUsers) creates no event', async () => {
-      const created = await Page.createPage('/pec/ac16-link-access', 'v1', user, { grant: Page.GRANT_RESTRICTED });
+      const created = await Page.createPage('/pec/ac16-link-access', 'v1', user, { creation: creationFor(user), grant: Page.GRANT_RESTRICTED });
 
       const { granted } = await Page.findPageByIdForSharedLinkAccess(created._id, otherUser);
       expect(granted).toBe(true);
@@ -503,7 +508,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
   });
 
   test('AC-19: a content save racing a grant change on the same ready Page never produces a duplicate sequence', async () => {
-    const created = await Page.createPage('/pec/ac19', 'v1', user, {});
+    const created = await Page.createPage('/pec/ac19', 'v1', user, { creation: creationFor(user) });
     const nextRevision = await Revision.create({ page: created._id, path: created.path, body: 'v2', format: 'markdown', author: user._id });
     await Page.updateOne({ _id: created._id }, { $set: { revision: nextRevision._id } });
 
@@ -530,7 +535,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
   });
 
   test("AC-20: two concurrent grant changes never lose an event; the later row's fromGrant equals the earlier row's toGrant", async () => {
-    const created = await Page.createPage('/pec/ac20', 'v1', user, {});
+    const created = await Page.createPage('/pec/ac20', 'v1', user, { creation: creationFor(user) });
 
     const [outcomeA, outcomeB] = await Promise.all([
       changePageVisibility(crowi, { pageId: created._id, toGrant: Page.GRANT_RESTRICTED, actor: user._id }),
@@ -577,7 +582,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
     });
 
     test('AC-9: an already-published Page never triggers a write and creates no event', async () => {
-      const created = await Page.createPage('/pec/ac9', 'v1', user, {});
+      const created = await Page.createPage('/pec/ac9', 'v1', user, { creation: creationFor(user) });
       const before = await Page.findById(created._id).lean();
       // "no write issued" is stronger than "end state unchanged" (an identity
       // $set on an already-published Page would also leave the end state

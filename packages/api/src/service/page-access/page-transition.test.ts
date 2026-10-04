@@ -36,7 +36,9 @@ import {
   readPageTransitionIntent,
   repairTerminalPageTransition,
   resolveFinalForPage,
+  PageTransitionInputError,
   setPageAccessTransition,
+  setPageAccessTransitionFromSource,
   writePageUnderAccessTransition,
 } from './page-transition';
 import { createPageTransitionEvidenceInspector, createPageTransitionResumer, runCreatedPageTransition } from './page-transition-resumer';
@@ -159,6 +161,96 @@ describe('page transition', () => {
     await pages().deleteMany({ path: /^\/authz-/ });
   });
 
+  describe('the visibility kind', () => {
+    describe('V-1 の fixed-source mismatch、kind不一致、grant/grantedUsers final、N+1/N+2、terminal repair', () => {
+      it('places the marker only on the fixed source, rejects another kind, clears at the grant and listed-user final through N+1 and N+2, and repairs a finished operation', async () => {
+        const owner = newId();
+        const reader = newId();
+        const pageId = await seedPage({ grant: 2, creator: owner, grantedUsers: [owner, reader], revision: newId() });
+        const source = {
+          sourceGeneration: 1,
+          effectiveAccessPolicyId: { present: false as const },
+          path: (await pages().findOne({ _id: pageId }))?.path as string,
+          status: { present: true as const, value: 'published' },
+          creator: { present: true as const, value: owner },
+          grant: { present: true as const, value: 2 },
+          grantedUsers: { present: true as const, value: [owner, reader] },
+        };
+        const operationId = newId();
+        const placement = { operationId, kind: 'visibility' as const, targetDigest: TARGET, pageId, source };
+
+        // The array moved after the source was fixed: no marker, and the caller starts again from a new source.
+        await pages().updateOne({ _id: pageId }, { $set: { grantedUsers: [owner] } });
+        expect(await setPageAccessTransitionFromSource(crowi, placement)).toEqual({ kind: 'source-moved' });
+        expect((await pages().findOne({ _id: pageId }))?.accessPolicyTransition ?? null).toBeNull();
+        await pages().updateOne({ _id: pageId }, { $set: { grantedUsers: [owner, reader] } });
+
+        // On the fixed source: the marker and N+1.
+        const placed = await setPageAccessTransitionFromSource(crowi, placement);
+        expect(placed).toMatchObject({ kind: 'set', generation: 2 });
+        const marker = (await pages().findOne({ _id: pageId }))?.accessPolicyTransition as PageAccessTransition;
+        expect(marker).toMatchObject({ kind: 'visibility' });
+
+        // A clear of another kind is not this marker's.
+        expect(await clearPageAccessTransition(crowi, { pageId, marker, targetDigest: TARGET, kind: 'pointer', mode: 'never-applied' })).toEqual({
+          kind: 'marker-conflict',
+        });
+        // A visibility final names only grant and the listed users.
+        await expect(
+          clearPageAccessTransition(crowi, {
+            pageId,
+            marker,
+            targetDigest: TARGET,
+            kind: 'visibility',
+            mode: 'applied',
+            final: { grant: 4, path: '/elsewhere' },
+          }),
+        ).rejects.toBeInstanceOf(PageTransitionInputError);
+        // Before the domain write the applied clear matches nothing; after it, it clears and moves to N+2.
+        const final = { grant: 4, grantedUsers: [owner] };
+        expect(await clearPageAccessTransition(crowi, { pageId, marker, targetDigest: TARGET, kind: 'visibility', mode: 'applied', final })).toEqual({
+          kind: 'zero-match',
+        });
+        await pages().updateOne({ _id: pageId }, { $set: { grant: 4, grantedUsers: [owner] } });
+        expect(await clearPageAccessTransition(crowi, { pageId, marker, targetDigest: TARGET, kind: 'visibility', mode: 'applied', final })).toEqual({
+          kind: 'cleared',
+        });
+        expect(await pages().findOne({ _id: pageId })).toMatchObject({ accessPolicyTransition: null, accessGeneration: 3, grant: 4 });
+
+        // A finished operation's marker: at the final it is cleared as applied, at the source as never applied.
+        const intent: PageTransitionIntent = { kind: 'visibility', targetDigest: TARGET, target: final, region: { kind: 'pages', pageIds: [] } };
+        for (const [label, applied] of [
+          ['applied', true],
+          ['never-applied', false],
+        ] as const) {
+          const repaired = await seedPage({ grant: 2, creator: owner, grantedUsers: [owner, reader], revision: newId() });
+          const repairedSource = { ...source, path: (await pages().findOne({ _id: repaired }))?.path as string };
+          const finishedId = newId();
+          expect(
+            await setPageAccessTransitionFromSource(crowi, {
+              operationId: finishedId,
+              kind: 'visibility',
+              targetDigest: TARGET,
+              pageId: repaired,
+              source: repairedSource,
+            }),
+          ).toMatchObject({ kind: 'set' });
+          if (applied) await pages().updateOne({ _id: repaired }, { $set: { grant: 4, grantedUsers: [owner] } });
+          const evidence = await evaluator.loadRawPageVersionEvidence(crowi, repaired);
+          if (!evidence) throw new Error('setup: the Page must be readable');
+          const result = await repairTerminalPageTransition(crowi, {
+            operationId: finishedId,
+            intent: { ...intent, region: { kind: 'pages', pageIds: [hexOf(repaired)] } },
+            evidence,
+            ports: createRecordingPorts().ports,
+          });
+          expect({ label, result }).toEqual({ label, result: { kind: 'cleared', mode: label } });
+          expect(await pages().findOne({ _id: repaired })).toMatchObject({ accessPolicyTransition: null, accessGeneration: 3, grant: applied ? 4 : 2 });
+        }
+      });
+    });
+  });
+
   describe('the marker and its fence', () => {
     it('keeps Page fences immutable across operation lease reclaim', async () => {
       const pageId = await seedPage();
@@ -183,7 +275,7 @@ describe('page transition', () => {
     });
 
     it('uses Page-only transitions while policy and actor operations remain marker-free', async () => {
-      expect(Object.keys(PAGE_TRANSITION_OVERWRITES).sort()).toEqual(['hierarchy', 'lifecycle', 'pointer']);
+      expect(Object.keys(PAGE_TRANSITION_OVERWRITES).sort()).toEqual(['hierarchy', 'lifecycle', 'pointer', 'visibility']);
       // Only a Page transition intent is readable as one; a policy or an actor operation has no such shape.
       for (const kind of ['policy', 'actor', 'claim', 'role']) {
         expect(

@@ -7,6 +7,7 @@ import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { acquirePageWriteSite } from 'src/models/page-write-site';
 import type { PageVersionEvidence } from 'src/service/page-authorization-evaluator';
+import type { PageContentWriteContext } from 'src/service/page-authorization-write';
 import { PAGE_CONTENT_COMMAND_PROFILES, type PageContentCommandId } from './page-write-registry';
 import * as gateway from './protected-page-write';
 import {
@@ -163,3 +164,27 @@ export type OutcomeIsClosed = Expect<Equal<RevisionStageBoundaryOutcome['kind'],
 // A bare revision id is not evidence, so it cannot stand in for it.
 // @ts-expect-error an id is not raw evidence
 export const bare: RevisionEvidence = id;
+
+// Case: W-1/W-4 の opaque base と accessor、context variant、caller が作った epoch の型拒否
+
+// The accessor answers read-only evidence for an opaque base; nothing else is a base.
+export type AccessorReturnsEvidence = Expect<Equal<ReturnType<typeof gateway.getProtectedPageWriteBaseEvidence>, Readonly<PageVersionEvidence>>>;
+// @ts-expect-error evidence is not a base
+gateway.getProtectedPageWriteBaseEvidence({} as PageVersionEvidence);
+// The maintenance begin hands out the same opaque base type; it takes no actor.
+type MaintenanceBegun = Extract<Awaited<ReturnType<typeof gateway.beginMaintenancePageWrite>>, { kind: 'ok' }>;
+export type MaintenanceBaseIsOpaque = Expect<Equal<MaintenanceBegun['base'], ProtectedWriteBaseEvidence>>;
+export type MaintenanceBeginTakesNoActor = Expect<Equal<Parameters<typeof gateway.beginMaintenancePageWrite>, [Crowi, Types.ObjectId]>>;
+// A content write names whose write it is: exactly the user, maintenance and creation variants.
+export type ContextVariants = Expect<Equal<PageContentWriteContext['kind'], 'user' | 'maintenance' | 'creation'>>;
+// @ts-expect-error no other variant exists
+export const otherContext: PageContentWriteContext['kind'] = 'system';
+// The maintenance rewrite builds its set from the base too: a caller-made epoch is refused for it as for any lifecycle owner.
+export const maintenanceCommit: CommitInput = { validation, command: 'maintenance-rewrite', commandSet: owner, write };
+export const maintenanceForgedEpoch: CommitInput = {
+  validation,
+  command: 'maintenance-rewrite',
+  // @ts-expect-error an epoch written by the caller is a plain number
+  commandSet: { ...owner, collabLifecycleVersion: 7 },
+  write,
+};

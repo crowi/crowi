@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import { STATUS_DELETED, STATUS_PUBLISHED, STATUS_RENAMING } from 'src/models/page';
 import { crowi, Fixture } from 'src/test/setup';
 import { restorePageCommand, resumeRestoreCommand } from './restore';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0021 Phase 2c-2a — restore from the trash as a command.
@@ -42,7 +43,7 @@ describe('service/page-history/commands/restore (RFC-0021 Phase 2c-2a)', () => {
       grantedUsers: [user._id],
     });
     const revision = await Revision.prepareRevision(page, 'body', user, { format: 'markdown' });
-    await Page.pushRevision(page, revision, user);
+    await pushRevisionForTest(page, revision, user);
     await Page.updateOne({ _id: page._id }, { $set: { path: Page.getDeletedPageName(originalPath), status: STATUS_DELETED } });
     return Page.findById(page._id);
   }
@@ -213,7 +214,7 @@ describe('service/page-history/commands/restore (RFC-0021 Phase 2c-2a)', () => {
         grantedUsers: [user._id],
       });
       const revision = await Revision.prepareRevision(page, '<html></html>', user, { contentType: 'artifact' });
-      await Page.pushRevision(page, revision, user);
+      await pushRevisionForTest(page, revision, user);
       await Page.updateOne({ _id: page._id }, { $set: { path: Page.getDeletedPageName(originalPath), status: STATUS_DELETED } });
       return Page.findById(page._id);
     }

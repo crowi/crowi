@@ -1,14 +1,13 @@
 import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { nullOrValue, type RawFieldEvidence } from 'src/models/access-components';
-import { AuthorizationModelOperationalError, sameIdOrValue } from 'src/models/authorization-model-support';
+import { AuthorizationModelOperationalError, sameIdOrValue, sameObjectIdList, sha256Hex } from 'src/models/authorization-model-support';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { readCurrentPolicy } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
 import { readActiveRoles } from 'src/models/role';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
-import { PAGE_CONTENT_COMMAND_PROFILES, type PageContentCommandId } from './page-write-registry';
 import {
   type AccessVector,
   type AuthorizationPageSnapshot,
@@ -20,22 +19,25 @@ import {
 import {
   decisionEvidenceKey,
   loadRawPageVersionEvidence,
+  loadRawPageWriteSnapshot,
   PageEvidenceMalformedError,
   type PageVersionEvidence,
+  type RawPageWriteSnapshot,
   readActiveUserPrimary,
   readRequestAuthority,
 } from '../page-authorization-evaluator';
+import { PAGE_CONTENT_COMMAND_PROFILES, PAGE_CREATION_SEED_PROFILE, type PageContentCommandId } from './page-write-registry';
 
 /**
- * The write protocol later phases attach their Page writers to: begin from one snapshot of the Page,
+ * The write protocol every Page content writer goes through: begin from one snapshot of the Page,
  * re-check every remote authorization owner and the Page itself immediately before the write, build a
  * filter that pins everything the decision rested on, and issue exactly one conditional update.
  *
- * Nothing calls this in this release. `Page.pushRevision` keeps its `{ _id }`-only update (and its
- * last-writer-wins behaviour) until the owner leaf activates the base-pinned compare-and-set, Revision
- * staging and reader reachability together as one arm; activating any one of them alone would let a
- * losing writer's Revision become readable, or make a conflict nobody can act on. This module defines the
- * primitives, their types and the closed outcomes, and the activation check that refuses a partial arm.
+ * Three kinds of attempt share one opaque base: a user write (decided for an actor at a level), a
+ * maintenance write (a migration or a URL replacement: no actor is authorized, but the same Page-local
+ * state is pinned), and the seed of a Page that was just inserted (pinned to the identity of the insert).
+ * The base-pinned compare-and-set runs in every mode; Revision staging and its publish are switched on with
+ * the `revision-staging` arm, and this module also holds the check that refuses a partial writer arm.
  *
  * The residual window is stated, not hidden: the Page-local fields are pinned by the update itself, but
  * the policy, the actor's snapshot, the Roles, the User and the authority version live in other
@@ -60,24 +62,54 @@ declare const protectedWriteBaseBrand: unique symbol;
  */
 export type ProtectedWriteBaseEvidence = { readonly [protectedWriteBaseBrand]: true };
 
+export type ProtectedWriteBaseKind = 'user' | 'maintenance' | 'creation';
+
+/** The fields an inserted Page was created with; its seed is pinned to exactly these. */
+export type CreationRowIdentity = Readonly<{
+  pageId: Types.ObjectId;
+  path: string;
+  creator: Types.ObjectId | null;
+  status: string | null;
+  grant: number | null;
+  grantedUsers: readonly Types.ObjectId[];
+  redirectTo: string | null;
+  collabLifecycleVersion: number;
+}>;
+
 interface BaseState {
+  kind: ProtectedWriteBaseKind;
   pageId: Types.ObjectId;
   revision: RawFieldEvidence<Types.ObjectId | null>;
   currentRevision: RawFieldEvidence<Types.ObjectId | null>;
   path: RawFieldEvidence<string | null>;
   collabLifecycleVersion: RawFieldEvidence<number | null>;
+  evidence: Readonly<PageVersionEvidence>;
+  projection: Readonly<Record<string, unknown>>;
+  pendingHistoryEntry: unknown;
+  creation: CreationRowIdentity | null;
 }
 
 const bases = new WeakMap<object, BaseState>();
 
-function mintBase(evidence: PageVersionEvidence): ProtectedWriteBaseEvidence {
+const freezeEvidence = (evidence: PageVersionEvidence): Readonly<PageVersionEvidence> => {
+  Object.freeze(evidence.raw);
+  return Object.freeze(evidence);
+};
+
+function mintBase(kind: ProtectedWriteBaseKind, snapshot: RawPageWriteSnapshot, creation: CreationRowIdentity | null = null): ProtectedWriteBaseEvidence {
+  const evidence = freezeEvidence(snapshot.evidence);
   const base = Object.freeze({}) as ProtectedWriteBaseEvidence;
   bases.set(base, {
+    kind,
     pageId: evidence.pageId,
     revision: evidence.raw.revision,
     currentRevision: evidence.raw.currentRevision,
     path: evidence.raw.path,
     collabLifecycleVersion: evidence.raw.collabLifecycleVersion,
+    evidence,
+    projection: snapshot.projection,
+    pendingHistoryEntry: snapshot.pendingHistoryEntry,
+    creation,
   });
   return base;
 }
@@ -86,6 +118,74 @@ function baseState(base: ProtectedWriteBaseEvidence): BaseState {
   const state = bases.get(base);
   if (!state) throw new ProtectedPageWriteInputError();
   return state;
+}
+
+/**
+ * The Page version evidence the attempt began from — the very object the begin read produced, frozen. Nothing
+ * re-reads the Page or rebuilds evidence here: a reachability check or a content-type lookup of this attempt
+ * uses exactly the snapshot the write is pinned to. Only an authentic base answers.
+ */
+export function getProtectedPageWriteBaseEvidence(base: ProtectedWriteBaseEvidence): Readonly<PageVersionEvidence> {
+  return baseState(base).evidence;
+}
+
+/** What kind of attempt the base belongs to. */
+export function getProtectedPageWriteBaseKind(base: ProtectedWriteBaseEvidence): ProtectedWriteBaseKind {
+  return baseState(base).kind;
+}
+
+const copyProjection = (value: unknown): unknown => {
+  if (value instanceof Date) return new Date(value.getTime());
+  if (Array.isArray(value)) return Object.freeze(value.map(copyProjection));
+  if (typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, copyProjection(inner)])));
+  }
+  return value;
+};
+
+/**
+ * The response fields of the row the attempt began from, as a fresh frozen copy. A committed write builds its
+ * response from this, the command set it sent and the Revision it saved — never from a read after the write.
+ */
+export function getProtectedPageWriteResponseBase(base: ProtectedWriteBaseEvidence): Readonly<Record<string, unknown>> {
+  return copyProjection(baseState(base).projection) as Readonly<Record<string, unknown>>;
+}
+
+/** The history outbox slot as the begin read saw it; a content save checks it before anything is persisted. */
+export function getProtectedPageWritePendingHistoryEntry(base: ProtectedWriteBaseEvidence): unknown {
+  return baseState(base).pendingHistoryEntry;
+}
+
+/** The insert identity a creation base was opened for. */
+export function getCreationRowIdentity(base: ProtectedWriteBaseEvidence): CreationRowIdentity {
+  const state = baseState(base);
+  if (state.kind !== 'creation' || !state.creation) throw new ProtectedPageWriteInputError();
+  return state.creation;
+}
+
+/**
+ * The digest a staged Revision of this attempt carries. A user write digests the actor's access vector; a
+ * maintenance or creation write has no actor vector and digests its kind and the base it was derived from, so
+ * a system write never carries a forged user vector.
+ */
+export function revisionStageDigest(base: ProtectedWriteBaseEvidence, expectedVector: AccessVector | null): string {
+  const state = baseState(base);
+  if (state.kind === 'user') {
+    if (!expectedVector) throw new ProtectedPageWriteInputError();
+    return sha256Hex(JSON.stringify(serializeAccessVectorV1(expectedVector)));
+  }
+  const raw = (evidence: RawFieldEvidence<unknown>) => (evidence.present ? [true, evidence.value === null ? null : String(evidence.value)] : [false]);
+  return sha256Hex(
+    JSON.stringify([
+      'system-stage-v1',
+      state.kind,
+      objectIdHex(state.pageId),
+      raw(state.revision),
+      raw(state.currentRevision),
+      raw(state.path),
+      raw(state.collabLifecycleVersion),
+    ]),
+  );
 }
 
 /** An argument this module did not create (a base built by hand, a command that does not exist). */
@@ -160,6 +260,29 @@ async function loadEvidence(crowi: Crowi, pageId: Types.ObjectId): Promise<PageV
   }
 }
 
+async function loadSnapshot(crowi: Crowi, pageId: Types.ObjectId): Promise<RawPageWriteSnapshot | null | 'malformed'> {
+  try {
+    return await loadRawPageWriteSnapshot(crowi, pageId);
+  } catch (err) {
+    if (err instanceof PageEvidenceMalformedError) return 'malformed';
+    throw err;
+  }
+}
+
+const pageInputOf = (evidence: PageVersionEvidence): ProtectedWritePageInput =>
+  Object.freeze({
+    pageId: evidence.pageId,
+    path: evidence.path,
+    revision: evidence.revision,
+    currentRevision: evidence.currentRevision,
+    collabLifecycleVersion: evidence.collabLifecycleVersion,
+    redirectTo: evidence.redirectTo,
+    status: evidence.status,
+    creator: evidence.creator,
+    grant: evidence.grant,
+    grantedUsers: evidence.grantedUsers,
+  });
+
 /**
  * Take the ONE snapshot a protected write derives from. The Page is read once, through the evidence
  * loader, from the primary; the read-only Page input, the base and the actor's active vector all come from
@@ -167,9 +290,10 @@ async function loadEvidence(crowi: Crowi, pageId: Types.ObjectId): Promise<PageV
  * from nothing loaded afterwards.
  */
 export async function beginProtectedPageWrite(crowi: Crowi, input: BeginProtectedPageWriteInput): Promise<BeginProtectedPageWriteResult> {
-  const evidence = await loadEvidence(crowi, input.pageId);
-  if (evidence === null) return { kind: 'not-found' };
-  if (evidence === 'malformed') return { kind: 'denied', decision: 'deny-hidden' };
+  const raw = await loadSnapshot(crowi, input.pageId);
+  if (raw === null) return { kind: 'not-found' };
+  if (raw === 'malformed') return { kind: 'denied', decision: 'deny-hidden' };
+  const evidence = raw.evidence;
 
   const service = getPageAuthorizationService(crowi);
   const snapshot = toSnapshot(evidence);
@@ -182,23 +306,7 @@ export async function beginProtectedPageWrite(crowi: Crowi, input: BeginProtecte
   const decision = await service.decide(snapshot, resolved.context, input.requiredLevel);
   if (decision !== 'allow') return { kind: 'denied', decision };
 
-  return {
-    kind: 'ok',
-    page: Object.freeze({
-      pageId: evidence.pageId,
-      path: evidence.path,
-      revision: evidence.revision,
-      currentRevision: evidence.currentRevision,
-      collabLifecycleVersion: evidence.collabLifecycleVersion,
-      redirectTo: evidence.redirectTo,
-      status: evidence.status,
-      creator: evidence.creator,
-      grant: evidence.grant,
-      grantedUsers: evidence.grantedUsers,
-    }),
-    expectedVector: probed.vector,
-    base: mintBase(evidence),
-  };
+  return { kind: 'ok', page: pageInputOf(evidence), expectedVector: probed.vector, base: mintBase('user', raw) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -220,10 +328,28 @@ export function protectedPageWritePredicate(
   base: ProtectedWriteBaseEvidence,
   expectedVector: AccessVector,
 ): Record<string, unknown> {
+  return pageWritePredicate(finalEvidence, base, expectedVector.pageId, expectedVector.authorityMode === 'legacy');
+}
+
+/**
+ * The same filter for a system write: there is no actor vector, so the Page-local permission fields are pinned
+ * as the final read shows them in every authority — a maintenance rewrite must not land on a Page whose
+ * visibility moved under it any more than a user write may.
+ */
+function maintenancePageWritePredicate(finalEvidence: PageVersionEvidence, base: ProtectedWriteBaseEvidence): Record<string, unknown> {
+  return pageWritePredicate(finalEvidence, base, finalEvidence.pageId, true);
+}
+
+function pageWritePredicate(
+  finalEvidence: PageVersionEvidence,
+  base: ProtectedWriteBaseEvidence,
+  pageId: Types.ObjectId,
+  pinLegacyAcl: boolean,
+): Record<string, unknown> {
   const from = baseState(base);
   const raw = finalEvidence.raw;
   const predicate: Record<string, unknown> = {
-    _id: expectedVector.pageId,
+    _id: pageId,
     redirectTo: null,
     effectiveAccessPolicyId: nullOrValue(raw.effectiveAccessPolicyId),
     accessGeneration: raw.accessGeneration.present && typeof raw.accessGeneration.value === 'number' ? raw.accessGeneration.value : { $exists: false },
@@ -236,7 +362,7 @@ export function protectedPageWritePredicate(
     status: nullOrValue(raw.status as RawFieldEvidence<string | null>),
     creator: nullOrValue(raw.creator),
   };
-  if (expectedVector.authorityMode === 'legacy') {
+  if (pinLegacyAcl) {
     predicate.grant = nullOrValue(raw.grant as RawFieldEvidence<number | null>);
     predicate.grantedUsers = raw.grantedUsers.present ? [...raw.grantedUsers.value] : { $exists: false };
   }
@@ -300,6 +426,7 @@ const sameVector = (a: AccessVector, b: AccessVector): boolean => JSON.stringify
 export async function revalidateProtectedPageWrite(crowi: Crowi, input: RevalidateProtectedPageWriteInput): Promise<ProtectedPageWriteValidation> {
   const service = getPageAuthorizationService(crowi);
   const base = baseState(input.base);
+  if (base.kind !== 'user' || !base.pageId.equals(input.pageId)) throw new ProtectedPageWriteInputError();
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const decided = await loadEvidence(crowi, input.pageId);
@@ -325,17 +452,190 @@ export async function revalidateProtectedPageWrite(crowi: Crowi, input: Revalida
     if (probed.kind !== 'versioned') return { kind: 'denied', decision: 'deny-hidden' };
     if (!sameVector(probed.vector, input.expectedVector)) return { kind: 'conflict', reason: 'access-vector-changed' };
 
-    const baseDrifted =
-      !sameRaw(final.raw.revision, base.revision) ||
-      !sameRaw(final.raw.currentRevision, base.currentRevision) ||
-      !sameRaw(final.raw.path, base.path) ||
-      !sameRaw(final.raw.collabLifecycleVersion, base.collabLifecycleVersion);
-    if (baseDrifted || final.redirectTo !== null || final.historyTransition !== null || final.accessPolicyTransition !== null) {
-      return { kind: 'conflict', reason: 'content-base-changed' };
-    }
+    if (contentBaseMoved(final, base)) return { kind: 'conflict', reason: 'content-base-changed' };
     return { kind: 'ok', predicate: protectedPageWritePredicate(final, input.base, input.expectedVector), pageEvidence: final, base: input.base };
   }
   throw new AuthorizationUnstableError();
+}
+
+/** Whether the Page moved off the content base, became a redirect stub, or is held by a transition. */
+function contentBaseMoved(final: PageVersionEvidence, base: BaseState): boolean {
+  const baseDrifted =
+    !sameRaw(final.raw.revision, base.revision) ||
+    !sameRaw(final.raw.currentRevision, base.currentRevision) ||
+    !sameRaw(final.raw.path, base.path) ||
+    !sameRaw(final.raw.collabLifecycleVersion, base.collabLifecycleVersion);
+  return baseDrifted || final.redirectTo !== null || final.historyTransition !== null || final.accessPolicyTransition !== null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Maintenance writes
+// ---------------------------------------------------------------------------------------------
+
+export type BeginMaintenancePageWriteResult =
+  | { kind: 'ok'; page: ProtectedWritePageInput; base: ProtectedWriteBaseEvidence }
+  | { kind: 'not-found' }
+  | { kind: 'malformed' };
+
+/**
+ * Begin a system rewrite of one Page. No actor is authorized — a migration or a URL replacement runs as the
+ * operator — and no actor is invented to stand in for one; the attempt is still pinned to one snapshot of the
+ * Page exactly like a user write, so it can only land on the content it was derived from.
+ */
+export async function beginMaintenancePageWrite(crowi: Crowi, pageId: Types.ObjectId): Promise<BeginMaintenancePageWriteResult> {
+  const snapshot = await loadSnapshot(crowi, pageId);
+  if (snapshot === null) return { kind: 'not-found' };
+  if (snapshot === 'malformed') return { kind: 'malformed' };
+  return { kind: 'ok', page: pageInputOf(snapshot.evidence), base: mintBase('maintenance', snapshot) };
+}
+
+/** Read the Page once more and pin the commit to the base and to its Page-local state; a moved base is a conflict, never adopted. */
+export async function revalidateMaintenancePageWrite(crowi: Crowi, base: ProtectedWriteBaseEvidence): Promise<ProtectedPageWriteValidation> {
+  const state = baseState(base);
+  if (state.kind !== 'maintenance') throw new ProtectedPageWriteInputError();
+  const final = await loadEvidence(crowi, state.pageId);
+  if (final === null || final === 'malformed') return { kind: 'conflict', reason: 'content-base-changed' };
+  if (contentBaseMoved(final, state)) return { kind: 'conflict', reason: 'content-base-changed' };
+  return { kind: 'ok', predicate: maintenancePageWritePredicate(final, base), pageEvidence: final, base };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The seed of a just-inserted Page
+// ---------------------------------------------------------------------------------------------
+
+export type BeginCreationPageWriteResult = { kind: 'ok'; base: ProtectedWriteBaseEvidence } | { kind: 'conflict' };
+
+/** Whether the row is still exactly the insert, with no content pointer and no transition. */
+function rowMatchesInsert(evidence: PageVersionEvidence, identity: CreationRowIdentity): boolean {
+  const statusMatches = evidence.status === identity.status;
+  const creatorMatches = identity.creator === null ? evidence.creator === null : evidence.creator?.equals(identity.creator) === true;
+  return (
+    evidence.pageId.equals(identity.pageId) &&
+    evidence.path === identity.path &&
+    statusMatches &&
+    creatorMatches &&
+    evidence.grant === identity.grant &&
+    sameObjectIdList(evidence.grantedUsers, identity.grantedUsers) &&
+    evidence.redirectTo === identity.redirectTo &&
+    evidence.revision === null &&
+    evidence.currentRevision === null &&
+    evidence.collabLifecycleVersion === identity.collabLifecycleVersion &&
+    evidence.historyTransition === null &&
+    evidence.accessPolicyTransition === null
+  );
+}
+
+/**
+ * Open the seed write of a Page this process just inserted. The base is the inserted row as read back: it must
+ * still be exactly the insert (same id, path, creator, status, initial visibility, redirect target and epoch)
+ * with no content pointer yet. Anything else — the row is gone, another writer seeded it, or it moved — is a
+ * conflict; the seed never adopts a fresher row.
+ */
+export async function beginCreationPageWrite(crowi: Crowi, identity: CreationRowIdentity): Promise<BeginCreationPageWriteResult> {
+  const snapshot = await loadSnapshot(crowi, identity.pageId);
+  if (snapshot === null || snapshot === 'malformed' || !rowMatchesInsert(snapshot.evidence, identity)) return { kind: 'conflict' };
+  return { kind: 'ok', base: mintBase('creation', snapshot, identity) };
+}
+
+export interface RevalidateCreationPageWriteInput {
+  base: ProtectedWriteBaseEvidence;
+  /**
+   * The creation's own authority, decided again immediately before the seed: a user creation re-checks the
+   * actor's scope, a system creation confirms its trusted context. A refusal leaves the Page unseeded.
+   */
+  reauthorize: () => Promise<boolean>;
+}
+
+export type CreationPageWriteValidation =
+  | { kind: 'ok'; predicate: Record<string, unknown>; base: ProtectedWriteBaseEvidence }
+  | { kind: 'denied' }
+  | { kind: 'conflict'; reason: 'content-base-changed' };
+
+/**
+ * The seed's filter pins the insert identity — id, path, creator, status, initial visibility, the policy pointer
+ * and generation the row carries, both content pointers unset, the epoch and both transitions null. A redirect
+ * stub pins the redirect target it was inserted with; every other Page pins it null.
+ */
+export async function revalidateCreationPageWrite(crowi: Crowi, input: RevalidateCreationPageWriteInput): Promise<CreationPageWriteValidation> {
+  const state = baseState(input.base);
+  if (state.kind !== 'creation' || !state.creation) throw new ProtectedPageWriteInputError();
+  if (!(await input.reauthorize())) return { kind: 'denied' };
+  const final = await loadEvidence(crowi, state.pageId);
+  if (final === null || final === 'malformed' || !rowMatchesInsert(final, state.creation)) return { kind: 'conflict', reason: 'content-base-changed' };
+  const identity = state.creation;
+  const raw = final.raw;
+  const predicate: Record<string, unknown> = {
+    _id: identity.pageId,
+    path: identity.path,
+    creator: identity.creator,
+    status: identity.status,
+    grant: identity.grant,
+    // An empty identity list also stands for a row that never had the field; the filter pins what the row holds.
+    grantedUsers: raw.grantedUsers.present ? [...identity.grantedUsers] : { $exists: false },
+    redirectTo: identity.redirectTo,
+    effectiveAccessPolicyId: nullOrValue(raw.effectiveAccessPolicyId),
+    accessGeneration: raw.accessGeneration.present && typeof raw.accessGeneration.value === 'number' ? raw.accessGeneration.value : { $exists: false },
+    revision: null,
+    currentRevision: null,
+    collabLifecycleVersion: exactWithPresence(raw.collabLifecycleVersion),
+    historyTransition: null,
+    accessPolicyTransition: null,
+  };
+  return { kind: 'ok', predicate, base: input.base };
+}
+
+/** What a seed sets: the first content pointer and the initial visibility fixed at insert, plus the initial timestamps. */
+export type CreationSeedCommandSet = Readonly<{
+  revision: Types.ObjectId;
+  contentType: 'markdown' | 'artifact';
+  grant: number | null;
+  grantedUsers: readonly Types.ObjectId[];
+  lastUpdateUser: Types.ObjectId | null;
+  updatedAt: Date;
+}>;
+
+/** The seed of a creation base. Its visibility comes from the insert identity, never from the caller. */
+export function buildCreationSeedCommandSet(
+  base: ProtectedWriteBaseEvidence,
+  input: { revisionId: Types.ObjectId; contentType: 'markdown' | 'artifact'; actorId: Types.ObjectId | null; updatedAt: Date },
+): CreationSeedCommandSet {
+  const identity = getCreationRowIdentity(base);
+  return Object.freeze({
+    revision: input.revisionId,
+    contentType: input.contentType,
+    grant: identity.grant,
+    grantedUsers: Object.freeze([...identity.grantedUsers]),
+    lastUpdateUser: input.actorId,
+    updatedAt: input.updatedAt,
+  });
+}
+
+export interface CommitCreationPageSeedInput {
+  validation: Extract<CreationPageWriteValidation, { kind: 'ok' }>;
+  commandSet: CreationSeedCommandSet;
+  write: (filter: Record<string, unknown>, update: { $set: Record<string, unknown> }) => Promise<{ matchedCount: number }>;
+}
+
+/**
+ * Write the seed once. The set must be exactly the seed profile's keys and carry the insert's own visibility —
+ * a seed cannot be used to change who may read the Page. Zero matches is the conflict; a driver failure is the
+ * sanitized operational error.
+ */
+export async function commitCreationPageSeed(_crowi: Crowi, input: CommitCreationPageSeedInput): Promise<void> {
+  const identity = getCreationRowIdentity(input.validation.base);
+  const keys = Object.keys(input.commandSet).sort();
+  const expected = [...PAGE_CREATION_SEED_PROFILE].sort();
+  if (keys.length !== expected.length || !expected.every((key, i) => key === keys[i])) throw new ProtectedPageWriteInputError();
+  if (input.commandSet.grant !== identity.grant || !sameObjectIdList(input.commandSet.grantedUsers, identity.grantedUsers))
+    throw new ProtectedPageWriteInputError();
+
+  let matched: number;
+  try {
+    matched = (await input.write(input.validation.predicate, { $set: { ...input.commandSet, grantedUsers: [...input.commandSet.grantedUsers] } })).matchedCount;
+  } catch {
+    throw new AuthorizationModelOperationalError('protected-page-write');
+  }
+  if (matched === 0) throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -426,9 +726,17 @@ export interface CommitProtectedPageUpdateInput {
  * reported without the filter; a match with no modification is success; a driver failure is a separate,
  * sanitized error and is never turned into a conflict.
  */
+/** Which kind of attempt each content command may commit: a direct push is a user's, a maintenance rewrite is the operator's. */
+const COMMAND_BASE_KINDS: Readonly<Record<PageContentCommandId, readonly ProtectedWriteBaseKind[]>> = {
+  'push-revision': ['user'],
+  'update-page': ['user', 'maintenance'],
+  'maintenance-rewrite': ['maintenance'],
+};
+
 export async function commitProtectedPageUpdate(_crowi: Crowi, input: CommitProtectedPageUpdateInput): Promise<void> {
   const profile = PAGE_CONTENT_COMMAND_PROFILES[input.command];
   if (!profile) throw new ProtectedPageWriteInputError();
+  if (!COMMAND_BASE_KINDS[input.command].includes(baseState(input.validation.base).kind)) throw new ProtectedPageWriteInputError();
   const keys = Object.keys(input.commandSet).sort();
   const withTimestamps = [...profile.always, ...profile.timestamped].sort();
   const withoutTimestamps = [...profile.always].sort();

@@ -84,6 +84,7 @@ describe('events/mention-dispatch (RFC-0002 Phase 8)', () => {
         {
           _id: new ObjectId(),
           path,
+          page: page._id,
           body: ' ',
           author: args.authorId,
           createdAt: new Date(Date.now() - 60_000),
@@ -95,6 +96,7 @@ describe('events/mention-dispatch (RFC-0002 Phase 8)', () => {
       {
         _id: new ObjectId(),
         path,
+        page: page._id,
         body: ' ',
         author: args.authorId,
         createdAt: new Date(),

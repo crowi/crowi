@@ -2,6 +2,7 @@ import mongoose, { Types } from 'mongoose';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import request from 'supertest';
+import { getProtectedPageWriteBaseEvidence } from 'src/service/page-access/protected-page-write';
 
 /**
  * RFC-0004 Phase 3 — drafts endpoints
@@ -302,11 +303,12 @@ describe('Routes /api/pages/drafts (Hono draft)', () => {
         const Backlink = crowi.model('Backlink');
 
         let seededPageId: string | undefined;
-        const spy = jest.spyOn(Page, 'pushRevision').mockImplementationOnce(async (pageData) => {
-          seededPageId = pageData._id.toString();
-          await Watcher.upsertWatcher(aliceId, 'Page', pageData._id, Watcher.STATUS_WATCH);
-          await Backlink.create({ page: pageData._id, fromPage: new Types.ObjectId(), fromRevision: new Types.ObjectId() }); // inbound
-          await Backlink.create({ page: new Types.ObjectId(), fromPage: pageData._id, fromRevision: new Types.ObjectId() }); // outbound
+        const spy = jest.spyOn(Page, 'pushRevision').mockImplementationOnce(async (context) => {
+          const seededId = getProtectedPageWriteBaseEvidence(context.base).pageId;
+          seededPageId = seededId.toString();
+          await Watcher.upsertWatcher(aliceId, 'Page', seededId, Watcher.STATUS_WATCH);
+          await Backlink.create({ page: seededId, fromPage: new Types.ObjectId(), fromRevision: new Types.ObjectId() }); // inbound
+          await Backlink.create({ page: new Types.ObjectId(), fromPage: seededId, fromRevision: new Types.ObjectId() }); // outbound
           throw new Error('pushRevision boom with relation residue');
         });
 
@@ -332,11 +334,12 @@ describe('Routes /api/pages/drafts (Hono draft)', () => {
         const Backlink = crowi.model('Backlink');
 
         let seededPageId: string | undefined;
-        const pushRevisionSpy = jest.spyOn(Page, 'pushRevision').mockImplementationOnce(async (pageData) => {
-          seededPageId = pageData._id.toString();
-          await Watcher.upsertWatcher(aliceId, 'Page', pageData._id, Watcher.STATUS_WATCH);
-          await Backlink.create({ page: pageData._id, fromPage: new Types.ObjectId(), fromRevision: new Types.ObjectId() }); // inbound
-          await Backlink.create({ page: new Types.ObjectId(), fromPage: pageData._id, fromRevision: new Types.ObjectId() }); // outbound
+        const pushRevisionSpy = jest.spyOn(Page, 'pushRevision').mockImplementationOnce(async (context) => {
+          const seededId = getProtectedPageWriteBaseEvidence(context.base).pageId;
+          seededPageId = seededId.toString();
+          await Watcher.upsertWatcher(aliceId, 'Page', seededId, Watcher.STATUS_WATCH);
+          await Backlink.create({ page: seededId, fromPage: new Types.ObjectId(), fromRevision: new Types.ObjectId() }); // inbound
+          await Backlink.create({ page: new Types.ObjectId(), fromPage: seededId, fromRevision: new Types.ObjectId() }); // outbound
           throw new Error('pushRevision boom with relation residue');
         });
         const backlinkSpy = jest.spyOn(Backlink, 'removeByPageIdForHardDelete').mockRejectedValueOnce(new Error('MARKER_BACKLINK_CLEANUP_FAILURE'));
@@ -427,6 +430,52 @@ describe('Routes /api/pages/drafts (Hono draft)', () => {
         const paths = await listed();
         expect(paths).toContain(`${PATH_PREFIX}l5-d43-plain`);
         expect(paths).not.toContain(`${PATH_PREFIX}l5-d43-marked`);
+      });
+    });
+  });
+
+  describe('draft levels and seed outcomes (RFC-0026 mutation leaf)', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    describe('M-8 の作者取消、非作者拒否、W-3 のoccupied path/seed失敗/結果不明の非削除', () => {
+      it('lets only the author cancel, refuses an occupied path, removes a draft whose seed did not land, and never removes one whose seed may have landed', async () => {
+        const Page = crowi.model('Page');
+        const path = `${PATH_PREFIX}levels-cancel`;
+        const created = await request(app).post('/api/pages/drafts').set(authHeaders(aliceToken)).send({ path });
+        expect(created.status).toBe(201);
+        const pageId = created.body.pageId as string;
+        // Another user cannot cancel it (and learns nothing); the author can, even though only they could read it.
+        expect((await request(app).delete(`/api/pages/drafts/${pageId}`).set(authHeaders(bobToken))).status).toBe(404);
+        expect(await Page.countDocuments({ _id: pageId })).toBe(1);
+        expect((await request(app).delete(`/api/pages/drafts/${pageId}`).set(authHeaders(aliceToken))).status).toBe(200);
+        expect(await Page.countDocuments({ _id: pageId })).toBe(0);
+
+        // An occupied path is refused before any insert.
+        const occupied = await createPublishedPage(aliceToken, 'levels-occupied');
+        const occupiedPath = (await Page.findById(occupied))?.path;
+        const before = await Page.countDocuments({ path: occupiedPath });
+        const refused = await request(app).post('/api/pages/drafts').set(authHeaders(bobToken)).send({ path: occupiedPath });
+        expect([400, 409]).toContain(refused.status);
+        expect(await Page.countDocuments({ path: occupiedPath })).toBe(before);
+
+        // The seed write matches nothing: the draft did not seed and is removed.
+        const protectedWrite = await import('src/service/page-access/protected-page-write');
+        jest
+          .spyOn(protectedWrite, 'commitCreationPageSeed')
+          .mockRejectedValueOnce(new protectedWrite.ProtectedPageWriteConflictError({ code: 'page-write-conflict' }));
+        const failedPath = `${PATH_PREFIX}levels-seed-failed`;
+        expect((await request(app).post('/api/pages/drafts').set(authHeaders(aliceToken)).send({ path: failedPath })).status).toBe(400);
+        expect(await Page.countDocuments({ path: failedPath })).toBe(0);
+        jest.restoreAllMocks();
+
+        // The seed's outcome could not be judged: the draft is kept, never deleted to compensate.
+        const write = await import('src/service/page-authorization-write');
+        jest.spyOn(protectedWrite, 'commitCreationPageSeed').mockRejectedValueOnce(new write.PageWriteIndeterminateError());
+        const unknownPath = `${PATH_PREFIX}levels-seed-unknown`;
+        expect((await request(app).post('/api/pages/drafts').set(authHeaders(aliceToken)).send({ path: unknownPath })).status).toBe(400);
+        expect(await Page.countDocuments({ path: unknownPath })).toBe(1);
       });
     });
   });
@@ -624,7 +673,7 @@ describe('Routes /api/pages/drafts (Hono draft)', () => {
       jest.restoreAllMocks();
     });
 
-    it('compensates a draft seed target missing error by removing the Page', async () => {
+    it('compensates a draft seed whose pointer write matched nothing by removing the Page', async () => {
       const Page = crowi.model('Page');
       const Revision = crowi.model('Revision');
       const path = `${PATH_PREFIX}seed-target-missing`;
@@ -640,7 +689,7 @@ describe('Routes /api/pages/drafts (Hono draft)', () => {
       const res = await request(app).post('/api/pages/drafts').set(authHeaders(aliceToken)).send({ path });
 
       expect(res.status).toBe(400);
-      expect(res.body).toEqual({ error: 'invalid_path', message: 'page write target missing' });
+      expect(res.body).toEqual({ error: 'invalid_path', message: 'Failed to create draft.' });
       // The existing compensation ran, and nothing is left behind: no Page and no orphan Revision.
       expect(removePage).toHaveBeenCalledTimes(1);
       expect(await Page.countDocuments({ path })).toBe(0);

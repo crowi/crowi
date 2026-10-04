@@ -1,6 +1,7 @@
 import { STATUS_DELETED, STATUS_PUBLISHED } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
 import { crowi } from 'src/test/setup';
+import { creationFor } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0017 Phase 1 §D1/§D7/§D8/§D9/§D10 — the `Page` model lifecycle
@@ -51,7 +52,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
   test('AC-20/AC-30: Page.rename advances the epoch in the SAME updateOne as the path write, and emits page-renamed right after (default createRedirectPage:true early-return case)', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('rename-a');
-      const page = await Page().createPage('/epoch-rename-a', 'body', user, {});
+      const page = await Page().createPage('/epoch-rename-a', 'body', user, { creation: creationFor(user) });
       expect(page.collabLifecycleVersion).toBe(0);
 
       const renamed = await Page().rename(page, '/epoch-rename-a-renamed', user, { createRedirectPage: true });
@@ -70,7 +71,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
   test('AC-30: page-renamed still emits even when the follow-up Revision.updateRevisionListByPath throws', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('rename-revision-throw');
-      const page = await Page().createPage('/epoch-rename-revision-throw', 'body', user, {});
+      const page = await Page().createPage('/epoch-rename-revision-throw', 'body', user, { creation: creationFor(user) });
       const Revision = crowi.model('Revision');
       const spy = jest.spyOn(Revision, 'updateRevisionListByPath').mockImplementationOnce(async () => {
         throw new Error('simulated revision-path rewrite failure');
@@ -98,7 +99,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
   test('AC-22/AC-25: a skip-mode rename suppresses the page-renamed prompt but STILL advances the epoch', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('rename-skip');
-      const page = await Page().createPage('/epoch-rename-skip', 'body', user, {});
+      const page = await Page().createPage('/epoch-rename-skip', 'body', user, { creation: creationFor(user) });
 
       await Page().rename(page, '/epoch-rename-skip-2', user, { invalidation: { mode: 'skip', reason: 'internal-repair' } });
       const moved = await Page().findById(page._id).exec();
@@ -111,7 +112,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
   test('AC-23/AC-24: Page.deletePage emits page-deleted + advances epoch + purges collab lineage right after the status write, surviving a later throw', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('delete-a');
-      const page = await Page().createPage('/epoch-delete-a', 'body', user, {});
+      const page = await Page().createPage('/epoch-delete-a', 'body', user, { creation: creationFor(user) });
       // Simulate a prior collab checkpoint to prove the purge.
       await Page()
         .updateOne({ _id: page._id }, { $set: { yjsState: Buffer.from([1, 2, 3]), yjsCheckpointAt: new Date() } })
@@ -164,7 +165,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
   test('AC-26: Page.completelyDeletePage emits page-deleted for the typed user-facing hard delete, deletes PageYjsUpdate rows (privacy), and emits even if later cleanup throws', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('hard-delete');
-      const page = await Page().createPage('/epoch-hard-delete', 'body', user, {});
+      const page = await Page().createPage('/epoch-hard-delete', 'body', user, { creation: creationFor(user) });
       await PageYjsUpdate().create({ pageId: page._id, payload: Buffer.from([1]), createdAt: new Date() });
 
       await Page().completelyDeletePage(page, user, { deletion: { mode: 'user_hard_delete', actor: user._id } });
@@ -181,7 +182,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
   test('AC-26: completelyDeletePage with mode:"skip" (internal revert cleanup) does not emit', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('hard-delete-skip');
-      const page = await Page().createPage('/epoch-hard-delete-skip', 'body', user, {});
+      const page = await Page().createPage('/epoch-hard-delete-skip', 'body', user, { creation: creationFor(user) });
 
       await Page().completelyDeletePage(page, user, {
         invalidation: { mode: 'skip', reason: 'revert-deleted' },
@@ -195,7 +196,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
   test('AC-27: draft cancel (Page.removePage with mode:"emit") emits page-deleted and deletes PageYjsUpdate rows (privacy)', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('draft-cancel');
-      const page = await Page().createPage('/epoch-draft-cancel', 'body', user, { grant: 1 });
+      const page = await Page().createPage('/epoch-draft-cancel', 'body', user, { creation: creationFor(user), grant: 1 });
       await PageYjsUpdate().create({ pageId: page._id, payload: Buffer.from([1]), createdAt: new Date() });
 
       await Page().removePage(page, {
@@ -213,7 +214,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
   test('AC-27: Page.removePage with explicit internal cleanup does not over-fire', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('remove-default-skip');
-      const page = await Page().createPage('/epoch-remove-default-skip', 'body', user, {});
+      const page = await Page().createPage('/epoch-remove-default-skip', 'body', user, { creation: creationFor(user) });
 
       await Page().removePage(page, { deletion: { mode: 'internal_cleanup', actor: null } });
       await Promise.resolve();
@@ -224,7 +225,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
   test('AC-27: draft-cancel invalidation fires immediately after Page deletion while later cleanup is still pending', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('draft-cancel-order');
-      const page = await Page().createPage('/epoch-draft-cancel-order', 'body', user, { grant: 1 });
+      const page = await Page().createPage('/epoch-draft-cancel-order', 'body', user, { creation: creationFor(user), grant: 1 });
       const Revision = crowi.model('Revision');
       let resolveCleanup: (() => void) | undefined;
       let markCleanupStarted: (() => void) | undefined;
@@ -261,7 +262,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
   test('AC-27: draft-cancel invalidation does not fire when Page deletion fails', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('draft-cancel-delete-failure');
-      const page = await Page().createPage('/epoch-draft-cancel-delete-failure', 'body', user, { grant: 1 });
+      const page = await Page().createPage('/epoch-draft-cancel-delete-failure', 'body', user, { creation: creationFor(user), grant: 1 });
       const deleteSpy = jest.spyOn(Page(), 'deleteOne').mockRejectedValueOnce(new Error('delete failed'));
 
       try {
@@ -284,7 +285,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
   test('AC-28/AC-29: revertDeletedPage uses skip semantics internally, advances the epoch via status flip + rename, and idempotently re-purges the collab lineage', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('revert-a');
-      const page = await Page().createPage('/epoch-revert-a', 'body', user, {});
+      const page = await Page().createPage('/epoch-revert-a', 'body', user, { creation: creationFor(user) });
       await Page().deletePage(page, user);
       invalidatePages.mockClear();
 
@@ -318,8 +319,8 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
   test('AC-31/AC-32: Page.renameTree reports successes + failures and per-descendant epoch-advances + emits (subtree rename)', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('tree-a');
-      const root = await Page().createPage('/epoch-tree-a', 'root body', user, {});
-      const child = await Page().createPage('/epoch-tree-a/child', 'child body', user, {});
+      const root = await Page().createPage('/epoch-tree-a', 'root body', user, { creation: creationFor(user) });
+      const child = await Page().createPage('/epoch-tree-a/child', 'child body', user, { creation: creationFor(user) });
 
       const pathMap = { '/epoch-tree-a': '/epoch-tree-b', '/epoch-tree-a/child': '/epoch-tree-b/child' };
       const result = await Page().renameTree(pathMap, user, { createRedirectPage: false, preserveUpdatedAt: true });
@@ -342,7 +343,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
 
   test('AC-31: renameTree does not lose a success that completes after a sibling failure', async () => {
     const user = await seedUser('tree-partial');
-    await Page().createPage('/epoch-tree-partial-a', 'a', user, {});
+    await Page().createPage('/epoch-tree-partial-a', 'a', user, { creation: creationFor(user) });
     // No page exists at '/epoch-tree-partial-missing' — Page.findPageByPath
     // inside renameTree's per-item worker throws for it, captured as a
     // failure; the sibling rename must still succeed and be reported.
@@ -369,7 +370,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
     crowi.collabAttachment = null;
     try {
       const user = await seedUser('no-attachment');
-      const page = await Page().createPage('/epoch-no-attachment', 'body', user, {});
+      const page = await Page().createPage('/epoch-no-attachment', 'body', user, { creation: creationFor(user) });
       await expect(Page().rename(page, '/epoch-no-attachment-renamed', user, {})).resolves.toBeTruthy();
       const renamed = await Page().findById(page._id).exec();
       await expect(Page().deletePage(renamed, user)).resolves.toBeTruthy();

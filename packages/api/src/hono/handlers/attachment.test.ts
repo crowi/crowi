@@ -2125,3 +2125,69 @@ describe('Routes /api attachments (Hono)', () => {
     });
   });
 });
+
+describe('Routes /api attachments — levels and reachable Revisions (RFC-0026 mutation leaf)', () => {
+  const PATH_PREFIX = '/hono-attachment-levels/';
+  const pngBuffer = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkAAIAAAoAAv/lxKUAAAAASUVORK5CYII=', 'base64');
+  let ownerToken: string;
+  let otherToken: string;
+
+  beforeAll(async () => {
+    ownerToken = (await createTestUser({ name: 'Attach Levels Owner', username: 'attachLevelsOwner', email: 'attach-levels-owner@example.com' })).accessToken;
+    otherToken = (await createTestUser({ name: 'Attach Levels Other', username: 'attachLevelsOther', email: 'attach-levels-other@example.com' })).accessToken;
+  });
+
+  afterEach(() => cleanupPathPrefix(PATH_PREFIX));
+
+  const upload = (token: string, pageId: string) =>
+    request(app)
+      .post(`/api/pages/${pageId}/attachments`)
+      .set(authHeaders(token))
+      .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+
+  describe('M-6 の blob操作前edit、R-B/C の latest/usage、orphanをmetadata/listから除外', () => {
+    it('decides edit before touching the blob store, reads the latest body by the pointer and keeps orphan staged Revisions out of usage', async () => {
+      const Attachment = crowi.model('Attachment');
+      const Revision = crowi.model('Revision');
+      const Page = crowi.model('Page');
+      const privatePage = await createPageViaApi(ownerToken, `${PATH_PREFIX}private`, '# p', 4);
+      // No edit: refused before any upload reaches the store, and no Attachment row appears.
+      const driver = crowi.getPlugins().active.storage;
+      const storeWrites = jest.spyOn(driver, 'put');
+      const storeDeletes = jest.spyOn(driver, 'delete');
+      const refused = await upload(otherToken, privatePage._id);
+      expect([403, 404]).toContain(refused.status);
+      expect(await Attachment.countDocuments({ page: new Types.ObjectId(privatePage._id) })).toBe(0);
+      expect(storeWrites).not.toHaveBeenCalled();
+      // The owner's upload works; another user cannot remove it.
+      const uploaded = await upload(ownerToken, privatePage._id);
+      expect(uploaded.status).toBe(200);
+      const attachmentId = uploaded.body.attachment._id as string;
+      storeDeletes.mockClear();
+      expect([403, 404]).toContain((await request(app).delete(`/api/attachments/${attachmentId}`).set(authHeaders(otherToken))).status);
+      expect(await Attachment.countDocuments({ _id: new Types.ObjectId(attachmentId) })).toBe(1);
+      expect(storeDeletes).not.toHaveBeenCalled();
+      jest.restoreAllMocks();
+
+      // R-B: the latest body is the Page pointer's; R-C: an orphan staged Revision that references the file is not usage.
+      const page = await Page.findById(privatePage._id);
+      await Revision.updateOne({ _id: page?.revision }, { $set: { body: `![p](/api/attachments/${attachmentId})` } });
+      const orphan = new Types.ObjectId();
+      await Revision.collection.insertOne({
+        _id: orphan,
+        page: page?._id,
+        path: page?.path,
+        body: `![p](/api/attachments/${attachmentId})`,
+        createdAt: new Date(Date.now() + 60_000),
+        authorizationStage: { id: new Types.ObjectId(), pageId: page?._id, accessVectorDigest: 'd' },
+      });
+      const list = await request(app).get(`/api/pages/${privatePage._id}/attachments`).set(authHeaders(ownerToken));
+      expect(list.status).toBe(200);
+      expect(list.body.attachments.find((entry: { _id: string }) => entry._id === attachmentId)?.inUse).toBe(true);
+      const usage = await request(app).get(`/api/pages/${privatePage._id}/attachments/usage`).set(authHeaders(ownerToken));
+      expect(usage.status).toBe(200);
+      const referencing = JSON.stringify(usage.body);
+      expect(referencing).not.toContain(String(orphan));
+    });
+  });
+});

@@ -1,6 +1,7 @@
 import { Schema, Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { deriveLiveCommandStatics, PAGE_WRITE_COMMANDS, PAGE_WRITE_SITES } from 'src/service/page-access/page-write-registry';
+import { creationFor, updatePageForTest } from 'src/test/page-write-helpers';
 import { crowi, Fixture } from 'src/test/setup';
 import type { PageModel } from './page';
 import {
@@ -82,9 +83,9 @@ describe('Page write boundary', () => {
     const page = await insertPage('compat');
     await raw.updateOne({ _id: page._id }, { $set: { status: 'wip' } });
     expect((await raw.findById(page._id).lean())?.status).toBe('wip');
-    const created = await raw.createPage(`/boundary-compat-create-${new Types.ObjectId().toHexString()}`, 'body', user, {});
+    const created = await raw.createPage(`/boundary-compat-create-${new Types.ObjectId().toHexString()}`, 'body', user, { creation: creationFor(user) });
     paths.add(created.path);
-    const updated = await raw.updatePage(await raw.findById(created._id), 'body v2', user, {});
+    const updated = await updatePageForTest(created._id, 'body v2', user);
     expect(String(updated._id)).toBe(String(created._id));
   });
 
@@ -129,13 +130,12 @@ describe('Page write boundary', () => {
     expect((await raw.findById(page._id).lean())?.status).toBe('published');
   });
 
-  it('rejects updatePageProperty updateGrant and legacy pushRevision through the closed view with PageWriteBoundaryError', () => {
+  it('rejects updatePageProperty and pushRevision through the closed view with PageWriteBoundaryError', () => {
     const { view, controller } = install(['createPage', 'updatePage']);
     controller.setMode('closed');
 
     const attempts: Array<[string, () => unknown]> = [
       ['updatePageProperty', () => view.updatePageProperty({ _id: new Types.ObjectId() }, { status: 'wip' })],
-      ['updateGrant', () => view.updateGrant({}, 1, null)],
       ['pushRevision', () => view.pushRevision({}, {}, null)],
       ['updateOne', () => view.updateOne({ _id: new Types.ObjectId() }, { $set: { status: 'wip' } })],
       ['updateMany', () => view.updateMany({}, { $set: { status: 'wip' } })],
@@ -173,7 +173,7 @@ describe('Page write boundary', () => {
     // A live sanctioned command static is forwarded by name.
     const path = `/boundary-command-${new Types.ObjectId().toHexString()}`;
     paths.add(path);
-    const created = await view.createPage(path, 'hello', user, {});
+    const created = await view.createPage(path, 'hello', user, { creation: creationFor(user) });
     expect(created.path).toBe(path);
 
     // A hydrated document read through the view keeps its own save(): the view does not wrap it.

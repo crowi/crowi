@@ -892,7 +892,124 @@ export class Scanner {
     }
     return 'other';
   }
+
+  // ---------------------------------------------------------------------------------------------
+  // Page pointer provenance (R-B)
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * Whether `node` evaluates to a Revision id taken from a Page pointer property of a value this code read from
+   * the Page collection itself. Every value a variable can hold (initializer and every assignment) and both arms of
+   * a conditional must qualify; a function parameter, a request body or any other caller-supplied value never does.
+   */
+  isPagePointer(node: ts.Node, seen: Set<ts.Node> = new Set()): boolean {
+    const inner = stripWrappers(node);
+    if (seen.has(inner)) return false;
+    seen.add(inner);
+    if (ts.isConditionalExpression(inner)) return this.isPagePointer(inner.whenTrue, seen) && this.isPagePointer(inner.whenFalse, seen);
+    if (isPropertyLike(inner)) {
+      const name = propertyName(inner);
+      if (name !== null && PAGE_POINTER_PROPERTIES.has(name)) return this.isPageReadOrigin(inner.expression, seen);
+      // A populated pointer's `_id` is the pointer itself.
+      if (name === '_id') return this.isPagePointer(inner.expression, seen);
+      return false;
+    }
+    if (ts.isIdentifier(inner)) {
+      const values = this.variableValues(inner);
+      return values !== null && values.every((value) => this.isPagePointer(value, new Set(seen)));
+    }
+    return false;
+  }
+
+  /** Whether `node` is (a part of) a value read from the Page collection in this code: a Page query, its cursor rows, or a Page-reading helper's result. */
+  private isPageReadOrigin(node: ts.Node, seen: Set<ts.Node>): boolean {
+    const inner = stripWrappers(node);
+    if (seen.has(inner)) return false;
+    seen.add(inner);
+    if (ts.isCallExpression(inner)) {
+      const callee = stripWrappers(inner.expression);
+      if (ts.isIdentifier(callee)) return this.isPageReadHelper(callee);
+      if (!isPropertyLike(callee)) return false;
+      const method = propertyName(callee) ?? '';
+      if (PAGE_READ_PRODUCERS.has(method) && this.classify(callee.expression, new Set()) === 'page-model') return true;
+      if (QUERY_CHAIN_METHODS.has(method) || PAGE_CURSOR_METHODS.has(method)) return this.isPageReadOrigin(callee.expression, seen);
+      return false;
+    }
+    if (isPropertyLike(inner)) return this.isPageReadOrigin(inner.expression, seen);
+    if (ts.isIdentifier(inner)) {
+      const decl = this.aliased(this.checker.getSymbolAtLocation(inner))?.declarations?.[0];
+      if (decl && ts.isParameter(decl)) return this.isCallbackRowOfPageRead(decl, seen);
+      const values = this.variableValues(inner);
+      return values !== null && values.every((value) => this.isPageReadOrigin(value, new Set(seen)));
+    }
+    return false;
+  }
+
+  /**
+   * Every value a local variable can hold: its initializer and each `x = value` assignment, or the iterable of the
+   * `for...of` that declares it. Null when it is not a local variable (a parameter, an import, a binding pattern).
+   */
+  private variableValues(identifier: ts.Identifier): ts.Node[] | null {
+    const symbol = this.aliased(this.checker.getSymbolAtLocation(identifier));
+    const decl = symbol?.declarations?.[0];
+    if (!decl || !ts.isVariableDeclaration(decl) || !ts.isIdentifier(decl.name)) return null;
+    const list = decl.parent;
+    if (ts.isVariableDeclarationList(list) && ts.isForOfStatement(list.parent) && list.parent.initializer === list) {
+      return [list.parent.expression];
+    }
+    const values: ts.Node[] = [];
+    if (decl.initializer) values.push(decl.initializer);
+    values.push(...this.assignmentsTo(symbol));
+    return values.length > 0 ? values : null;
+  }
+
+  /**
+   * The first parameter of an inline callback handed a Page read to iterate: `rows.forEach((row) => ...)` or
+   * `runner.mapBounded(rows, async (row) => ...)`. The iterated value is the callee's receiver for an array method,
+   * otherwise the call's first non-function argument.
+   */
+  private isCallbackRowOfPageRead(param: ts.ParameterDeclaration, seen: Set<ts.Node>): boolean {
+    const fn = param.parent;
+    if (!(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || fn.parameters[0] !== param) return false;
+    const call = fn.parent;
+    if (!ts.isCallExpression(call) || !call.arguments.includes(fn)) return false;
+    const callee = stripWrappers(call.expression);
+    if (isPropertyLike(callee) && ARRAY_ITERATION_METHODS.has(propertyName(callee) ?? '')) return this.isPageReadOrigin(callee.expression, seen);
+    const iterated = call.arguments.find((arg) => {
+      const value = stripWrappers(arg);
+      return !ts.isArrowFunction(value) && !ts.isFunctionExpression(value);
+    });
+    return iterated !== undefined && this.isPageReadOrigin(iterated, seen);
+  }
+
+  /** A call to one of `PAGE_READ_HELPERS`, matched by the declaration it resolves to, never by its name alone. */
+  private isPageReadHelper(callee: ts.Identifier): boolean {
+    const symbol = this.aliased(this.checker.getSymbolAtLocation(callee));
+    const decl = symbol?.declarations?.[0];
+    if (!symbol || !decl) return false;
+    return PAGE_READ_HELPERS.has(`${this.relative(decl.getSourceFile().fileName)}#${symbol.name}`);
+  }
 }
+
+/** The Page properties that hold a Revision id: the stored pointers, and a scan target's copy of one. */
+const PAGE_POINTER_PROPERTIES = new Set(['revision', 'currentRevision', 'revisionId']);
+/**
+ * The Page model methods that read the collection. `create` and `hydrate` also produce Page documents, but from the
+ * caller's input: a pointer on their result is whatever the caller passed, not one the Page collection holds.
+ */
+const PAGE_READ_PRODUCERS = new Set(['findById', 'findOne', 'find', 'where']);
+/** Steps from a Page query to its rows that a pointer may be read through. */
+const PAGE_CURSOR_METHODS = new Set(['cursor', 'next', 'toArray']);
+const ARRAY_ITERATION_METHODS = new Set(['forEach', 'map', 'flatMap', 'filter', 'find', 'some', 'every']);
+/**
+ * Helpers whose result is a primary read of the Page collection, keyed by declaring file and name: an id taken from
+ * their result's pointer is a fresh Page pointer.
+ */
+const PAGE_READ_HELPERS = new Set([
+  'packages/api/src/service/page-authorization-evaluator.ts#loadRawPageVersionEvidence',
+  'packages/api/src/util/ts-rest-helpers.ts#loadGrantedPage',
+  'packages/api/src/util/rebuild-rendered-ast.ts#collectPrefilteredTargets',
+]);
 
 // ---------------------------------------------------------------------------------------------
 // Page writes
@@ -983,8 +1100,9 @@ export function scanPageWriteSites(program: ts.Program, options: { repoRoot: str
       if (ts.isCallExpression(node)) {
         const callee = stripWrappers(node.expression);
 
-        // acquirePageWriteSite('<key>')
-        if (ts.isIdentifier(callee) && callee.text === 'acquirePageWriteSite') {
+        // acquirePageWriteSite('<key>') and the plugin metadata writer acquirePluginMetadataWriter('<key>'): both
+        // hand out a sanctioned writer whose writes are classified as the acquired site.
+        if (ts.isIdentifier(callee) && (callee.text === 'acquirePageWriteSite' || callee.text === 'acquirePluginMetadataWriter')) {
           const literal = stringLiteralValue(node.arguments[0]);
           if (literal !== null) {
             const topLevel =
@@ -1399,4 +1517,79 @@ export function assertRevisionReadRegistryBijection(scan: Pick<RevisionReadScanR
     if (entry.expected === 'expected-present' && !discoveredKeys.has(entry.key)) report.missing.push(entry.key);
   }
   return report;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Capability owners
+// ---------------------------------------------------------------------------------------------
+
+export interface CapabilityReference {
+  file: string;
+  symbol: string;
+  name: string;
+}
+
+/**
+ * Every first-party production reference (import or call) to one of `names`, by file and enclosing symbol. The gate
+ * uses it to pin who may mint a capability: the system creation context, the plugin metadata namespace.
+ */
+export function scanCapabilityReferences(program: ts.Program, options: { repoRoot: string; names: readonly string[] }): CapabilityReference[] {
+  const scanner = scannerFor(program, options.repoRoot);
+  const wanted = new Set(options.names);
+  const out: CapabilityReference[] = [];
+  for (const file of scanner.files) {
+    const relative = scanner.relative(file.fileName);
+    const visit = (node: ts.Node) => {
+      if (ts.isIdentifier(node) && wanted.has(node.text)) {
+        const parent = node.parent;
+        const isDeclaration =
+          (ts.isFunctionDeclaration(parent) && parent.name === node) ||
+          (ts.isVariableDeclaration(parent) && parent.name === node) ||
+          (ts.isPropertyAccessExpression(parent) && parent.name !== node);
+        if (!isDeclaration) out.push({ file: relative, symbol: scanner.symbolAt(node), name: node.text });
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+  }
+  return out;
+}
+
+/**
+ * The B-class Revision reads whose id argument is not a Page pointer of a Page this code read: the argument must
+ * be a pointer property (`revision`, `currentRevision`, or a scan target's `revisionId`) of a value that traces, by
+ * declaration, to a Page query, its cursor rows, or a Page-reading helper (`Scanner.isPagePointer`). A
+ * caller-supplied id, or a pointer-named property of anything else (a request body, a parameter), is refused. Only
+ * reads on a Revision receiver are judged.
+ */
+export function scanPointerDerivedReadArguments(
+  program: ts.Program,
+  options: { repoRoot: string; sites: readonly { file: string; symbol: string; operation: string }[] },
+): Array<{ file: string; symbol: string; operation: string; argument: string }> {
+  const scanner = scannerFor(program, options.repoRoot);
+  const keys = new Set(options.sites.map((site) => `${site.file}#${site.symbol}:${site.operation}`));
+  const offending: Array<{ file: string; symbol: string; operation: string; argument: string }> = [];
+  for (const file of scanner.files) {
+    const relative = scanner.relative(file.fileName);
+    const visit = (node: ts.Node) => {
+      if (ts.isCallExpression(node)) {
+        const callee = stripWrappers(node.expression);
+        if (
+          isPropertyLike(callee) &&
+          propertyName(callee) === 'findById' &&
+          (scanner.classify(callee.expression) === 'revision-model' || /Revision/.test(callee.expression.getText(file)))
+        ) {
+          const symbol = scanner.symbolAt(node);
+          if (keys.has(`${relative}#${symbol}:findById`)) {
+            const argument = node.arguments[0] ? stripWrappers(node.arguments[0]) : null;
+            const text = argument ? argument.getText(file) : '';
+            if (!argument || !scanner.isPagePointer(argument)) offending.push({ file: relative, symbol, operation: 'findById', argument: text });
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+  }
+  return offending;
 }

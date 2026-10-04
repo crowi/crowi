@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import * as path from 'node:path';
 import type * as ts from 'typescript';
-import { PAGE_WRITE_SITE_PROFILES } from 'src/models/page-write-site-keys';
+import { PAGE_WRITE_SITE_PROFILES, type PluginMetadataSiteKey } from 'src/models/page-write-site-keys';
 import {
   assertPageWriteRegistryBijection,
   assertRevisionReadRegistryBijection,
@@ -11,9 +11,12 @@ import {
   listScanFiles,
   listSourceRoots,
   scanDeadSymbolCallers,
+  scanCapabilityReferences,
   scanPageWriteSites,
+  scanPointerDerivedReadArguments,
   scanRevisionReadSites,
 } from 'src/test/page-write-source-scan';
+import { evaluateMutationWriteClosure, evaluateUserPinnedWritersInterlocked } from './mutation-write-readiness';
 import { ACTIVATION_REQUIRED_CLOSURES } from './model-authority-readiness';
 import {
   markerProducerInterlockSites,
@@ -22,6 +25,7 @@ import {
   PAGE_WRITE_SITES,
   PINNED_PAGE_FIELDS,
   PLUGIN_MODEL_ACCESS_ALLOWLIST,
+  PROTECTED_CONTENT_WRITER_CLOSURES,
   REVISION_READ_SITES,
   type PageWriteSite,
 } from './page-write-registry';
@@ -164,15 +168,26 @@ describe('Page write and Revision read registry gate', () => {
       });
     });
 
-    describe('discovers and registers the portal and backlink readers beside the unchanged findPage pair, owned by the mutation leaf and not landed', () => {
+    describe('registers the portal and backlink readers beside the findPage pair, owned by the mutation leaf and landed with their closures', () => {
       it('L-6の新2site・B-1のmodel-accessとfindPage既存pairがexact bijectionを満たしextra / missing / tombstoned / mismatchesが空', () => {
         const discovered = new Set(revisionScan.discovered.map((site) => site.key));
         const byKey = new Map(REVISION_READ_SITES.map((site) => [site.key, site]));
+        // findPage / findPortalPage no longer touch the Revision model: their body read is the evidence-bound reachable
+        // read of the reachability module, so both of their old sites are tombstones.
+        for (const key of [
+          'packages/api/src/models/page.ts#findPage:findById',
+          'packages/api/src/models/page.ts#findPage:model-access',
+          'packages/api/src/models/page.ts#findPortalPage:findById',
+          'packages/api/src/models/page.ts#findPortalPage:model-access',
+        ]) {
+          expect({ key, discovered: discovered.has(key), expected: byKey.get(key)?.expected, landed: byKey.get(key)?.landed }).toEqual({
+            key,
+            discovered: false,
+            expected: 'expected-absent',
+            landed: true,
+          });
+        }
         for (const [key, kind, family] of [
-          ['packages/api/src/models/page.ts#findPage:findById', 'terminal-read', 'explicit-revision-page'],
-          ['packages/api/src/models/page.ts#findPage:model-access', 'model-access', 'explicit-revision-page'],
-          ['packages/api/src/models/page.ts#findPortalPage:findById', 'terminal-read', 'explicit-revision-page'],
-          ['packages/api/src/models/page.ts#findPortalPage:model-access', 'model-access', 'explicit-revision-page'],
           ['packages/api/src/models/backlink.ts#findByPageId:model-access', 'model-access', 'backlink-source-revision'],
         ] as const) {
           const site = byKey.get(key);
@@ -194,7 +209,7 @@ describe('Page write and Revision read registry gate', () => {
             family,
             ownerLeaf: 'feature-rbac-phase3-mutation-levels',
             reachability: 'user',
-            landed: false,
+            landed: true,
             expected: 'expected-present',
           });
         }
@@ -352,18 +367,25 @@ describe('Page write and Revision read registry gate', () => {
     const keys = registryKeys(PAGE_WRITE_SITES);
     const discovered = new Set(pageScan.discovered.map((site) => site.key));
     for (const key of [
-      'packages/api/src/migration/runner.ts#buildContext.invalidateYjsPersistence:updateMany',
       'packages/api/src/migration/migrations/page-status-default.ts#fn:updateMany',
       'packages/api/src/migration/migrations/relocate-reserved-api-paths.ts#fn:updateOne',
       'packages/api/src/migration/migrations/page-liker-seenusers-to-relations.ts#fn:updateMany-unset-liker-seenUsers',
       'packages/api/src/util/dedup-users.ts#reassignUserReferences:updateMany-set-creator-lastUpdateUser',
       'packages/api/src/util/dedup-users.ts#reassignUserReferences:updateMany-addToSet-grantedUsers-liker-seenUsers',
       'packages/api/src/util/dedup-users.ts#reassignUserReferences:updateMany-pull-grantedUsers-liker-seenUsers',
-      'packages/api/src/hono/handlers/draft.ts#registerDraftRoutes:create',
+      'packages/api/src/models/page.ts#createDraftPage:create',
       'packages/api/src/models/page.ts#createPage:create',
       'packages/collab/src/persist-yjs-state.ts#persistYjsState:updateOne',
     ]) {
       expect({ key, discovered: discovered.has(key), registered: keys.has(key) }).toEqual({ key, discovered: true, registered: true });
+    }
+    // The runner's Yjs invalidation and the handler's own draft insert are gone and stay registered as tombstones.
+    for (const key of [
+      'packages/api/src/migration/runner.ts#buildContext.invalidateYjsPersistence:updateMany',
+      'packages/api/src/hono/handlers/draft.ts#registerDraftRoutes:create',
+    ]) {
+      const site = PAGE_WRITE_SITES.find((entry) => entry.key === key);
+      expect({ key, discovered: discovered.has(key), expected: site?.expected }).toEqual({ key, discovered: false, expected: 'expected-absent' });
     }
     // The finite table expansion picks the `pages` arm out of the literal reference tables, with its fields.
     const dedupSet = pageScan.discovered.find((site) => site.key.endsWith('updateMany-set-creator-lastUpdateUser'));
@@ -540,7 +562,9 @@ describe('Page write and Revision read registry gate', () => {
     const landedWriters = PAGE_WRITE_SITES.filter((site) => site.kind === 'site-writer' && site.landed);
     // One acquisition per landed key, every key a PageWriteSiteKey, each in the file the key names.
     expect(sorted(acquires.map((site) => site.key))).toEqual(sorted(landedWriters.map((site) => site.key)));
-    expect(sorted(acquires.map((site) => site.key))).toEqual(sorted(Object.keys(PAGE_WRITE_SITE_PROFILES)));
+    // The generic profiles plus the plugin metadata writer, whose field is chosen inside its own namespace writer.
+    const pluginMetadataKey: PluginMetadataSiteKey = 'service/page-access/plugin-page-metadata.ts#pluginPageMetadata';
+    expect(sorted(acquires.map((site) => site.key))).toEqual(sorted([...Object.keys(PAGE_WRITE_SITE_PROFILES), pluginMetadataKey]));
     for (const acquire of acquires) {
       expect(acquire.file).toBe(`packages/api/src/${acquire.key.split('#')[0]}`);
       expect(acquire.symbol).toBe('<module>');
@@ -674,34 +698,40 @@ describe('Page write and Revision read registry gate', () => {
     expect(fs.readFileSync(path.join(REPO_ROOT, 'packages/api/src/service/page-history/commands/subtree-rename.ts'), 'utf8')).toContain('RenameTreeResult');
   });
 
-  it('detects cast-wrapped plugin metadata writes and registers PluginContext Page model as a separate access path', () => {
+  it('routes plugin metadata writes through the namespace writer and keeps PluginContext Page model a separate access path', () => {
     const keys = pageScan.discovered.map((site) => site.key);
-    expect(keys).toEqual(
-      expect.arrayContaining([
-        'packages/api/src/plugin/plugin-context.ts#makePageMetadataAccessor.set:updateOne',
-        'packages/api/src/plugin/plugin-context.ts#makePageMetadataAccessor.remove:updateOne',
-        "packages/api/src/plugin/plugin-context.ts#PluginContext.model('Page')",
-      ]),
-    );
+    expect(keys).toContain("packages/api/src/plugin/plugin-context.ts#PluginContext.model('Page')");
+    expect(keys).toContain('service/page-access/plugin-page-metadata.ts#pluginPageMetadata');
     const boundary = PAGE_WRITE_SITES.find((site) => site.key === "packages/api/src/plugin/plugin-context.ts#PluginContext.model('Page')");
     expect(boundary).toMatchObject({ kind: 'access-path', landed: false, ownerLeaf: 'feature-rbac-phase6-migration-and-cutover' });
-    // The two metadata writers are separate terminal sites owned by the mutation-level leaf; the boundary is a distinct class.
+    // The two generic metadata writers are gone and stay registered as tombstones; the namespace writer replaces them.
     for (const key of ['makePageMetadataAccessor.set', 'makePageMetadataAccessor.remove']) {
       const site = PAGE_WRITE_SITES.find((entry) => entry.key.includes(key));
-      expect(site).toMatchObject({
-        kind: 'terminal',
-        ownerLeaf: 'feature-rbac-phase3-mutation-levels',
-        landed: false,
-        expected: 'expected-present',
-        passthrough: true,
+      expect({ key, discovered: keys.some((found) => found.includes(key)), site }).toMatchObject({
+        key,
+        discovered: false,
+        site: { ownerLeaf: 'feature-rbac-phase3-mutation-levels', landed: true, expected: 'expected-absent' },
       });
     }
+    expect(PAGE_WRITE_SITES.find((site) => site.key === 'service/page-access/plugin-page-metadata.ts#pluginPageMetadata')).toMatchObject({
+      kind: 'site-writer',
+      ownerLeaf: 'feature-rbac-phase3-mutation-levels',
+      landed: true,
+      writesPinnedFields: false,
+    });
   });
 
   it('C-4 の ownerLeaf PHASE3 / landed false と Page writer 非追加', () => {
-    // The page-history repair site moved with Revision staging and reachability to the mutation-levels leaf, still not landed.
+    // The page-history repair claim moved with Revision staging and reachability to the mutation-levels leaf: its old
+    // direct write is a tombstone and the sanctioned successor, pinned to the Page's pointers, is landed.
     const repair = PAGE_WRITE_SITES.find((site) => site.key === 'packages/api/src/service/page-history/repair.ts#claimAndAssignSequence:updateOne');
-    expect(repair).toMatchObject({ ownerLeaf: 'feature-rbac-phase3-mutation-levels', landed: false, reachability: 'maintenance' });
+    expect(repair).toMatchObject({ ownerLeaf: 'feature-rbac-phase3-mutation-levels', landed: true, expected: 'expected-absent', reachability: 'maintenance' });
+    expect(PAGE_WRITE_SITES.find((site) => site.key === 'service/page-history/repair.ts#commitRepairSequenceClaim')).toMatchObject({
+      kind: 'site-writer',
+      ownerLeaf: 'feature-rbac-phase3-mutation-levels',
+      landed: true,
+      reachability: 'maintenance',
+    });
     // The admin leaf owns no Page write site, and none of its modules is a discovered Page writer.
     expect(PAGE_WRITE_SITES.filter((site) => site.ownerLeaf === 'feature-rbac-phase1-admin-and-recovery')).toEqual([]);
     const adminModules = [
@@ -729,10 +759,236 @@ describe('Page write and Revision read registry gate', () => {
     expect(interlock.some((site) => maintenancePinned.includes(site))).toBe(false);
     // Today some of them are not landed, so the marker-producing arm cannot be enabled.
     expect(interlock.some((site) => !site.landed)).toBe(true);
-    // Landed writers of pinned fields in this leaf: the phase 1 sanctioned writers.
-    expect(interlock.filter((site) => site.landed).every((site) => site.ownerLeaf === 'feature-rbac-phase1-authorization-operations')).toBe(true);
+    // Landed writers of pinned fields: the phase 1 sanctioned writers and this leaf's protected content / claim writers,
+    // every one of them interlocked.
+    const landed = interlock.filter((site) => site.landed);
+    expect(landed.every((site) => ['feature-rbac-phase1-authorization-operations', 'feature-rbac-phase3-mutation-levels'].includes(site.ownerLeaf))).toBe(true);
+    // The one landed writer that is not interlocked is the draft insert: a creation is interlocked by the hierarchy
+    // leaf's creation marker, so the condition stays red until that lands.
+    expect(landed.filter((site) => !site.interlocked).map((site) => site.key)).toEqual(['packages/api/src/models/page.ts#createDraftPage:create']);
     expect(ACTIVATION_REQUIRED_CLOSURES['page-marker-producers']).toEqual(
       expect.arrayContaining(['creation-protocol', 'recovery-repair-resumer', 'marker-hidden-read-closure', 'user-pinned-writers-interlocked']),
     );
+  });
+
+  describe('W-5 の8所管site/6command・全PHASE3 reader、W-5a の全 arm=false でも後継site/profileだけに到達、消えたhelper、extra/unresolved/cast/alias/native source、不完全G-1/G-2はfalse', () => {
+    it('lands every site, command and reader this leaf owns, keeps the removed ones as undiscovered tombstones, and turns either closure red on any gap', () => {
+      const PHASE3 = 'feature-rbac-phase3-mutation-levels';
+      const discovered = new Set(pageScan.discovered.map((site) => site.key));
+      const owned = PAGE_WRITE_SITES.filter((site) => site.ownerLeaf === PHASE3);
+      expect(owned.every((site) => site.landed)).toBe(true);
+      const successors = owned.filter((site) => site.expected === 'expected-present').map((site) => site.key);
+      expect(sorted(successors)).toEqual(
+        sorted([
+          'packages/api/src/models/page.ts#createDraftPage:create',
+          'packages/api/src/models/page.ts#updateCommentCount:updateOne',
+          'service/page-access/mutation-operations.ts#commitLinkClaimPage',
+          'service/page-access/plugin-page-metadata.ts#pluginPageMetadata',
+          'service/page-access/maintenance-page-write.ts#commitQuietMaintenancePage',
+          'service/page-history/repair.ts#commitRepairSequenceClaim',
+        ]),
+      );
+      for (const key of successors) expect({ key, discovered: discovered.has(key) }).toEqual({ key, discovered: true });
+      // The removed writers are reached by no path, arms off included: none of them is found in the source.
+      for (const site of owned.filter((entry) => entry.expected === 'expected-absent'))
+        expect({ key: site.key, discovered: discovered.has(site.key) }).toEqual({ key: site.key, discovered: false });
+      const commands = PAGE_WRITE_COMMANDS.filter((command) => command.ownerLeaf === PHASE3);
+      expect(sorted(commands.map((command) => command.id))).toEqual(
+        sorted(['create-draft', 'claim-change', 'comment-count', 'plugin-metadata-set', 'plugin-metadata-remove', 'maintenance-rewrite']),
+      );
+      expect(commands.every((command) => command.landed && command.liveness === 'live')).toBe(true);
+      expect(REVISION_READ_SITES.filter((site) => site.ownerLeaf === PHASE3).every((site) => site.landed)).toBe(true);
+      // The evidence-free helpers are gone from the source.
+      const readers = new Set(revisionScan.discovered.map((site) => site.key));
+      for (const key of ['packages/api/src/models/revision.ts#findRevision:findById', 'packages/api/src/models/revision.ts#findRevisions:find'])
+        expect(readers.has(key)).toBe(false);
+
+      // A new writer in any disguise is found and fails the bijection: a cast, an alias, a native collection.
+      const scan = scanFixture({
+        'packages/api/src/x/disguised.ts': `
+        declare const crowi: any;
+        export function cast() { (crowi.model as any)('Page').updateOne({ _id: 1 }, { $set: { grant: 1 } }); }
+        export function alias() { const P = crowi.model('Page'); const Same = P; Same.updateMany({}, { $set: { grantedUsers: [] } }); }
+        export function native() { crowi.model('Page').collection.updateOne({}, { $set: { revision: null } }); }
+      `,
+      });
+      const report = assertPageWriteRegistryBijection(scan, PAGE_WRITE_SITES);
+      for (const symbol of ['cast', 'alias', 'native']) expect(report.extra.some((key) => key.includes(`disguised.ts#${symbol}:`))).toBe(true);
+
+      // Either closure is red the moment one of its entries is.
+      const sites = PAGE_WRITE_SITES.map((site) => ({ ownerLeaf: site.ownerLeaf, landed: site.landed }));
+      const complete = { ownerLeaf: PHASE3, basePinnedCas: true, revisionStaging: true, readerReachability: true } as const;
+      const writers = { pushRevision: complete };
+      expect(evaluateMutationWriteClosure({ sites, commands: PAGE_WRITE_COMMANDS, writers })).toBe(true);
+      expect(evaluateMutationWriteClosure({ sites: [...sites, { ownerLeaf: PHASE3, landed: false }], commands: PAGE_WRITE_COMMANDS, writers })).toBe(false);
+      expect(
+        evaluateMutationWriteClosure({ sites, commands: PAGE_WRITE_COMMANDS, writers: { ...writers, collab: { ...complete, revisionStaging: false } } }),
+      ).toBe(false);
+      const allInterlocked = PAGE_WRITE_SITES.map((site) => ({ ...site, landed: true, interlocked: true }));
+      expect(evaluateUserPinnedWritersInterlocked(allInterlocked)).toBe(true);
+      const oneOpen = allInterlocked.map((site, i) =>
+        i === allInterlocked.findIndex((entry) => markerProducerInterlockSites([entry]).length > 0) ? { ...site, interlocked: false } : site,
+      );
+      expect(evaluateUserPinnedWritersInterlocked(oneOpen)).toBe(false);
+    });
+  });
+
+  describe('R-B のmention/backlink/search/rebuild/migration/replace由来、R-Dの非egress、他leaf reader/writer未完時のfalse', () => {
+    it('derives every pointer read from a Page pointer, keeps metadata-only readers out of every egress, and stays red while another leaf owes a reader or writer', () => {
+      // R-B: each by-id read of a B site takes its id from a Page pointer the same function read.
+      const bSites = REVISION_READ_SITES.filter(
+        (site) =>
+          site.class === 'B' &&
+          site.expected === 'expected-present' &&
+          site.operation === 'findById' &&
+          site.ownerLeaf === 'feature-rbac-phase3-mutation-levels',
+      );
+      expect(bSites.map((site) => site.family)).toEqual(
+        expect.arrayContaining(['mention-current', 'rendered-ast-rebuild', 'replace-url', 'attachment-latest-body']),
+      );
+      expect(scanPointerDerivedReadArguments(program, { repoRoot: REPO_ROOT, sites: bSites })).toEqual([]);
+      const families = new Set(REVISION_READ_SITES.filter((site) => site.class === 'B' && site.expected === 'expected-present').map((site) => site.family));
+      for (const family of [
+        'mention-current',
+        'backlink-rebuild',
+        'search-index-rebuild',
+        'rendered-ast-rebuild',
+        'migration-published-current',
+        'replace-url',
+      ]) {
+        // The search refetch was folded into the shared pointer populate (C); every other origin is still a B reader.
+        if (family === 'search-index-rebuild') continue;
+        expect({ family, registered: families.has(family) }).toEqual({ family, registered: true });
+      }
+      // A caller-supplied id in a pointer-derived reader is caught.
+      const offending = scanPointerDerivedReadArguments(
+        fixture({
+          'packages/api/src/x/reader.ts': `
+          declare const crowi: any;
+          export async function readCaller(id: string) { const Revision = crowi.model('Revision'); return Revision.findById(id); }
+        `,
+        }),
+        { repoRoot: '/virtual-repo', sites: [{ file: 'packages/api/src/x/reader.ts', symbol: 'readCaller', operation: 'findById' }] },
+      );
+      expect(offending).toEqual([{ file: 'packages/api/src/x/reader.ts', symbol: 'readCaller', operation: 'findById', argument: 'id' }]);
+
+      // A pointer-named property is only a pointer when its owner traces to a Page read of the same code.
+      const traced = scanPointerDerivedReadArguments(
+        fixture({
+          'packages/api/src/x/traced.ts': `
+          declare const crowi: any;
+          declare const runner: { mapBounded<T>(rows: T[], fn: (row: T) => Promise<void>): Promise<void> };
+          export async function fromBody(body: { revisionId: string }) {
+            const Revision = crowi.model('Revision');
+            return Revision.findById(body.revisionId);
+          }
+          export async function pageReadButCallerId(id: string, input: { revision: string }) {
+            const Page = crowi.model('Page');
+            const Revision = crowi.model('Revision');
+            const page = await Page.findById(id);
+            void page;
+            return Revision.findById(input.revision);
+          }
+          export async function fromParameterPage(savedPage: { revision: string }) {
+            const R = crowi.model('Revision');
+            return R.findById(savedPage.revision);
+          }
+          export async function fromMixedBranches(id: string, input: { revision: string }) {
+            const Page = crowi.model('Page');
+            const Revision = crowi.model('Revision');
+            const page = await Page.findById(id);
+            const pointer = page ? page.revision : input.revision;
+            return Revision.findById(pointer);
+          }
+          export async function fromSameNamedHelper(id: string) {
+            const Revision = crowi.model('Revision');
+            const evidence = await loadRawPageVersionEvidence(id);
+            return Revision.findById(evidence.revision);
+          }
+          async function loadRawPageVersionEvidence(id: string) { return { revision: id }; }
+          export async function fromHydrate(input: { revision: string }) {
+            const Page = crowi.model('Page');
+            const Revision = crowi.model('Revision');
+            const page = Page.hydrate(input);
+            return Revision.findById(page.revision);
+          }
+          export async function fromCreate(input: { revision: string }) {
+            const Page = crowi.model('Page');
+            const Revision = crowi.model('Revision');
+            const page = await Page.create(input);
+            return Revision.findById(page.revision);
+          }
+          export async function fromPageRead(id: string) {
+            const Page = crowi.model('Page');
+            const Revision = crowi.model('Revision');
+            const page = await Page.findById(id).lean();
+            const pointer = page.revision as unknown;
+            const revisionId = typeof pointer === 'object' && pointer ? (pointer as { _id: string })._id : (pointer as string);
+            return Revision.findById(revisionId);
+          }
+          export async function fromCursor() {
+            const Page = crowi.model('Page');
+            const Revision = crowi.model('Revision');
+            const cursor = Page.find({}).select('revision').lean().cursor();
+            for (let row = await cursor.next(); row != null; row = await cursor.next()) {
+              const doc = row as unknown as { revision: string };
+              await Revision.findById(doc.revision);
+            }
+          }
+          export async function fromCallbackRow() {
+            const Page = crowi.model('Page');
+            const Revision = crowi.model('Revision');
+            const rows = await Page.find({}).lean();
+            await runner.mapBounded(rows, async (row) => {
+              await Revision.findById(row.revision);
+            });
+          }
+        `,
+        }),
+        {
+          repoRoot: '/virtual-repo',
+          sites: [
+            'fromBody',
+            'pageReadButCallerId',
+            'fromParameterPage',
+            'fromMixedBranches',
+            'fromSameNamedHelper',
+            'fromHydrate',
+            'fromCreate',
+            'fromPageRead',
+            'fromCursor',
+            'fromCallbackRow',
+          ].map((symbol) => ({ file: 'packages/api/src/x/traced.ts', symbol, operation: 'findById' })),
+        },
+      );
+      expect(traced.map((entry) => `${entry.symbol}:${entry.argument}`)).toEqual([
+        'fromBody:body.revisionId',
+        'pageReadButCallerId:input.revision',
+        'fromParameterPage:savedPage.revision',
+        'fromMixedBranches:pointer',
+        'fromSameNamedHelper:evidence.revision',
+        'fromHydrate:page.revision',
+        'fromCreate:page.revision',
+      ]);
+
+      // R-D: metadata-only readers live outside every HTTP and MCP egress.
+      for (const site of REVISION_READ_SITES.filter((entry) => entry.class === 'D' && entry.expected === 'expected-present')) {
+        expect({ key: site.key, egress: /\/(hono|mcp)\//.test(site.file) }).toEqual({ key: site.key, egress: false });
+      }
+      // Capabilities: no HTTP handler can name a system creation, and only the plugin context mints a metadata namespace.
+      const references = scanCapabilityReferences(program, { repoRoot: REPO_ROOT, names: ['systemPageCreation', 'createPluginMetadataNamespace'] });
+      expect(references.filter((ref) => ref.name === 'systemPageCreation' && /\/hono\//.test(ref.file))).toEqual([]);
+      expect(new Set(references.filter((ref) => ref.name === 'createPluginMetadataNamespace').map((ref) => ref.file))).toEqual(
+        new Set(['packages/api/src/plugin/plugin-context.ts']),
+      );
+
+      // Another leaf's readers and writers keep the readiness red.
+      expect(REVISION_READ_SITES.some((site) => site.ownerLeaf === 'feature-rbac-phase5-realtime-revocation' && !site.landed)).toBe(true);
+      expect(
+        PAGE_WRITE_SITES.some((site) => site.ownerLeaf !== 'feature-rbac-phase3-mutation-levels' && site.expected === 'expected-present' && !site.landed),
+      ).toBe(true);
+      expect(evaluateUserPinnedWritersInterlocked(PAGE_WRITE_SITES)).toBe(false);
+      expect(evaluateMutationWriteClosure({ sites: PAGE_WRITE_SITES, commands: PAGE_WRITE_COMMANDS, writers: PROTECTED_CONTENT_WRITER_CLOSURES })).toBe(false);
+    });
   });
 });

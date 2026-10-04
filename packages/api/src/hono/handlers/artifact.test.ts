@@ -11,6 +11,8 @@ import { app, crowi } from 'src/test/setup';
 import { authHeaders, createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
 import request from 'supertest';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
+import * as revisionReachability from 'src/service/page-access/revision-reachability';
 
 describe('POST /api/pages/:id/artifact-url (Hono)', () => {
   const PATH_PREFIX = '/hono-artifact-url-test/';
@@ -58,7 +60,7 @@ describe('POST /api/pages/:id/artifact-url (Hono)', () => {
   const createArtifactPage = async (path: string, body: string) => {
     const page = await Page.create({ path, creator: userId, lastUpdateUser: userId });
     const newRevision = await Revision.prepareRevision(page, body, user, { contentType: 'artifact' });
-    return Page.pushRevision(page, newRevision, user);
+    return pushRevisionForTest(page, newRevision, user);
   };
 
   /** Runs `run()` while capturing every `debug('crowi:hono:handlers:artifact', ...)` call as one joined string. */
@@ -282,7 +284,7 @@ describe('POST /api/pages/:id/artifact-url (Hono)', () => {
     const page = await createArtifactPage(`${PATH_PREFIX}revision-switch`, await ingestedBody(validArtifactHtml()));
     const v1RevisionId = page.revision._id.toString();
     const v2Revision = await Revision.prepareRevision(page, await ingestedBody(validArtifactHtml({ body: '<p>v2</p>' })), user, { contentType: 'artifact' });
-    await Page.pushRevision(page, v2Revision, user);
+    await pushRevisionForTest(page, v2Revision, user);
 
     const res = await request(app).post(`/api/pages/${page._id}/artifact-url`).set(authHeaders(accessToken)).send({ revisionId: v1RevisionId });
     expect(res.status).toBe(200);
@@ -320,7 +322,9 @@ describe('POST /api/pages/:id/artifact-url (Hono)', () => {
   test('AC-DL-7: an internal error (500) logs only pageId/outcome — never the caught error message', async () => {
     await enableArtifactDelivery();
     const page = await createArtifactPage(`${PATH_PREFIX}log-internal-error`, await ingestedBody(validArtifactHtml()));
-    const findRevisionSpy = jest.spyOn(Revision, 'findRevision').mockRejectedValueOnce(new Error('simulated db failure, must not reach the log'));
+    const findRevisionSpy = jest
+      .spyOn(revisionReachability, 'findReachableRevision')
+      .mockRejectedValueOnce(new Error('simulated db failure, must not reach the log'));
 
     let res: request.Response;
     let logged: string;
@@ -336,5 +340,131 @@ describe('POST /api/pages/:id/artifact-url (Hono)', () => {
     expect(logged).toContain(String(page._id));
     expect(logged).toContain('error');
     expect(logged).not.toContain('simulated db failure');
+  });
+
+  describe('R-A1/resolveTargetRevision のmint指定ID/未指定pointerで認可前body取得ゼロ、same evidenceのcanonical stage表示、missing/foreign/orphan/pointerless拒否、認可後の権限変更でも新pointer不採用', () => {
+    it('mints only after the Page is authorized, from the authorized snapshot: a canonical stage is served, missing/foreign/orphan/pointerless are refused, and a pointer moved afterwards is not adopted', async () => {
+      enableArtifactDelivery();
+      const pageAuthorizationRead = await import('src/service/page-authorization-read');
+      const body = await ingestedBody(validArtifactHtml());
+      const page = await createArtifactPage(`${PATH_PREFIX}ra1-mint`, body);
+      const r1 = String((await Page.findById(page._id).lean()).revision);
+      const r2Doc = await Revision.prepareRevision(page, body, user, { contentType: 'artifact' });
+      await pushRevisionForTest(page._id, r2Doc, user);
+      const r2 = String(r2Doc._id);
+      const mint = (revisionId?: string, token = accessToken) =>
+        request(app)
+          .post(`/api/pages/${page._id}/artifact-url`)
+          .set(authHeaders(token))
+          .send(revisionId ? { revisionId } : {});
+
+      // The order: the owner projection, then the authorization, then the one reachable body read.
+      const authorize = jest.spyOn(pageAuthorizationRead, 'authorizeRevisionPage');
+      const owner = jest.spyOn(revisionReachability, 'findRevisionOwnerRef');
+      const reachable = jest.spyOn(revisionReachability, 'findReachableRevision');
+      expect((await mint(r1)).status).toBe(200);
+      expect(owner.mock.invocationCallOrder[0]).toBeLessThan(authorize.mock.invocationCallOrder[0]);
+      expect(authorize.mock.invocationCallOrder[0]).toBeLessThan(reachable.mock.invocationCallOrder[0]);
+      const unspecified = await mint();
+      expect(unspecified.status).toBe(200);
+      expect(unspecified.body.url).toContain(`/${r2}?`);
+      jest.restoreAllMocks();
+      enableArtifactDelivery();
+
+      // The pointer's own staged row is canonical for this snapshot and is served.
+      await Revision.collection.updateOne(
+        { _id: r2Doc._id },
+        { $set: { authorizationStage: { id: new Types.ObjectId(), pageId: page._id, accessVectorDigest: 'd' } } },
+      );
+      expect((await mint(r2)).status).toBe(200);
+      await Revision.collection.updateOne({ _id: r2Doc._id }, { $unset: { authorizationStage: '' } });
+
+      // Missing, foreign, orphan and pointerless are all refused.
+      const other = await createArtifactPage(`${PATH_PREFIX}ra1-other`, body);
+      const orphan = new Types.ObjectId();
+      await Revision.collection.insertOne({
+        _id: orphan,
+        page: page._id,
+        path: page.path,
+        body,
+        contentType: 'artifact',
+        authorizationStage: { id: new Types.ObjectId(), pageId: page._id, accessVectorDigest: 'd' },
+      });
+      for (const [label, id] of [
+        ['missing', String(new Types.ObjectId())],
+        ['foreign', String((await Page.findById(other._id).lean()).revision)],
+        ['orphan', String(orphan)],
+      ] as const) {
+        expect({ label, status: (await mint(id)).status }).toEqual({ label, status: 404 });
+      }
+      const pointerless = await Page.create({ path: `${PATH_PREFIX}ra1-pointerless`, creator: userId, lastUpdateUser: userId });
+      expect((await request(app).post(`/api/pages/${pointerless._id}/artifact-url`).set(authHeaders(accessToken)).send({})).status).toBe(404);
+
+      // The pointer moves to a staged R3 and the access changes right after the authorization: the snapshot's R2 is minted.
+      const r3 = new Types.ObjectId();
+      await Revision.collection.insertOne({
+        _id: r3,
+        page: page._id,
+        path: page.path,
+        body,
+        contentType: 'artifact',
+        authorizationStage: { id: new Types.ObjectId(), pageId: page._id, accessVectorDigest: 'd' },
+      });
+      const real = pageAuthorizationRead.authorizeRevisionPage;
+      jest.spyOn(pageAuthorizationRead, 'authorizeRevisionPage').mockImplementationOnce(async (...args) => {
+        const result = await real(...args);
+        await Page.collection.updateOne({ _id: page._id }, { $set: { revision: r3, grant: 4, grantedUsers: [] } });
+        return result;
+      });
+      const moved = await mint();
+      expect(moved.status).toBe(200);
+      expect(moved.body.url).toContain(`/${r2}?`);
+      expect(moved.body.url).not.toContain(String(r3));
+    });
+  });
+
+  describe('resolveTargetRevision のinvalid-id/pointerless/not-found結果、pageId/evidence不一致、両authorityの同一evidence参照を実helperで検証し、Revision.findRevision呼出しと認可後Page再読ゼロ', () => {
+    it('resolves through the real helper with the very evidence it was given, in both authorities, and never reads the Page again', async () => {
+      const { resolveTargetRevision } = await import('src/artifact/revision-lookup');
+      const { authorizeRevisionPage } = await import('src/service/page-authorization-read');
+      const evaluator = await import('src/service/page-authorization-evaluator');
+      const { binding, pageUnder, publishPolicy } = await import('src/test/authorization-fixtures');
+      expect((Revision as { findRevision?: unknown }).findRevision).toBeUndefined();
+      const body = await ingestedBody(validArtifactHtml());
+
+      for (const authority of ['legacy', 'model'] as const) {
+        let pageId: Types.ObjectId;
+        if (authority === 'legacy') {
+          pageId = (await createArtifactPage(`${PATH_PREFIX}resolve-${authority}`, body))._id;
+        } else {
+          const head = await publishPolicy(crowi, [binding('user', user._id, 'manage')]);
+          const revision = new Types.ObjectId();
+          pageId = await pageUnder(head, { path: `${PATH_PREFIX}resolve-${authority}`, creator: user._id, revision });
+          await Revision.collection.insertOne({ _id: revision, page: pageId, path: `${PATH_PREFIX}resolve-${authority}`, body, contentType: 'artifact' });
+          evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+        }
+        const authorized = await authorizeRevisionPage(crowi, pageId, user._id, 'read', { lifecycle: 'any' });
+        if (authorized.decision !== 'allow') throw new Error(`setup: ${authority} must allow`);
+        const hex = pageId.toHexString();
+        const loads = jest.spyOn(evaluator, 'loadRawPageVersionEvidence');
+        const reachable = jest.spyOn(revisionReachability, 'findReachableRevision');
+
+        expect(await resolveTargetRevision(crowi, 'not-an-id', authorized, hex)).toEqual({ ok: false, reason: 'invalid-id' });
+        expect(await resolveTargetRevision(crowi, String(new Types.ObjectId()), authorized, hex)).toEqual({ ok: false, reason: 'not-found' });
+        // The evidence of one Page never resolves for another.
+        expect(await resolveTargetRevision(crowi, undefined, authorized, new Types.ObjectId().toHexString())).toEqual({ ok: false, reason: 'not-found' });
+        const resolved = await resolveTargetRevision(crowi, undefined, authorized, hex);
+        expect(resolved.ok).toBe(true);
+        expect(reachable.mock.calls.at(-1)?.[2]).toBe(authorized.evidence);
+        expect(loads).not.toHaveBeenCalled();
+        jest.restoreAllMocks();
+        evaluator.setRequestAuthorityForTests(crowi, null);
+      }
+      // A Page with no pointer resolves to `pointerless` when no id is named.
+      const pointerless = await Page.create({ path: `${PATH_PREFIX}resolve-pointerless`, creator: userId, lastUpdateUser: userId, grant: 1 });
+      const authorized = await authorizeRevisionPage(crowi, pointerless._id, user._id, 'read', { lifecycle: 'any' });
+      if (authorized.decision !== 'allow') throw new Error('setup: pointerless must allow');
+      expect(await resolveTargetRevision(crowi, undefined, authorized, pointerless._id.toHexString())).toEqual({ ok: false, reason: 'pointerless' });
+    });
   });
 });

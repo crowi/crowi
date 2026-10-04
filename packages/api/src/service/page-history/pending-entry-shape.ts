@@ -5,9 +5,9 @@ import { AuthorizationModelOperationalError } from 'src/models/authorization-mod
 /**
  * The one place that decides whether a `Page.pendingHistoryEntry` is usable: its shape, its payload
  * and which Page owns the history event it names. The schema's `pre('validate')` hook, the content
- * writer (`Page.pushRevision`, before it saves a Revision) and the outbox drain (`materialize.ts`)
- * all call these functions and hold no check of their own, so the three can never disagree about
- * what a well-formed entry is.
+ * writers (`Page.pushRevision` and the quiet maintenance rewrite, before either saves a Revision) and
+ * the outbox drain (`materialize.ts`) all call these functions and hold no check of their own, so they
+ * can never disagree about what a well-formed entry is.
  */
 
 /** Fields each outbox variant owns, `entryId` included. A field outside the variant's set must be absent. */
@@ -96,5 +96,29 @@ export async function classifyPendingEventIdentity(crowi: Crowi, pageId: Types.O
     // Any other failure is the driver's: the handlers put an error message into their response, so the driver's
     // own text (collection, filter, ids) must not travel that far.
     throw new AuthorizationModelOperationalError('page-history');
+  }
+}
+
+/**
+ * Refuse to save a Revision onto a Page whose outbox slot holds an entry that could never be finished, before
+ * anything is written. A well-formed entry of either Revision variant, and a `page_event` whose event is already
+ * durable under this Page, never blocks a content save: the staged copy no longer matters. Every rejection throws
+ * the one sanitized error; nothing about the entry, its event or its owner leaves this function. The slot is the
+ * one the write's base read saw.
+ */
+export async function assertOutboxAllowsContentSave(crowi: Crowi, pageId: Types.ObjectId, slot: unknown): Promise<void> {
+  if (slot == null) return;
+  if (!isWellFormedPendingEntry(slot)) throw new PageHistoryOutboxMalformedError();
+  const entry = slot as { type: string; event: { _id?: unknown; page?: unknown } };
+  if (entry.type !== 'page_event') return;
+
+  const identity = await classifyPendingEventIdentity(crowi, pageId, entry);
+  if (identity === 'durable-here') return;
+  if (identity !== 'absent') throw new PageHistoryOutboxMalformedError();
+  if (String(entry.event.page) !== String(pageId)) throw new PageHistoryOutboxMalformedError();
+  try {
+    await validatePendingEntryPayload(crowi, entry);
+  } catch {
+    throw new PageHistoryOutboxMalformedError();
   }
 }

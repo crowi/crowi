@@ -378,3 +378,28 @@ describe('Routes /api/bookmarks (Hono)', () => {
     });
   });
 });
+
+describe('Routes /api/bookmarks — removal from a Page no longer readable (RFC-0026 mutation leaf)', () => {
+  const PATH_PREFIX = '/hono-bookmark-levels/';
+
+  afterEach(() => cleanupPathPrefix(PATH_PREFIX));
+
+  describe('M-8 の読めなくなったPageから自分のBookmarkを削除可能', () => {
+    it("removes the actor's own bookmark of a Page they can no longer read, and nobody else's", async () => {
+      const Bookmark = crowi.model('Bookmark');
+      const owner = await createTestUser({ name: 'Bookmark Levels Owner', username: 'bookmarkLevelsOwner', email: 'bookmark-levels-owner@example.com' });
+      const reader = await createTestUser({ name: 'Bookmark Levels Reader', username: 'bookmarkLevelsReader', email: 'bookmark-levels-reader@example.com' });
+      const page = await createPageViaApi(owner.accessToken, `${PATH_PREFIX}shared`, '# shared');
+      expect((await request(app).post('/api/bookmarks').set(authHeaders(reader.accessToken)).send({ page_id: page._id })).status).toBe(200);
+      expect((await request(app).post('/api/bookmarks').set(authHeaders(owner.accessToken)).send({ page_id: page._id })).status).toBe(200);
+      // The owner makes the Page private: the reader can no longer read it, nor add a bookmark.
+      expect((await request(app).put('/api/pages/grant').set(authHeaders(owner.accessToken)).send({ page_id: page._id, grant: 4 })).status).toBe(200);
+      // (The add endpoint answers a refused Page with an empty bookmark, as it always has.)
+      expect((await request(app).post('/api/bookmarks').set(authHeaders(reader.accessToken)).send({ page_id: page._id })).body.bookmark).toBeNull();
+      // Removing their own bookmark is still allowed; only their own relation row goes.
+      expect((await request(app).delete('/api/bookmarks').set(authHeaders(reader.accessToken)).send({ page_id: page._id })).status).toBe(200);
+      expect(await Bookmark.countDocuments({ page: new Types.ObjectId(page._id), user: reader.user._id })).toBe(0);
+      expect(await Bookmark.countDocuments({ page: new Types.ObjectId(page._id), user: owner.user._id })).toBe(1);
+    });
+  });
+});

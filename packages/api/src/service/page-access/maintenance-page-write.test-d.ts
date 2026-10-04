@@ -1,6 +1,6 @@
 /**
- * The maintenance helper commits only the event-emitting kind in this release. The quiet kind is part of
- * the exported input union, so its shape is fixed now, but it cannot be handed to the commit function.
+ * The maintenance helper commits both kinds: the event-emitting rewrite names the revision its body was derived
+ * from, the quiet rewrite names the author of its Revision. Neither can switch its effects off.
  */
 import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
@@ -18,19 +18,21 @@ declare const sourceRevisionId: Types.ObjectId;
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 type Expect<T extends true> = T;
 
-// Case: rejects quiet input at the phase one commit helper while exporting the complete union
+// Both kinds commit, each naming what its body was derived from or who authors it, and neither can drop its effects
 
 export type CompleteUnion = Expect<Equal<MaintenancePageRevisionInput, EventEmittingMaintenanceInput | QuietMaintenanceInput>>;
 
-const quiet: QuietMaintenanceInput = { effects: 'quiet', pageId, deriveCurrentBody: (body) => body };
+const quiet: QuietMaintenanceInput = { effects: 'quiet', pageId, deriveCurrentBody: (body) => body, actorId: pageId };
 const eventEmitting: EventEmittingMaintenanceInput = { effects: 'event-emitting', pageId, sourceRevisionId, newBody: 'body' };
 export const union: MaintenancePageRevisionInput[] = [quiet, eventEmitting];
 
 commitMaintenancePageRevision(crowi, eventEmitting);
-// @ts-expect-error the quiet kind cannot be committed in this release
 commitMaintenancePageRevision(crowi, quiet);
-// @ts-expect-error the union as a whole is not accepted either
 commitMaintenancePageRevision(crowi, union[0]);
+// @ts-expect-error the quiet kind names the author of its Revision
+export const quietWithoutActor: QuietMaintenanceInput = { effects: 'quiet', pageId, deriveCurrentBody: (body) => body };
+// @ts-expect-error the event-emitting kind names the revision its body came from
+export const eventWithoutSource: EventEmittingMaintenanceInput = { effects: 'event-emitting', pageId, newBody: 'body' };
 // @ts-expect-error the effect kind cannot be switched off by the caller
 commitMaintenancePageRevision(crowi, { ...eventEmitting, effects: 'none' });
 

@@ -40,11 +40,23 @@ interface RoleIdsReceipt {
   roleIds: Types.ObjectId[];
 }
 
+/**
+ * A slot an in-flight link claim holds for one Page before its Page write: it grants nothing (no reader sees it),
+ * it counts toward the claim cap, and its identity — the Page, an opaque id and the Page's source generation — is
+ * what the claim's promotion must match. A visibility change's removal barrier deletes it together with the claim.
+ */
+export interface ClaimReservation {
+  pageId: Types.ObjectId;
+  reservationId: Types.ObjectId;
+  sourceGeneration: number;
+}
+
 interface StateFields {
   userId: Types.ObjectId;
   generation: number;
   roleIds: Types.ObjectId[];
   claims: { pageId: Types.ObjectId }[];
+  claimReservations?: ClaimReservation[];
   roleIdsReceipt?: RoleIdsReceipt | null;
   createdAt: Date;
 }
@@ -55,6 +67,19 @@ const stateSchema = new Schema<StateFields>(
     generation: { type: Number, required: true },
     roleIds: { type: [Schema.Types.ObjectId], default: [] },
     claims: { type: [new Schema({ pageId: { type: Schema.Types.ObjectId, required: true } }, { _id: false })], default: [] },
+    claimReservations: {
+      type: [
+        new Schema(
+          {
+            pageId: { type: Schema.Types.ObjectId, required: true },
+            reservationId: { type: Schema.Types.ObjectId, required: true },
+            sourceGeneration: { type: Number, required: true },
+          },
+          { _id: false },
+        ),
+      ],
+      default: undefined,
+    },
     roleIdsReceipt: { type: Schema.Types.Mixed, default: null },
     createdAt: { type: Date, default: Date.now },
   },
@@ -63,6 +88,7 @@ const stateSchema = new Schema<StateFields>(
 stateSchema.index({ userId: 1 }, { unique: true });
 stateSchema.index({ roleIds: 1 });
 stateSchema.index({ 'claims.pageId': 1 });
+stateSchema.index({ 'claimReservations.pageId': 1 });
 
 let compiled: Model<StateFields> | undefined;
 
@@ -76,6 +102,7 @@ export async function ensureUserAuthorizationStateIndexes(crowi: Crowi): Promise
     { key: { userId: 1 }, unique: true },
     { key: { roleIds: 1 } },
     { key: { 'claims.pageId': 1 } },
+    { key: { 'claimReservations.pageId': 1 } },
   ]);
 }
 
@@ -490,15 +517,285 @@ export async function compareAndSetRoleIds(crowi: Crowi, input: RoleIdsCasInput)
   });
 }
 
-/** Compare-and-set the actor's exact-Page claim set with its generation. Claims grant no MANAGE, so no assessment applies. */
+/**
+ * Compare-and-set the actor's exact-Page claim set with its generation. Claims grant no MANAGE, so no assessment
+ * applies. The cap counts the Pages of the claims and of the actor's reservations together, so an ordinary claims
+ * write can never take a slot a reservation holds. With `removePageId` the write is a removal barrier for that Page:
+ * it drops the Page from the claims AND drops the Page's reservation, in the same write, and it advances the
+ * generation even when neither was there — which is what turns away a link claim that reserved before it.
+ */
 export async function compareAndSetClaims(
   crowi: Crowi,
-  input: { userId: Types.ObjectId; expectedGeneration: number; next: readonly { pageId: Types.ObjectId }[] },
+  input: { userId: Types.ObjectId; expectedGeneration: number; next: readonly { pageId: Types.ObjectId }[]; removePageId?: Types.ObjectId },
 ): Promise<ActorCasResult> {
   return guarded(MODULE, async () => {
-    const next = sortedUnique(input.next.map((claim) => claim.pageId));
-    if (next.length > MAX_CLAIMS_PER_USER) return { kind: 'rejected', reason: 'claim-limit-exceeded' };
-    return casSet(crowi, 'claims', input.userId, input.expectedGeneration, next, null);
+    const remove = input.removePageId;
+    const next = sortedUnique(input.next.map((claim) => claim.pageId)).filter((pageId) => !remove || !pageId.equals(remove));
+    const current = await readRow(crowi, input.userId);
+    const reservations = reservationsOf(current).filter((reservation) => !remove || !reservation.pageId.equals(remove));
+    if (claimSlotCount(next, reservations) > MAX_CLAIMS_PER_USER) return { kind: 'rejected', reason: 'claim-limit-exceeded' };
+    if (!remove) return casSet(crowi, 'claims', input.userId, input.expectedGeneration, next, null);
+    return removalBarrier(crowi, input.userId, input.expectedGeneration, next, remove);
+  });
+}
+
+const reservationsOf = (row: StateFields | null): ClaimReservation[] =>
+  Array.isArray(row?.claimReservations)
+    ? row.claimReservations.filter(
+        (reservation): reservation is ClaimReservation =>
+          isRecord(reservation) &&
+          isObjectId(reservation.pageId) &&
+          isObjectId(reservation.reservationId) &&
+          Number.isSafeInteger(reservation.sourceGeneration),
+      )
+    : [];
+
+/** How many distinct Pages the claims and the reservations hold between them. */
+const claimSlotCount = (claims: readonly Types.ObjectId[], reservations: readonly ClaimReservation[]): number =>
+  new Set([...claims.map(hex), ...reservations.map((reservation) => hex(reservation.pageId))]).size;
+
+/** The barrier write itself: claims, reservations without the Page, and the next generation, matched on the generation alone. */
+async function removalBarrier(
+  crowi: Crowi,
+  userId: Types.ObjectId,
+  expectedGeneration: number,
+  next: readonly Types.ObjectId[],
+  removePageId: Types.ObjectId,
+): Promise<ActorCasResult> {
+  const State = compileUserAuthorizationState(crowi);
+  const accepted = (generation: number): ActorCasResult => ({
+    kind: 'accepted',
+    accepted: mintAccepted(
+      userId,
+      generation,
+      'claims',
+      next.map((pageId) => ({ pageId })),
+    ),
+  });
+  // A lost answer is the barrier only when the row is exactly one generation on with this claim set and NO
+  // reservation for the Page: a write that left the reservation is someone else's, and is never taken for this one.
+  const classifyAfterMiss = async (expectedNext: number): Promise<ActorCasResult> => {
+    const row = await readRow(crowi, userId);
+    const set = (row?.claims ?? []).map((claim) => hex(claim.pageId)).sort();
+    const reserved = reservationsOf(row).some((reservation) => reservation.pageId.equals(removePageId));
+    if (row && row.generation === expectedNext && !reserved && sameStringList(set, next.map(hex))) return accepted(expectedNext);
+    return { kind: 'stale', generation: row?.generation ?? 0 };
+  };
+
+  if (expectedGeneration === 0) {
+    try {
+      await State.collection.insertOne({
+        userId,
+        generation: 1,
+        roleIds: [],
+        claims: next.map((pageId) => ({ pageId })),
+        claimReservations: [],
+        roleIdsReceipt: null,
+        createdAt: new Date(),
+      });
+      return accepted(1);
+    } catch (err) {
+      if (!isDuplicateKeyError(err)) throw err;
+      return classifyAfterMiss(1);
+    }
+  }
+  const current = await readRow(crowi, userId);
+  if (!current || current.generation !== expectedGeneration) return { kind: 'stale', generation: current?.generation ?? 0 };
+  const reservations = reservationsOf(current).filter((reservation) => !reservation.pageId.equals(removePageId));
+  const result = await State.updateOne(
+    { userId, generation: expectedGeneration },
+    { $set: { claims: next.map((pageId) => ({ pageId })), claimReservations: reservations, generation: expectedGeneration + 1 } },
+  );
+  if (result.matchedCount === 1) return accepted(expectedGeneration + 1);
+  return classifyAfterMiss(expectedGeneration + 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Link-claim reservations
+// ---------------------------------------------------------------------------------------------
+
+export type ClaimSlotInput = {
+  userId: Types.ObjectId;
+  pageId: Types.ObjectId;
+  reservationId: Types.ObjectId;
+  sourceGeneration: number;
+  expectedGeneration: number;
+};
+
+export type ReserveClaimSlotResult =
+  /** The slot is held under `reservationId` (a new one, or the actor's existing one for the same Page and generation). */
+  | { kind: 'reserved'; reservationId: Types.ObjectId; generation: number }
+  | { kind: 'stale'; generation: number }
+  /** The actor has no slot left: claims and reservations already cover the cap. Nothing was written. */
+  | { kind: 'cap' }
+  /** A reservation for this Page from an earlier generation of it stands; it is left for its own operation to retire. */
+  | { kind: 'superseded' };
+
+export type PromoteClaimSlotResult =
+  | { kind: 'accepted'; accepted: AcceptedActorCas }
+  | { kind: 'stale'; generation: number }
+  /** The reservation this operation holds is gone (a removal barrier took it): the claim is never made. */
+  | { kind: 'superseded' };
+
+export type DiscardClaimSlotResult = { kind: 'discarded'; generation: number } | { kind: 'stale'; generation: number } | { kind: 'absent' };
+
+const sameReservation = (reservation: ClaimReservation, input: Pick<ClaimSlotInput, 'pageId' | 'reservationId' | 'sourceGeneration'>): boolean =>
+  reservation.pageId.equals(input.pageId) && reservation.reservationId.equals(input.reservationId) && reservation.sourceGeneration === input.sourceGeneration;
+
+/**
+ * Reserve a claim slot for one Page, keeping the claims and Roles exactly as they are and advancing the generation.
+ * The cap is checked over the claims and reservations together. A reservation for the same Page and source
+ * generation is reused; one for another generation of the Page is never overwritten.
+ */
+export async function reservePageLinkClaimSlot(crowi: Crowi, input: ClaimSlotInput): Promise<ReserveClaimSlotResult> {
+  return guarded(MODULE, async () => {
+    const State = compileUserAuthorizationState(crowi);
+    const current = await readRow(crowi, input.userId);
+    if ((current?.generation ?? 0) !== input.expectedGeneration) return readbackReservation(crowi, input);
+    const reservations = reservationsOf(current);
+    const standing = reservations.find((reservation) => reservation.pageId.equals(input.pageId));
+    if (standing) {
+      if (standing.sourceGeneration !== input.sourceGeneration) return { kind: 'superseded' };
+      return { kind: 'reserved', reservationId: standing.reservationId, generation: current?.generation ?? 0 };
+    }
+    const claims = (current?.claims ?? []).map((claim) => claim.pageId);
+    if (
+      claimSlotCount(claims, [...reservations, { pageId: input.pageId, reservationId: input.reservationId, sourceGeneration: input.sourceGeneration }]) >
+      MAX_CLAIMS_PER_USER
+    ) {
+      return { kind: 'cap' };
+    }
+    const reservation: ClaimReservation = { pageId: input.pageId, reservationId: input.reservationId, sourceGeneration: input.sourceGeneration };
+    if (!current) {
+      try {
+        await State.collection.insertOne({
+          userId: input.userId,
+          generation: 1,
+          roleIds: [],
+          claims: [],
+          claimReservations: [reservation],
+          roleIdsReceipt: null,
+          createdAt: new Date(),
+        });
+        return { kind: 'reserved', reservationId: input.reservationId, generation: 1 };
+      } catch (err) {
+        if (!isDuplicateKeyError(err)) throw err;
+        return readbackReservation(crowi, input);
+      }
+    }
+    const result = await State.updateOne(
+      { userId: input.userId, generation: input.expectedGeneration },
+      { $set: { claimReservations: [...reservations, reservation], generation: input.expectedGeneration + 1 } },
+    );
+    if (result.matchedCount === 1) return { kind: 'reserved', reservationId: input.reservationId, generation: input.expectedGeneration + 1 };
+    return readbackReservation(crowi, input);
+  });
+}
+
+/** After a lost race: this very reservation standing is a success; anything else is stale at the current generation. */
+async function readbackReservation(crowi: Crowi, input: ClaimSlotInput): Promise<ReserveClaimSlotResult> {
+  const row = await readRow(crowi, input.userId);
+  const own = reservationsOf(row).find((reservation) => sameReservation(reservation, input));
+  if (own) return { kind: 'reserved', reservationId: own.reservationId, generation: row?.generation ?? 0 };
+  return { kind: 'stale', generation: row?.generation ?? 0 };
+}
+
+/**
+ * Turn the held reservation into the claim: one write that adds the Page to the claims, drops exactly this
+ * reservation and advances the generation, matched on the generation AND on this reservation's identity. A
+ * reservation a removal barrier took can never be promoted, whatever generation is read.
+ */
+export async function promotePageLinkClaimSlot(crowi: Crowi, input: ClaimSlotInput): Promise<PromoteClaimSlotResult> {
+  return guarded(MODULE, async () => {
+    const State = compileUserAuthorizationState(crowi);
+    const current = await readRow(crowi, input.userId);
+    if ((current?.generation ?? 0) !== input.expectedGeneration) return { kind: 'stale', generation: current?.generation ?? 0 };
+    const reservations = reservationsOf(current);
+    if (!reservations.some((reservation) => sameReservation(reservation, input))) return { kind: 'superseded' };
+    const claims = sortedUnique([...(current?.claims ?? []).map((claim) => claim.pageId), input.pageId]);
+    const remaining = reservations.filter((reservation) => !sameReservation(reservation, input));
+    const result = await State.updateOne(
+      {
+        userId: input.userId,
+        generation: input.expectedGeneration,
+        claimReservations: { $elemMatch: { pageId: input.pageId, reservationId: input.reservationId, sourceGeneration: input.sourceGeneration } },
+      },
+      { $set: { claims: claims.map((pageId) => ({ pageId })), claimReservations: remaining, generation: input.expectedGeneration + 1 } },
+    );
+    if (result.matchedCount === 1) {
+      return {
+        kind: 'accepted',
+        accepted: mintAccepted(
+          input.userId,
+          input.expectedGeneration + 1,
+          'claims',
+          claims.map((pageId) => ({ pageId })),
+        ),
+      };
+    }
+    const row = await readRow(crowi, input.userId);
+    return { kind: 'stale', generation: row?.generation ?? 0 };
+  });
+}
+
+/** Retire a reservation whose claim will never be made, keeping every other claim and reservation. */
+export async function discardPageLinkClaimSlot(crowi: Crowi, input: ClaimSlotInput): Promise<DiscardClaimSlotResult> {
+  return guarded(MODULE, async () => {
+    const State = compileUserAuthorizationState(crowi);
+    const current = await readRow(crowi, input.userId);
+    if ((current?.generation ?? 0) !== input.expectedGeneration) return { kind: 'stale', generation: current?.generation ?? 0 };
+    const reservations = reservationsOf(current);
+    if (!reservations.some((reservation) => sameReservation(reservation, input))) return { kind: 'absent' };
+    const result = await State.updateOne(
+      {
+        userId: input.userId,
+        generation: input.expectedGeneration,
+        claimReservations: { $elemMatch: { pageId: input.pageId, reservationId: input.reservationId, sourceGeneration: input.sourceGeneration } },
+      },
+      { $set: { claimReservations: reservations.filter((reservation) => !sameReservation(reservation, input)), generation: input.expectedGeneration + 1 } },
+    );
+    if (result.matchedCount === 1) return { kind: 'discarded', generation: input.expectedGeneration + 1 };
+    const row = await readRow(crowi, input.userId);
+    return { kind: 'stale', generation: row?.generation ?? 0 };
+  });
+}
+
+/** Where one actor stands on one Page: its generation, its reservation for the Page if any, and whether it holds the claim. */
+export async function readPageLinkClaimSlotPrimary(
+  crowi: Crowi,
+  input: { userId: Types.ObjectId; pageId: Types.ObjectId },
+): Promise<Readonly<{ generation: number; reservation: Readonly<ClaimReservation> | null; claimed: boolean }>> {
+  return guarded(MODULE, async () => {
+    const row = await readRow(crowi, input.userId);
+    const reservation = reservationsOf(row).find((candidate) => candidate.pageId.equals(input.pageId)) ?? null;
+    return Object.freeze({
+      generation: row?.generation ?? 0,
+      reservation: reservation ? Object.freeze({ ...reservation }) : null,
+      claimed: (row?.claims ?? []).some((claim) => claim.pageId.equals(input.pageId)),
+    });
+  });
+}
+
+const CLAIMANT_PAGE_MAX = 100;
+
+/**
+ * The actors whose claims or reservations name a Page, in `userId` order from the primary, one bounded page at a
+ * time (at most 100). `nextAfter` is the cursor of the next page, or null at the end.
+ */
+export async function findUserIdsWithPageClaimPrimary(
+  crowi: Crowi,
+  pageId: Types.ObjectId,
+  options: { after?: Types.ObjectId | null; limit?: number } = {},
+): Promise<Readonly<{ items: readonly Types.ObjectId[]; nextAfter: Types.ObjectId | null }>> {
+  const limit = Math.min(Math.max(options.limit ?? CLAIMANT_PAGE_MAX, 1), CLAIMANT_PAGE_MAX);
+  return guarded(MODULE, async () => {
+    const filter: Record<string, unknown> = { $or: [{ 'claims.pageId': pageId }, { 'claimReservations.pageId': pageId }] };
+    if (options.after) filter.userId = { $gt: options.after };
+    const rows = (await compileUserAuthorizationState(crowi)
+      .collection.find(filter, { projection: { userId: 1 }, sort: { userId: 1 }, limit: limit + 1, readPreference: 'primary' })
+      .toArray()) as unknown as { userId: Types.ObjectId }[];
+    const items = rows.slice(0, limit).map((row) => row.userId);
+    return Object.freeze({ items: Object.freeze(items), nextAfter: rows.length > limit ? items[items.length - 1] : null });
   });
 }
 

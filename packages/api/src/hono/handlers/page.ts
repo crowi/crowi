@@ -35,7 +35,6 @@ import {
   listPageChildrenRoute,
   listPagesRoute,
   type PageContentType,
-  PageContentTypeSchema,
   PageGrantEnum,
   renamePageRoute,
   renameSubtreeRoute,
@@ -74,13 +73,15 @@ import {
   readStartWithPageListMatch,
   STATUS_DELETED,
   STATUS_PUBLISHED,
-  type UpdatePageOptions,
 } from 'src/models/page';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
 import { DECISION_PAGE_FIELDS } from 'src/models/page-read-evidence';
 import type { SeenDocument } from 'src/models/seen';
 import type { UserDocument } from 'src/models/user';
+import { runLegacyVisibilityOperation } from 'src/service/page-access/mutation-operations';
+import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
 import { authorizePageRead, readViewer } from 'src/service/page-authorization-read';
+import { authorizePageMutation, userPageCreation, validatedStoredContentType, withPageWriteAuthorization } from 'src/service/page-authorization-write';
 import { renamePageCommand } from 'src/service/page-history/commands/rename';
 import { restorePageCommand } from 'src/service/page-history/commands/restore';
 import { type SubtreeRenameInput, subtreeRenameCommand } from 'src/service/page-history/commands/subtree-rename';
@@ -121,6 +122,12 @@ const INVALID_GRANT_BODY = {
 const pageBadRequestBody = (code: string, message: string) => ({
   error: { code, message },
 });
+
+/** The fixed message of a content write that lost to a concurrent change after it began: re-read and retry. */
+const PAGE_WRITE_RETRY_MESSAGE = 'The page was changed while this request was being applied. Reload the page and try again.';
+
+/** The fixed message of a visibility change that applied nothing and may be retried. */
+const PAGE_GRANT_RETRY_MESSAGE = 'The page visibility could not be changed right now. Try again.';
 
 const pageRevisionConflictBody = () => ({
   error: { code: 'PAGE_REVISION_ERROR' as const, message: 'Revision error.' },
@@ -224,43 +231,6 @@ function readArtifactContentTypeDeclaration(value: string | undefined): PageCont
   if (value === undefined) return 'markdown';
   if (value === 'markdown' || value === 'artifact') return value;
   return AI_D01_CONTENT_TYPE_INVALID;
-}
-
-/**
- * Narrows a Revision's stored `contentType` (typed as `PageContentType` at
- * compile time, but never re-validated by Mongoose on read/populate — only
- * on `save()`) to the actual `markdown | artifact` union. An unrecognized
- * runtime value is treated as internal-state corruption (fixed 500), never
- * silently coerced to either kind: falling back to `'markdown'` would let a
- * corrupt row bypass artifact ingest entirely on a header-omitted PUT/revert
- * (the stray value would never `=== 'artifact'`), and comparing it as-is
- * against an explicit header would surface a normal author-facing AI-D02
- * conflict for what is actually a broken invariant.
- */
-function validatedStoredContentType(value: string | undefined, context: string): PageContentType {
-  if (value === undefined) return 'markdown';
-  const parsed = PageContentTypeSchema.safeParse(value);
-  if (!parsed.success) {
-    throw new ArtifactInternalError(`${context}: unrecognized stored contentType`);
-  }
-  return parsed.data;
-}
-
-/**
- * The current Revision's own content-type kind for a pointer-bearing Page.
- * Callers must already know `pageData.revision != null` — a pointerless
- * Page has no settled kind and is handled separately. A non-null,
- * unpopulated `revision` here means `Page.findPageByIdAndGrantedUser`'s
- * populate contract broke: an internal-state error, not something an
- * artifact author can trigger or correct, so it throws rather than
- * returning a fallback kind.
- */
-function selectedRevisionContentType(pageData: PageDocument): PageContentType {
-  const revision = pageData.revision;
-  if (!isPopulatedRevision(revision)) {
-    throw new ArtifactInternalError(`selectedRevisionContentType: Page ${pageData._id} has a non-null, unpopulated revision`);
-  }
-  return validatedStoredContentType(revision.contentType, `selectedRevisionContentType: Revision ${revision._id}`);
 }
 
 /**
@@ -383,7 +353,6 @@ function classifyArtifactModelError(err: unknown, action: string): ArtifactModel
 
 export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
   const Page = crowi.model('Page');
-  const Revision = crowi.model('Revision');
   const User = crowi.model('User');
   const Watcher = crowi.model('Watcher');
   const Like = crowi.model('Like');
@@ -409,6 +378,21 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
     } catch {
       return false;
     }
+  };
+
+  // M-4: a new delete / rename / restore needs `manage` on the Page (over every lifecycle, so a trashed Page can be
+  // restored). A replay or resume of the caller's own matching operation is the continuation of an accepted request
+  // and keeps the re-entry read it already passed; this check is never used to widen that exception.
+  const mayManage = async (page: PageDocument, user: UserDocument): Promise<boolean> =>
+    (await authorizePageMutation(crowi, page, user._id, 'manage', { lifecycle: 'any' })) === 'allow';
+  // The member pages of a new subtree move are each decided at `manage` as the Page they are. A member another
+  // operation holds is not decided here: the move reports it as that member's own failure and moves the rest.
+  const firstUnmanaged = async (pages: readonly PageDocument[], user: UserDocument): Promise<PageDocument | null> => {
+    for (const page of pages) {
+      if (page.accessPolicyTransition || isTransitionalPageStatus(page.status)) continue;
+      if (!(await mayManage(page, user))) return page;
+    }
+    return null;
   };
 
   // Mutation-endpoint convenience: `Page.populatePageData` (revision /
@@ -739,14 +723,15 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
             const conditions = portalPage ? { ...baseConditions, _id: { $nin: [portalPage._id] } } : baseConditions;
             const [rawPages, rootTotal] = await Promise.all([
+              // R-C: each row's revision is its own canonical pointer, attached only when reachable for it.
               Page.find(conditions)
                 .sort({ [sort]: sortDir })
                 .skip(offset)
                 .limit(limit)
-                .populate({ path: 'revision', populate: { path: 'author' } })
                 .populate('creator')
                 .populate('lastUpdateUser')
-                .exec(),
+                .exec()
+                .then((found) => populateCanonicalRevisions(crowi, found, { author: true })),
               Page.countDocuments(conditions),
             ]);
             pages = rawPages;
@@ -956,20 +941,16 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // — so a request rejected by any of those never logs it.
           debug('createPage called with:', { path, grant, userId: user._id });
 
-          const created = (await Page.createPage(path, acceptedBody, user, createOptions)) as PageDocument | null;
-          if (!created) {
-            throw new Error('Failed to create page.');
-          }
-
-          const populated = await populateAndEnrich(created, user);
-          return c.json({ page: pageToResponse(populated) }, 200);
+          // M-2: the user creates as themself; the model checks the creation scope before the insert and again at the seed.
+          const created = await Page.createPage(path, acceptedBody, user, { ...createOptions, creation: userPageCreation(user._id) });
+          return c.json({ page: pageToResponse(await enrichOne(crowi, created, user)) }, 200);
         } catch (err) {
           const classified = classifyArtifactModelError(err, 'creating page');
           if (classified) {
             return classified.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(classified.body, classified.httpStatus);
           }
           const error = err as Error;
-          debug('Error creating page:', error.message);
+          debug('Error creating page: %s', error.name);
 
           if (error.message === 'Cannot create non existent user page.') {
             return c.json(pageBadRequestBody('NON_EXISTENT_USER_PAGE', error.message), 400);
@@ -987,79 +968,62 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       // --------------------------------------------------------------
       .openapi(updatePageRoute, async (c) => {
         const user = c.get('user');
-        const { page_id, body, revision_id, grant } = c.req.valid('json');
+        const { page_id, body, revision_id } = c.req.valid('json');
 
-        debug('updatePage called with:', { page_id, revision_id, grant, userId: user._id });
+        debug('updatePage called with:', { page_id, revision_id, userId: user._id });
 
-        if (grant !== undefined && !VALID_GRANTS.includes(grant)) {
-          return c.json(INVALID_GRANT_BODY, 400);
+        if (!isValidObjectId(page_id)) {
+          return c.json(pageBadRequestBody('PAGE_UPDATE_FAILED', 'Invalid page id'), 400);
         }
+        const pageId = new Types.ObjectId(page_id);
+        // A `revision_id` that is not even an id cannot be the base: it is a stale lock like any other mismatch.
+        const lock = revision_id === undefined ? undefined : isValidObjectId(revision_id) ? new Types.ObjectId(revision_id) : new Types.ObjectId();
 
         try {
-          const pageData = (await Page.findPageByIdAndGrantedUser(page_id, user)) as PageDocument | null;
-          if (!pageData) {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-
-          if (revision_id && !pageData.isUpdatable(revision_id)) {
-            return c.json(pageRevisionConflictBody(), 409);
-          }
-
-          // RFC-0020 AI-D01/AI-D02 — only validated AFTER the grant lookup
-          // and stale-revision_id check above, so a non-granted caller's
-          // malformed header still gets the existing 404 leak-guard, and a
-          // stale revision_id still wins over any artifact diagnostic
-          // (AC-AI-13). Header omitted -> keep the current Revision's kind
-          // (pointer exists) or 'markdown' (pointerless) — never defaulted
-          // to a literal 'markdown' the way POST's omission is.
-          const headerValue = c.req.header('x-crowi-page-content-type');
-          let resolvedContentType: PageContentType;
-          if (headerValue !== undefined) {
-            const declared = readArtifactContentTypeDeclaration(headerValue);
-            if (isArtifactWriteFailure(declared)) {
-              logArtifactWriteRejection(declared, { pageId: String(pageData._id) });
-              return c.json(artifactWriteRejectionBody(declared), declared.httpStatus);
-            }
-            if (pageData.revision != null && declared !== selectedRevisionContentType(pageData)) {
-              logArtifactWriteRejection(AI_D02_CONTENT_TYPE_CONFLICT, { pageId: String(pageData._id) });
+          // M-1 / W-1: one attempt, one snapshot. The lock, the kind and the write are all decided against the
+          // base the attempt began from; nothing the handler read earlier is used.
+          const outcome = await withPageWriteAuthorization(
+            crowi,
+            { pageId, actorId: user._id, level: 'edit', revisionId: lock, contentTypeHeader: c.req.header('x-crowi-page-content-type') },
+            async (attempt) => {
+              let acceptedBody = body;
+              if (attempt.contentType === 'artifact') {
+                const preWrite = await runArtifactPreWrite(crowi, body, 'author', { pageId: page_id });
+                if (!preWrite.ok) return { kind: 'artifact-rejected' as const, preWrite };
+                acceptedBody = preWrite.body;
+              }
+              const updated = await Page.updatePage(attempt.contextFor(attempt.contentType), acceptedBody, user, { editVia: c.get('authContext').kind });
+              return { kind: 'updated' as const, page: updated };
+            },
+          );
+          switch (outcome.kind) {
+            case 'not-found':
+            case 'denied':
+              return c.json(PAGE_NOT_FOUND_BODY, 404);
+            case 'revision-conflict':
+              return c.json(pageRevisionConflictBody(), 409);
+            case 'content-type-invalid':
+              logArtifactWriteRejection(AI_D01_CONTENT_TYPE_INVALID, { pageId: page_id });
+              return c.json(artifactWriteRejectionBody(AI_D01_CONTENT_TYPE_INVALID), 400);
+            case 'content-type-conflict':
+              logArtifactWriteRejection(AI_D02_CONTENT_TYPE_CONFLICT, { pageId: page_id });
               return c.json(artifactWriteRejectionBody(AI_D02_CONTENT_TYPE_CONFLICT), 400);
-            }
-            resolvedContentType = declared;
-          } else {
-            resolvedContentType = pageData.revision != null ? selectedRevisionContentType(pageData) : 'markdown';
+            case 'write-conflict':
+              return c.json(pageBadRequestBody('PAGE_UPDATE_FAILED', PAGE_WRITE_RETRY_MESSAGE), 400);
           }
-
-          // RFC-0010 — record the edit channel (web / oauth / pat) so the
-          // history view can flag API-token edits.
-          const updateOptions: UpdatePageOptions = {
-            grant: grant ?? pageData.grant,
-            editVia: c.get('authContext').kind,
-          };
-
-          let acceptedBody = body;
-          if (resolvedContentType === 'artifact') {
-            const preWrite = await runArtifactPreWrite(crowi, body, 'author', { pageId: String(pageData._id) });
-            if (!preWrite.ok) {
-              return preWrite.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(preWrite.body, preWrite.httpStatus);
-            }
-            acceptedBody = preWrite.body;
-            updateOptions.contentType = 'artifact';
+          if (outcome.value.kind === 'artifact-rejected') {
+            const preWrite = outcome.value.preWrite;
+            return preWrite.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(preWrite.body, preWrite.httpStatus);
           }
-
-          const updated = (await Page.updatePage(pageData, acceptedBody, user, updateOptions)) as PageDocument;
-          const populated = await populateAndEnrich(updated, user);
-          return c.json({ page: pageToResponse(populated) }, 200);
+          // W-1c: the committed snapshot of this attempt; only relation counts from other collections are added.
+          return c.json({ page: pageToResponse(await enrichOne(crowi, outcome.value.page, user)) }, 200);
         } catch (err) {
           const classified = classifyArtifactModelError(err, 'updating page');
           if (classified) {
             return classified.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(classified.body, classified.httpStatus);
           }
           const error = err as Error;
-          debug('Error updating page:', error.message);
-
-          if (error.message === 'Page not found' || error.message === 'Page is not granted for the user') {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
+          debug('Error updating page: %s', error.name);
           return c.json(pageBadRequestBody('PAGE_UPDATE_FAILED', error.message || 'Failed to update page'), 400);
         }
       })
@@ -1076,35 +1040,30 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           return c.json(INVALID_GRANT_BODY, 400);
         }
 
-        try {
-          const pageData = (await Page.findPageByIdAndGrantedUser(page_id, user)) as PageDocument | null;
-          if (!pageData) {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
+        if (!isValidObjectId(page_id)) {
+          return c.json(PAGE_NOT_FOUND_BODY, 404);
+        }
 
-          // RFC-0021 §6.2 DC-10 — the edit channel (web / oauth / pat)
+        try {
+          // M-3: `manage` on the Page, through the visibility operation (D-3). The edit channel (web / oauth / pat)
           // becomes the `visibility_changed` event's `source`.
-          const updated = (await Page.updateGrant(pageData, grant, user, { source: c.get('authContext').kind })) as PageDocument;
-          // feature-restricted-grant-share-banner §6 — symmetric with the
-          // claim handler above: `updateGrant` resets `grantedUsers` to just
-          // the actor, so any link-invited co-editors indexed by a prior
-          // claim must be reflected in ES too (fire-and-forget; re-reads
-          // fresh so it always reflects this write, not this in-memory
-          // snapshot). Tracked via `trackSideEffect` (same convention as
-          // `events/page.ts`'s autoWatch/notifyPageUpdate/registerBacklinks)
-          // so the test harness's `drainSideEffects()` can await it before
-          // asserting on the search driver.
+          const outcome = await runLegacyVisibilityOperation(crowi, {
+            pageId: new Types.ObjectId(page_id),
+            actorId: user._id,
+            toGrant: grant,
+            source: c.get('authContext').kind,
+          });
+          if (outcome.kind === 'not-found') return c.json(PAGE_NOT_FOUND_BODY, 404);
+          if (outcome.kind === 'retry') return c.json(pageBadRequestBody('PAGE_GRANT_UPDATE_FAILED', PAGE_GRANT_RETRY_MESSAGE), 400);
+          // feature-restricted-grant-share-banner §6 — the new visibility resets `grantedUsers`, so the search
+          // index is refreshed too (fire-and-forget, tracked so the test harness can drain it).
           crowi.trackSideEffect(indexPageInSearchById(crowi, page_id));
-          const populated = await populateAndEnrich(updated, user);
+          const populated = await populateAndEnrich(outcome.page, user);
           return c.json({ page: pageToResponse(populated) }, 200);
         } catch (err) {
           const error = err as Error;
-          debug('Error updating page grant:', error.message);
-
-          if (error.message === 'Page not found' || error.message === 'Page is not granted for the user') {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-          return c.json(pageBadRequestBody('PAGE_GRANT_UPDATE_FAILED', error.message || 'Failed to update page grant'), 400);
+          debug('Error updating page grant: %s', error.name);
+          return c.json(pageBadRequestBody('PAGE_GRANT_UPDATE_FAILED', PAGE_GRANT_RETRY_MESSAGE), 400);
         }
       })
       // --------------------------------------------------------------
@@ -1272,7 +1231,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           return c.json({ page: pageToResponse(populated), granted }, 200);
         } catch (err) {
           const error = err as Error;
-          debug('Error claiming page link access:', error.message);
+          debug('Error claiming page link access: %s', error.name);
 
           if (error.message === 'Page not found' || error.name === 'Crowi:Page:NotFound') {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
@@ -1352,6 +1311,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           }
 
           if (completely === true) {
+            if (!(await mayManage(pageData, user))) return c.json(PAGE_NOT_FOUND_BODY, 404);
             // Hard delete bypasses the revision check (legacy parity).
             await Page.completelyDeletePage(pageData, user, {
               deletion: { mode: 'user_hard_delete', actor: user._id },
@@ -1457,6 +1417,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // transitional — that is genuinely someone else's move in progress,
           // not this caller's to resume.
           if (isTransitionalPageStatus(pageData.status)) return c.json(inProgressBody, 409);
+          if (!(await mayManage(pageData, user))) return c.json(PAGE_NOT_FOUND_BODY, 404);
 
           // Only a first delivery validates deletability, for the same reason
           // rename resolves first: a replay runs against a page already sitting
@@ -1629,6 +1590,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // Checked BEFORE the destructive destination cleanup below so a
           // normal request never touches it while the page is mid-move.
           if (isTransitionalPageStatus(pageData.status)) return c.json(restoreInProgress, 409);
+          if (!(await mayManage(pageData, user))) return c.json(PAGE_NOT_FOUND_BODY, 404);
 
           // First delivery only: clear the destination. This is destructive and
           // deliberately sits BEFORE the operation record exists — if it fails
@@ -1734,91 +1696,68 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           return c.json(pageBadRequestBody('PAGE_REVERT_TO_REVISION_FAILED', 'Invalid revision id'), 400);
         }
 
+        if (!isValidObjectId(page_id)) {
+          return c.json(pageBadRequestBody('PAGE_REVERT_TO_REVISION_FAILED', 'Invalid page id'), 400);
+        }
+        const pageId = new Types.ObjectId(page_id);
+        const targetId = new Types.ObjectId(revision_id);
+
         try {
-          // Grant + draft visibility checks (collapse to 404 — same leak-
-          // guard as updatePage so a non-granted caller can't probe page
-          // existence).
-          const pageData = (await Page.findPageByIdAndGrantedUser(page_id, user)) as PageDocument | null;
-          if (!pageData) {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
+          // M-1: an edit of this Page. The Revision to revert TO is read only after the edit was authorized, and only
+          // when it belongs to this Page and is reachable in the very snapshot the attempt began from (R-A); a
+          // missing, foreign or unreachable id is the route's 404.
+          const outcome = await withPageWriteAuthorization(crowi, { pageId, actorId: user._id, level: 'edit' }, async (attempt) => {
+            const target = await findReachableRevision(crowi, targetId, attempt.evidence);
+            if (!target) return { kind: 'target-missing' as const };
 
-          // The revision to revert TO. Must belong to this page. DC-5
-          // (`feature-revision-page-ref`): checked via the revision's
-          // immutable `page` id ref, NOT `path` equality — `path` is a
-          // mutable, reused string, so comparing paths would let a caller
-          // with edit access to page B "revert" it to the body of some
-          // unrelated page A's revision, as long as A's path was ever
-          // reused by B (e.g. A was hard-deleted and B later created at the
-          // same path). An orphaned revision (no `page` ref — pre-migration
-          // or a standard-lifecycle deviation) fails closed the same way.
-          const oldRevision = await Revision.findRevision(new Types.ObjectId(revision_id));
-          if (!oldRevision?.page || !oldRevision.page.equals(pageData._id)) {
-            return c.json(pageBadRequestBody('PAGE_REVERT_TO_REVISION_FAILED', 'Revision does not belong to this page'), 400);
-          }
+            // RFC-0020 §1 — a revert stacks the historical body verbatim, so its kind must be the Page's settled kind
+            // (the base Revision's own, never the `Page.contentType` hint); a Page with no pointer takes the target's.
+            const targetContentType: PageContentType = validatedStoredContentType(target.contentType, `revertToRevision: Revision ${target._id}`);
+            if (attempt.baseContentType !== null && targetContentType !== attempt.baseContentType) {
+              return { kind: 'kind-conflict' as const, revisionId: String(target._id) };
+            }
 
-          // RFC-0020 §1 — a revert stacks
-          // the historical Revision's body verbatim, bypassing
-          // `Revision.prepareRevision`'s normal kind-mismatch guard (which
-          // only fires on an explicit `options.contentType`, and this
-          // handler passes none of its own). Without this check, reverting
-          // to a mixed-kind history (possible from a concurrent pointerless
-          // first-save race — see the storage spec's "pointer を持つ Page
-          // の update / revert / quiet rewrite" section) would let artifact
-          // HTML sneak into a Markdown Revision and reach the renderer.
-          // Authority is the populated current Revision
-          // (`selectedRevisionContentType`), not the `Page.contentType`
-          // hint, so a mismatch here returns the structured AI-D02
-          // rejection. A pointerless Page has no settled kind to compare
-          // against, so the target Revision's kind is accepted (first save)
-          // rather than compared.
-          const targetContentType: PageContentType = validatedStoredContentType(oldRevision.contentType, `revertToRevision: Revision ${oldRevision._id}`);
-          if (pageData.revision != null && targetContentType !== selectedRevisionContentType(pageData)) {
-            logArtifactWriteRejection(AI_D02_CONTENT_TYPE_CONFLICT, { pageId: String(pageData._id), revisionId: String(oldRevision._id) });
+            // Only an artifact target is re-validated through the ingest boundary (source: 'stored-revision').
+            let acceptedBody = target.body;
+            if (targetContentType === 'artifact') {
+              const preWrite = await runArtifactPreWrite(crowi, target.body, 'stored-revision', { pageId: page_id, revisionId: String(target._id) });
+              if (!preWrite.ok) return { kind: 'artifact-rejected' as const, preWrite };
+              acceptedBody = preWrite.body;
+            }
+            const updated = await Page.updatePage(attempt.contextFor(targetContentType), acceptedBody, user, { editVia: c.get('authContext').kind });
+            return { kind: 'updated' as const, page: updated };
+          });
+          switch (outcome.kind) {
+            case 'not-found':
+            case 'denied':
+              return c.json(PAGE_NOT_FOUND_BODY, 404);
+            case 'content-type-conflict':
+              logArtifactWriteRejection(AI_D02_CONTENT_TYPE_CONFLICT, { pageId: page_id });
+              return c.json(artifactWriteRejectionBody(AI_D02_CONTENT_TYPE_CONFLICT), 400);
+            case 'write-conflict':
+              return c.json(pageBadRequestBody('PAGE_REVERT_TO_REVISION_FAILED', PAGE_WRITE_RETRY_MESSAGE), 400);
+            case 'revision-conflict':
+            case 'content-type-invalid':
+              // Neither is requested by a revert; listed so the switch stays exhaustive.
+              return c.json(pageBadRequestBody('PAGE_REVERT_TO_REVISION_FAILED', 'Failed to revert page to revision'), 400);
+          }
+          const value = outcome.value;
+          if (value.kind === 'target-missing') return c.json(PAGE_NOT_FOUND_BODY, 404);
+          if (value.kind === 'kind-conflict') {
+            logArtifactWriteRejection(AI_D02_CONTENT_TYPE_CONFLICT, { pageId: page_id, revisionId: value.revisionId });
             return c.json(artifactWriteRejectionBody(AI_D02_CONTENT_TYPE_CONFLICT), 400);
           }
-
-          // Only a target kind of `artifact` re-validates through the ingest
-          // boundary (source: 'stored-revision' — re-derives digest markers
-          // from the CURRENT rule set rather than trusting whatever was
-          // stored). A Markdown target's body is stacked unchanged, exactly
-          // as before this leaf.
-          let acceptedBody = oldRevision.body;
-          if (targetContentType === 'artifact') {
-            const preWrite = await runArtifactPreWrite(crowi, oldRevision.body, 'stored-revision', {
-              pageId: String(pageData._id),
-              revisionId: String(oldRevision._id),
-            });
-            if (!preWrite.ok) {
-              return preWrite.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(preWrite.body, preWrite.httpStatus);
-            }
-            acceptedBody = preWrite.body;
+          if (value.kind === 'artifact-rejected') {
+            return value.preWrite.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(value.preWrite.body, value.preWrite.httpStatus);
           }
-
-          // Stack the old body as a new revision on top of the latest. The
-          // base is pageData.revision (the server-side latest), set inside
-          // prepareRevision — the client never supplies one. No `grant` option
-          // is passed: updatePage defaults to `pageData.grant`, which keeps
-          // the grant-update branch skipped (visibility is preserved).
-          // `contentType` is always passed explicitly (not just when
-          // pointerless) so the pointer-bearing case's resolution matches
-          // the guard above verbatim rather than relying on a separate
-          // "current kind" fallback path.
-          const updateOptions = { editVia: c.get('authContext').kind, contentType: targetContentType };
-          const updated = (await Page.updatePage(pageData, acceptedBody, user, updateOptions)) as PageDocument;
-          const populated = await populateAndEnrich(updated, user);
-          return c.json({ page: pageToResponse(populated) }, 200);
+          return c.json({ page: pageToResponse(await enrichOne(crowi, value.page, user)) }, 200);
         } catch (err) {
           const classified = classifyArtifactModelError(err, 'reverting page to revision');
           if (classified) {
             return classified.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(classified.body, classified.httpStatus);
           }
           const error = err as Error;
-          debug('Error reverting page to revision:', error.message);
-
-          if (error.message === 'Page not found' || error.message === 'Page is not granted for the user') {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
+          debug('Error reverting page to revision: %s', error.name);
           return c.json(pageBadRequestBody('PAGE_REVERT_TO_REVISION_FAILED', error.message || 'Failed to revert page to revision'), 400);
         }
       })
@@ -1961,11 +1900,15 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             if (isTransitionalPageStatus(pageData.status)) {
               return c.json(renameInProgressBody, 409);
             }
+            if (!(await mayManage(pageData, user))) return c.json(PAGE_NOT_FOUND_BODY, 404);
             const oldStripped = pageData.path.replace(/\/+$/, '');
             const descendantRoot = pageData.path.endsWith('/') ? pageData.path : `${pageData.path}/`;
             const selfPaths = new Set([pageData.path, oldStripped]);
             const subtree = (await Page.findListByStartWith(descendantRoot, user, { limit: 0 })) as PageDocument[];
             const descendants = subtree.filter((page) => !selfPaths.has(page.path));
+            const unmanaged = await firstUnmanaged(descendants, user);
+            if (unmanaged)
+              return c.json(renameTreeFailedBody('Some pages cannot be moved by you.', [{ path: unmanaged.path, reasons: ['PAGE_NOT_GRANTED'] }]), 400);
             const newBase = newPagePath.replace(/\/+$/, '');
             const pathMap = Page.getPathMap([{ path: pageData.path }, ...descendants.map((page) => ({ path: page.path }))], pageData.path, newBase) as Record<
               string,
@@ -2126,6 +2069,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           if (isTransitionalPageStatus(pageData.status)) {
             return c.json(renameInProgressBody, 409);
           }
+          if (!(await mayManage(pageData, user))) return c.json(PAGE_NOT_FOUND_BODY, 404);
 
           // Only a first delivery validates the destination. A replay must not:
           // by then the page is already sitting at that destination, so the
@@ -2315,6 +2259,10 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // `/user/` (or `/`) sweeps in every user's home page
           // (`/user/<name>`), which would bypass the single-page rename
           // guard. Refuse the whole move if any source is a home page.
+          const unmanagedSource = await firstUnmanaged(descendants, user);
+          if (unmanagedSource) {
+            return c.json(renameTreeFailedBody('Some pages cannot be moved by you.', [{ path: unmanagedSource.path, reasons: ['PAGE_NOT_GRANTED'] }]), 400);
+          }
           const protectedSource = descendants.find((p) => !Page.isRenamableName(p.path));
           if (protectedSource) {
             return c.json(

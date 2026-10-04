@@ -81,6 +81,7 @@ import {
   type UnvalidatedBinding,
   validatePageAccessBindings,
 } from './policy-bindings';
+import { createClaimChangeResumer, createVisibilityResumer } from './mutation-operations';
 
 /**
  * The four administrative operation kinds: Role writes (create, update, external-key set / unset), Role
@@ -1181,20 +1182,26 @@ function createAdminDispatcherPorts(ports: Partial<AuthorizationOperationPorts>)
 }
 
 /**
- * The dispatcher the admin routes and the admin sweep share: real resumers for the four admin kinds, the
- * defaults for every other kind, the admin audit appender, and whatever other ports the caller supplies.
+ * The dispatcher the admin routes, the admin sweep and the Page mutation routes share: real resumers for the four
+ * admin kinds, the visibility and link-claim operations, the admin audit appender, and whatever other ports the
+ * caller supplies.
  * Production invalidation is registered by the realtime-revocation leaf; until then the default refuses,
  * and an applied change waits for it.
  */
 export function createAdminAuthorizationDispatcher(crowi: Crowi, ports: Partial<AuthorizationOperationPorts> = {}): AuthorizationOperationDispatcher {
+  const resolvedPorts: AuthorizationOperationPorts = { ...createDefaultAuthorizationPorts(), ...createAdminDispatcherPorts(ports) };
   return createAuthorizationOperationDispatcher(crowi, {
     resumers: {
       'role-write': createRoleWriteResumer(),
       'role-delete': createRoleDeleteResumer(),
       'membership-change': createMembershipChangeResumer(),
       'policy-edit': createPolicyEditResumer(),
+      // The Page mutations an HTTP request starts: the same resumers carry a pending one forward from the sweep. A
+      // `page-transition` of any kind other than a visibility change goes on to the shared transition resumer.
+      'page-transition': createVisibilityResumer({ ports: resolvedPorts }),
+      'claim-change': createClaimChangeResumer({ ports: resolvedPorts }),
     },
-    ports: createAdminDispatcherPorts(ports),
+    ports: resolvedPorts,
   });
 }
 

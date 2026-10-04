@@ -1,6 +1,7 @@
 import { faker } from '@faker-js/faker';
 import mongoose from 'mongoose';
 import { crowi, Fixture, randomUsername } from 'src/test/setup';
+import { creationFor, updatePageForTest } from 'src/test/page-write-helpers';
 
 // pageEvent.on('create' | 'update') schedules Backlink.createBySavedPage
 // in a microtask; await a few event-loop turns so assertions read the
@@ -90,7 +91,7 @@ describe('Backlink', () => {
       await Revision.deleteMany({});
       const createPath = () => '/' + faker.lorem.slug();
       const createPaths = () => [...Array(3)].map(createPath);
-      const createPage = (path, body = 'test') => Page.createPage(path, body, user, {});
+      const createPage = (path, body = 'test') => Page.createPage(path, body, user, { creation: creationFor(user) });
       const destPaths = createPaths();
       const srcPaths = createPaths();
       const appUrl = crowi.baseUrl;
@@ -130,8 +131,8 @@ describe('Backlink', () => {
       });
 
       const targetPath = '/' + faker.lorem.slug() + '-target';
-      await Page.createPage(targetPath, '# target', user, {});
-      await Page.createPage('/' + faker.lorem.slug() + '-source', `link: <${targetPath}>`, user, {});
+      await Page.createPage(targetPath, '# target', user, { creation: creationFor(user) });
+      await Page.createPage('/' + faker.lorem.slug() + '-source', `link: <${targetPath}>`, user, { creation: creationFor(user) });
 
       // `Page.createPage` only emits the create event; the backlink write it
       // schedules is fire-and-forget (events/page.ts registerBacklinks). Without
@@ -220,14 +221,17 @@ describe('Backlink', () => {
 
     test('AC-SC-11: createByAllPages excludes artifact Revisions from full-rebuild candidacy', async () => {
       const targetPath = '/' + faker.lorem.slug() + '-artifact-target';
-      await Page.createPage(targetPath, '# target', user, {});
+      await Page.createPage(targetPath, '# target', user, { creation: creationFor(user) });
 
       const artifactSourcePath = '/' + faker.lorem.slug() + '-artifact-source';
-      const artifactPage = await Page.createPage(artifactSourcePath, `<a href="${crowi.baseUrl}${targetPath}">link</a>`, user, { contentType: 'artifact' });
+      const artifactPage = await Page.createPage(artifactSourcePath, `<a href="${crowi.baseUrl}${targetPath}">link</a>`, user, {
+        creation: creationFor(user),
+        contentType: 'artifact',
+      });
       expect(artifactPage.contentType).toBe('artifact');
 
       const markdownSourcePath = '/' + faker.lorem.slug() + '-markdown-source';
-      const markdownPage = await Page.createPage(markdownSourcePath, `link: <${targetPath}>`, user, {});
+      const markdownPage = await Page.createPage(markdownSourcePath, `link: <${targetPath}>`, user, { creation: creationFor(user) });
       // A legacy row that predates the contentType field (missing-kind, not
       // explicit 'markdown') — createByAllPages must still treat it as Markdown.
       await Revision.updateOne({ _id: markdownPage.revision._id }, { $unset: { contentType: '' } });
@@ -262,11 +266,11 @@ describe('Backlink', () => {
       const targetPath = `${PREFIX}target-create`;
       const sourcePath = `${PREFIX}source-create`;
 
-      const target = await Page.createPage(targetPath, '# target', user, {});
+      const target = await Page.createPage(targetPath, '# target', user, { creation: creationFor(user) });
       // Source body contains a <path> link to target. The pageEvent.on('create')
       // hook in events/page.ts should call Backlink.createBySavedPage which
       // detects the link and registers a Backlink document.
-      const source = await Page.createPage(sourcePath, `link: <${targetPath}>`, user, {});
+      const source = await Page.createPage(sourcePath, `link: <${targetPath}>`, user, { creation: creationFor(user) });
 
       const backlinks = await waitForBacklinks(Backlink, { page: target._id }, 1);
       expect(backlinks).toHaveLength(1);
@@ -278,11 +282,11 @@ describe('Backlink', () => {
       const t2Path = `${PREFIX}target2-update`;
       const sourcePath = `${PREFIX}source-update`;
 
-      const t1 = await Page.createPage(t1Path, '# t1', user, {});
-      const t2 = await Page.createPage(t2Path, '# t2', user, {});
+      const t1 = await Page.createPage(t1Path, '# t1', user, { creation: creationFor(user) });
+      const t2 = await Page.createPage(t2Path, '# t2', user, { creation: creationFor(user) });
 
       // Source initially links only to t1.
-      const source = await Page.createPage(sourcePath, `<${t1Path}>`, user, {});
+      const source = await Page.createPage(sourcePath, `<${t1Path}>`, user, { creation: creationFor(user) });
 
       const initial = await waitForBacklinks(Backlink, { fromPage: source._id }, 1);
       expect(initial).toHaveLength(1);
@@ -292,7 +296,7 @@ describe('Backlink', () => {
       // Page.updatePage emits 'update' -> events/page.ts -> createBySavedPage
       // (which removes existing fromPage backlinks then re-creates them).
       const updated = await Page.findById(source._id);
-      await Page.updatePage(updated, `<${t2Path}>`, user, {});
+      await updatePageForTest(updated, `<${t2Path}>`, user, {});
 
       // Deterministically wait for the tracked update->createBySavedPage chain
       // (stale-backlink removal then re-create) to settle, same posture as
@@ -323,8 +327,8 @@ describe('Backlink', () => {
       const targetPath = `${PREFIX}target-nodupes`;
       const sourcePath = `${PREFIX}source-nodupes`;
 
-      await Page.createPage(targetPath, '# target', user, {});
-      const source = await Page.createPage(sourcePath, `<${targetPath}>`, user, {});
+      await Page.createPage(targetPath, '# target', user, { creation: creationFor(user) });
+      const source = await Page.createPage(sourcePath, `<${targetPath}>`, user, { creation: creationFor(user) });
 
       const before = await waitForBacklinks(Backlink, { fromPage: source._id }, 1);
       expect(before).toHaveLength(1);
@@ -357,8 +361,8 @@ describe('Backlink', () => {
       const targetPath = `${PREFIX}target-malformed`;
       const sourcePath = `${PREFIX}source-malformed`;
 
-      const target = await Page.createPage(targetPath, '# target', user, {});
-      const source = await Page.createPage(sourcePath, `bad link [bad](/a%) and good link <${targetPath}>`, user, {});
+      const target = await Page.createPage(targetPath, '# target', user, { creation: creationFor(user) });
+      const source = await Page.createPage(sourcePath, `bad link [bad](/a%) and good link <${targetPath}>`, user, { creation: creationFor(user) });
 
       const backlinks = await waitForBacklinks(Backlink, { page: target._id }, 1);
       expect(backlinks).toHaveLength(1);
@@ -376,8 +380,8 @@ describe('Backlink', () => {
       const targetPath = `${PREFIX}target-order`;
       const sourcePath = `${PREFIX}source-order`;
 
-      const target = await Page.createPage(targetPath, '# target', user, {});
-      const source = await Page.createPage(sourcePath, `<${targetPath}>`, user, {});
+      const target = await Page.createPage(targetPath, '# target', user, { creation: creationFor(user) });
+      const source = await Page.createPage(sourcePath, `<${targetPath}>`, user, { creation: creationFor(user) });
 
       const before = await waitForBacklinks(Backlink, { fromPage: source._id }, 1);
       expect(before).toHaveLength(1);
@@ -413,8 +417,8 @@ describe('Backlink', () => {
       const target3Path = `${PREFIX}a b c`;
       const sourcePath = `${PREFIX}source-rawspace`;
 
-      const target1 = await Page.createPage(target1Path, '# t1', user, {});
-      const target3 = await Page.createPage(target3Path, '# t3', user, {});
+      const target1 = await Page.createPage(target1Path, '# t1', user, { creation: creationFor(user) });
+      const target3 = await Page.createPage(target3Path, '# t3', user, { creation: creationFor(user) });
 
       const body = [
         // Plain raw-space recovery -> backlink to target1.
@@ -435,7 +439,7 @@ describe('Backlink', () => {
         // and must NOT take the other two recovered backlinks down with it.
         `[bad](${PREFIX}a% b)`,
       ].join('\n\n');
-      const source = await Page.createPage(sourcePath, body, user, {});
+      const source = await Page.createPage(sourcePath, body, user, { creation: creationFor(user) });
 
       const backlinks = await waitForBacklinks(Backlink, { fromPage: source._id }, 2);
       expect(backlinks).toHaveLength(2);
@@ -453,9 +457,9 @@ describe('Backlink', () => {
       const targetPath = `${PREFIX}target codefence raw space`;
       const sourcePath = `${PREFIX}source-codefence-rawspace`;
 
-      await Page.createPage(targetPath, '# target', user, {});
+      await Page.createPage(targetPath, '# target', user, { creation: creationFor(user) });
       const body = ['```', `[x](${targetPath})`, '```', '', `Inline ${'`'}[y](${targetPath})${'`'} skipped.`].join('\n');
-      const source = await Page.createPage(sourcePath, body, user, {});
+      const source = await Page.createPage(sourcePath, body, user, { creation: creationFor(user) });
 
       await crowi.drainSideEffects();
       const backlinks = await Backlink.find({ fromPage: source._id });

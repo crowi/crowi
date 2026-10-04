@@ -6,6 +6,7 @@ import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/tes
 import type { UserDocument } from 'src/models/user';
 import { createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
+import { creationFor } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0006 Phase 4 Batch 2 — integration tests for the migrated `user`
@@ -71,7 +72,7 @@ describe('Routes /api/user (Hono)', () => {
 
     // Create a single public page owned by the target user so the
     // counts / lists are non-empty.
-    await Page().createPage(`/user/${TARGET_USERNAME}/notes`, 'hello world', targetUser, {});
+    await Page().createPage(`/user/${TARGET_USERNAME}/notes`, 'hello world', targetUser, { creation: creationFor(targetUser) });
 
     // Create one bookmark owned by the target user (any page is fine).
     await Bookmark().add(await Page().findOne({ path: `/user/${TARGET_USERNAME}/notes` }), targetUser);
@@ -135,7 +136,7 @@ describe('Routes /api/user (Hono)', () => {
       // A 2nd page owned by target, appearing in recentPages but NEVER
       // bookmarked — recentPages has 2 entries, recentBookmarks has 1, so
       // an index-based zip would misalign immediately.
-      const secondPage = await Page().createPage(`/user/${TARGET_USERNAME}/second`, 'second page', targetUser, {});
+      const secondPage = await Page().createPage(`/user/${TARGET_USERNAME}/second`, 'second page', targetUser, { creation: creationFor(targetUser) });
       await Like.add(notesPage._id, targetUser._id);
       try {
         const res = await request(app).get(`/api/user/${TARGET_USERNAME}`).set('Authorization', `Bearer ${viewerToken}`);
@@ -154,7 +155,10 @@ describe('Routes /api/user (Hono)', () => {
     });
 
     it('AC-SC-6: recentPages / recentBookmarks[].page surface the artifact hint (RFC-0020 §1)', async () => {
-      const artifactPage = await Page().createPage(`/user/${TARGET_USERNAME}/artifact-hint`, '<html></html>', targetUser, { contentType: 'artifact' });
+      const artifactPage = await Page().createPage(`/user/${TARGET_USERNAME}/artifact-hint`, '<html></html>', targetUser, {
+        creation: creationFor(targetUser),
+        contentType: 'artifact',
+      });
       await Bookmark().add(artifactPage, targetUser);
       try {
         const res = await request(app).get(`/api/user/${TARGET_USERNAME}`).set('Authorization', `Bearer ${viewerToken}`);
@@ -421,6 +425,7 @@ describe('Routes /api/user (Hono)', () => {
 
     it('AC-SC-6: the nested Page surfaces the artifact hint (RFC-0020 §1)', async () => {
       const artifactPage = await Page().createPage(`/user/${TARGET_USERNAME}/bookmarks-artifact-hint`, '<html></html>', targetUser, {
+        creation: creationFor(targetUser),
         contentType: 'artifact',
       });
       await Bookmark().add(artifactPage, targetUser);
@@ -456,7 +461,10 @@ describe('Routes /api/user (Hono)', () => {
     });
 
     it('AC-SC-6: surfaces the artifact hint (RFC-0020 §1)', async () => {
-      const artifactPage = await Page().createPage(`/user/${TARGET_USERNAME}/pages-artifact-hint`, '<html></html>', targetUser, { contentType: 'artifact' });
+      const artifactPage = await Page().createPage(`/user/${TARGET_USERNAME}/pages-artifact-hint`, '<html></html>', targetUser, {
+        creation: creationFor(targetUser),
+        contentType: 'artifact',
+      });
       try {
         const res = await request(app).get(`/api/user/${TARGET_USERNAME}/pages`).query({ limit: 50, offset: 0 }).set('Authorization', `Bearer ${viewerToken}`);
         expect(res.status).toBe(200);

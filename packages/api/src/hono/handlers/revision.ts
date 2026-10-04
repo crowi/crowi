@@ -20,8 +20,9 @@
  *    `$lookup` stage).
  *  - `getRevision` performs the on-the-fly meta / renderedAst fallback
  *    for legacy revisions via `computeRevisionRenderArtifactsAsync`.
- *  - `getRevisions` (list-by-ids) rejects mixed-path inputs with 400 so
- *    a single grant check suffices.
+ *  - `getRevisions` (list-by-ids) answers ids that do not all belong to
+ *    one Page with the same 404 as a missing one, so a single
+ *    authorization decision covers the whole answer.
  */
 import { getRevisionRoute, getRevisionsRoute, listRevisionsRoute } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
@@ -29,12 +30,20 @@ import Debug from 'debug';
 import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
-import type { PageDocument } from 'src/models/page';
 import type { RevisionDocument, RevisionMetaContent } from 'src/models/revision';
+import {
+  findReachableRevision,
+  findReachableRevisions,
+  findRevisionOwnerRef,
+  findRevisionOwnerRefs,
+  requireRevisionReaderSnapshot,
+  revisionReachabilityClause,
+} from 'src/service/page-access/revision-reachability';
+import { authorizeRevisionPage } from 'src/service/page-authorization-read';
 import type { UserDocument } from 'src/models/user';
 import { computeRevisionRenderArtifactsAsync, type PopulatedRevision, toRevisionResponse } from 'src/util/page-response';
 import { pickRenderedAstShape, varyOnAstVersion } from 'src/util/rendered-ast-negotiation';
-import { actorFromUser, isPopulatedUser, isValidObjectId, resolveGrantedRevisionOwner, toISOStringOrNull, toPageUser } from 'src/util/ts-rest-helpers';
+import { actorFromUser, isPopulatedUser, isValidObjectId, toISOStringOrNull, toPageUser } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
@@ -94,13 +103,15 @@ const revisionToMetaResponse = (revision: RevisionDocument) => {
 };
 
 export const registerRevisionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
-  const Page = crowi.model('Page');
   const Revision = crowi.model('Revision');
 
-  // DC-5 grant boundary — shared implementation in `ts-rest-helpers.ts`
-  // (also used by comment.ts's by-revision listing); this thin bind only
-  // fixes the Page model argument.
-  const resolveOwner = (pageId: Types.ObjectId | null | undefined, user: UserDocument) => resolveGrantedRevisionOwner(crowi, Page, pageId, user);
+  /**
+   * R-A1: authorize the Page that owns the named Revision(s) and hand back the evidence that was authorized.
+   * A Revision reader's owner is decided at `read` over every lifecycle a reader reaches; anything but allow is
+   * the route's 404.
+   */
+  const authorizeOwner = (pageId: Types.ObjectId | null, user: UserDocument) =>
+    pageId === null ? Promise.resolve({ decision: 'deny-hidden' } as const) : authorizeRevisionPage(crowi, pageId, user._id, 'read', { lifecycle: 'any' });
 
   // `/pages/*` covers all three routes; the broad apply is idempotent if
   // the page handler (Batch 4) registers it again with the same middleware
@@ -127,18 +138,20 @@ export const registerRevisionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
         }
 
         try {
-          const page = (await Page.findPageByIdAndGrantedUser(page_id, user)) as PageDocument | null;
-          if (!page) {
+          const authorized = await authorizeOwner(new Types.ObjectId(page_id), user);
+          if (authorized.decision !== 'allow') {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
 
-          // One round-trip: chained .populate() calls collapse to a
-          // single `$lookup` stage. fetch +1 to derive hasNext.
-          // DC-5: query by the immutable `page` id (already resolved above
-          // via the grant check) rather than the mutable `path` string.
-          const allRevisions = await Revision.find({ page: page._id })
+          // R-C: the listing query itself carries reachability, so a staged candidate that did not win never
+          // takes a slot in the page, the count or `hasNext`. DC-5: keyed by the immutable `page` id of the
+          // evidence that was authorized. One round-trip: chained .populate() calls collapse to a single
+          // `$lookup` stage. fetch +1 to derive hasNext.
+          requireRevisionReaderSnapshot(crowi);
+          const allRevisions = await Revision.find({ $and: [{ page: authorized.evidence.pageId }, revisionReachabilityClause(authorized.evidence)] })
             .select('_id path author savedBy contributors editVia createdAt contentType')
-            .sort({ createdAt: -1 })
+            .sort({ createdAt: -1, _id: -1 })
+            .read('primary')
             .skip(offset)
             .limit(limit + 1)
             .populate('author')
@@ -198,29 +211,19 @@ export const registerRevisionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
 
         try {
           const objectIds = idList.map((id) => new Types.ObjectId(id));
-          const revisions = (await Revision.findRevisions(objectIds)) as RevisionDocument[];
-
-          if (revisions.length === 0) {
+          // R-A: owners first (ids and Page only), then the one common owner is authorized, then every requested
+          // Revision is read under that very evidence — all of them or none. A missing id, ids of more than one
+          // Page, an unreadable owner or an unreachable Revision are all the same 404.
+          const owners = await findRevisionOwnerRefs(crowi, objectIds);
+          if (owners.kind !== 'ok') {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
-
-          // DC-5: converge on the shared `page` id rather than the mutable
-          // `path` string — a revision with no `page` (pre-migration /
-          // orphan, see `revision-page-ref-backfill`) still needs the same
-          // "all requested revisions belong to one page" invariant, so it
-          // simply never matches another revision's id (or itself, below).
-          const pageIds = new Set(revisions.map((r) => r.page?.toString()));
-          if (pageIds.size > 1) {
-            return c.json(invalidRequestBody('All revisions must share the same page'), 400);
+          const authorized = await authorizeOwner(owners.pageId, user);
+          if (authorized.decision !== 'allow') {
+            return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
-
-          // Orphaned revision(s) with no page ref fail closed (404) here
-          // too — not a regression: the path-based lookup this replaces
-          // could previously resolve to *whichever unrelated page
-          // currently occupies that path* (path is reused over time),
-          // which was itself a latent grant bug — see the spec's finding.
-          const page = await resolveOwner(revisions[0].page, user);
-          if (!page) {
+          const revisions = await findReachableRevisions(crowi, objectIds, authorized.evidence);
+          if (!revisions) {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
 
@@ -242,20 +245,18 @@ export const registerRevisionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
         }
 
         try {
-          const revision = (await Revision.findRevision(new Types.ObjectId(id))) as RevisionDocument | null;
-          if (!revision) {
+          // R-A: the owner (id and Page only) → the owner's authorization, evidence and all → the body, read only
+          // when it is reachable under that evidence.
+          const owner = await findRevisionOwnerRef(crowi, new Types.ObjectId(id));
+          if (owner.kind !== 'ok') {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
-
-          // Verify grant via the page that owns this revision (DC-5: the
-          // immutable `revision.page` id, not a `path` reverse-lookup — a
-          // rename or a delete-then-recreate-at-the-same-path could
-          // otherwise resolve to an unrelated page's grant). Hide existence
-          // from non-granted callers (404 not 403); an orphaned revision
-          // (pre-migration / standard-path deviation, see
-          // `revision-page-ref-backfill`) fails closed the same way.
-          const page = await resolveOwner(revision.page, user);
-          if (!page) {
+          const authorized = await authorizeOwner(owner.ref.page, user);
+          if (authorized.decision !== 'allow') {
+            return c.json(PAGE_NOT_FOUND_BODY, 404);
+          }
+          const revision = await findReachableRevision(crowi, owner.ref._id, authorized.evidence);
+          if (!revision) {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
 
@@ -272,7 +273,7 @@ export const registerRevisionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
               revision.body,
               actorFromUser(user),
               obj.rendererVersion,
-              page._id?.toString(),
+              authorized.evidence.pageId.toString(),
             );
             response.meta = meta;
             // RFC-0023 §9 — envelope for `X-Crowi-Ast-Version: 1`

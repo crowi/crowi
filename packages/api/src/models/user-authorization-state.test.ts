@@ -623,3 +623,148 @@ describe('UserAuthorizationState', () => {
     });
   });
 });
+
+describe('link-claim reservations and the removal barrier (RFC-0026 mutation leaf)', () => {
+  const slot = (userId: Types.ObjectId, pageId: Types.ObjectId, expectedGeneration: number, sourceGeneration = 1) => ({
+    userId,
+    pageId,
+    reservationId: newId(),
+    sourceGeneration,
+    expectedGeneration,
+  });
+
+  describe('A-1a/D-4a の対象claim不在でも予約除去/generation増加、unique userId初回競合、除去CASと他Page claim/予約/role更新のstale retry、予約を残した同値claims/次世代をbarrier成功と誤認しない、ack喪失とprogress未記録再開', () => {
+    test('advances the generation and drops the Page reservation even with no claim, races the first insert once, and never takes a write that kept the reservation for the barrier', async () => {
+      const { compareAndSetClaims, readPageLinkClaimSlotPrimary, readUserAuthorizationState, reservePageLinkClaimSlot } = stateModule;
+      const page = newId();
+      const otherPage = newId();
+      // No actor row at all: the barrier creates it at generation 1 with no claims.
+      const fresh = await makeUser(crowi);
+      expect(await compareAndSetClaims(crowi, { userId: fresh._id, expectedGeneration: 0, next: [], removePageId: page })).toMatchObject({
+        kind: 'accepted',
+        accepted: { generation: 1 },
+      });
+      // Two first inserts race: one is accepted, the other is stale on the row the first made.
+      const racer = await makeUser(crowi);
+      const raced = await Promise.all([
+        compareAndSetClaims(crowi, { userId: racer._id, expectedGeneration: 0, next: [], removePageId: page }),
+        compareAndSetClaims(crowi, { userId: racer._id, expectedGeneration: 0, next: [{ pageId: otherPage }], removePageId: page }),
+      ]);
+      expect(raced.map((result) => result.kind).sort()).toEqual(['accepted', 'stale']);
+
+      // A reservation for the Page and none of its claims: the barrier still drops the reservation and advances.
+      const actor = await makeUser(crowi);
+      const reserved = slot(actor._id, page, 0);
+      expect(await reservePageLinkClaimSlot(crowi, reserved)).toMatchObject({ kind: 'reserved', generation: 1 });
+      const other = slot(actor._id, otherPage, 1);
+      expect(await reservePageLinkClaimSlot(crowi, other)).toMatchObject({ kind: 'reserved', generation: 2 });
+      // The actor holds a Role, and another writer moves it first (a third reservation): the barrier is stale, and the
+      // retry on the fresh state keeps the Role and every other reservation.
+      const role = newId();
+      await states().updateOne({ userId: actor._id }, { $set: { roleIds: [role] } });
+      const third = slot(actor._id, newId(), 2);
+      expect(await reservePageLinkClaimSlot(crowi, third)).toMatchObject({ kind: 'reserved', generation: 3 });
+      expect(await compareAndSetClaims(crowi, { userId: actor._id, expectedGeneration: 2, next: [], removePageId: page })).toMatchObject({
+        kind: 'stale',
+        generation: 3,
+      });
+      const fresh3 = await readUserAuthorizationState(crowi, actor._id);
+      expect(
+        await compareAndSetClaims(crowi, { userId: actor._id, expectedGeneration: fresh3.generation, next: fresh3.claims, removePageId: page }),
+      ).toMatchObject({
+        kind: 'accepted',
+        accepted: { generation: 4 },
+      });
+      expect((await readPageLinkClaimSlotPrimary(crowi, { userId: actor._id, pageId: page })).reservation).toBeNull();
+      for (const kept of [otherPage, third.pageId])
+        expect((await readPageLinkClaimSlotPrimary(crowi, { userId: actor._id, pageId: kept })).reservation).not.toBeNull();
+      expect((await readUserAuthorizationState(crowi, actor._id)).roleIds.map(String)).toEqual([String(role)]);
+
+      // A lost answer: a row one generation on with the same claims but the Page's reservation still there is someone else's write.
+      const lost = await makeUser(crowi);
+      expect(await reservePageLinkClaimSlot(crowi, slot(lost._id, page, 0))).toMatchObject({ kind: 'reserved', generation: 1 });
+      jest.spyOn(mongoose.model('UserAuthorizationState'), 'updateOne').mockImplementationOnce((async () => {
+        // Another write advanced the generation and kept the reservation; this barrier's own write never landed.
+        await states().updateOne({ userId: lost._id }, { $set: { generation: 2 } });
+        return { matchedCount: 0, modifiedCount: 0 };
+      }) as never);
+      expect(await compareAndSetClaims(crowi, { userId: lost._id, expectedGeneration: 1, next: [], removePageId: page })).toMatchObject({ kind: 'stale' });
+      jest.restoreAllMocks();
+      // Resumed with no progress recorded: a new barrier on the current generation establishes it.
+      expect(await compareAndSetClaims(crowi, { userId: lost._id, expectedGeneration: 2, next: [], removePageId: page })).toMatchObject({
+        kind: 'accepted',
+        accepted: { generation: 3 },
+      });
+      expect((await readPageLinkClaimSlotPrimary(crowi, { userId: lost._id, pageId: page })).reservation).toBeNull();
+    });
+  });
+
+  describe('D-4c: 511 claimsから異なる2 Pageの予約競合で片方だけ取得、512 claims拒否、予約→昇格で枠数不変、既存claims writerの枠横取り拒否、予約を認可/relationへ混ぜない、同じPage予約の共用・他Page予約保持', () => {
+    test('counts reservations and claims together against the cap, promotes without a new slot, and keeps reservations out of the claims and relations', async () => {
+      const { compareAndSetClaims, MAX_CLAIMS_PER_USER, promotePageLinkClaimSlot, readUserAuthorizationState, reservePageLinkClaimSlot } = stateModule;
+      const actor = await makeUser(crowi);
+      const held = Array.from({ length: MAX_CLAIMS_PER_USER - 1 }, () => ({ pageId: newId() }));
+      await states().insertOne({
+        userId: actor._id,
+        generation: 1,
+        roleIds: [],
+        claims: held,
+        claimReservations: [],
+        roleIdsReceipt: null,
+        createdAt: new Date(),
+      });
+      // Two Pages race for the last slot: only one reservation is taken.
+      const [a, b] = [newId(), newId()];
+      const results = await Promise.all([reservePageLinkClaimSlot(crowi, slot(actor._id, a, 1)), reservePageLinkClaimSlot(crowi, slot(actor._id, b, 1))]);
+      const won = results.filter((result) => result.kind === 'reserved');
+      expect(won).toHaveLength(1);
+      const winner = results[0].kind === 'reserved' ? a : b;
+      const loser = winner === a ? b : a;
+      // The loser, re-reading, now finds the cap.
+      const state = await readUserAuthorizationState(crowi, actor._id);
+      expect(await reservePageLinkClaimSlot(crowi, slot(actor._id, loser, state.generation))).toEqual({ kind: 'cap' });
+      // An ordinary claims write cannot take the reserved slot.
+      expect(
+        await compareAndSetClaims(crowi, { userId: actor._id, expectedGeneration: state.generation, next: [...state.claims, { pageId: loser }] }),
+      ).toMatchObject({
+        kind: 'rejected',
+        reason: 'claim-limit-exceeded',
+      });
+      // The reservation grants nothing: it is neither a claim nor a relation.
+      expect(state.claims.map((claim) => String(claim.pageId))).not.toContain(String(winner));
+      expect(await claims().countDocuments({ userId: actor._id, pageId: winner })).toBe(0);
+      // A second reservation for the same Page and epoch shares the first; promotion keeps the slot count.
+      const row = await states().findOne({ userId: actor._id });
+      const reservation = (row?.claimReservations as { pageId: Types.ObjectId; reservationId: Types.ObjectId; sourceGeneration: number }[]).find((entry) =>
+        entry.pageId.equals(winner),
+      );
+      expect(await reservePageLinkClaimSlot(crowi, { ...slot(actor._id, winner, state.generation), reservationId: newId() })).toMatchObject({
+        kind: 'reserved',
+        reservationId: reservation?.reservationId,
+      });
+      const promoted = await promotePageLinkClaimSlot(crowi, {
+        userId: actor._id,
+        pageId: winner,
+        reservationId: reservation?.reservationId as Types.ObjectId,
+        sourceGeneration: 1,
+        expectedGeneration: state.generation,
+      });
+      expect(promoted.kind).toBe('accepted');
+      const promotedState = await readUserAuthorizationState(crowi, actor._id);
+      expect(promotedState.claims).toHaveLength(MAX_CLAIMS_PER_USER);
+      // A full actor: 512 claims refuse any new reservation.
+      expect(await reservePageLinkClaimSlot(crowi, slot(actor._id, newId(), promotedState.generation))).toEqual({ kind: 'cap' });
+
+      // Another Page's reservation is kept across a promotion.
+      const pair = await makeUser(crowi);
+      const [p1, p2] = [newId(), newId()];
+      const r1 = slot(pair._id, p1, 0);
+      expect(await reservePageLinkClaimSlot(crowi, r1)).toMatchObject({ kind: 'reserved' });
+      const r2 = slot(pair._id, p2, 1);
+      expect(await reservePageLinkClaimSlot(crowi, r2)).toMatchObject({ kind: 'reserved' });
+      expect((await promotePageLinkClaimSlot(crowi, { ...r1, expectedGeneration: 2 })).kind).toBe('accepted');
+      const pairRow = await states().findOne({ userId: pair._id });
+      expect((pairRow?.claimReservations as { pageId: Types.ObjectId }[]).map((entry) => String(entry.pageId))).toEqual([String(p2)]);
+    });
+  });
+});

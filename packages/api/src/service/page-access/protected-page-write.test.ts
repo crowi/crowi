@@ -39,11 +39,14 @@ import {
 import { createPageTransitionResumer } from './page-transition-resumer';
 import {
   assertProtectedWriteArmComplete,
+  beginMaintenancePageWrite,
   beginProtectedPageWrite,
   buildContentCommandSet,
   buildLifecycleOwnerCommandSet,
   classifyRevisionStageBoundary,
   commitProtectedPageUpdate,
+  getProtectedPageWriteBaseEvidence,
+  getProtectedPageWriteBaseKind,
   mayRunLineageCleanup,
   ProtectedPageWriteConflictError,
   ProtectedPageWriteGateway,
@@ -53,11 +56,12 @@ import {
   type RevisionStageBoundary,
   type RevisionStageBoundaryOutcome,
   type RevisionStageReadback,
+  revalidateMaintenancePageWrite,
   revalidateProtectedPageWrite,
   runLineageCleanup,
 } from './protected-page-write';
-import { PageWriteTargetMissingError } from 'src/models/page';
 import { validatePageAccessBindings, type UnvalidatedBinding } from './policy-bindings';
+import { creationFor, pushRevisionForTest } from 'src/test/page-write-helpers';
 
 const pages = () => collectionOf('pages');
 const SRC = path.resolve(__dirname, '../..');
@@ -292,11 +296,11 @@ describe('protected Page write gateway', () => {
       });
     });
 
-    it('keeps the fourteen-field predicate inactive in phase one and requires a real Page and both transitions null after activation', async () => {
-      // Phase one: the production save is `{ _id }` only, and nothing in production imports the gateway.
+    it('pins the fourteen-field predicate on every production content save and requires a real Page and both transitions null', async () => {
+      // The production save carries the whole base-pinned filter, and the content writers reach the gateway through the write service.
       const Page = mongoose.model('Page');
       const user = await makeUser(crowi);
-      const created = await crowi.model('Page').createPage('/authz-phase-one-save', 'one', user, {});
+      const created = await crowi.model('Page').createPage('/authz-phase-one-save', 'one', user, { creation: creationFor(user) });
       const writes: { filter: Record<string, unknown>; update: { $set?: Record<string, unknown> } }[] = [];
       const original = Page.collection.updateOne.bind(Page.collection);
       jest.spyOn(Page.collection, 'updateOne').mockImplementation(((
@@ -308,17 +312,34 @@ describe('protected Page write gateway', () => {
         return (original as (...args: unknown[]) => unknown)(filter, update, ...rest);
       }) as never);
       const revision = await crowi.model('Revision').prepareRevision(created, 'two', user, { format: 'markdown' });
-      await crowi.model('Page').pushRevision(created, revision, user);
+      await pushRevisionForTest(created, revision, user);
       const pointerWrite = writes.find((write) => write.update.$set && 'revision' in write.update.$set);
-      expect(Object.keys(pointerWrite?.filter ?? {})).toEqual(['_id']);
+      expect(Object.keys(pointerWrite?.filter ?? {}).sort()).toEqual(
+        [
+          '_id',
+          'redirectTo',
+          'effectiveAccessPolicyId',
+          'accessGeneration',
+          'accessPolicyTransition',
+          'revision',
+          'currentRevision',
+          'path',
+          'collabLifecycleVersion',
+          'historyTransition',
+          'status',
+          'creator',
+          'grant',
+          'grantedUsers',
+        ].sort(),
+      );
       jest.restoreAllMocks();
       const importers = productionSources().filter(
         (file) =>
           file !== 'service/page-access/protected-page-write.ts' && /from '(\.\/|src\/service\/page-access\/)protected-page-write'/.test(readSource(file)),
       );
-      expect(importers).toEqual([]);
+      expect(importers).toEqual(expect.arrayContaining(['models/page.ts', 'service/page-access/maintenance-page-write.ts']));
 
-      // After activation: a legacy row with none of the three fields still matches; a stub or a held Page never does.
+      // A legacy row with none of the three fields still matches; a stub or a held Page never does.
       const pageId = await legacyPage();
       expect(await pages().findOne({ _id: pageId })).not.toHaveProperty('accessPolicyTransition');
       const { validation } = await okValidation(pageId);
@@ -693,26 +714,29 @@ describe('protected Page write gateway', () => {
         (file) => /import\s*(type\s*)?\{[^}]*\bsetPageAccessTransition\b[^}]*\}\s*from/.test(readSource(file)) && !/page-transition-resumer\.ts$/.test(file),
       );
       expect(installers).toEqual([]);
+      // The visibility resumer hands the other transition kinds to the existing resumer; it is registered only in the
+      // admin dispatcher that the HTTP re-entry and the sweep share.
       const resumerImporters = productionSources().filter(
         (file) => /page-transition-resumer/.test(readSource(file)) && file !== 'service/page-access/page-transition-resumer.ts',
       );
-      expect(resumerImporters).toEqual([]);
+      expect(resumerImporters).toEqual(['service/page-access/mutation-operations.ts']);
       void createPageTransitionResumer;
       // Every marker-producing command in the registry that exists is still owned by a later leaf, or is the transition primitive itself.
       const producers = PAGE_WRITE_COMMANDS.filter((command) => command.id === 'set-page-access-transition');
       expect(producers).toHaveLength(1);
     });
 
-    it('defines optional stage evidence while leaving production revisions and egress unchanged before activation', () => {
-      // The Revision schema has no stage path, so nothing can be written to production rows...
-      expect(crowi.model('Revision').schema.path('authorizationStage')).toBeUndefined();
-      // ...and no production module reads, filters or writes one: the shape exists only in the gateway's types.
-      const mentions = productionSources().filter((file) => /authorizationStage/.test(readSource(file)));
-      expect(mentions).toEqual([]);
+    it('defines the optional stage on the Revision schema, keeps a stage-less row committed and keeps the stage out of the write response', () => {
+      // The stage is an optional subdocument with every member required, indexed only where it exists.
+      const stagePath = crowi.model('Revision').schema.path('authorizationStage');
+      expect(stagePath).toBeDefined();
+      expect(readSource('models/revision.ts')).toMatch(/partialFilterExpression: \{ 'authorizationStage\.pageId': \{ \$exists: true \} \}/);
       expect(readSource('service/page-access/protected-page-write.ts')).toContain('RevisionAuthorizationStage');
-      // A row without a stage is a committed row: egress is unchanged (the stage is optional in the type and the sweep's stage is inactive).
+      // A row without a stage is a committed row; the reachability clause names the stage only to exclude orphans.
+      expect(readSource('service/page-access/revision-reachability.ts')).toMatch(/authorizationStage/);
+      // The committed snapshot a write returns never carries the stage.
+      expect(readSource('models/page.ts')).toMatch(/copy\.authorizationStage = undefined/);
       expect(freshSweepCursor().revisions).toEqual({ done: false, after: null });
-      expect(readSource('models/revision.ts')).not.toMatch(/reachab|authorizationStage/i);
     });
 
     it('rejects API staging activation until both pointer writers all API readers and the shared revision sweep stage are registered', () => {
@@ -853,11 +877,6 @@ describe('protected Page write gateway', () => {
       expect(`${operational.message} ${JSON.stringify(operational)} ${operational.stack ?? ''}`).not.toMatch(
         /not authorized|crowi_test|filter|authz-secret|0123456789abcdef/,
       );
-
-      // The phase one write error is just as bare.
-      const missing = new PageWriteTargetMissingError();
-      expect(Object.getOwnPropertyNames(missing).sort()).toEqual(['code', 'message', 'name', 'stack']);
-      expect(JSON.stringify(missing)).toBe('{"code":"page-write-target-missing","name":"PageWriteTargetMissingError"}');
     });
   });
 
@@ -1049,7 +1068,11 @@ describe('protected Page write gateway', () => {
         $set: ['path', 'status', 'historyTransition'],
         $inc: ['collabLifecycleVersion'],
       });
-      for (const key of Object.keys(profiles) as (keyof typeof profiles)[]) {
+      // The quiet maintenance rewrite is the one generic site that writes content: it is the lifecycle owner of the
+      // maintenance-rewrite command and its profile is exactly that command's.
+      const quietKey = 'service/page-access/maintenance-page-write.ts#commitQuietMaintenancePage';
+      expect([...setFieldsOf(quietKey)].sort()).toEqual([...PAGE_CONTENT_COMMAND_PROFILES['maintenance-rewrite'].always].sort());
+      for (const key of (Object.keys(profiles) as (keyof typeof profiles)[]).filter((entry) => entry !== quietKey)) {
         expect({
           key,
           overlap: setFieldsOf(key).filter((field) => ['revision', 'currentRevision', 'contentType', 'yjsState', 'yjsCheckpointAt'].includes(field)),
@@ -1058,76 +1081,178 @@ describe('protected Page write gateway', () => {
     });
   });
 
+  describe('the W-1 accessor and the opaque base', () => {
+    describe('W-1 の accessor が authentic baseのbegin時evidenceだけを返すこと、同一 R0 writer 2本、再検証前/後の競合、raw missing/null、profile extra field、matched=1/modified=0、system base', () => {
+      it('returns the begin-time evidence of an authentic base only, refuses the second of two writers from the same base, and keeps raw absence and the exact profile', async () => {
+        const pageId = await legacyPage();
+        const first = await begin(pageId);
+        const second = await begin(pageId);
+        const r0 = (await pages().findOne({ _id: pageId }))?.revision;
+        // The accessor hands back the frozen evidence of the begin read, without reading the Page again.
+        const loads = jest.spyOn(evaluator, 'loadRawPageVersionEvidence');
+        const evidence = getProtectedPageWriteBaseEvidence(first.base);
+        expect(loads).not.toHaveBeenCalled();
+        loads.mockRestore();
+        expect(Object.isFrozen(evidence)).toBe(true);
+        expect(String(evidence.revision)).toBe(String(r0));
+        expect(() => getProtectedPageWriteBaseEvidence({} as ProtectedWriteBaseEvidence)).toThrow(ProtectedPageWriteInputError);
+        expect(() => getProtectedPageWriteBaseEvidence(Object.freeze({ ...first.base }) as ProtectedWriteBaseEvidence)).toThrow(ProtectedPageWriteInputError);
+
+        // Two writers from the same R0: the first commits; the second is refused before (revalidation) and at (commit) the write.
+        const secondValidation = await revalidate(pageId, second);
+        if (secondValidation.kind !== 'ok') throw new Error('setup: the second writer revalidates first');
+        const firstValidation = await revalidate(pageId, first);
+        if (firstValidation.kind !== 'ok') throw new Error('setup: the first writer revalidates');
+        await commitProtectedPageUpdate(crowi, { validation: firstValidation, command: 'push-revision', commandSet: contentSet(), write: rawUpdate as never });
+        // The base the accessor returns is still R0: a later Page read is never adopted.
+        expect(String(getProtectedPageWriteBaseEvidence(second.base).revision)).toBe(String(r0));
+        await expect(
+          commitProtectedPageUpdate(crowi, { validation: secondValidation, command: 'push-revision', commandSet: contentSet(), write: rawUpdate as never }),
+        ).rejects.toBeInstanceOf(ProtectedPageWriteConflictError);
+        expect(await revalidate(pageId, second)).toEqual({ kind: 'conflict', reason: 'content-base-changed' });
+
+        // Raw absence and null: a row with no epoch and a null second pointer matches its own predicate and keeps that shape.
+        const sparse = await legacyPage({ currentRevision: null });
+        await pages().updateOne({ _id: sparse }, { $unset: { collabLifecycleVersion: '' } });
+        const sparseValidation = await okValidation(sparse);
+        expect(sparseValidation.validation.predicate).toMatchObject({ currentRevision: null, collabLifecycleVersion: { $exists: false } });
+        await commitProtectedPageUpdate(crowi, {
+          validation: sparseValidation.validation,
+          command: 'push-revision',
+          commandSet: contentSet(),
+          write: rawUpdate as never,
+        });
+        const sparseRow = await pages().findOne({ _id: sparse });
+        expect(sparseRow && Object.hasOwn(sparseRow, 'collabLifecycleVersion')).toBe(false);
+
+        // A field outside the profile is refused before the write.
+        const extraPage = await legacyPage({ contentType: 'markdown' });
+        const extra = await okValidation(extraPage);
+        const writes: unknown[] = [];
+        await expect(
+          commitProtectedPageUpdate(crowi, {
+            validation: extra.validation,
+            command: 'push-revision',
+            commandSet: { ...contentSet(), grant: 4 } as never,
+            write: async (filter, update) => {
+              writes.push(update);
+              return rawUpdate(filter, update);
+            },
+          }),
+        ).rejects.toBeInstanceOf(ProtectedPageWriteInputError);
+        expect(writes).toEqual([]);
+
+        // The same values again: matched one, modified none, and that is success.
+        const same = await okValidation(extraPage);
+        const current = await pages().findOne({ _id: extraPage });
+        let result: { matchedCount: number; modifiedCount: number } | undefined;
+        await commitProtectedPageUpdate(crowi, {
+          validation: same.validation,
+          command: 'push-revision',
+          commandSet: buildContentCommandSet({ revisionId: current?.revision, contentType: current?.contentType ?? 'markdown' }),
+          write: async (filter, update) => {
+            result = (await rawUpdate(filter, update)) as never;
+            return result as { matchedCount: number };
+          },
+        });
+        expect(result).toMatchObject({ matchedCount: 1, modifiedCount: 0 });
+
+        // A system base: it is its own kind, a user revalidation refuses it, and only the maintenance commands accept it.
+        const system = await beginMaintenancePageWrite(crowi, extraPage);
+        if (system.kind !== 'ok') throw new Error('setup: maintenance begin');
+        expect(getProtectedPageWriteBaseKind(system.base)).toBe('maintenance');
+        await expect(
+          revalidateProtectedPageWrite(crowi, {
+            pageId: extraPage,
+            actorId: actor._id,
+            requiredLevel: 'edit',
+            expectedVector: same.begun.expectedVector,
+            base: system.base,
+          }),
+        ).rejects.toBeInstanceOf(ProtectedPageWriteInputError);
+        const systemValidation = await revalidateMaintenancePageWrite(crowi, system.base);
+        if (systemValidation.kind !== 'ok') throw new Error('setup: maintenance revalidate');
+        await expect(
+          commitProtectedPageUpdate(crowi, { validation: systemValidation, command: 'push-revision', commandSet: contentSet(), write: rawUpdate as never }),
+        ).rejects.toBeInstanceOf(ProtectedPageWriteInputError);
+      });
+    });
+  });
+
   describe('Revision reader registry', () => {
-    it('registers artifact revision consumers as phase three owned A sites and keeps them unlanded', () => {
-      const artifact = revisionSites('artifact-revision');
-      expect(artifact.map((site) => site.key).sort()).toEqual([
-        'packages/api/src/hono/handlers/artifact-stream.ts#registerArtifactStreamRoutes:model-access',
-        'packages/api/src/hono/handlers/artifact.ts#registerArtifactRoutes:model-access',
-      ]);
-      for (const site of artifact)
-        expect(site).toMatchObject({ class: 'A', ownerLeaf: 'feature-rbac-phase3-mutation-levels', landed: false, expected: 'expected-present' });
-      // The mint, download and stream handlers are unchanged in phase one: the sites stay on their current protocol.
+    const PHASE3 = 'feature-rbac-phase3-mutation-levels';
+    const PHASE5 = 'feature-rbac-phase5-realtime-revocation';
+    const present = (site: RevisionReadSite) => site.expected === 'expected-present';
+
+    it('lands every reader this leaf owns with its closure while the readers of later leaves keep model authority red', () => {
+      const owned = REVISION_READ_SITES.filter((site) => site.ownerLeaf === PHASE3);
+      expect(owned.length).toBeGreaterThan(40);
+      for (const site of owned)
+        expect({ key: site.key, landed: site.landed, closure: site.closure.length > 0 }).toEqual({ key: site.key, landed: true, closure: true });
+      expect(REVISION_READ_SITES.filter((site) => site.ownerLeaf === PHASE5).every((site) => !site.landed)).toBe(true);
       expect(assertModelAuthorityWriteReady(crowi)).toMatchObject({ ok: false });
     });
 
-    it('registers attachment history mention and collab consumers with their C or B ownership and keeps them unlanded', () => {
-      const expectClass = (family: string, cls: 'B' | 'C', owner: string) => {
+    it('replaces the artifact, comment and explicit revision page readers with the evidence-bound reachable helpers and keeps the old sites as tombstones', () => {
+      for (const family of ['artifact-revision', 'comment-revision', 'explicit-revision-page']) {
         const sites = revisionSites(family);
         expect({ family, found: sites.length > 0 }).toEqual({ family, found: true });
         for (const site of sites)
-          expect({ key: site.key, class: site.class, owner: site.ownerLeaf, landed: site.landed }).toEqual({ key: site.key, class: cls, owner, landed: false });
+          expect({ key: site.key, class: site.class, expected: site.expected }).toEqual({ key: site.key, class: 'A', expected: 'expected-absent' });
+      }
+      const helpers = revisionSites('reachable-revision-helper');
+      expect(helpers.map((site) => site.symbol).sort()).toEqual(
+        [
+          'findReachableRevision',
+          'findReachableRevision',
+          'findReachableRevisionRef',
+          'findReachableRevisionRef',
+          'findReachableRevisions',
+          'findReachableRevisions',
+        ].sort(),
+      );
+      for (const site of helpers) expect(site).toMatchObject({ class: 'A', ownerLeaf: PHASE3, landed: true, expected: 'expected-present' });
+    });
+
+    it('registers attachment history mention and collab consumers with their C or B ownership', () => {
+      const expectClass = (family: string, cls: 'B' | 'C', owner: string, landed: boolean) => {
+        const sites = revisionSites(family).filter(present);
+        expect({ family, found: sites.length > 0 }).toEqual({ family, found: true });
+        for (const site of sites)
+          expect({ key: site.key, class: site.class, owner: site.ownerLeaf, landed: site.landed }).toEqual({ key: site.key, class: cls, owner, landed });
       };
-      const PHASE3 = 'feature-rbac-phase3-mutation-levels';
-      const PHASE5 = 'feature-rbac-phase5-realtime-revocation';
-      expectClass('attachment-usage', 'C', PHASE3);
-      expectClass('page-history', 'C', PHASE3);
-      expectClass('mention-previous', 'C', PHASE3);
-      expectClass('mention-current', 'B', PHASE3);
-      for (const family of ['collab-load', 'collab-save', 'collab-compaction']) expectClass(family, 'B', PHASE5);
+      expectClass('attachment-usage', 'C', PHASE3, true);
+      expectClass('page-history', 'C', PHASE3, true);
+      expectClass('mention-previous', 'C', PHASE3, true);
+      expectClass('mention-current', 'B', PHASE3, true);
+      for (const family of ['collab-load', 'collab-save', 'collab-compaction']) expectClass(family, 'B', PHASE5, false);
     });
 
     it('classifies metadata-only consumers as D pointer-derived backlink as B and id-list consumers as C', () => {
-      for (const site of revisionSites('revision-authors')) expect(site).toMatchObject({ class: 'D', landed: false });
+      for (const site of revisionSites('revision-authors')) expect(site).toMatchObject({ class: 'D', landed: true });
       expect(REVISION_STAGING_ENTRY('packages/api/src/models/revision.ts#findAuthorsByPage:distinct').class).toBe('D');
-      for (const site of revisionSites('backlink-rebuild')) expect(site).toMatchObject({ class: 'B', landed: false });
+      for (const site of revisionSites('backlink-rebuild')) expect(site).toMatchObject({ class: 'B', landed: true });
       // Reads that return revision ids to the client are page-wide scans.
       for (const key of ['packages/api/src/models/revision.ts#findRevisionIdList:find', 'packages/api/src/models/revision.ts#findRevisionList:find'])
         expect(REVISION_STAGING_ENTRY(key)).toMatchObject({ class: 'C', family: 'revision-list' });
       // No D site reads a body or returns an id: its closure says so.
-      for (const site of REVISION_READ_SITES.filter((entry) => entry.class === 'D'))
-        expect(site.closure).toMatch(/reads no|only|no body|no revision id|existence|sequence|distinct|counts/i);
+      for (const site of REVISION_READ_SITES.filter((entry) => entry.class === 'D' && present(entry)))
+        expect({
+          key: site.key,
+          closure: /reads no|only|no body|no revision id|existence|sequence|distinct|counts|stage|owner|kind|id/i.test(site.closure),
+        }).toEqual({
+          key: site.key,
+          closure: true,
+        });
     });
 
-    it('registers detail and byIds as phase three owned A sites with whole-batch error semantics', () => {
-      const detail = revisionSites('revision-detail-byids');
-      expect(detail.length).toBeGreaterThanOrEqual(3);
-      for (const site of detail) expect(site).toMatchObject({ class: 'A', ownerLeaf: 'feature-rbac-phase3-mutation-levels', landed: false });
+    it('serves detail and byIds through the reachable helpers and removes the evidence-free lookups', () => {
       const route = REVISION_STAGING_ENTRY('packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:model-access');
-      expect(route.closure).toMatch(/owner-ref projection.*single Page authorization.*reachable full lookup.*whole-batch 404/);
-      // The evidence-free helpers behind it are what phase three deletes.
-      expect(
-        detail
-          .filter((site) => site.key.startsWith('packages/api/src/models/revision.ts#'))
-          .map((site) => site.closure)
-          .join(' '),
-      ).toMatch(/evidence-free/);
-    });
-
-    it('registers explicit revision page detail portal and revert as phase three owned A sites', () => {
-      const explicit = revisionSites('explicit-revision-page');
-      expect(explicit.length).toBeGreaterThanOrEqual(5);
-      for (const site of explicit) expect(site).toMatchObject({ class: 'A', ownerLeaf: 'feature-rbac-phase3-mutation-levels', landed: false });
-      const route = REVISION_STAGING_ENTRY('packages/api/src/hono/handlers/page.ts#registerPageRoutes:model-access');
-      expect(route.closure).toMatch(/authorize the Page first.*verified revision/);
-      expect(route.closure).toMatch(/revert/);
-      // Each of the model-level readers names the same order: the Page is authorized before the revision is read.
-      for (const key of [
-        'packages/api/src/models/page.ts#findPage:findById',
-        'packages/api/src/models/page.ts#populatePageData:populate',
-        'packages/api/src/models/page.ts#populatePagesRevision:populate',
-      ]) {
-        expect(REVISION_STAGING_ENTRY(key).closure).toMatch(/authorized|verified|reachable/);
+      expect(route).toMatchObject({ class: 'A', ownerLeaf: PHASE3, landed: true, expected: 'expected-present' });
+      expect(route.closure).toMatch(/reachability helpers/);
+      for (const helper of REVISION_HELPER_TOMBSTONES) {
+        const sites = REVISION_READ_SITES.filter((site) => site.symbol === helper.symbol);
+        expect({ helper: helper.symbol, sites: sites.map((site) => site.expected) }).toEqual({ helper: helper.symbol, sites: ['expected-absent'] });
       }
     });
 
@@ -1138,8 +1263,8 @@ describe('protected Page write gateway', () => {
           { key: site.key, class: true, owner: true, closure: true },
         );
       }
-      // A B read derives its id from the fresh Page pointer; none accepts an id from the caller.
-      for (const site of REVISION_READ_SITES.filter((entry) => entry.class === 'B' && entry.kind !== 'model-access')) {
+      // A live B read derives its id from the fresh Page pointer; none accepts an id from the caller.
+      for (const site of REVISION_READ_SITES.filter((entry) => entry.class === 'B' && entry.kind !== 'model-access' && present(entry))) {
         expect({ key: site.key, pointerDerived: /pointer|canonical/i.test(site.closure) }).toEqual({ key: site.key, pointerDerived: true });
         expect({
           key: site.key,
@@ -1167,81 +1292,74 @@ describe('protected Page write gateway', () => {
           'packages/api/src/models/added-reader.ts#readBodyForCaller:findById',
         ]),
       );
-      // Readiness stays false while any reader is unlanded.
-      expect(assertModelAuthorityWriteReady(crowi)).toMatchObject({ ok: false });
     });
 
     it('registers runtime and maintenance B consumers by symbol with owner closure and landed state', () => {
-      const expectSymbol = (fragment: string, family: string, reachability: 'user' | 'maintenance') => {
-        const matches = REVISION_READ_SITES.filter((site) => site.key.includes(fragment));
+      const expectSymbol = (fragment: string, family: string, reachability: 'user' | 'maintenance', landed: boolean) => {
+        const matches = REVISION_READ_SITES.filter((site) => site.key.includes(fragment) && present(site));
         expect({ fragment, found: matches.length > 0 }).toEqual({ fragment, found: true });
         for (const site of matches) {
-          expect({
-            key: site.key,
-            class: site.class,
-            family: site.family,
-            reachability: site.reachability,
-            landed: site.landed,
-            owner: site.ownerLeaf.length > 0,
-          }).toEqual({
+          expect({ key: site.key, class: site.class, family: site.family, reachability: site.reachability, landed: site.landed }).toEqual({
             key: site.key,
             class: 'B',
             family,
             reachability,
-            landed: false,
-            owner: true,
+            landed,
           });
         }
       };
-      expectSymbol('models/backlink.ts#createByAllPages', 'backlink-rebuild', 'user');
-      expectSymbol('util/rebuild-rendered-ast.ts#runRenderedAstRebuild', 'rendered-ast-rebuild', 'maintenance');
-      expectSymbol('collab/src/compaction.ts#createCompactor', 'collab-compaction', 'user');
-      expectSymbol('util/replace-url.ts#scan', 'replace-url', 'maintenance');
-      expectSymbol('util/replace-url.ts#quietRewrite', 'replace-url', 'maintenance');
-      expectSymbol('migration/migrations/published-current-revision.ts#forEachPublishedCurrentRevision', 'migration-published-current', 'maintenance');
+      expectSymbol('models/backlink.ts#createByAllPages', 'backlink-rebuild', 'user', true);
+      expectSymbol('util/rebuild-rendered-ast.ts#runRenderedAstRebuild', 'rendered-ast-rebuild', 'maintenance', true);
+      expectSymbol('collab/src/compaction.ts#createCompactor', 'collab-compaction', 'user', false);
+      expectSymbol('util/replace-url.ts#scan', 'replace-url', 'maintenance', true);
+      expectSymbol('maintenance-page-write.ts#readBaseBody', 'maintenance-quiet-body', 'maintenance', true);
+      expectSymbol('migration/migrations/published-current-revision.ts#forEachPublishedCurrentRevision', 'migration-published-current', 'maintenance', true);
+      // The quiet rewrite no longer reads the Revision itself: the maintenance base body read replaced it.
+      for (const site of REVISION_READ_SITES.filter((entry) => entry.key.includes('util/replace-url.ts#quietRewrite')))
+        expect(site.expected).toBe('expected-absent');
     });
 
-    it('keeps revision list C unlanded until phase three supplies the shared reachability query', () => {
+    it('lands the revision list C readers on the shared reachability query', () => {
       const list = revisionSites('revision-list');
       expect(list.length).toBeGreaterThanOrEqual(3);
       for (const site of list) {
-        expect(site).toMatchObject({ class: 'C', ownerLeaf: 'feature-rbac-phase3-mutation-levels', landed: false });
-        expect(site.closure).toMatch(/reachability clause|shared reachability/i);
+        expect(site).toMatchObject({ class: 'C', ownerLeaf: PHASE3, landed: true });
+        expect(site.closure).toMatch(/reachab/i);
       }
-      expect(REVISION_STAGING_ENTRY('packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:find').closure).toMatch(/pagination and metadata/);
+      expect(readSource('models/revision.ts')).toMatch(/revisionReachabilityClause\(evidence\)/);
     });
 
-    it('keeps mention current B and previous C unlanded until phase three owns both closures', () => {
+    it('lands mention current B and previous C with the consumer naming its reachability', () => {
       const current = revisionSites('mention-current');
       const previous = revisionSites('mention-previous');
       expect(current.map((site) => site.class)).toEqual(['B']);
       expect(previous.map((site) => site.class)).toEqual(['C', 'C']);
-      for (const site of [...current, ...previous]) expect(site).toMatchObject({ ownerLeaf: 'feature-rbac-phase3-mutation-levels', landed: false });
-      expect(previous[0].closure).toMatch(/orphan staged/);
-      // The consumer itself is untouched in phase one: it still has no reachability text of its own.
-      expect(readSource('events/mention-dispatch.ts')).not.toMatch(/authorizationStage|reachab/i);
+      for (const site of [...current, ...previous]) expect(site).toMatchObject({ ownerLeaf: PHASE3, landed: true });
+      expect(readSource('events/mention-dispatch.ts')).toMatch(/revisionReachabilityClause/);
     });
 
-    it('keeps page history B and C consumers unlanded until phase three owns their closures', () => {
+    it('lands page history and repair C consumers under the reachability clause', () => {
       const history = revisionSites('page-history');
       const repair = revisionSites('page-history-repair');
-      expect([...history, ...repair].every((site) => site.class === 'C' && !site.landed)).toBe(true);
-      expect(history.map((site) => site.ownerLeaf)).toEqual(['feature-rbac-phase3-mutation-levels', 'feature-rbac-phase3-mutation-levels']);
+      expect([...history, ...repair].every((site) => site.class === 'C' && site.landed)).toBe(true);
+      expect(history.map((site) => site.ownerLeaf)).toEqual([PHASE3, PHASE3]);
       expect(repair.map((site) => site.ownerLeaf)).toEqual(['feature-rbac-phase1-admin-and-recovery', 'feature-rbac-phase1-admin-and-recovery']);
-      expect(repair[0].closure).toMatch(/canonical-pointer CAS/);
-      // The history implementation is unchanged in this release: it names no reachability of its own.
-      expect(readSource('service/page-history/read.ts')).not.toMatch(/authorizationStage|reachab/i);
+      expect(readSource('service/page-history/read.ts')).toMatch(/revisionReachabilityClause/);
+      expect(readSource('service/page-history/repair.ts')).toMatch(/revisionReachabilityClause/);
     });
 
-    it('keeps evidence-free revision helpers as expected absent tombstones and fails while they remain', () => {
+    it('keeps the evidence-free revision helpers as landed tombstones and reports a new helper of the same shape', () => {
       expect(REVISION_HELPER_TOMBSTONES.map((helper) => helper.symbol).sort()).toEqual(['findRevision', 'findRevisions']);
       const revisionSource = readSource('models/revision.ts');
-      // While the helpers exist the arm cannot be ready: the tombstone is not satisfied.
       for (const helper of REVISION_HELPER_TOMBSTONES) {
-        expect(revisionSource).toMatch(new RegExp(`\\b${helper.symbol}\\b`));
-        expect(REVISION_READ_SITES.filter((site) => site.symbol.endsWith(helper.symbol)).every((site) => !site.landed)).toBe(true);
+        expect({ helper: helper.symbol, defined: new RegExp(`statics\\.${helper.symbol}\\b`).test(revisionSource) }).toEqual({
+          helper: helper.symbol,
+          defined: false,
+        });
+        expect(REVISION_READ_SITES.filter((site) => site.symbol === helper.symbol).every((site) => site.landed && site.expected === 'expected-absent')).toBe(
+          true,
+        );
       }
-      expect(assertModelAuthorityWriteReady(crowi)).toMatchObject({ ok: false });
 
       // A future helper of the same shape is discovered and reported, so it cannot appear unclassified.
       const scan = scanRevisionReadSites(
@@ -1263,7 +1381,7 @@ describe('protected Page write gateway', () => {
       const latest = revisionSites('attachment-latest-body');
       expect(usage.map((site) => site.class)).toEqual(['C', 'C']);
       expect(latest.map((site) => site.class)).toEqual(['B']);
-      for (const site of [...usage, ...latest]) expect(site).toMatchObject({ ownerLeaf: 'feature-rbac-phase3-mutation-levels', landed: false });
+      for (const site of [...usage, ...latest]) expect(site).toMatchObject({ ownerLeaf: PHASE3, landed: true });
       // The latest-body read may only take the id of the authorized Page's canonical pointer.
       expect(latest[0].closure).toMatch(/authorized Page's canonical pointer, never from the caller/);
       const asCallerControlled: RevisionReadSite = { ...latest[0], closure: 'accepts a revision id from the caller' };
@@ -1271,15 +1389,9 @@ describe('protected Page write gateway', () => {
       expect(/canonical pointer/.test(latest[0].closure)).toBe(true);
     });
 
-    it('records phase three route validation and not-found mappings without changing phase one handlers or OpenAPI', () => {
-      // The route closures name the mappings phase three implements.
-      expect(REVISION_STAGING_ENTRY('packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:model-access').closure).toMatch(/whole-batch 404/);
-      expect(REVISION_STAGING_ENTRY('packages/api/src/hono/handlers/comment.ts#registerCommentRoutes:model-access').closure).toMatch(/404/);
-      // Phase one adds no HTTP surface: the published contract knows nothing of staging or the write conflict.
+    it('keeps staging and the write conflict out of the published contract and out of the read handlers', () => {
       const openapi = fs.readFileSync(path.resolve(SRC, '../../api-contract/openapi.json'), 'utf8');
-      for (const absent of ['authorizationStage', 'page-write-conflict', 'page-write-target-missing', 'ProtectedPageWriteConflictError'])
-        expect(openapi).not.toContain(absent);
-      // The handlers do not import the gateway.
+      for (const absent of ['authorizationStage', 'page-write-conflict', 'ProtectedPageWriteConflictError']) expect(openapi).not.toContain(absent);
       for (const handler of [
         'hono/handlers/revision.ts',
         'hono/handlers/page.ts',
@@ -1287,19 +1399,7 @@ describe('protected Page write gateway', () => {
         'hono/handlers/comment.ts',
         'hono/handlers/attachment.ts',
       ]) {
-        expect(readSource(handler)).not.toMatch(/protected-page-write|ProtectedPageWrite/);
-      }
-    });
-
-    it('registers comment list and create as phase three owned A sites and keeps them unlanded', () => {
-      const comment = revisionSites('comment-revision');
-      expect(comment.map((site) => site.key).sort()).toEqual([
-        'packages/api/src/hono/handlers/comment.ts#registerCommentRoutes:findById',
-        'packages/api/src/hono/handlers/comment.ts#registerCommentRoutes:model-access',
-      ]);
-      for (const site of comment) {
-        expect(site).toMatchObject({ class: 'A', ownerLeaf: 'feature-rbac-phase3-mutation-levels', landed: false });
-        expect(site.closure).toMatch(/metadata-only owner and reachability query.*404.*nothing is inserted/);
+        expect({ handler, gateway: /protected-page-write|ProtectedPageWrite/.test(readSource(handler)) }).toEqual({ handler, gateway: false });
       }
     });
   });

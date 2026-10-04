@@ -73,8 +73,10 @@ describe('model authority readiness', () => {
   it('keeps runtime imports one way through shared keys profiles while allowing erased PageModel PageDocument and Crowi type imports', () => {
     // The profile data is a leaf: no imports at all.
     expect(runtimeImports('models/page-write-site-keys.ts')).toEqual([]);
-    // The writer's only runtime dependency is that leaf; PageModel, PageDocument and Crowi are erased type imports.
-    expect(runtimeImports('models/page-write-site.ts')).toEqual(['./page-write-site-keys']);
+    // The writer's runtime dependencies are that leaf and the plugin metadata namespace (itself import-free); PageModel,
+    // PageDocument and Crowi are erased type imports.
+    expect(runtimeImports('models/page-write-site.ts').sort()).toEqual(['./page-write-site-keys', './plugin-metadata-namespace']);
+    expect(runtimeImports('models/plugin-metadata-namespace.ts')).toEqual([]);
     const writerSource = fs.readFileSync(path.join(SRC, 'models/page-write-site.ts'), 'utf8');
     expect(writerSource).toMatch(/import type \{ PageDocument, PageModel \} from '\.\/page'/);
     expect(writerSource).toMatch(/import type Crowi from 'src\/crowi'/);
@@ -172,7 +174,8 @@ describe('model authority readiness', () => {
     expect(evaluateModelAuthorityWriteReadiness({ ...green, plugins: null })).toEqual({ ok: false, reason: 'plugin-inventory-unavailable' });
 
     // Every entry of the shipped registries is judged: nothing in the real inventory is exempt.
-    expect(REVISION_READ_SITES.every((site) => !site.landed)).toBe(true);
+    // Readers another leaf still owns are not landed yet, so the shipped inventory stays red.
+    expect(REVISION_READ_SITES.some((site) => !site.landed)).toBe(true);
     const real = evaluateModelAuthorityWriteReadiness({
       plugins: [],
       sites: PAGE_WRITE_SITES,

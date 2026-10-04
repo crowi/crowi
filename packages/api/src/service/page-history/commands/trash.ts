@@ -7,6 +7,8 @@ import type { PageHistoryOperationDocument } from 'src/models/page-history-opera
 
 import { type StrandedTransitionAction, hasOperationCompletionEvidence } from '../operation';
 import { type PageTransitionOutcome, runPageTransition } from '../transition';
+import type { UserDocument } from 'src/models/user';
+import { systemPageCreation } from 'src/service/page-authorization-write';
 
 /**
  * RFC-0021 Phase 2c-2a — soft delete (move to `/trash/`) as a
@@ -48,7 +50,11 @@ async function createRedirectStub(crowi: Crowi, fromPath: string, toPath: string
   try {
     const occupant = await Page.findOne({ path: fromPath }).exec();
     if (occupant != null) return false;
-    await Page.createPage(fromPath, `redirect ${toPath}`, user, { redirectTo: toPath, allowNonExistentUserPage: true });
+    await Page.createPage(fromPath, `redirect ${toPath}`, user as UserDocument | null, {
+      creation: systemPageCreation('redirect-stub'),
+      redirectTo: toPath,
+      allowNonExistentUserPage: true,
+    });
     return true;
   } catch {
     return false;

@@ -35,7 +35,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
-import { GRANT_PUBLIC, type PageDocument, STATUS_DRAFT } from 'src/models/page';
+import { type PageDocument, STATUS_DRAFT } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
 import { readViewer } from 'src/service/page-authorization-read';
 import { isDraftHiddenFrom, isValidObjectId, toISOStringOrNull } from 'src/util/ts-rest-helpers';
@@ -55,7 +55,6 @@ const DRAFT_NOT_FOUND_BODY = {
 
 export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
   const Page = crowi.model('Page');
-  const Revision = crowi.model('Revision');
   const User = crowi.model('User');
 
   // RFC-0010 — drafts are page content (jwtAuth rides on the
@@ -139,73 +138,44 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         const occupied = await resolveOccupied();
         if (occupied) return occupied;
 
-        // Tracked outside the `try` so the `catch` block can tell "Page.create
-        // itself failed" (newPage stays undefined) apart from "Page.create
-        // succeeded but the seed revision failed" (newPage is set) — only the
-        // latter needs the compensating delete below.
-        let newPage: PageDocument | undefined;
+        let created: Awaited<ReturnType<typeof Page.createDraftPage>>;
         try {
-          newPage = await Page.create({
-            path,
-            creator: user._id,
-            lastUpdateUser: user._id,
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-            redirectTo: null,
-            grant: GRANT_PUBLIC,
-            status: STATUS_DRAFT,
-            grantedUsers: [user._id],
-          });
-
-          // Seed the first revision so the page is loadable / editable
-          // immediately. `pushRevision` wires `revision` + fires the
-          // `Page.create` event so backlinks / search run — both already
-          // exclude other users' drafts (RFC-0004 Phase 2).
-          const newRevision = await Revision.prepareRevision(newPage, initialBody, user, { format: 'markdown' });
-          await Page.pushRevision(newPage, newRevision, user);
-
-          debug('createDraft created draft page', { pageId: newPage._id.toString(), path });
-          return c.json({ pageId: newPage._id.toString() }, 201);
+          created = await Page.createDraftPage(path, initialBody, user);
         } catch (err) {
-          // A concurrent POST can win the unique-`path`-index race
-          // between the pre-check and `create`. Re-resolve so the loser
-          // still gets the proper 400 / 409 instead of `invalid_path`.
+          // A concurrent POST can win the unique-`path`-index race between the pre-check and the insert. Re-resolve
+          // so the loser still gets the proper 400 / 409 instead of `invalid_path`.
           if (isDuplicateKeyError(err)) {
             const raced = await resolveOccupied();
             if (raced) return raced;
           }
-
-          // The Page document was already created but the seed revision
-          // failed to save (`Revision.prepareRevision` / `Page.pushRevision`
-          // threw) — without this, a `status: 'draft'` Page with no revision
-          // is left behind forever: it's invisible in the editor (no body to
-          // load) but visible to its "creator" in any path-rooted listing
-          // that includes drafts (e.g. the Subpages tab), as a permanently
-          // broken row. Best-effort: a delete failure must not replace the
-          // original 400 with a different error, so it's only logged.
-          //
-          // RFC-0021 §5.1/§5.6, DC-5 — routed through `Page.removePage`
-          // (invalidation defaults to `skip`, matching every other
-          // internal-cleanup caller): this Page's seed revision may have
-          // partially landed before `pushRevision` threw, and `removePage`
-          // is the one chokepoint that also purges any orphaned Revision /
-          // history-event rows for it.
-          if (newPage) {
-            try {
-              await Page.removePage(newPage, { deletion: { mode: 'internal_cleanup', actor: null } });
-            } catch (cleanupErr) {
-              debug(
-                'createDraft: failed to compensate-delete orphaned draft page %s (%s): %s',
-                newPage._id.toString(),
-                path,
-                (cleanupErr as Error)?.message ?? cleanupErr,
-              );
-            }
-          }
-
-          debug('createDraft failed:', (err as Error).message);
+          debug('createDraft failed: %s', (err as Error).name);
           return c.json({ error: 'invalid_path' as const, message: (err as Error).message || 'Failed to create draft.' }, 400);
         }
+
+        if (created.kind === 'created') {
+          debug('createDraft created draft page', { pageId: created.page._id.toString(), path });
+          return c.json({ pageId: created.page._id.toString() }, 201);
+        }
+
+        // The draft was inserted but its seed failed. Only a seed that definitely did not land leaves a Page with
+        // no body behind, invisible in the editor but listed to its creator; that one is removed (RFC-0021 §5.1 —
+        // through `removePage`, which also purges any orphaned Revision / history rows). A seed whose outcome could
+        // not be judged may have landed, and its Page is never deleted to compensate. A cleanup failure must not
+        // replace the 400, so it is only logged.
+        if (created.seed === 'not-applied') {
+          try {
+            const orphan = (await Page.findOne({ _id: created.pageId, status: STATUS_DRAFT, creator: user._id })) as PageDocument | null;
+            if (orphan) await Page.removePage(orphan, { deletion: { mode: 'internal_cleanup', actor: null } });
+          } catch (cleanupErr) {
+            debug(
+              'createDraft: failed to compensate-delete orphaned draft page %s: %s',
+              created.pageId.toString(),
+              (cleanupErr as Error)?.message ?? cleanupErr,
+            );
+          }
+        }
+        debug('createDraft seed failed:', { pageId: created.pageId.toString(), seed: created.seed });
+        return c.json({ error: 'invalid_path' as const, message: 'Failed to create draft.' }, 400);
       })
       // --------------------------------------------------------------
       // GET /pages/drafts

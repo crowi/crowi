@@ -351,3 +351,71 @@ describe('Revision (RFC-0003 collab fields)', () => {
     });
   });
 });
+
+describe('Revision authorization stage (RFC-0026 mutation leaf)', () => {
+  const revisions = () => mongoose.connection.collection('revisions');
+  const stage = (pageId: mongoose.Types.ObjectId) => ({ id: new mongoose.Types.ObjectId(), pageId, accessVectorDigest: 'digest' });
+
+  describe('W-2 の stage schema/index、不正stage、stage-less legacy、canonical stage/orphan、batch順序', () => {
+    test('stores an optional stage under a partial index, admits only stage-less rows and the canonical staged pointers, and lists newest first', async () => {
+      const Revision = crowi.model('Revision');
+      const { loadRawPageVersionEvidence } = await import('src/service/page-authorization-evaluator');
+      const { findReachableRevisions } = await import('src/service/page-access/revision-reachability');
+      // The schema: an optional subdocument with required members, and a partial index on the stage's Page.
+      expect(Revision.schema.path('authorizationStage')).toBeDefined();
+      const indexes = await revisions().listIndexes().toArray();
+      const partial = indexes.find((index) => JSON.stringify(index.key) === JSON.stringify({ 'authorizationStage.pageId': 1, _id: 1 }));
+      expect(partial?.partialFilterExpression).toEqual({ 'authorizationStage.pageId': { $exists: true } });
+      expect(partial?.unique).toBeFalsy();
+      await expect(
+        new Revision({
+          path: '/stage/bad',
+          body: 'b',
+          page: new mongoose.Types.ObjectId(),
+          authorizationStage: { pageId: new mongoose.Types.ObjectId() },
+        }).validate(),
+      ).rejects.toThrow();
+
+      const pageId = new mongoose.Types.ObjectId();
+      const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds));
+      const legacy = new mongoose.Types.ObjectId();
+      const committed = new mongoose.Types.ObjectId();
+      const canonical = new mongoose.Types.ObjectId();
+      const orphan = new mongoose.Types.ObjectId();
+      const nullStage = new mongoose.Types.ObjectId();
+      const foreignStage = new mongoose.Types.ObjectId();
+      await revisions().insertMany([
+        { _id: legacy, path: '/stage/p', body: 'legacy', page: pageId, createdAt: at(1) },
+        { _id: committed, path: '/stage/p', body: 'committed', page: pageId, createdAt: at(2) },
+        { _id: canonical, path: '/stage/p', body: 'canonical', page: pageId, createdAt: at(3), authorizationStage: stage(pageId) },
+        { _id: orphan, path: '/stage/p', body: 'orphan', page: pageId, createdAt: at(4), authorizationStage: stage(pageId) },
+        // A null stage is not normalized into "committed"; a stage naming another Page is never this Page's.
+        { _id: nullStage, path: '/stage/p', body: 'null', page: pageId, createdAt: at(5), authorizationStage: null },
+        {
+          _id: foreignStage,
+          path: '/stage/p',
+          body: 'foreign',
+          page: pageId,
+          createdAt: at(6),
+          authorizationStage: { ...stage(new mongoose.Types.ObjectId()), id: new mongoose.Types.ObjectId() },
+        },
+      ]);
+      await mongoose.connection
+        .collection('pages')
+        .insertOne({ _id: pageId, path: '/stage/p', status: 'published', grant: 1, redirectTo: null, revision: canonical, currentRevision: canonical });
+      const evidence = await loadRawPageVersionEvidence(crowi, pageId);
+      if (!evidence) throw new Error('setup: the Page must be readable');
+
+      const listed = (await Revision.findRevisionIdList(evidence)).map((row) => String(row._id));
+      expect(listed).toEqual([String(canonical), String(committed), String(legacy)]);
+      expect((await Revision.findRevisionList(evidence)).map((row) => row.body)).toEqual(['canonical', 'committed', 'legacy']);
+      // A batch is all reachable or nothing, newest first.
+      expect((await findReachableRevisions(crowi, [legacy, canonical, committed], evidence))?.map((row) => String(row._id))).toEqual([
+        String(canonical),
+        String(committed),
+        String(legacy),
+      ]);
+      for (const unreachable of [orphan, nullStage, foreignStage]) expect(await findReachableRevisions(crowi, [legacy, unreachable], evidence)).toBeNull();
+    });
+  });
+});

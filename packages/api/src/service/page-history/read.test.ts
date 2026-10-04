@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import { STATUS_PUBLISHED } from 'src/models/page';
 import { crowi, Fixture } from 'src/test/setup';
 import { PageHistoryCorruptionError, decodeCursor, projectPendingEntry, readPageHistory } from './read';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0021 Phase 3 — the merged timeline read.
@@ -44,7 +45,7 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       grantedUsers: [user._id],
     });
     const revision = await Revision.prepareRevision(page, 'body', user, { format: 'markdown' });
-    await Page.pushRevision(page, revision, user);
+    await pushRevisionForTest(page, revision, user);
     return Page.findById(page._id);
   }
 
@@ -617,6 +618,29 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       ).toString('base64url');
 
       expect(() => decodeCursor(invalid, pageId)).toThrow();
+    });
+  });
+
+  describe('R-C のmerged history/countへorphan stageが混ざらない', () => {
+    it('keeps an orphan staged Revision out of the merged history, its window and its hasMore', async () => {
+      const page = await createReadyPage(`/history-orphan-${new Types.ObjectId()}`);
+      // One sequenced content Revision already exists (the seed); a later orphan staged candidate must not appear.
+      const orphan = await Revision.collection.insertOne({
+        page: page._id,
+        path: page.path,
+        body: 'orphan',
+        author: user._id,
+        createdAt: new Date(Date.now() + 60_000),
+        historySequence: 99,
+        authorizationStage: { id: new Types.ObjectId(), pageId: page._id, accessVectorDigest: 'd' },
+      });
+      const full = await read(page);
+      const ids = JSON.stringify(full.entries);
+      expect(ids).not.toContain(String(orphan.insertedId));
+      const single = await read(page, 1);
+      expect(single.entries).toHaveLength(1);
+      expect(JSON.stringify(single.entries)).not.toContain(String(orphan.insertedId));
+      expect(single.nextCursor).toBeNull();
     });
   });
 });

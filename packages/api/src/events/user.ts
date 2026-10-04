@@ -3,6 +3,7 @@ import Debug from 'debug';
 import Crowi from 'src/crowi';
 import { UserDocument } from 'src/models/user';
 import { drainUserActivation } from 'src/services/auth-registration';
+import { systemPageCreation } from 'src/service/page-authorization-write';
 
 const debug = Debug('crowi:events:user');
 
@@ -52,7 +53,7 @@ export default class UserEvent extends EventEmitter {
     const body = `# ${user.username}\nThis is ${user.username}'s page`;
 
     try {
-      const page = await Page.createPage(userPagePath, body, user, {});
+      const page = await Page.createPage(userPagePath, body, user, { creation: systemPageCreation('user-home-page') });
       debug('User page created', page);
     } catch (err) {
       debug('Failed to create user page', err);

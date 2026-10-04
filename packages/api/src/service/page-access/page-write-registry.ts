@@ -1,4 +1,4 @@
-import { PAGE_WRITE_SITE_PROFILES, type PageWriteSiteKey } from 'src/models/page-write-site-keys';
+import { PAGE_WRITE_SITE_PROFILES, type PageWriteSiteKey, type PluginMetadataSiteKey } from 'src/models/page-write-site-keys';
 import { REVISION_READ_SITE_ENTRIES } from './revision-read-registry-data';
 
 /**
@@ -53,6 +53,12 @@ export interface PageWriteSite {
   readonly closure: string;
   readonly landed: boolean;
   readonly expected: PageWriteExpected;
+  /**
+   * For a user-reachable writer of a pinned field: whether every write it issues pins both transition fields null
+   * (or the one marker its own operation owns), so a marker producer can never be raced by it. A build declaration
+   * the source gate and the writer tests back; absent means not interlocked.
+   */
+  readonly interlocked?: boolean;
 }
 
 const PHASE1_OPS: PageWriteOwnerLeaf = 'feature-rbac-phase1-authorization-operations';
@@ -63,8 +69,13 @@ const PHASE6: PageWriteOwnerLeaf = 'feature-rbac-phase6-migration-and-cutover';
 
 type Writer = Pick<PageWriteSite, 'key' | 'file' | 'symbol' | 'operation' | 'closure'> & { readonly writesPinnedFields: boolean };
 
-/** A site that writes through `acquirePageWriteSite`: landed by construction, owned by this leaf. */
-const siteWriter = (key: PageWriteSiteKey, writesPinnedFields: boolean, closure: string): PageWriteSite => {
+/** A site that writes through a sanctioned writer: landed by construction. */
+const siteWriter = (
+  key: PageWriteSiteKey | PluginMetadataSiteKey,
+  writesPinnedFields: boolean,
+  closure: string,
+  options: { ownerLeaf?: PageWriteOwnerLeaf; reachability?: PageWriteReachability; interlocked?: boolean } = {},
+): PageWriteSite => {
   const [file, symbol] = key.split('#');
   return {
     key,
@@ -76,13 +87,17 @@ const siteWriter = (key: PageWriteSiteKey, writesPinnedFields: boolean, closure:
     operators: null,
     fields: null,
     writesPinnedFields,
-    reachability: 'user',
-    ownerLeaf: PHASE1_OPS,
+    reachability: options.reachability ?? 'user',
+    ownerLeaf: options.ownerLeaf ?? PHASE1_OPS,
     closure,
     landed: true,
     expected: 'expected-present',
+    ...(options.interlocked === undefined ? {} : { interlocked: options.interlocked }),
   };
 };
+
+/** A terminal that is gone: the gate fails if the source brings it back. Landed, because its removal is the closure. */
+const tombstone = (site: PageWriteSite, closure: string): PageWriteSite => ({ ...site, closure, landed: true, expected: 'expected-absent' });
 
 const terminal = (
   spec: Writer & {
@@ -93,6 +108,7 @@ const terminal = (
     reachability: PageWriteReachability;
     ownerLeaf: PageWriteOwnerLeaf;
     landed?: boolean;
+    interlocked?: boolean;
   },
 ): PageWriteSite => ({ kind: 'terminal', landed: false, expected: 'expected-present', ...spec });
 
@@ -102,28 +118,35 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     'service/page-access/page-transition.ts#setPageAccessTransition',
     true,
     'marker and accessGeneration N+1 in one literal $set; presence-aware source predicate; marker-null interlock',
+    { interlocked: true },
   ),
   siteWriter(
     'service/page-access/page-transition.ts#writePageUnderAccessTransition',
     true,
     'operation id / fence / N+1 pinned; kind-specific source and post-rule final predicate; never changes redirectTo',
+    { interlocked: true },
   ),
   siteWriter(
     'service/page-access/page-transition.ts#clearPageAccessTransition',
     true,
     'marker null and accessGeneration N+2 in one literal $set; shared by clearPageAccessTransition and repairTerminalPageTransition',
+    { interlocked: true },
   ),
-  siteWriter('service/page-history/page-event-command.ts#runPageEventCommand:event', true, 'event terminal CAS; accessPolicyTransition: null in the filter'),
+  siteWriter('service/page-history/page-event-command.ts#runPageEventCommand:event', true, 'event terminal CAS; accessPolicyTransition: null in the filter', {
+    interlocked: true,
+  }),
   siteWriter(
     'service/page-history/page-event-command.ts#runPageEventCommand:noEvent',
     true,
     'untracked / no-event terminal CAS; accessPolicyTransition: null in the filter',
+    { interlocked: true },
   ),
   siteWriter('service/page-history/materialize.ts#drainPendingHistoryEntry', false, 'entryId-matched $unset of the outbox slot'),
   siteWriter(
     'service/page-history/transition.ts#enterTransition',
     true,
     '$set path/status/historyTransition + $inc collabLifecycleVersion; accessPolicyTransition: null in the filter',
+    { interlocked: true },
   ),
   siteWriter(
     'service/page-history/content-sequence.ts#allocateContentSequence',
@@ -141,19 +164,37 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     operators: null,
     fields: null,
     passthrough: true,
-    writesPinnedFields: false,
+    // The creation seed writes the initial `grant` / `grantedUsers` the insert already fixed.
+    writesPinnedFields: true,
     reachability: 'user',
     ownerLeaf: PHASE1_OPS,
     closure:
-      '{ _id } explicit update with the command profile ($set of the registered keys only); base-pinned CAS, staging and reachability land with the phase 3 activation arm',
+      'base-pinned CAS of the user, maintenance or creation-seed context (exact command profile, both transitions null, seeded); staging, publish and reader reachability under the revision-staging arm',
     landed: true,
+    interlocked: true,
   }),
 
   // ---- phase 3: creation, content and metadata commands ----
+  tombstone(
+    terminal({
+      key: 'packages/api/src/hono/handlers/draft.ts#registerDraftRoutes:create',
+      file: 'packages/api/src/hono/handlers/draft.ts',
+      symbol: 'registerDraftRoutes',
+      operation: 'create',
+      receiverKind: 'model',
+      operators: null,
+      fields: null,
+      writesPinnedFields: true,
+      reachability: 'user',
+      ownerLeaf: PHASE3,
+      closure: '',
+    }),
+    'removed: the draft insert is the typed createDraftPage command',
+  ),
   terminal({
-    key: 'packages/api/src/hono/handlers/draft.ts#registerDraftRoutes:create',
-    file: 'packages/api/src/hono/handlers/draft.ts',
-    symbol: 'registerDraftRoutes',
+    key: 'packages/api/src/models/page.ts#createDraftPage:create',
+    file: 'packages/api/src/models/page.ts',
+    symbol: 'createDraftPage',
     operation: 'create',
     receiverKind: 'model',
     operators: null,
@@ -161,21 +202,34 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     writesPinnedFields: true,
     reachability: 'user',
     ownerLeaf: PHASE3,
-    closure: 'typed creation command + writer-level activation + both transition fields null in the interlock',
+    closure:
+      'typed draft insert with its initial visibility fixed (no public-then-narrow), seeded through the creation profile of pushRevision; the pending-region marker is the hierarchy leaf',
+    landed: true,
+    // The insert itself pins nothing: the hierarchy leaf's creation marker is what interlocks a creation.
+    interlocked: false,
   }),
-  terminal({
-    key: 'packages/api/src/models/page.ts#findPageByIdForSharedLinkAccess:findOneAndUpdate',
-    file: 'packages/api/src/models/page.ts',
-    symbol: 'findPageByIdForSharedLinkAccess',
-    operation: 'findOneAndUpdate',
-    receiverKind: 'model',
-    operators: ['$addToSet'],
-    fields: ['grantedUsers'],
-    writesPinnedFields: true,
-    reachability: 'user',
-    ownerLeaf: PHASE3,
-    closure: 'marker-less claim-change: canonical grantedUsers array as an explicit $set under a base predicate and both transition fields null',
-  }),
+  tombstone(
+    terminal({
+      key: 'packages/api/src/models/page.ts#findPageByIdForSharedLinkAccess:findOneAndUpdate',
+      file: 'packages/api/src/models/page.ts',
+      symbol: 'findPageByIdForSharedLinkAccess',
+      operation: 'findOneAndUpdate',
+      receiverKind: 'model',
+      operators: ['$addToSet'],
+      fields: ['grantedUsers'],
+      writesPinnedFields: true,
+      reachability: 'user',
+      ownerLeaf: PHASE3,
+      closure: '',
+    }),
+    'removed: the claim writes the Page at the mutation operations site in both modes',
+  ),
+  siteWriter(
+    'service/page-access/mutation-operations.ts#commitLinkClaimPage',
+    true,
+    'marker-less claim-change: the whole canonical grantedUsers array as one literal $set, pinned to grant/status/creator/generation/stored-order array, both transitions null and a seeded pointer',
+    { ownerLeaf: PHASE3, interlocked: true },
+  ),
   terminal({
     key: 'packages/api/src/models/page.ts#updateCommentCount:updateOne',
     file: 'packages/api/src/models/page.ts',
@@ -187,62 +241,83 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     writesPinnedFields: false,
     reachability: 'user',
     ownerLeaf: PHASE3,
-    closure: 'profile comment-count: exact $set { commentCount }',
+    closure: 'profile comment-count: exact $set { commentCount }, no stage, vector or marker',
+    landed: true,
   }),
-  terminal({
-    key: 'packages/api/src/plugin/plugin-context.ts#makePageMetadataAccessor.set:updateOne',
-    file: 'packages/api/src/plugin/plugin-context.ts',
-    symbol: 'makePageMetadataAccessor.set',
-    operation: 'updateOne',
-    receiverKind: 'model',
-    operators: null,
-    fields: null,
-    passthrough: true,
-    writesPinnedFields: false,
-    reachability: 'user',
-    ownerLeaf: PHASE3,
-    closure: 'field-safe namespace command built from the loaded plugin identity',
-  }),
-  terminal({
-    key: 'packages/api/src/plugin/plugin-context.ts#makePageMetadataAccessor.remove:updateOne',
-    file: 'packages/api/src/plugin/plugin-context.ts',
-    symbol: 'makePageMetadataAccessor.remove',
-    operation: 'updateOne',
-    receiverKind: 'model',
-    operators: null,
-    fields: null,
-    passthrough: true,
-    writesPinnedFields: false,
-    reachability: 'user',
-    ownerLeaf: PHASE3,
-    closure: 'field-safe namespace command built from the loaded plugin identity',
-  }),
-  terminal({
-    key: 'packages/api/src/migration/runner.ts#buildContext.invalidateYjsPersistence:updateMany',
-    file: 'packages/api/src/migration/runner.ts',
-    symbol: 'buildContext.invalidateYjsPersistence',
-    operation: 'updateMany',
-    receiverKind: 'model',
-    operators: ['$set'],
-    fields: ['yjsState', 'yjsCheckpointAt'],
-    writesPinnedFields: false,
-    reachability: 'maintenance',
-    ownerLeaf: PHASE3,
-    closure: 'removed together with the sourceRevisionId plumbing and the MigrationContext property; maintenance-rewrite carries the Yjs reset',
-  }),
-  terminal({
-    key: 'packages/api/src/util/replace-url.ts#quietRewrite:save',
-    file: 'packages/api/src/util/replace-url.ts',
-    symbol: 'quietRewrite',
-    operation: 'save',
-    receiverKind: 'document',
-    operators: null,
-    fields: null,
-    writesPinnedFields: true,
-    reachability: 'maintenance',
-    ownerLeaf: PHASE3,
-    closure: 'commitMaintenancePageRevision quiet variant (maintenance-rewrite profile); no production wiring before the phase 3 activation arm',
-  }),
+  ...[
+    terminal({
+      key: 'packages/api/src/plugin/plugin-context.ts#makePageMetadataAccessor.set:updateOne',
+      file: 'packages/api/src/plugin/plugin-context.ts',
+      symbol: 'makePageMetadataAccessor.set',
+      operation: 'updateOne',
+      receiverKind: 'model',
+      operators: null,
+      fields: null,
+      passthrough: true,
+      writesPinnedFields: false,
+      reachability: 'user',
+      ownerLeaf: PHASE3,
+      closure: '',
+    }),
+    terminal({
+      key: 'packages/api/src/plugin/plugin-context.ts#makePageMetadataAccessor.remove:updateOne',
+      file: 'packages/api/src/plugin/plugin-context.ts',
+      symbol: 'makePageMetadataAccessor.remove',
+      operation: 'updateOne',
+      receiverKind: 'model',
+      operators: null,
+      fields: null,
+      passthrough: true,
+      writesPinnedFields: false,
+      reachability: 'user',
+      ownerLeaf: PHASE3,
+      closure: '',
+    }),
+  ].map((site) => tombstone(site, 'removed: plugin metadata is written by the namespace command')),
+  siteWriter(
+    'service/page-access/plugin-page-metadata.ts#pluginPageMetadata',
+    false,
+    'namespace command: one $set / $unset of the metadata field the loaded plugin namespace names; never a caller field',
+    { ownerLeaf: PHASE3 },
+  ),
+  tombstone(
+    terminal({
+      key: 'packages/api/src/migration/runner.ts#buildContext.invalidateYjsPersistence:updateMany',
+      file: 'packages/api/src/migration/runner.ts',
+      symbol: 'buildContext.invalidateYjsPersistence',
+      operation: 'updateMany',
+      receiverKind: 'model',
+      operators: ['$set'],
+      fields: ['yjsState', 'yjsCheckpointAt'],
+      writesPinnedFields: false,
+      reachability: 'maintenance',
+      ownerLeaf: PHASE3,
+      closure: '',
+    }),
+    'removed: the Yjs reset rides the maintenance rewrite of the body',
+  ),
+  tombstone(
+    terminal({
+      key: 'packages/api/src/util/replace-url.ts#quietRewrite:save',
+      file: 'packages/api/src/util/replace-url.ts',
+      symbol: 'quietRewrite',
+      operation: 'save',
+      receiverKind: 'document',
+      operators: null,
+      fields: null,
+      writesPinnedFields: true,
+      reachability: 'maintenance',
+      ownerLeaf: PHASE3,
+      closure: '',
+    }),
+    'removed: the quiet rewrite commits at the maintenance writer site',
+  ),
+  siteWriter(
+    'service/page-access/maintenance-page-write.ts#commitQuietMaintenancePage',
+    false,
+    'maintenance-rewrite lifecycle-owner exact $set, base-pinned to the maintenance base; stage-less under the arm off, staged and published under it',
+    { ownerLeaf: PHASE3, reachability: 'maintenance' },
+  ),
 
   // ---- phase 4: hierarchy, lifecycle, creation ----
   terminal({
@@ -340,20 +415,28 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
   }),
 
   // ---- page-history repair ----
-  terminal({
-    key: 'packages/api/src/service/page-history/repair.ts#claimAndAssignSequence:updateOne',
-    file: 'packages/api/src/service/page-history/repair.ts',
-    symbol: 'claimAndAssignSequence',
-    operation: 'updateOne',
-    receiverKind: 'model',
-    operators: ['$set'],
-    fields: ['historySequence', 'pendingHistoryEntry'],
-    writesPinnedFields: false,
-    reachability: 'maintenance',
-    // Revision staging and reachability land together under one activation arm, so the repair scan moves with them.
-    ownerLeaf: PHASE3,
-    closure: 'reachable-revision scan with a canonical-pointer CAS',
-  }),
+  tombstone(
+    terminal({
+      key: 'packages/api/src/service/page-history/repair.ts#claimAndAssignSequence:updateOne',
+      file: 'packages/api/src/service/page-history/repair.ts',
+      symbol: 'claimAndAssignSequence',
+      operation: 'updateOne',
+      receiverKind: 'model',
+      operators: ['$set'],
+      fields: ['historySequence', 'pendingHistoryEntry'],
+      writesPinnedFields: false,
+      reachability: 'maintenance',
+      ownerLeaf: PHASE3,
+      closure: '',
+    }),
+    'removed: the claim commits at the repair writer site',
+  ),
+  siteWriter(
+    'service/page-history/repair.ts#commitRepairSequenceClaim',
+    false,
+    'allocator CAS pinned to the fresh Page pointers and both transitions null, for a reachable candidate only',
+    { ownerLeaf: PHASE3, reachability: 'maintenance' },
+  ),
 
   // ---- phase 5: realtime collaboration ----
   terminal({
@@ -552,11 +635,12 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
 // Commands
 // ---------------------------------------------------------------------------------------------
 
-export type PageContentCommandId = 'push-revision' | 'update-page';
+export type PageContentCommandId = 'push-revision' | 'update-page' | 'maintenance-rewrite';
 
 /**
  * The exact `$set` keys each content command may write: `always` on every write, `timestamped`
- * only when the caller does not ask to preserve `lastUpdateUser` / `updatedAt`.
+ * only when the caller does not ask to preserve `lastUpdateUser` / `updatedAt`. A maintenance rewrite
+ * never moves the timestamps.
  */
 export const PAGE_CONTENT_COMMAND_PROFILES = {
   'push-revision': { always: ['revision', 'contentType'], timestamped: ['lastUpdateUser', 'updatedAt'] },
@@ -564,7 +648,18 @@ export const PAGE_CONTENT_COMMAND_PROFILES = {
     always: ['revision', 'currentRevision', 'contentType', 'yjsState', 'yjsCheckpointAt', 'collabLifecycleVersion'],
     timestamped: ['lastUpdateUser', 'updatedAt'],
   },
+  'maintenance-rewrite': {
+    always: ['revision', 'currentRevision', 'contentType', 'yjsState', 'yjsCheckpointAt', 'collabLifecycleVersion'],
+    timestamped: [],
+  },
 } as const satisfies Record<PageContentCommandId, { readonly always: readonly string[]; readonly timestamped: readonly string[] }>;
+
+/**
+ * The exact `$set` keys of the seed write that gives a just-inserted Page its first content pointer. It is the
+ * only content profile that names `grant` / `grantedUsers`, and only to write the initial visibility the insert
+ * already fixed; no existing-Page content command may carry them.
+ */
+export const PAGE_CREATION_SEED_PROFILE = ['revision', 'contentType', 'grant', 'grantedUsers', 'lastUpdateUser', 'updatedAt'] as const;
 
 /** Everything a command does besides writing the Page row. All of it is bound to the same normalized page id. */
 export type PageWriteEffect =
@@ -572,6 +667,7 @@ export type PageWriteEffect =
   | 'live-doc-invalidation'
   | 'sequence-allocation'
   | 'page-yjs-update-purge-by-page'
+  | 'page-yjs-update-lineage-cleanup'
   | 'bookmark-count-read'
   | 'conditional-update-grant'
   | 'page-event-outbox'
@@ -597,14 +693,17 @@ export interface PageWriteCommand {
   readonly shape: string;
 }
 
-/** The complete effect set of `Page.updatePage` as it stands: the registry never omits an effect it knows about. */
+/**
+ * The complete effect set of `Page.updatePage`, all run only after the write was accepted: the event, the live
+ * document invalidation, the sequence, the cleanup of the superseded lineage's queued Yjs rows (bounded to that
+ * epoch) and the bookmark count. Visibility never changes here.
+ */
 export const UPDATE_PAGE_EFFECTS = [
   'page-update-event',
   'live-doc-invalidation',
   'sequence-allocation',
-  'page-yjs-update-purge-by-page',
+  'page-yjs-update-lineage-cleanup',
   'bookmark-count-read',
-  'conditional-update-grant',
 ] as const satisfies readonly PageWriteEffect[];
 
 const PT = 'service/page-access/page-transition.ts';
@@ -724,7 +823,8 @@ export const PAGE_WRITE_COMMANDS: readonly PageWriteCommand[] = [
   },
   {
     id: 'create-page',
-    sites: ['packages/api/src/models/page.ts#createPage:create'],
+    // The insert is the hierarchy leaf's; the seed rides the creation profile of the pushRevision site.
+    sites: ['packages/api/src/models/page.ts#createPage:create', 'packages/api/src/models/page.ts#pushRevision:updateOne'],
     staticName: 'createPage',
     ownerLeaf: PHASE4,
     landed: false,
@@ -734,20 +834,20 @@ export const PAGE_WRITE_COMMANDS: readonly PageWriteCommand[] = [
   },
   {
     id: 'create-draft',
-    sites: ['packages/api/src/hono/handlers/draft.ts#registerDraftRoutes:create'],
-    staticName: null,
+    sites: ['packages/api/src/models/page.ts#createDraftPage:create', 'packages/api/src/models/page.ts#pushRevision:updateOne'],
+    staticName: 'createDraftPage',
     ownerLeaf: PHASE3,
-    landed: false,
+    landed: true,
     liveness: 'live',
     effects: ['sequence-allocation'],
-    shape: 'insert with redirectTo: null',
+    shape: 'insert with redirectTo: null and the initial visibility fixed; the seed is the creation profile (PAGE_CREATION_SEED_PROFILE)',
   },
   {
     id: 'claim-change',
-    sites: ['packages/api/src/models/page.ts#findPageByIdForSharedLinkAccess:findOneAndUpdate'],
+    sites: ['service/page-access/mutation-operations.ts#commitLinkClaimPage'],
     staticName: null,
     ownerLeaf: PHASE3,
-    landed: false,
+    landed: true,
     liveness: 'live',
     effects: [],
     shape: 'explicit $set of the whole canonical grantedUsers array under a base predicate; no marker and no array atomics',
@@ -757,40 +857,40 @@ export const PAGE_WRITE_COMMANDS: readonly PageWriteCommand[] = [
     sites: ['packages/api/src/models/page.ts#updateCommentCount:updateOne'],
     staticName: null,
     ownerLeaf: PHASE3,
-    landed: false,
+    landed: true,
     liveness: 'live',
     effects: [],
     shape: '$set { commentCount }',
   },
   {
     id: 'plugin-metadata-set',
-    sites: ['packages/api/src/plugin/plugin-context.ts#makePageMetadataAccessor.set:updateOne'],
+    sites: ['service/page-access/plugin-page-metadata.ts#pluginPageMetadata'],
     staticName: null,
     ownerLeaf: PHASE3,
-    landed: false,
+    landed: true,
     liveness: 'live',
     effects: [],
     shape: '$set of the encoded plugin namespace field',
   },
   {
     id: 'plugin-metadata-remove',
-    sites: ['packages/api/src/plugin/plugin-context.ts#makePageMetadataAccessor.remove:updateOne'],
+    sites: ['service/page-access/plugin-page-metadata.ts#pluginPageMetadata'],
     staticName: null,
     ownerLeaf: PHASE3,
-    landed: false,
+    landed: true,
     liveness: 'live',
     effects: [],
     shape: '$unset of the encoded plugin namespace field',
   },
   {
     id: 'maintenance-rewrite',
-    sites: ['packages/api/src/models/page.ts#pushRevision:updateOne', 'packages/api/src/util/replace-url.ts#quietRewrite:save'],
+    sites: ['packages/api/src/models/page.ts#pushRevision:updateOne', 'service/page-access/maintenance-page-write.ts#commitQuietMaintenancePage'],
     staticName: null,
     ownerLeaf: PHASE3,
-    landed: false,
+    landed: true,
     liveness: 'live',
     effects: ['sequence-allocation', 'live-doc-invalidation', 'renderer-cache-eviction'],
-    shape: 'lifecycle-owner content profile pinned to sourceRevisionId; owner leaf wires the migrations and replace-url',
+    shape: 'event-emitting: the update-page profile pinned to sourceRevisionId; quiet: the maintenance-rewrite lifecycle-owner $set at its own site',
   },
   {
     id: 'rename',
@@ -904,6 +1004,31 @@ export const PAGE_WRITE_COMMANDS: readonly PageWriteCommand[] = [
     shape: 'the Page.rename createRedirectPage branch; the live redirect stubs are made by the history commands',
   },
 ];
+
+/** The three parts one content-pointer writer's arm needs, switched on together or not at all. */
+export interface ProtectedContentWriterClosure {
+  readonly basePinnedCas: boolean;
+  readonly revisionStaging: boolean;
+  readonly readerReachability: boolean;
+  readonly ownerLeaf: PageWriteOwnerLeaf;
+}
+
+export type ProtectedContentWriterId = 'pushRevision' | 'createPage' | 'createDraft' | 'maintenance-event' | 'maintenance-quiet' | 'collab-pointer';
+
+/**
+ * Every writer of a Page content pointer and whether its arm is wired: the base-pinned compare-and-set, Revision
+ * staging with publish-before-supersede, and reader reachability. A declaration of this build, backed by the
+ * source gate and the writers' own on/off and fault-injection tests — never an inference about a running fleet.
+ * The collab pointer writer belongs to the realtime leaf and stays unwired until that leaf connects it.
+ */
+export const PROTECTED_CONTENT_WRITER_CLOSURES: Readonly<Record<ProtectedContentWriterId, ProtectedContentWriterClosure>> = {
+  pushRevision: { basePinnedCas: true, revisionStaging: true, readerReachability: true, ownerLeaf: PHASE3 },
+  createPage: { basePinnedCas: true, revisionStaging: true, readerReachability: true, ownerLeaf: PHASE3 },
+  createDraft: { basePinnedCas: true, revisionStaging: true, readerReachability: true, ownerLeaf: PHASE3 },
+  'maintenance-event': { basePinnedCas: true, revisionStaging: true, readerReachability: true, ownerLeaf: PHASE3 },
+  'maintenance-quiet': { basePinnedCas: true, revisionStaging: true, readerReachability: true, ownerLeaf: PHASE3 },
+  'collab-pointer': { basePinnedCas: false, revisionStaging: false, readerReachability: false, ownerLeaf: PHASE5 },
+};
 
 /**
  * Symbols that only forward to a command (never a terminal write themselves), and whether anything still

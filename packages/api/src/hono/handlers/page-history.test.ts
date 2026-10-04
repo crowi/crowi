@@ -6,6 +6,7 @@ import { encodeCursor } from 'src/service/page-history/read';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
 
 describe('GET /api/pages/:pageId/history', () => {
   const PATH_PREFIX = '/hono-page-history-test/';
@@ -146,7 +147,7 @@ describe('GET /api/pages/:pageId/history', () => {
     const Revision = crowi.model('Revision');
     const pageDoc = await Page.findById(page._id);
     const revision = await Revision.prepareRevision(pageDoc, '# v2', owner, { format: 'markdown' });
-    await Page.pushRevision(pageDoc, revision, owner);
+    await pushRevisionForTest(pageDoc, revision, owner);
 
     const first = await request(app).get(`/api/pages/${page._id}/history`).query({ limit: 1 }).set(authHeaders(readerToken));
     expect(first.status).toBe(200);
@@ -167,7 +168,7 @@ describe('GET /api/pages/:pageId/history', () => {
     const Revision = crowi.model('Revision');
     const pageDoc = await Page.findById(page._id);
     const revision = await Revision.prepareRevision(pageDoc, '# v2', owner, { format: 'markdown' });
-    await Page.pushRevision(pageDoc, revision, owner);
+    await pushRevisionForTest(pageDoc, revision, owner);
     const upperPageId = String(page._id).toUpperCase();
 
     const first = await request(app).get(`/api/pages/${upperPageId}/history`).query({ limit: 1 }).set(authHeaders(ownerToken));

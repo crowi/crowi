@@ -14,6 +14,7 @@ import { runPageHistoryRepair } from 'src/util/page-history-repair';
 import { RENAME_TREE_CONCURRENCY } from 'src/util/map-with-concurrency';
 
 import { deriveMemberKey, resumeSubtreeMemberCommand, settleSubtreeRootAfterMember, subtreeRenameCommand } from './subtree-rename';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
 
 describe('service/page-history/commands/subtree-rename (RFC-0021 Phase 2c-2b)', () => {
   let Page: PageModel;
@@ -54,7 +55,7 @@ describe('service/page-history/commands/subtree-rename (RFC-0021 Phase 2c-2b)', 
       grantedUsers: [user._id],
     });
     const revision = await Revision.prepareRevision(page, 'body', user, { format: 'markdown' });
-    await Page.pushRevision(page, revision, user);
+    await pushRevisionForTest(page, revision, user);
     return (await Page.findById(page._id)) as PageDocument;
   }
 
@@ -1485,7 +1486,7 @@ describe('service/page-history/commands/subtree-rename (RFC-0021 Phase 2c-2b)', 
             // interleaving §処理・データフロー 手順7〜10 describes.
             const current = (await Page.findById(child._id)) as PageDocument;
             const newRevision = await Revision.prepareRevision(current, 'concurrent-save', user, { format: 'markdown' });
-            await Page.pushRevision(current, newRevision, user);
+            await pushRevisionForTest(current, newRevision, user);
             return exec();
           }) as typeof query.exec;
         }

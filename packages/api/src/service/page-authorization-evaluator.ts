@@ -141,7 +141,74 @@ export type PageVersionEvidence = DecisionPageEvidence & {
 export async function loadRawPageVersionEvidence(crowi: Crowi, pageId: Types.ObjectId): Promise<PageVersionEvidence | null> {
   const row = await readRawPageRowForAuthorization(crowi, pageId);
   if (!row) return null;
+  return normalizeRawPageVersionEvidence(row as Record<string, unknown>);
+}
+
+/** The fields of a raw Page row a committed write's response may echo, copied out of the row the write began from. */
+const RESPONSE_PROJECTION_FIELDS = [
+  '_id',
+  'path',
+  'status',
+  'redirectTo',
+  'creator',
+  'grant',
+  'grantedUsers',
+  'effectiveAccessPolicyId',
+  'accessGeneration',
+  'accessPolicyTransition',
+  'createdAt',
+  'updatedAt',
+  'lastUpdateUser',
+  'commentCount',
+  'extended',
+  'metadata',
+  'revision',
+  'currentRevision',
+  'contentType',
+  'yjsCheckpointAt',
+  'collabLifecycleVersion',
+] as const;
+
+/** A detached copy: ObjectIds and Dates are fresh instances, arrays and plain objects are copied, nothing aliases the row. */
+function detachedCopy(value: unknown): unknown {
+  if (value instanceof Types.ObjectId) return new Types.ObjectId(value.toHexString());
+  if (value instanceof Date) return new Date(value.getTime());
+  if (Array.isArray(value)) return value.map(detachedCopy);
+  if (typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, detachedCopy(inner)]));
+  }
+  return value;
+}
+
+/**
+ * One raw Page row read once, as both the version evidence a write is decided and pinned on and a detached
+ * projection of the fields its response may echo. Both come from the same BSON row, so a response can never mix
+ * the state the write began from with a later read. `pendingHistoryEntry` is carried separately: it gates whether
+ * a content save may proceed and is never echoed.
+ */
+export type RawPageWriteSnapshot = Readonly<{
+  evidence: PageVersionEvidence;
+  projection: Readonly<Record<string, unknown>>;
+  pendingHistoryEntry: unknown;
+}>;
+
+export async function loadRawPageWriteSnapshot(crowi: Crowi, pageId: Types.ObjectId): Promise<RawPageWriteSnapshot | null> {
+  const row = await readRawPageRowForAuthorization(crowi, pageId);
+  if (!row) return null;
   const record = row as Record<string, unknown>;
+  const evidence = normalizeRawPageVersionEvidence(record);
+  const projection: Record<string, unknown> = {};
+  for (const field of RESPONSE_PROJECTION_FIELDS) {
+    if (Object.hasOwn(record, field)) projection[field] = detachedCopy(record[field]);
+  }
+  return Object.freeze({
+    evidence,
+    projection: Object.freeze(projection),
+    pendingHistoryEntry: Object.hasOwn(record, 'pendingHistoryEntry') ? detachedCopy(record.pendingHistoryEntry) : undefined,
+  });
+}
+
+function normalizeRawPageVersionEvidence(record: Record<string, unknown>): PageVersionEvidence {
   const decision = normalizeDecisionPageEvidence(record);
   if (!decision) throw new PageEvidenceMalformedError();
 
@@ -689,6 +756,54 @@ export function describeModelPage(handle: ModelAccessHandle, pageId: Types.Objec
     status: evidence.status,
     creator: evidence.creator,
   };
+}
+
+/**
+ * Decide a Revision reader's Page from the version evidence the reader itself loaded, bound to that evidence: the
+ * handle must be a page-scoped handle for exactly this Page, the Page it captured must be the persisted row, and
+ * every decision field it captured (id, redirect, policy, generation, marker, status, creator, grant, grantedUsers)
+ * must equal the evidence. Only then is the evidence decided — so the reader's later reachability check is pinned
+ * to the snapshot that was authorized, never to a fresher one. A mismatch, a stub, or an unresolved policy is hidden.
+ */
+export function decideModelRevisionPage(
+  evidence: Readonly<PageVersionEvidence>,
+  handle: ModelAccessHandle,
+  level: PagePermissionLevel,
+  opts: ModelDecisionOptions = {},
+): Decision {
+  const data = dataOf(handle);
+  if (level === 'none' || data.broken) return 'deny-hidden';
+  const pageHex = hex(evidence.pageId);
+  if (data.scope.kind !== 'page' || !data.scope.hexes.has(pageHex)) return 'deny-hidden';
+  const entry = data.pages.get(pageHex);
+  if (!entry || entry.kind !== 'ok' || !entry.persisted) return 'deny-hidden';
+  if (decisionEvidenceKey(entry.evidence) !== decisionEvidenceKey(evidence)) return 'deny-hidden';
+  if (evidence.redirectTo !== null) return 'deny-hidden';
+  return decideEvidence(data, evidence, level, opts);
+}
+
+/**
+ * Whether the actor may claim this Page through its link, under model authority: the handle is page-scoped for it,
+ * the Page it captured is the persisted row and equals the evidence, its policy is resolved, the policy gives the
+ * link-claimant principal at least `read`, and — computed with this one Page counted as claimed, for this question
+ * only — the actor's effective level on it reaches `read`. An exact-user binding still wins as everywhere else, so
+ * a user bound to `none` is never eligible. Nothing about the actor's real claims or context is changed.
+ */
+export function decideModelPageLinkClaim(evidence: Readonly<PageVersionEvidence>, handle: ModelAccessHandle): 'claim-eligible' | 'ineligible' {
+  const data = dataOf(handle);
+  if (data.broken) return 'ineligible';
+  const pageHex = hex(evidence.pageId);
+  if (data.scope.kind !== 'page' || !data.scope.hexes.has(pageHex)) return 'ineligible';
+  const entry = data.pages.get(pageHex);
+  if (!entry || entry.kind !== 'ok' || !entry.persisted) return 'ineligible';
+  if (decisionEvidenceKey(entry.evidence) !== decisionEvidenceKey(evidence)) return 'ineligible';
+  if (evidence.effectiveAccessPolicyId === null) return 'ineligible';
+  const policy = data.policies.get(hex(evidence.effectiveAccessPolicyId));
+  if (!policy || policy.kind !== 'ok') return 'ineligible';
+  const linkClaimantReads = policy.bindings.some((binding) => binding.principalType === 'linkClaimant' && compareLevel(binding.level, 'read') >= 0);
+  if (!linkClaimantReads) return 'ineligible';
+  const withClaim: HandleData = { ...data, claimHexes: new Set([...data.claimHexes, pageHex]) };
+  return compareLevel(effectiveLevel(withClaim, policy.bindings, pageHex), 'read') >= 0 ? 'claim-eligible' : 'ineligible';
 }
 
 /** Whether a later read of a Page still shows the decision inputs the handle captured for it. */

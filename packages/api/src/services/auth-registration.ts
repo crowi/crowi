@@ -32,6 +32,7 @@ import { type PendingAuthRegistrationDocument, TERMINAL_TTL_MS } from 'src/model
 import { USER_UNIQUE_COLLATION, type UserDocument, type UserModel } from 'src/models/user';
 import type { UserIdentityModel } from 'src/models/user-identity';
 import { isDuplicateKeyError, mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
+import { systemPageCreation } from 'src/service/page-authorization-write';
 
 /**
  * `drainUserActivation`'s durable side effect: the user's wiki page exists
@@ -48,7 +49,7 @@ export async function ensureUserPage(crowi: Crowi, user: UserDocument): Promise<
   if (existing) return;
 
   try {
-    await Page.createPage(userPagePath, `# ${user.username}\nThis is ${user.username}'s page`, user, {});
+    await Page.createPage(userPagePath, `# ${user.username}\nThis is ${user.username}'s page`, user, { creation: systemPageCreation('registration') });
   } catch (err) {
     // Duplicate/conflict race (another drain, or the legacy listener, won
     // first) — re-check for idempotent success instead of surfacing.

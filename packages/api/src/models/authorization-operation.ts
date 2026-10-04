@@ -391,6 +391,26 @@ export async function readAuthorizationOperationByIdentity(
   });
 }
 
+/**
+ * The pending operations of one actor for one Page under one command family, oldest first, from the primary. A
+ * request that may be a resend asks this before it decides between resuming one of them and starting a new
+ * operation; the caller re-reads whatever it then acquires, so this answer is never acted on alone.
+ */
+export async function findPendingMutationOperationPrimary(
+  crowi: Crowi,
+  input: { actorKey: string; command: readonly ('legacy-visibility' | 'link-claim-add' | 'link-claim-remove')[]; pageId: Types.ObjectId },
+): Promise<AuthorizationOperationDocument[]> {
+  return guarded(MODULE, async () => {
+    const rows = await compileAuthorizationOperation(crowi)
+      .collection.find(
+        { actorKey: input.actorKey, command: { $in: [...input.command] }, state: 'pending', 'intent.pageId': input.pageId.toHexString() },
+        { sort: { createdAt: 1, _id: 1 }, limit: 50, readPreference: 'primary' },
+      )
+      .toArray();
+    return rows as unknown as AuthorizationOperationDocument[];
+  });
+}
+
 /** The primary's own clock. A failure or an unusable value is an error: the application clock is never a fallback. */
 export async function readPrimaryServerTime(crowi: Crowi): Promise<Date> {
   return guarded(MODULE, async () => {

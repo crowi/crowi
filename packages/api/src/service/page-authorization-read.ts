@@ -11,6 +11,9 @@ import {
   AuthorizationUnavailableError,
   buildModelReadPredicate,
   collectModelAuthorizationSets,
+  loadRawPageVersionEvidence,
+  PageEvidenceMalformedError,
+  type PageVersionEvidence,
   readRequestAuthority,
   resolveModelAccessContext,
 } from './page-authorization-evaluator';
@@ -110,6 +113,39 @@ export async function authorizePageRead(
   if (resolved.kind !== 'ok') return 'deny-hidden';
   const decisionOpts: PageDecisionOptions = { ...opts, ...readEntryFor(level) };
   return service.decide(page, resolved.context, level, decisionOpts);
+}
+
+export type AuthorizedRevisionPage = { decision: 'allow'; evidence: Readonly<PageVersionEvidence> } | { decision: Exclude<Decision, 'allow'> };
+
+/**
+ * Authorize the Page a Revision reader is about to read from, and hand back the very evidence that was
+ * authorized. The Page is read once, from the primary, as version evidence; that frozen evidence is what is
+ * decided and what the caller passes on to the reachability query, so the Revision returned is the one this
+ * snapshot made canonical — a pointer that moved, or an access change that landed, after this read is never
+ * substituted. A missing or unreadable Page is hidden.
+ */
+export async function authorizeRevisionPage(
+  crowi: Crowi,
+  pageId: Types.ObjectId,
+  actorId: Types.ObjectId,
+  level: PagePermissionLevel = 'read',
+  opts?: AuthorizePageReadOptions,
+): Promise<AuthorizedRevisionPage> {
+  let loaded: PageVersionEvidence | null;
+  try {
+    loaded = await loadRawPageVersionEvidence(crowi, pageId);
+  } catch (err) {
+    if (err instanceof PageEvidenceMalformedError) return { decision: 'deny-hidden' };
+    throw err;
+  }
+  if (!loaded) return { decision: 'deny-hidden' };
+  Object.freeze(loaded.raw);
+  const evidence = Object.freeze(loaded);
+  const service = getPageAuthorizationService(crowi);
+  const resolved = await service.resolveAccessContext(actorId, { kind: 'page', pageIds: [evidence.pageId] });
+  if (resolved.kind !== 'ok') return { decision: 'deny-hidden' };
+  const decision = await service.decideRevisionPage(evidence, resolved.context, level, { ...opts, ...readEntryFor(level) });
+  return decision === 'allow' ? { decision, evidence } : { decision };
 }
 
 /**

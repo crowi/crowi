@@ -5,11 +5,12 @@ import { Types } from 'mongoose';
 import request from 'supertest';
 import type { UserDocument } from 'src/models/user';
 import { unlinkFederatedIdentity } from 'src/auth/auth-provider-linking';
-import { PageWriteTargetMissingError } from 'src/models/page';
+import { ProtectedPageWriteConflictError } from 'src/service/page-access/protected-page-write';
 import { createAuthRegistrationTerminal, drainUserActivation, ensureUserPage, provisionPendingRegistration } from 'src/services/auth-registration';
 import { deletePageRowAfterPrepareRevision } from 'src/test/authorization-fixtures';
 import { app, crowi, Fixture, randomUsername } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
+import { creationFor } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0014 phase 2 — model-integration tests for the JIT-registration
@@ -497,7 +498,7 @@ describe('provisionPendingRegistration / drainUserActivation (RFC-0014 phase 2)'
       await user.save();
 
       const manualPath = Page().getUserPagePath(user);
-      const manualPage = await Page().createPage(manualPath, '# manually created', user, {});
+      const manualPage = await Page().createPage(manualPath, '# manually created', user, { creation: creationFor(user) });
 
       await UserActivation().ensurePendingMarker(user._id);
       await drainUserActivation(crowi, user._id);
@@ -2053,7 +2054,7 @@ describe('ensureUserPage — the user Page vanishes during creation (RFC-0026 ph
     jest.restoreAllMocks();
   });
 
-  it('deletes the user Page in the real database after load and before update rechecks absence rethrows the sanitized error and leaves only the orphan Revision', async () => {
+  it('deletes the user Page in the real database after the insert and before the seed, rechecks absence, rethrows the sanitized conflict and leaves only the orphan Revision', async () => {
     const Page = crowi.model('Page');
     const Revision = crowi.model('Revision');
     const username = randomUsername();
@@ -2064,8 +2065,8 @@ describe('ensureUserPage — the user Page vanishes during creation (RFC-0026 ph
 
     // The re-check finds no Page, so this is not the idempotent-race case: the same sanitized error is rethrown.
     const failure = await ensureUserPage(crowi, user).catch((err: unknown) => err);
-    expect(failure).toBeInstanceOf(PageWriteTargetMissingError);
-    expect(failure).toMatchObject({ code: 'page-write-target-missing', message: 'page write target missing' });
+    expect(failure).toBeInstanceOf(ProtectedPageWriteConflictError);
+    expect(failure).toMatchObject({ code: 'page-write-conflict', message: 'page write conflict' });
     expect(`${(failure as Error).message} ${JSON.stringify(failure)}`).not.toContain(userPagePath);
     // Only the orphan Revision is left behind.
     expect(await Page.countDocuments({ path: userPagePath })).toBe(0);

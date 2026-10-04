@@ -4,6 +4,7 @@ import { deletePageRowAfterPrepareRevision } from 'src/test/authorization-fixtur
 import { crowi, Fixture } from 'src/test/setup';
 import * as contentSequenceModule from '../content-sequence';
 import { renamePageCommand, resumeRenameCommand } from './rename';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0021 Phase 2c-2a — the rename command (AC-1..AC-7, AC-12, AC-13).
@@ -43,7 +44,7 @@ describe('service/page-history/commands/rename (RFC-0021 Phase 2c-2a)', () => {
       grantedUsers: [user._id],
     });
     const revision = await Revision.prepareRevision(page, 'body', user, { format: 'markdown' });
-    await Page.pushRevision(page, revision, user);
+    await pushRevisionForTest(page, revision, user);
     return Page.findById(page._id);
   }
 

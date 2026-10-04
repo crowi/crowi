@@ -1,0 +1,474 @@
+import { type PageContentType, PageContentTypeSchema } from '@crowi/api-contract';
+import { Types } from 'mongoose';
+import { ArtifactInternalError } from 'src/artifact/ingest';
+import type Crowi from 'src/crowi';
+import { AuthorizationModelOperationalError, guarded, isObjectId } from 'src/models/authorization-model-support';
+import type { PagePermissionLevel } from 'src/models/page-permission-level';
+import type { RevisionDocument } from 'src/models/revision';
+import { getActivationSnapshot } from './page-access/activation-snapshot';
+import type { PageContentCommandId } from './page-access/page-write-registry';
+import {
+  beginProtectedPageWrite,
+  buildContentCommandSet,
+  buildCreationSeedCommandSet,
+  buildLifecycleOwnerCommandSet,
+  commitCreationPageSeed,
+  commitProtectedPageUpdate,
+  getProtectedPageWriteBaseEvidence,
+  ProtectedPageWriteConflictError,
+  type ProtectedWriteBaseEvidence,
+  type ProtectedWritePageInput,
+  type RevisionStageAttemptIdentity,
+  revalidateCreationPageWrite,
+  revalidateMaintenancePageWrite,
+  revalidateProtectedPageWrite,
+  revisionStageDigest,
+} from './page-access/protected-page-write';
+import { requireRevisionReaderSnapshot, revisionReachabilityClause } from './page-access/revision-reachability';
+import { classifyPageCasReadback, publishProtectedBaseRevisions, publishProtectedRevision, stageProtectedRevision } from './page-access/revision-staging';
+import type { AccessVector, AuthorizationPageSnapshot, AuthorizePageReadOptions, Decision } from './page-authorization';
+import { AuthorizationUnstableError, getPageAuthorizationService } from './page-authorization';
+import type { PageVersionEvidence } from './page-authorization-evaluator';
+import { authorizePageRead } from './page-authorization-read';
+
+/**
+ * The mutation side of the authorization facade: the level each mutating entry point requires, the creation
+ * scope, and the user write wrapper every Page content update goes through. Reads stay in
+ * `page-authorization-read.ts`; this module adds no decision rule of its own — it passes a level and a context to
+ * the same facade.
+ */
+
+// ---------------------------------------------------------------------------------------------
+// Levels
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Decide `level` for an existing Page through the read adapter. Only a `read` decision applies the read-entry
+ * evidence rules (the adapter adds them from the level); `comment`, `edit` and `manage` keep the decision they
+ * had. A Page held by a transition is refused like a hidden one: a mutation never proceeds against a Page whose
+ * authorization is mid-change.
+ */
+export async function authorizePageMutation(
+  crowi: Crowi,
+  page: AuthorizationPageSnapshot,
+  actorId: Types.ObjectId,
+  level: PagePermissionLevel,
+  opts?: AuthorizePageReadOptions,
+): Promise<Decision> {
+  const decision = await authorizePageRead(crowi, page, actorId, level, opts);
+  return decision === 'pending' ? 'deny-hidden' : decision;
+}
+
+/**
+ * Whether `actorId` may create a Page at `path`: `edit` on the place it would join. Until the hierarchy leaf
+ * resolves the longest existing ancestor and the root policy, the scope is the unresolved root: legacy authority
+ * allows any active actor, and model authority hides it rather than allowing a creation nothing authorized.
+ */
+export async function authorizeCreateScope(crowi: Crowi, _path: string, actorId: Types.ObjectId): Promise<Decision> {
+  const service = getPageAuthorizationService(crowi);
+  const resolved = await service.resolveAccessContext(actorId, { kind: 'query' });
+  if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
+  if (resolved.kind !== 'ok') return 'deny-hidden';
+  return service.decideScope(null, resolved.context, 'edit');
+}
+
+// ---------------------------------------------------------------------------------------------
+// Write contexts
+// ---------------------------------------------------------------------------------------------
+
+/** Where a new Page's creation is authorized from: an actor (re-checked at the seed) or a trusted system path. */
+export type PageCreationAuthority = Readonly<{ kind: 'user'; actorId: Types.ObjectId }> | Readonly<{ kind: 'system'; source: SystemPageCreationSource }>;
+
+/**
+ * The system paths that create Pages with no user decision behind them: a user's home Page on activation or
+ * registration, and the redirect stub a move leaves. An HTTP handler creates as the requesting user and never
+ * names one of these (the source gate keeps it out of `hono/`).
+ */
+export type SystemPageCreationSource = 'user-home-page' | 'registration' | 'redirect-stub';
+
+export const userPageCreation = (actorId: Types.ObjectId): PageCreationAuthority => Object.freeze({ kind: 'user', actorId });
+export const systemPageCreation = (source: SystemPageCreationSource): PageCreationAuthority => Object.freeze({ kind: 'system', source });
+
+/** A user's content write, opened by `withPageWriteAuthorization`. */
+export type UserPageContentWrite = Readonly<{
+  kind: 'user';
+  actorId: Types.ObjectId;
+  level: PagePermissionLevel;
+  page: ProtectedWritePageInput;
+  expectedVector: AccessVector;
+  base: ProtectedWriteBaseEvidence;
+  /** The kind the new Revision is written as. */
+  contentType: PageContentType;
+  /** The kind of the base Revision, or null when the Page has no content pointer yet. */
+  baseContentType: PageContentType | null;
+}>;
+
+/** A system rewrite of an existing Page: a migration or a URL replacement. */
+export type MaintenancePageContentWrite = Readonly<{
+  kind: 'maintenance';
+  /** Who the new Revision is attributed to; null attributes it to no one. */
+  actorId: Types.ObjectId | null;
+  page: ProtectedWritePageInput;
+  base: ProtectedWriteBaseEvidence;
+  contentType: PageContentType;
+  baseContentType: PageContentType | null;
+}>;
+
+/** The seed of a Page that was just inserted. */
+export type CreationPageContentWrite = Readonly<{
+  kind: 'creation';
+  authority: PageCreationAuthority;
+  actorId: Types.ObjectId | null;
+  path: string;
+  base: ProtectedWriteBaseEvidence;
+  contentType: PageContentType;
+}>;
+
+/** The only way to name a content pointer write: the context says whose write it is and what it was derived from. */
+export type PageContentWriteContext = UserPageContentWrite | MaintenancePageContentWrite | CreationPageContentWrite;
+
+const issuedContexts = new WeakSet<object>();
+
+function issue<T extends PageContentWriteContext>(context: T): T {
+  const frozen = Object.freeze(context);
+  issuedContexts.add(frozen);
+  return frozen;
+}
+
+/** Whether a value is a context this module issued; a context written by hand never is. */
+export function isIssuedPageContentWriteContext(value: unknown): value is PageContentWriteContext {
+  return typeof value === 'object' && value !== null && issuedContexts.has(value);
+}
+
+export function issueMaintenancePageContentWrite(input: Omit<MaintenancePageContentWrite, 'kind'>): MaintenancePageContentWrite {
+  return issue({ kind: 'maintenance', ...input });
+}
+
+export function issueCreationPageContentWrite(input: Omit<CreationPageContentWrite, 'kind'>): CreationPageContentWrite {
+  return issue({ kind: 'creation', ...input });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Content types
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Narrow a Revision's stored `contentType` to the `markdown | artifact` union. Absent is a legacy Markdown row;
+ * an unrecognized value is internal-state corruption (a fixed 500), never coerced to either kind — falling back to
+ * Markdown would let a corrupt row bypass artifact ingest.
+ */
+export function validatedStoredContentType(value: string | undefined, context: string): PageContentType {
+  if (value === undefined) return 'markdown';
+  const parsed = PageContentTypeSchema.safeParse(value);
+  if (!parsed.success) {
+    throw new ArtifactInternalError(`${context}: unrecognized stored contentType`);
+  }
+  return parsed.data;
+}
+
+/**
+ * The kind of the Revision the base points at, read from the primary by the base's own pointer and under the
+ * base's reachability — never by re-reading the Page. A Page with no pointer is Markdown until its first write
+ * settles it; a pointer whose Revision is missing, belongs elsewhere or is unreachable is a broken invariant and
+ * refuses the write rather than falling back to Markdown.
+ */
+export async function loadBaseRevisionContentType(crowi: Crowi, input: { pageId: Types.ObjectId; base: ProtectedWriteBaseEvidence }): Promise<PageContentType> {
+  const evidence = getProtectedPageWriteBaseEvidence(input.base);
+  if (!evidence.pageId.equals(input.pageId)) throw new ArtifactInternalError('loadBaseRevisionContentType: base of another page');
+  if (evidence.revision === null) return 'markdown';
+  requireRevisionReaderSnapshot(crowi);
+  const Revision = crowi.model('Revision');
+  const row = (await guarded('revision', () =>
+    Revision.collection.findOne(
+      { $and: [{ _id: evidence.revision, page: evidence.pageId }, revisionReachabilityClause(evidence)] },
+      { projection: { _id: 1, page: 1, contentType: 1, authorizationStage: 1 }, readPreference: 'primary' },
+    ),
+  )) as { _id: unknown; page: unknown; contentType?: unknown } | null;
+  if (!row || !isObjectId(row.page) || !row.page.equals(evidence.pageId)) {
+    throw new ArtifactInternalError(`loadBaseRevisionContentType: base Revision of page ${evidence.pageId} is not readable`);
+  }
+  if (row.contentType !== undefined && typeof row.contentType !== 'string') {
+    throw new ArtifactInternalError(`loadBaseRevisionContentType: Revision ${String(row._id)} has an unrecognized contentType`);
+  }
+  return validatedStoredContentType(row.contentType as string | undefined, `loadBaseRevisionContentType: Revision ${String(row._id)}`);
+}
+
+/** Validate an explicit `X-Crowi-Page-Content-Type` value: exact lowercase only. */
+function readDeclaredContentType(value: string): PageContentType | null {
+  return value === 'markdown' || value === 'artifact' ? value : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The user write wrapper
+// ---------------------------------------------------------------------------------------------
+
+export interface PageWriteAuthorizationInput {
+  pageId: Types.ObjectId;
+  actorId: Types.ObjectId;
+  level: PagePermissionLevel;
+  /** The client's optimistic lock, compared with the base the attempt began from. */
+  revisionId?: Types.ObjectId;
+  /** The raw content-type declaration header, when the request carried one. */
+  contentTypeHeader?: string;
+}
+
+/** What the attempt hands its body: the base snapshot and the resolved kind, and a way to open the write. */
+export interface PageWriteAttempt {
+  readonly page: ProtectedWritePageInput;
+  readonly evidence: Readonly<PageVersionEvidence>;
+  readonly contentType: PageContentType;
+  readonly baseContentType: PageContentType | null;
+  /**
+   * The context the content write runs under. A Page with a settled kind accepts only that kind; a Page with no
+   * pointer yet accepts the first kind it is given.
+   */
+  contextFor(contentType: PageContentType): UserPageContentWrite;
+}
+
+export type PageWriteAuthorizationOutcome<T> =
+  | { kind: 'ok'; value: T }
+  | { kind: 'not-found' }
+  | { kind: 'denied'; decision: Exclude<Decision, 'allow'> }
+  /** The client's `revision_id` is not the base the attempt began from. */
+  | { kind: 'revision-conflict' }
+  /** AI-D01: the declaration header is not a known kind. */
+  | { kind: 'content-type-invalid' }
+  /** AI-D02: the declared (or requested) kind is not the Page's settled kind. */
+  | { kind: 'content-type-conflict' }
+  /** The Page moved after the attempt began and the base-pinned write lost. Retrying from a fresh read is safe. */
+  | { kind: 'write-conflict' };
+
+/** Thrown out of an attempt's body when the requested kind cannot be written over the Page's settled kind. */
+export class PageWriteContentTypeConflictError extends Error {
+  constructor() {
+    super('page content type conflict');
+    this.name = 'PageWriteContentTypeConflictError';
+  }
+}
+
+/**
+ * Open one user content write and run `fn` inside it. The Page is read once (`beginProtectedPageWrite`), and
+ * everything the attempt does is derived from that snapshot: the client's optimistic lock is compared with its
+ * pointer before anything else is prepared, the kind comes from the Revision that pointer names, and the content
+ * write `fn` performs is pinned to it. A Page the handler read earlier, or a Page read again later, never becomes
+ * the base. The order of the refusals is fixed: not found / denied, then a stale `revision_id` (409), then an
+ * invalid declaration (AI-D01), then a kind conflict (AI-D02).
+ */
+export async function withPageWriteAuthorization<T>(
+  crowi: Crowi,
+  input: PageWriteAuthorizationInput,
+  fn: (attempt: PageWriteAttempt) => Promise<T>,
+): Promise<PageWriteAuthorizationOutcome<T>> {
+  const begun = await beginProtectedPageWrite(crowi, { pageId: input.pageId, actorId: input.actorId, requiredLevel: input.level });
+  if (begun.kind === 'not-found') return { kind: 'not-found' };
+  if (begun.kind === 'denied') return { kind: 'denied', decision: begun.decision };
+
+  const evidence = getProtectedPageWriteBaseEvidence(begun.base);
+  if (input.revisionId !== undefined && (evidence.revision === null || !evidence.revision.equals(input.revisionId))) return { kind: 'revision-conflict' };
+
+  let declared: PageContentType | null = null;
+  if (input.contentTypeHeader !== undefined) {
+    declared = readDeclaredContentType(input.contentTypeHeader);
+    if (declared === null) return { kind: 'content-type-invalid' };
+  }
+  const pointerless = evidence.revision === null;
+  const baseContentType = pointerless ? null : await loadBaseRevisionContentType(crowi, { pageId: input.pageId, base: begun.base });
+  if (declared !== null && baseContentType !== null && declared !== baseContentType) return { kind: 'content-type-conflict' };
+  const contentType = declared ?? baseContentType ?? 'markdown';
+
+  const attempt: PageWriteAttempt = Object.freeze({
+    page: begun.page,
+    evidence,
+    contentType,
+    baseContentType,
+    contextFor(requested: PageContentType): UserPageContentWrite {
+      if (baseContentType !== null && requested !== baseContentType) throw new PageWriteContentTypeConflictError();
+      return issue({
+        kind: 'user',
+        actorId: input.actorId,
+        level: input.level,
+        page: begun.page,
+        expectedVector: begun.expectedVector,
+        base: begun.base,
+        contentType: requested,
+        baseContentType,
+      });
+    },
+  });
+
+  try {
+    return { kind: 'ok', value: await fn(attempt) };
+  } catch (err) {
+    if (err instanceof ProtectedPageWriteConflictError) return { kind: 'write-conflict' };
+    if (err instanceof PageWriteContentTypeConflictError) return { kind: 'content-type-conflict' };
+    if (err instanceof ProtectedPageWriteDeniedError) return { kind: 'denied', decision: err.decision };
+    throw err;
+  }
+}
+
+/** The final re-check of a write refused the actor; the attempt wrote nothing to the Page. */
+export class ProtectedPageWriteDeniedError extends Error {
+  readonly decision: Exclude<Decision, 'allow'>;
+
+  constructor(decision: Exclude<Decision, 'allow'>) {
+    super('page write denied');
+    this.name = 'ProtectedPageWriteDeniedError';
+    this.decision = decision;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The content pointer write
+// ---------------------------------------------------------------------------------------------
+
+/** A command's own terminal write, handed in by the command so this module never holds the Page model. */
+export type TerminalPageWrite = (filter: Record<string, unknown>, update: { $set: Record<string, unknown> }) => Promise<{ matchedCount: number }>;
+
+/** The write could not be judged from the primary; nothing was compensated and the Page keeps whatever it has. */
+export class PageWriteIndeterminateError extends Error {
+  readonly code = 'page-write-indeterminate';
+
+  constructor() {
+    super('page write outcome could not be determined');
+    this.name = 'PageWriteIndeterminateError';
+  }
+}
+
+// One stage identity per attempt. The opaque base is created once per begin, so it is the attempt: a resend of the
+// same attempt finds its identity again instead of minting a new stage id, and a second candidate under the same
+// attempt is refused rather than given an identity of its own.
+const stageIdentities = new WeakMap<ProtectedWriteBaseEvidence, RevisionStageAttemptIdentity>();
+
+function stageIdentityOf(base: ProtectedWriteBaseEvidence, revisionId: Types.ObjectId): RevisionStageAttemptIdentity {
+  const existing = stageIdentities.get(base);
+  if (existing) {
+    if (!existing.revisionId.equals(revisionId)) throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
+    return existing;
+  }
+  const identity: RevisionStageAttemptIdentity = Object.freeze({ stageId: new Types.ObjectId(), revisionId });
+  stageIdentities.set(base, identity);
+  return identity;
+}
+
+export interface ContentPointerWriteInput {
+  context: PageContentWriteContext;
+  /** The prepared candidate Revision. Its id is the attempt's revision id. */
+  revision: RevisionDocument;
+  /** The content command a user or maintenance write commits as; a creation always writes its seed. */
+  command?: PageContentCommandId;
+  /** Keep `lastUpdateUser` / `updatedAt` (a maintenance rewrite always keeps them). */
+  preserveTimestamps?: boolean;
+  write: TerminalPageWrite;
+}
+
+export interface CommittedContentPointerWrite {
+  readonly pageId: Types.ObjectId;
+  readonly revision: RevisionDocument;
+  /** Exactly the `$set` the accepted write sent. */
+  readonly commandSet: Readonly<Record<string, unknown>>;
+  readonly base: ProtectedWriteBaseEvidence;
+  /** The collab epoch of the base: the lineage the write superseded. */
+  readonly previousEpoch: number;
+}
+
+/**
+ * Persist the candidate and move the Page pointer to it, as one protected attempt. Under the `revision-staging`
+ * arm the base's own Revisions are published first, the candidate is inserted staged, the Page is moved with the
+ * base-pinned compare-and-set, and the candidate is published; with the arm off the candidate is saved committed
+ * and the same compare-and-set runs. Every boundary that lost its answer is judged from the primary. A loser's
+ * staged candidate stays invisible and is never deleted here; a stage-less candidate of a loser is kept as well.
+ */
+export async function commitContentPointerWrite(crowi: Crowi, input: ContentPointerWriteInput): Promise<CommittedContentPointerWrite> {
+  const { context, revision } = input;
+  if (!isIssuedPageContentWriteContext(context)) throw new ProtectedPageWriteDeniedError('deny-hidden');
+  const evidence = getProtectedPageWriteBaseEvidence(context.base);
+  const pageId = evidence.pageId;
+  if (!revision.page || !revision.page.equals(pageId)) throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
+
+  const staging = getActivationSnapshot(crowi).arms['revision-staging'];
+  const identity = stageIdentityOf(context.base, revision._id);
+
+  // 1. Persist the candidate.
+  if (staging) {
+    if (context.kind !== 'creation') {
+      const published = await publishProtectedBaseRevisions(crowi, { pageId, pointers: [evidence.revision, evidence.currentRevision] });
+      if (published.kind === 'recovery-required') throw new PageWriteIndeterminateError();
+      if (published.kind !== 'accepted') throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
+    }
+    const digest = revisionStageDigest(context.base, context.kind === 'user' ? context.expectedVector : null);
+    const staged = await stageProtectedRevision(crowi, { revision, identity, pageId, accessVectorDigest: digest });
+    if (staged.kind === 'recovery-required') throw new PageWriteIndeterminateError();
+    if (staged.kind !== 'accepted') throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
+  } else {
+    try {
+      await revision.save();
+    } catch {
+      throw new AuthorizationModelOperationalError('revision');
+    }
+  }
+
+  // 2. Re-check, then move the Page pointer with the base-pinned compare-and-set.
+  const contentType = (revision.contentType ?? context.contentType) as PageContentType;
+  const actorId = context.actorId;
+  const updatedAt = new Date();
+  let commandSet: Readonly<Record<string, unknown>>;
+  let target: { revision: Types.ObjectId; currentRevision: Types.ObjectId | null; collabLifecycleVersion: number | null };
+  let commit: () => Promise<void>;
+  if (context.kind === 'creation') {
+    const validation = await revalidateCreationPageWrite(crowi, {
+      base: context.base,
+      reauthorize: async () => context.authority.kind === 'system' || (await authorizeCreateScope(crowi, context.path, context.authority.actorId)) === 'allow',
+    });
+    if (validation.kind === 'denied') throw new ProtectedPageWriteDeniedError('deny-hidden');
+    if (validation.kind === 'conflict') throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
+    const seed = buildCreationSeedCommandSet(context.base, { revisionId: revision._id, contentType, actorId, updatedAt });
+    commandSet = seed;
+    target = { revision: revision._id, currentRevision: null, collabLifecycleVersion: null };
+    commit = () => commitCreationPageSeed(crowi, { validation, commandSet: seed, write: input.write });
+  } else {
+    const command: PageContentCommandId = input.command ?? (context.kind === 'user' ? 'push-revision' : 'update-page');
+    const preserve = context.kind === 'maintenance' || input.preserveTimestamps === true;
+    const validation =
+      context.kind === 'user'
+        ? await revalidateProtectedPageWrite(crowi, {
+            pageId,
+            actorId: context.actorId,
+            requiredLevel: context.level,
+            expectedVector: context.expectedVector,
+            base: context.base,
+          })
+        : await revalidateMaintenancePageWrite(crowi, context.base);
+    if (validation.kind === 'denied') throw new ProtectedPageWriteDeniedError(validation.decision);
+    if (validation.kind === 'conflict') throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
+    const fields = { revisionId: revision._id, contentType, ...(preserve ? {} : { actorId, updatedAt }) };
+    const set = command === 'push-revision' ? buildContentCommandSet(fields) : buildLifecycleOwnerCommandSet(context.base, fields);
+    commandSet = set;
+    target = {
+      revision: revision._id,
+      currentRevision: set.currentRevision ?? null,
+      collabLifecycleVersion: typeof set.collabLifecycleVersion === 'number' ? set.collabLifecycleVersion : null,
+    };
+    commit = () => commitProtectedPageUpdate(crowi, { validation, command, commandSet: set, write: input.write });
+  }
+
+  try {
+    await commit();
+  } catch (err) {
+    if (!(err instanceof AuthorizationModelOperationalError)) throw err;
+    // The compare-and-set lost its answer: judge it from the primary, never from the throw.
+    const outcome = await classifyPageCasReadback(crowi, {
+      pageId,
+      base: { revision: evidence.revision, currentRevision: evidence.currentRevision, collabLifecycleVersion: evidence.collabLifecycleVersion },
+      target,
+      candidate: staging ? { revisionId: revision._id, stageId: identity.stageId } : null,
+    });
+    if (outcome.kind === 'not-applied' || outcome.kind === 'lost') throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
+    if (outcome.kind === 'recovery-required') throw new PageWriteIndeterminateError();
+  }
+
+  // 3. Publish the accepted candidate. A publish that loses its answer leaves a canonical staged row, which every
+  // reader already treats as reachable; the sweep publishes it later.
+  if (staging) await publishProtectedRevision(crowi, { revisionId: revision._id, pageId, stageId: identity.stageId });
+
+  return Object.freeze({ pageId, revision, commandSet, base: context.base, previousEpoch: evidence.collabLifecycleVersion });
+}

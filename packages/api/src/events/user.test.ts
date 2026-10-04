@@ -1,5 +1,5 @@
 import Debug from 'debug';
-import { PageWriteTargetMissingError } from 'src/models/page';
+import { ProtectedPageWriteConflictError } from 'src/service/page-access/protected-page-write';
 import { deletePageRowAfterPrepareRevision } from 'src/test/authorization-fixtures';
 import { crowi, Fixture } from 'src/test/setup';
 import UserEvent from './user';
@@ -14,7 +14,7 @@ describe('events/user — onActivated user page creation', () => {
     Debug.disable();
   });
 
-  it('swallows a user page target missing error after debug logging', async () => {
+  it('swallows a user page seed conflict after debug logging', async () => {
     const Page = crowi.model('Page');
     const Revision = crowi.model('Revision');
     const [user] = await Fixture.generate('User', [{ name: 'Event Page Tester', username: 'event-page-tester', email: 'event-page-tester@example.com' }]);
@@ -28,7 +28,7 @@ describe('events/user — onActivated user page creation', () => {
     await expect(new UserEvent(crowi).onActivated(user)).resolves.toBeUndefined();
     const logged = log.mock.calls.map((call) => call.map(String).join(' ')).join('\n');
     expect(logged).toContain('Failed to create user page');
-    expect(logged).toContain(PageWriteTargetMissingError.name);
+    expect(logged).toContain(ProtectedPageWriteConflictError.name);
     expect(await Page.countDocuments({ path: userPagePath })).toBe(0);
     expect(await Revision.countDocuments({ path: userPagePath })).toBe(1);
     await Revision.deleteMany({ path: userPagePath });

@@ -7,6 +7,7 @@ import type { MigrationApplicationModel } from 'src/models/migration-application
 
 import { MigrationRunner } from '../runner';
 import { bodyHasRewritableFilesUrl, filesUrlToAttachments, rewriteFilesUrls } from './files-url-to-attachments';
+import { creationFor } from 'src/test/page-write-helpers';
 
 /**
  * feature-migration-files-url-rewrite — `files-url-to-attachments` preflight
@@ -259,7 +260,7 @@ describe('migration/files-url-to-attachments — framework wiring', () => {
   });
 
   it('isPending detects a page with a relative /files/<id>, clean once rewritten', async () => {
-    await Page.createPage(`${PATH_PREFIX}/rel`, `![pic](/files/${ID_A})`, admin, {});
+    await Page.createPage(`${PATH_PREFIX}/rel`, `![pic](/files/${ID_A})`, admin, { creation: creationFor(admin) });
 
     const runner = new MigrationRunner(crowi);
     expect(await runner.isPending(filesUrlToAttachments)).toBe(true);
@@ -269,13 +270,13 @@ describe('migration/files-url-to-attachments — framework wiring', () => {
   });
 
   it('isPending detects a self-host absolute URL (CLIENT_URL host)', async () => {
-    await Page.createPage(`${PATH_PREFIX}/self`, `![pic](${SELF_ORIGIN}/files/${ID_A})`, admin, {});
+    await Page.createPage(`${PATH_PREFIX}/self`, `![pic](${SELF_ORIGIN}/files/${ID_A})`, admin, { creation: creationFor(admin) });
     const runner = new MigrationRunner(crowi);
     expect(await runner.isPending(filesUrlToAttachments)).toBe(true);
   });
 
   it('isPending is false for a page whose only /files/ URL is external (no boot deadlock)', async () => {
-    await Page.createPage(`${PATH_PREFIX}/ext`, `![pic](https://other.example.org/files/${ID_A})`, admin, {});
+    await Page.createPage(`${PATH_PREFIX}/ext`, `![pic](https://other.example.org/files/${ID_A})`, admin, { creation: creationFor(admin) });
     const runner = new MigrationRunner(crowi);
     expect(await runner.isPending(filesUrlToAttachments)).toBe(false);
 
@@ -288,15 +289,15 @@ describe('migration/files-url-to-attachments — framework wiring', () => {
   });
 
   it('isPending is false for a page already in the current /api/attachments/<id> form', async () => {
-    await Page.createPage(`${PATH_PREFIX}/v2`, `![pic](/api/attachments/${ID_A})`, admin, {});
+    await Page.createPage(`${PATH_PREFIX}/v2`, `![pic](/api/attachments/${ID_A})`, admin, { creation: creationFor(admin) });
     const runner = new MigrationRunner(crowi);
     expect(await runner.isPending(filesUrlToAttachments)).toBe(false);
   });
 
   it('detect reports affected pages + the rewrite breakdown', async () => {
-    await Page.createPage(`${PATH_PREFIX}/d1`, `![a](/files/${ID_A}) [b](${SELF_ORIGIN}/files/${ID_B})`, admin, {});
-    await Page.createPage(`${PATH_PREFIX}/d2`, `![ext](https://other.example.org/files/${ID_A})`, admin, {});
-    await Page.createPage(`${PATH_PREFIX}/d3`, 'no files urls here', admin, {});
+    await Page.createPage(`${PATH_PREFIX}/d1`, `![a](/files/${ID_A}) [b](${SELF_ORIGIN}/files/${ID_B})`, admin, { creation: creationFor(admin) });
+    await Page.createPage(`${PATH_PREFIX}/d2`, `![ext](https://other.example.org/files/${ID_A})`, admin, { creation: creationFor(admin) });
+    await Page.createPage(`${PATH_PREFIX}/d3`, 'no files urls here', admin, { creation: creationFor(admin) });
 
     const runner = new MigrationRunner(crowi);
     const report = await runner.detect(filesUrlToAttachments);
@@ -309,8 +310,8 @@ describe('migration/files-url-to-attachments — framework wiring', () => {
   });
 
   it('AC-SC-10 (RFC-0020 §1): an artifact Page with a /files/ candidate is excluded from isPending / detect / apply, and a co-existing Markdown page is still rewritten', async () => {
-    await Page.createPage(`${PATH_PREFIX}/artifact-with-files-url`, `![pic](/files/${ID_A})`, admin, { contentType: 'artifact' });
-    const markdownPage = await Page.createPage(`${PATH_PREFIX}/markdown-with-files-url`, `![pic](/files/${ID_A})`, admin, {});
+    await Page.createPage(`${PATH_PREFIX}/artifact-with-files-url`, `![pic](/files/${ID_A})`, admin, { creation: creationFor(admin), contentType: 'artifact' });
+    const markdownPage = await Page.createPage(`${PATH_PREFIX}/markdown-with-files-url`, `![pic](/files/${ID_A})`, admin, { creation: creationFor(admin) });
     // A legacy row that predates the contentType field (missing-kind, not
     // explicit 'markdown') — the walker must still treat it as Markdown.
     await Revision.updateOne({ _id: markdownPage.revision._id }, { $unset: { contentType: '' } });
@@ -337,7 +338,7 @@ describe('migration/files-url-to-attachments — framework wiring', () => {
       `${PATH_PREFIX}/rewrite`,
       `![rel](/files/${ID_A}) and ![self](${SELF_ORIGIN}/files/${ID_B}) and ![ext](https://other.example.org/files/${ID_A})`,
       admin,
-      {},
+      { creation: creationFor(admin) },
     );
     const pageId = created._id;
 
@@ -357,7 +358,7 @@ describe('migration/files-url-to-attachments — framework wiring', () => {
   });
 
   it('is idempotent — a second apply rewrites nothing', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/idem`, `![pic](/files/${ID_A})`, admin, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/idem`, `![pic](/files/${ID_A})`, admin, { creation: creationFor(admin) });
     const pageId = created._id;
 
     const runner = new MigrationRunner(crowi);
@@ -374,7 +375,7 @@ describe('migration/files-url-to-attachments — framework wiring', () => {
   });
 
   it('nulls yjsState / yjsCheckpointAt on the rewritten page (Yjs invalidation)', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/yjs`, `![pic](/files/${ID_A})`, admin, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/yjs`, `![pic](/files/${ID_A})`, admin, { creation: creationFor(admin) });
     const pageId = created._id;
 
     await Page.updateOne({ _id: pageId }, { $set: { yjsState: Buffer.from([1, 2, 3]), yjsCheckpointAt: new Date() } });
@@ -390,7 +391,7 @@ describe('migration/files-url-to-attachments — framework wiring', () => {
   });
 
   it('dry-run rewrites nothing and records nothing', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/dry`, `![pic](/files/${ID_A})`, admin, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/dry`, `![pic](/files/${ID_A})`, admin, { creation: creationFor(admin) });
     const pageId = created._id;
 
     const runner = new MigrationRunner(crowi, { dryRun: true });
@@ -404,7 +405,7 @@ describe('migration/files-url-to-attachments — framework wiring', () => {
   describe('code-region exclusion (Mongo wiring)', () => {
     it('a page whose only /files/<id> is inside a fenced block is NOT pending and applies clean', async () => {
       const body = 'Embed an image:\n```md\n![pic](/files/' + ID_A + ')\n```\n';
-      await Page.createPage(`${PATH_PREFIX}/fence-only`, body, admin, {});
+      await Page.createPage(`${PATH_PREFIX}/fence-only`, body, admin, { creation: creationFor(admin) });
 
       const runner = new MigrationRunner(crowi);
       expect(await runner.isPending(filesUrlToAttachments)).toBe(false);
@@ -418,14 +419,14 @@ describe('migration/files-url-to-attachments — framework wiring', () => {
     });
 
     it('a page whose only /files/<id> is inside an inline span is NOT pending', async () => {
-      await Page.createPage(`${PATH_PREFIX}/inline-only`, `write \`![pic](/files/${ID_A})\` like this`, admin, {});
+      await Page.createPage(`${PATH_PREFIX}/inline-only`, `write \`![pic](/files/${ID_A})\` like this`, admin, { creation: creationFor(admin) });
       const runner = new MigrationRunner(crowi);
       expect(await runner.isPending(filesUrlToAttachments)).toBe(false);
     });
 
     it('apply leaves a fenced-only page byte-identical', async () => {
       const body = '```md\n![pic](/files/' + ID_A + ')\n```\n';
-      const created = await Page.createPage(`${PATH_PREFIX}/fence-noop`, body, admin, {});
+      const created = await Page.createPage(`${PATH_PREFIX}/fence-noop`, body, admin, { creation: creationFor(admin) });
 
       await new MigrationRunner(crowi).apply(filesUrlToAttachments);
 
@@ -437,7 +438,7 @@ describe('migration/files-url-to-attachments — framework wiring', () => {
       const fence = '```md\n![ex](/files/' + ID_B + ')\n```';
       const inline = '`![doc](/files/' + ID_A + ')`';
       const body = `![real](/files/${ID_A})\n${fence}\nand ${inline} inline`;
-      const created = await Page.createPage(`${PATH_PREFIX}/mixed-code`, body, admin, {});
+      const created = await Page.createPage(`${PATH_PREFIX}/mixed-code`, body, admin, { creation: creationFor(admin) });
 
       const runner = new MigrationRunner(crowi);
       expect(await runner.isPending(filesUrlToAttachments)).toBe(true);

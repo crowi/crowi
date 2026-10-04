@@ -81,7 +81,6 @@ export const PAGE_MODEL_READ_STATICS: ReadonlySet<string> = new Set([
   'modelName',
   // Page statics that read or compute
   'populatePageData',
-  'populatePagesRevision',
   'populatePageListToAnyObjects',
   'hasPortalPage',
   'findPortalPage',

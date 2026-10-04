@@ -239,6 +239,10 @@ export const sameObjectId = (a: Types.ObjectId | null | undefined, b: Types.Obje
 export const sameIdOrValue = (a: unknown, b: unknown): boolean =>
   isObjectId(a) || isObjectId(b) ? sameObjectId(a as Types.ObjectId | null | undefined, b as Types.ObjectId | null | undefined) : a === b;
 
+/** Element-wise equality of two ordered ObjectId lists. */
+export const sameObjectIdList = (a: readonly Types.ObjectId[], b: readonly Types.ObjectId[]): boolean =>
+  a.length === b.length && a.every((id, i) => id.equals(b[i]));
+
 /** Element-wise equality of two ordered lists, e.g. the principal keys a head and its manifest each carry. */
 export const sameStringList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((value, i) => value === b[i]);
 

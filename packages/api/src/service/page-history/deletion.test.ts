@@ -15,6 +15,7 @@ import type { WatcherModel } from 'src/models/watcher';
 import { crowi, Fixture } from 'src/test/setup';
 import { deletePageWithMode, PageCleanupIncompleteError, type PageDeletionMode } from './deletion';
 import { readPageHistory } from './read';
+import { creationFor } from 'src/test/page-write-helpers';
 
 const NON_RECORDING_MODES = ['creation_cancel', 'redirect_stub_cleanup', 'internal_cleanup'] as const satisfies readonly PageDeletionMode[];
 
@@ -161,7 +162,7 @@ describe('service/page-history/deletion', () => {
       });
 
     test('user_hard_delete writes only the deletion metadata and purges the page-scoped history', async () => {
-      const page = await Page.createPage('/deletion-record/hard-delete', 'private body', user, {});
+      const page = await Page.createPage('/deletion-record/hard-delete', 'private body', user, { creation: creationFor(user) });
       await createHistoryEvent(page);
       const earliestDeletedAt = new Date();
 
@@ -183,7 +184,7 @@ describe('service/page-history/deletion', () => {
     });
 
     test('does not surface the admin-only deletion record through the page history timeline', async () => {
-      const page = await Page.createPage('/deletion-record/not-page-history', 'body', user, {});
+      const page = await Page.createPage('/deletion-record/not-page-history', 'body', user, { creation: creationFor(user) });
 
       await deletePageWithMode(crowi, {
         pageId: page._id,
@@ -201,7 +202,7 @@ describe('service/page-history/deletion', () => {
     });
 
     test('does not attempt to delete the Page until the deletion record write resolves', async () => {
-      const page = await Page.createPage('/deletion-record/order', 'body', user, {});
+      const page = await Page.createPage('/deletion-record/order', 'body', user, { creation: creationFor(user) });
       const originalCreate = PageDeletionRecord.create.bind(PageDeletionRecord);
       let resolveRecordWrite: (() => void) | undefined;
       const recordWriteGate = new Promise<void>((resolve) => {
@@ -235,7 +236,7 @@ describe('service/page-history/deletion', () => {
     });
 
     test('keeps the record and the Page when Page deletion fails after the record write', async () => {
-      const page = await Page.createPage('/deletion-record/delete-fails', 'body', user, {});
+      const page = await Page.createPage('/deletion-record/delete-fails', 'body', user, { creation: creationFor(user) });
       const deleteSpy = jest.spyOn(Page, 'deleteOne').mockRejectedValueOnce(new Error('delete failed'));
 
       try {
@@ -256,7 +257,7 @@ describe('service/page-history/deletion', () => {
     });
 
     test.each(NON_RECORDING_MODES)('%s deletes the Page and purges history without writing a deletion record', async (mode) => {
-      const page = await Page.createPage(`/deletion-record/${mode}`, 'body', user, {});
+      const page = await Page.createPage(`/deletion-record/${mode}`, 'body', user, { creation: creationFor(user) });
       await createHistoryEvent(page);
 
       await deletePageWithMode(crowi, {
@@ -294,7 +295,7 @@ describe('service/page-history/deletion', () => {
     };
 
     test("deletePageWithMode deletes the target page's WATCH/IGNORE, inbound/outbound Backlink, and Like/Seen rows as part of its post-delete best-effort cleanup, alongside existing revisions/history-events cleanup", async () => {
-      const page = await Page.createPage('/deletion-record/relation-cleanup', 'body', user, {});
+      const page = await Page.createPage('/deletion-record/relation-cleanup', 'body', user, { creation: creationFor(user) });
       await createHistoryEvent(page);
       await seedRelationFixtures(page);
 
@@ -314,7 +315,7 @@ describe('service/page-history/deletion', () => {
     });
 
     test('deletePageWithMode deletes the Page and still runs the other siblings without throwing when only the Like relation cleanup rejects, leaving the Like rows as orphans', async () => {
-      const page = await Page.createPage('/deletion-record/like-cleanup-reject', 'body', user, {});
+      const page = await Page.createPage('/deletion-record/like-cleanup-reject', 'body', user, { creation: creationFor(user) });
       await createHistoryEvent(page);
       await seedRelationFixtures(page);
 
@@ -343,7 +344,7 @@ describe('service/page-history/deletion', () => {
     });
 
     test('deletePageWithMode deletes the Page and still runs the other siblings without throwing when only the Seen relation cleanup rejects, leaving the Seen rows as orphans', async () => {
-      const page = await Page.createPage('/deletion-record/seen-cleanup-reject', 'body', user, {});
+      const page = await Page.createPage('/deletion-record/seen-cleanup-reject', 'body', user, { creation: creationFor(user) });
       await createHistoryEvent(page);
       await seedRelationFixtures(page);
 
@@ -371,7 +372,7 @@ describe('service/page-history/deletion', () => {
     });
 
     test('deletePageWithMode deletes the Page and still runs watchers, revisions, and history-events without throwing when only the backlinks relation cleanup rejects', async () => {
-      const page = await Page.createPage('/deletion-record/backlinks-reject', 'body', user, {});
+      const page = await Page.createPage('/deletion-record/backlinks-reject', 'body', user, { creation: creationFor(user) });
       await createHistoryEvent(page);
       await seedRelationFixtures(page);
 
@@ -400,7 +401,7 @@ describe('service/page-history/deletion', () => {
     });
 
     test('deletePageWithMode deletes the Page and still runs backlinks, revisions, and history-events without throwing when only the watchers relation cleanup rejects', async () => {
-      const page = await Page.createPage('/deletion-record/watchers-reject', 'body', user, {});
+      const page = await Page.createPage('/deletion-record/watchers-reject', 'body', user, { creation: creationFor(user) });
       await createHistoryEvent(page);
       await seedRelationFixtures(page);
 
@@ -429,7 +430,7 @@ describe('service/page-history/deletion', () => {
     });
 
     test('backlinks/watchers/like/seen rejections never appear in PageCleanupIncompleteError.steps, even when revisions/history-events also fail', async () => {
-      const page = await Page.createPage('/deletion-record/relation-and-history-reject', 'body', user, {});
+      const page = await Page.createPage('/deletion-record/relation-and-history-reject', 'body', user, { creation: creationFor(user) });
       await createHistoryEvent(page);
       await seedRelationFixtures(page);
 
@@ -480,7 +481,7 @@ describe('service/page-history/deletion', () => {
     });
 
     test('completelyDeletePage forwards the user hard-delete mode and actor to the deletion service', async () => {
-      const page = await Page.createPage('/deletion-record/model-path', 'body', user, {});
+      const page = await Page.createPage('/deletion-record/model-path', 'body', user, { creation: creationFor(user) });
 
       await Page.completelyDeletePage(page, user, {
         deletion: { mode: 'user_hard_delete', actor: user._id },

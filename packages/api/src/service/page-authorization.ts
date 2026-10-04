@@ -11,6 +11,8 @@ import { mapWithConcurrency } from 'src/util/map-with-concurrency';
 import {
   buildLifecycleClause,
   decideByModel,
+  decideModelPageLinkClaim,
+  decideModelRevisionPage,
   decisionEvidenceKey,
   describeModelHandle,
   describeModelPage,
@@ -24,6 +26,7 @@ import {
   readRequestAuthority,
   readsThroughTransitionalStatus,
   resolveModelAccessContext,
+  type PageVersionEvidence,
 } from './page-authorization-evaluator';
 
 export type { RawFieldEvidence } from 'src/models/access-components';
@@ -67,6 +70,13 @@ export type PageDecisionOptions = AuthorizePageReadOptions & { readEntry?: true 
 export type Decision = 'allow' | 'deny-hidden' | 'deny-forbidden' | 'pending';
 
 export type AccessScope = Readonly<{ kind: 'page'; pageIds: readonly Types.ObjectId[] }> | Readonly<{ kind: 'query' }>;
+
+/**
+ * Where a Page is being created: the Page whose subtree it joins, or `null` for a place no Page stands for yet.
+ * This is a different question from `AccessScope`, which bounds what a context loaded; nothing is synthesized
+ * for a `null` scope.
+ */
+export type CreationScope = AuthorizationPageSnapshot | null;
 
 const accessContextBrand: unique symbol = Symbol('AccessContext');
 
@@ -130,6 +140,41 @@ export interface PageAuthorizationService {
   ): Promise<Map<string, Decision>>;
   filterRecipients(page: AuthorizationPageSnapshot, actorIds: readonly Types.ObjectId[]): Promise<{ allowed: Types.ObjectId[]; dropped: Types.ObjectId[] }>;
   createCollabAuthorizationProbe(): CollabAuthorizationProbe;
+  /**
+   * Decide a level for the place a new Page would be created. `null` is the root of the hierarchy with no Page
+   * standing for it: legacy authority answers from the level alone, model authority hides it until the hierarchy
+   * leaf resolves the parent scope. A real scope Page is decided as that Page, under a context resolved for it.
+   */
+  decideScope(scope: CreationScope, context: AccessContext, level: PagePermissionLevel): Promise<Decision>;
+  /**
+   * Whether the actor may claim this Page through its link — an extra eligibility the shared-link entry checks on
+   * its own, never a read decision. The Page must be seeded, a published real Page in no transition, not the
+   * actor's own, with readable evidence; legacy authority then requires a restricted grant, model authority a
+   * link-claimant binding the claim would make reach `read`.
+   */
+  decidePageLinkClaim(page: Readonly<PageVersionEvidence>, context: AccessContext): Promise<'claim-eligible' | 'ineligible'>;
+  /** Decide a Revision reader's Page on the version evidence the reader loaded, and on nothing read afterwards. */
+  decideRevisionPage(
+    evidence: Readonly<PageVersionEvidence>,
+    context: AccessContext,
+    level: PagePermissionLevel,
+    opts?: PageDecisionOptions,
+  ): Promise<Decision>;
+}
+
+/** A Page snapshot carrying exactly the decision fields of version evidence. */
+export function snapshotOfEvidence(evidence: Readonly<PageVersionEvidence>): AuthorizationPageSnapshot {
+  return {
+    _id: evidence.pageId,
+    redirectTo: evidence.redirectTo,
+    effectiveAccessPolicyId: evidence.effectiveAccessPolicyId,
+    accessGeneration: evidence.accessGeneration,
+    accessPolicyTransition: evidence.accessPolicyTransition,
+    status: evidence.status,
+    creator: evidence.creator,
+    grant: evidence.grant,
+    grantedUsers: evidence.grantedUsers,
+  };
 }
 
 /** The authorization state kept changing across every retry; nothing was decided. Carries no identifiers. */
@@ -337,6 +382,47 @@ class Service implements PageAuthorizationService {
     if (record.mode === 'legacy') return decideLegacyPoint(page, record.actorId, level, opts);
     if (!record.handle) return 'deny-hidden';
     return decideByModel(page._id, record.handle, level, { ...opts, redirect: 'pair' });
+  }
+
+  async decidePageLinkClaim(page: Readonly<PageVersionEvidence>, context: AccessContext): Promise<'claim-eligible' | 'ineligible'> {
+    const record = this.recordOf(context);
+    if (record.pageHexes === null || !record.pageHexes.has(hex(page.pageId))) return 'ineligible';
+    const common =
+      page.revision !== null &&
+      (page.status === null || page.status === 'published') &&
+      page.redirectTo === null &&
+      page.accessPolicyTransition === null &&
+      page.historyTransition === null &&
+      !(page.creator !== null && page.creator.equals(record.actorId)) &&
+      isReadEvidenceValid(page);
+    if (!common) return 'ineligible';
+    if (record.mode === 'legacy') return page.grant === 2 ? 'claim-eligible' : 'ineligible';
+    if (!record.handle) return 'ineligible';
+    return decideModelPageLinkClaim(page, record.handle);
+  }
+
+  async decideScope(scope: CreationScope, context: AccessContext, level: PagePermissionLevel): Promise<Decision> {
+    const record = this.recordOf(context);
+    if (scope === null) {
+      if (record.mode !== 'legacy') return 'deny-hidden';
+      return level === 'none' ? 'deny-forbidden' : 'allow';
+    }
+    return this.decide(scope, context, level);
+  }
+
+  async decideRevisionPage(
+    evidence: Readonly<PageVersionEvidence>,
+    context: AccessContext,
+    level: PagePermissionLevel,
+    opts: PageDecisionOptions = {},
+  ): Promise<Decision> {
+    const record = this.recordOf(context);
+    if (record.pageHexes === null || !record.pageHexes.has(hex(evidence.pageId))) return 'deny-hidden';
+    // A stub has no Revisions of its own to read; its target is never followed from here.
+    if (evidence.redirectTo !== null) return 'deny-hidden';
+    if (record.mode === 'legacy') return decideLegacyPoint(snapshotOfEvidence(evidence), record.actorId, level, opts);
+    if (!record.handle) return 'deny-hidden';
+    return decideModelRevisionPage(evidence, record.handle, level, { ...opts, redirect: 'pair' });
   }
 
   async decideMany(

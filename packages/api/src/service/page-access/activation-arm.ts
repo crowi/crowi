@@ -1,6 +1,7 @@
 import type Crowi from 'src/crowi';
 import type { AuthorizationActivationState } from 'src/models/authorization-activation-state';
 import { readActivationState } from 'src/models/authorization-activation-state';
+import { getActivationSnapshot, setActivationSnapshot } from './activation-snapshot';
 import { isPageWriteBoundaryViewInstalled } from 'src/models/page-write-boundary';
 import {
   type ActivationArm,
@@ -9,6 +10,7 @@ import {
   type ActivationReadinessGate,
   readLoadedPluginCapabilities,
 } from './model-authority-readiness';
+import { areUserPinnedWritersInterlocked, isMutationWriteClosureReady } from './mutation-write-readiness';
 import { assertPluginModelAccessReady, PAGE_WRITE_COMMANDS, PAGE_WRITE_SITES, REVISION_READ_SITES } from './page-write-registry';
 
 /**
@@ -27,8 +29,8 @@ const notConnected: ActivationClosureCheck = async () => false;
  * owning leaf (and tests, via `jest.spyOn`) can swap an entry.
  */
 export const ACTIVATION_CLOSURE_CHECKS: Record<ActivationClosure, ActivationClosureCheck> = {
-  // The registry/source bijection in CI does not show that writers go through staging and the base-pinned CAS.
-  'page-write-source-gate': notConnected,
+  // The mutation leaf's own sites and commands landed, and every content-pointer writer has its whole arm.
+  'page-write-source-gate': async () => isMutationWriteClosureReady(),
   // The registry/source bijection for Revision readers is enforced by the CI source gate test, which a build
   // cannot ship without passing; whether each reader actually landed is `revision-reader-closure`'s question.
   'revision-read-source-gate': async () => true,
@@ -44,7 +46,8 @@ export const ACTIVATION_CLOSURE_CHECKS: Record<ActivationClosure, ActivationClos
   // The read predicate excludes `accessPolicyTransition` holders on every read surface, and the read-surface
   // tests (`page-authorization-read`) pin that predicate, so this holds in every build that passed CI.
   'marker-hidden-read-closure': async () => true,
-  'user-pinned-writers-interlocked': notConnected,
+  // Every user-reachable writer of a pinned field landed and declared interlocked.
+  'user-pinned-writers-interlocked': async () => areUserPinnedWritersInterlocked(),
   'all-page-write-sites-landed': async () => PAGE_WRITE_SITES.every((site) => site.landed) && PAGE_WRITE_COMMANDS.every((command) => command.landed),
   // The view belongs in the `models` boot step, which the CLI runs too, so the CLI applying the migration sees
   // the answer a replica would. Until that step installs it this answers false and `model-authority` stays off.
@@ -69,21 +72,14 @@ export async function assertActivationReady(crowi: Crowi, arm: ActivationArm): P
 
 export const activationReadinessGate = { assertActivationReady } satisfies ActivationReadinessGate;
 
-const snapshots = new WeakMap<Crowi, AuthorizationActivationState>();
-
 /**
  * Read the arms once at boot and keep them for the process lifetime. Arms change only while every replica is
  * stopped, so the value cannot go stale under a running process. A failed read fails the boot.
  */
 export async function loadActivationSnapshot(crowi: Crowi): Promise<AuthorizationActivationState> {
   const state = await readActivationState(crowi);
-  snapshots.set(crowi, state);
+  setActivationSnapshot(crowi, state);
   return state;
 }
 
-/** The boot-time arms. Throws when the boot step has not run, so a missing snapshot never reads as "disabled". */
-export function getActivationSnapshot(crowi: Crowi): AuthorizationActivationState {
-  const state = snapshots.get(crowi);
-  if (!state) throw new Error('authorization activation snapshot is not loaded: the activationState boot step has not run');
-  return state;
-}
+export { getActivationSnapshot };

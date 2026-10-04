@@ -98,11 +98,11 @@ export interface DetectReport {
  * Per-run context handed to `isPending` / `detect` / every stage `fn`.
  *
  * The Yjs-invalidation surface is split per §4.3.1:
- *   - `rewritePageBody` / `invalidateYjsPersistence` are *persistence-layer*
- *     operations available in **all layers** (they route through the
- *     `updatePage`-equivalent path: repoint `currentRevision` + null
- *     `yjsState` / `yjsCheckpointAt`, so the next `onLoadDocument` rebuilds
- *     the `Y.Doc` from the body).
+ *   - `rewritePageBody` is a *persistence-layer* operation available in
+ *     **all layers**: the event-emitting maintenance rewrite, which repoints
+ *     `currentRevision` and nulls `yjsState` / `yjsCheckpointAt` in the same
+ *     write, so the next `onLoadDocument` rebuilds the `Y.Doc` from the body.
+ *     There is no Yjs reset without a body rewrite.
  *   - `broadcastForceReload` is a *live* force-reload broadcast available
  *     **only in `layer='boot'`** migrations (api process with a live
  *     Hocuspocus handle). It is `undefined` in preflight (admin CLI is a
@@ -123,14 +123,7 @@ export interface MigrationContext {
    * via the `updatePage`-equivalent path, repointing `currentRevision` and
    * nulling `page.yjsState` / `yjsCheckpointAt`.
    */
-  rewritePageBody: (pageId: string, newBody: string, options?: RewritePageBodyOptions) => Promise<void>;
-
-  /**
-   * Persistence-layer Yjs invalidation without a body rewrite: null
-   * `yjsState` / `yjsCheckpointAt` for the given pages so the next
-   * `onLoadDocument` rebuilds from the current revision.
-   */
-  invalidateYjsPersistence: (pageIds: string[]) => Promise<void>;
+  rewritePageBody: (pageId: string, newBody: string, options: RewritePageBodyOptions) => Promise<void>;
 
   /**
    * Live force-reload broadcast. Present ONLY in `layer='boot'` migrations
@@ -143,6 +136,11 @@ export interface MigrationContext {
 export interface RewritePageBodyOptions {
   /** Acting user id for the new revision (defaults to the page's lastUpdateUser). */
   userId?: string;
+  /**
+   * The revision the new body was derived from. The rewrite lands only while it is still the Page's pointer;
+   * a Page that moved on fails the rewrite (it is never recorded as applied over a newer body).
+   */
+  sourceRevisionId: string;
 }
 
 /** A named, side-effecting transform. Index building is NOT a stage (§9). */
