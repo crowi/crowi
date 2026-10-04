@@ -5,6 +5,7 @@ import type { AuthorizationOperationPorts } from './authorization-operation-type
 import type { AuthorizationOperationResumer, AuthorizationOperationResumerMap } from './authorization-operations';
 import { registerHierarchyMoveExtension } from './hierarchy-operations';
 import { createHierarchyOperationResumer, isPointerOperation, isPointerOperationModeKnown } from './pointer-operation';
+import { createRecoveryRepairResumer } from './recovery-repair';
 
 /**
  * O-7: the one place that decides which resumer drives a stored page access operation, shared by every request
@@ -43,11 +44,15 @@ export interface PageAccessResumerSources {
   claimChange: AuthorizationOperationResumer;
 }
 
-/** Build the `policy-edit`, `page-transition` and `claim-change` resumers every dispatcher of this instance registers. */
+/**
+ * Build the `policy-edit`, `page-transition`, `claim-change` and `recovery-repair` resumers every dispatcher of this
+ * instance registers. The `recovery-repair` slot is the obligation-only driver: a dispatcher never runs a repair's
+ * domain, which only the stopped-maintenance entry can.
+ */
 export function registerPageAccessOperationResumers(
   sources: PageAccessResumerSources,
   options: { ports?: AuthorizationOperationPorts } = {},
-): Pick<AuthorizationOperationResumerMap, 'policy-edit' | 'page-transition' | 'claim-change'> {
+): Pick<AuthorizationOperationResumerMap, 'policy-edit' | 'page-transition' | 'claim-change' | 'recovery-repair'> {
   // The path moves plug into the coordinator here, the one place every dispatcher's resumers are built, so a request
   // route and the administrator sweep drive `pages.hierarchy.*` operations with the same extension.
   registerHierarchyMoveExtension();
@@ -66,5 +71,6 @@ export function registerPageAccessOperationResumers(
       return unregistered;
     }),
     'claim-change': sources.claimChange,
+    'recovery-repair': createRecoveryRepairResumer(options),
   };
 }

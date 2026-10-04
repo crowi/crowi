@@ -1115,3 +1115,40 @@ describe('D-9: 全単射、旧3terminal/raw handout/fallback不在、D-9表の�
     expect(markerProducerInterlockSites().filter((site) => site.ownerLeaf === 'feature-rbac-phase5-realtime-revocation')).toEqual([]);
   });
 });
+
+describe('recovery repair page write sites (RFC-0026 §9)', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const registry = require('./page-write-registry') as typeof import('./page-write-registry');
+  const writer = require('src/models/page-write-site') as typeof import('src/models/page-write-site');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const KEYS = {
+    diverged: 'service/page-access/recovery-repair-page.ts#repairDivergedPageUnderAccessTransition',
+    adopt: 'service/page-access/recovery-repair-page.ts#adoptOrphanPageMarker',
+  } as const;
+
+  describe('追加2 site/profile/owner/landed、unregistered update拒否', () => {
+    it('declares both sites landed, interlocked and maintenance-only under this leaf, with their exact profiles, and refuses anything outside them', async () => {
+      for (const key of Object.values(KEYS)) {
+        const site = registry.PAGE_WRITE_SITES.find((candidate) => candidate.key === key);
+        expect(site).toMatchObject({
+          kind: 'site-writer',
+          file: `packages/api/src/${key.split('#')[0]}`,
+          ownerLeaf: 'feature-rbac-phase5-recovery-repair',
+          reachability: 'maintenance',
+          landed: true,
+          interlocked: true,
+          expected: 'expected-present',
+        });
+      }
+      expect(PAGE_WRITE_SITE_PROFILES[KEYS.diverged]).toEqual({ $set: ['effectiveAccessPolicyId', 'authorizationPath', 'path', 'status'] });
+      expect(PAGE_WRITE_SITE_PROFILES[KEYS.adopt]).toEqual({ $set: ['accessPolicyTransition', 'accessGeneration'] });
+      // A maintenance site is no user-reachable marker producer, so it never joins the interlock condition.
+      expect(registry.markerProducerInterlockSites().some((site) => Object.values(KEYS).includes(site.key as never))).toBe(false);
+
+      // Both keys are acquirable sanctioned writers; a key nothing registered cannot be acquired at all.
+      expect(writer.acquirePageWriteSite(KEYS.adopt).key).toBe(KEYS.adopt);
+      expect(writer.acquirePageWriteSite(KEYS.diverged).key).toBe(KEYS.diverged);
+      expect(() => writer.acquirePageWriteSite('service/page-access/recovery-repair-page.ts#somethingElse' as never)).toThrow(writer.PageWriteBoundaryError);
+    });
+  });
+});

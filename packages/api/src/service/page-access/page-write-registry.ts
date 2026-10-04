@@ -21,6 +21,7 @@ export type PageWriteOwnerLeaf =
   | 'feature-rbac-phase3-mutation-levels'
   | 'feature-rbac-phase4-hierarchy-operations'
   | 'feature-rbac-phase5-realtime-revocation'
+  | 'feature-rbac-phase5-recovery-repair'
   | 'feature-rbac-phase6-migration-and-cutover';
 
 export type PageWriteSiteKind = 'terminal' | 'model-handout' | 'site-writer' | 'access-path';
@@ -65,6 +66,7 @@ const PHASE1_OPS: PageWriteOwnerLeaf = 'feature-rbac-phase1-authorization-operat
 const PHASE3: PageWriteOwnerLeaf = 'feature-rbac-phase3-mutation-levels';
 const PHASE4: PageWriteOwnerLeaf = 'feature-rbac-phase4-hierarchy-operations';
 const PHASE5: PageWriteOwnerLeaf = 'feature-rbac-phase5-realtime-revocation';
+const PHASE5_REPAIR: PageWriteOwnerLeaf = 'feature-rbac-phase5-recovery-repair';
 const PHASE6: PageWriteOwnerLeaf = 'feature-rbac-phase6-migration-and-cutover';
 
 type Writer = Pick<PageWriteSite, 'key' | 'file' | 'symbol' | 'operation' | 'closure'> & { readonly writesPinnedFields: boolean };
@@ -544,6 +546,20 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     false,
     'collab save pointer: exact $set { revision, currentRevision, contentType, lastUpdateUser, updatedAt } under the base-pinned protected predicate and not an artifact, after the save-linked checkpoint was accepted; staging, publish and reader reachability under the revision-staging arm',
     { ownerLeaf: PHASE5, interlocked: true },
+  ),
+
+  // ---- phase 5: recovery repair (maintenance only) ----
+  siteWriter(
+    'service/page-access/recovery-repair-page.ts#repairDivergedPageUnderAccessTransition',
+    true,
+    "D-5: literal $set of the pointer / authorization path / path / status of a diverged Page to its operation's fixed final, pinned to the marker id, fence, kind, N+1, redirectTo null, the observed raw presence and value of every overwritten field and the sealed source of every preserved one",
+    { ownerLeaf: PHASE5_REPAIR, reachability: 'maintenance', interlocked: true },
+  ),
+  siteWriter(
+    'service/page-access/recovery-repair-page.ts#adoptOrphanPageMarker',
+    true,
+    "D-8: one CAS replacing an orphan / unknown / terminal-diverged marker with the repair's own pointer marker and generation G+1, pinned to the old opaque operation id and the observed generation G",
+    { ownerLeaf: PHASE5_REPAIR, reachability: 'maintenance', interlocked: true },
   ),
 
   // ---- phase 6: boot migrations, raw migrations, dedup, plugin boundary ----

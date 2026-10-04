@@ -28,7 +28,9 @@ export type PageWriteSiteKey =
   | 'service/page-access/hierarchy-creation.ts#cancelHierarchyCreation'
   | 'service/page-access/hierarchy-operations.ts#markRedirectStub'
   | 'collab/persistence.ts#commitCollabCheckpoint'
-  | 'collab/persistence.ts#commitCollabPointer';
+  | 'collab/persistence.ts#commitCollabPointer'
+  | 'service/page-access/recovery-repair-page.ts#repairDivergedPageUnderAccessTransition'
+  | 'service/page-access/recovery-repair-page.ts#adoptOrphanPageMarker';
 
 /**
  * The key of the plugin metadata writer. It is not a profile row: its one field is derived from the plugin's opaque
@@ -112,5 +114,13 @@ export const PAGE_WRITE_SITE_PROFILES = {
   // The collab save's pointer: both pointers, the kind hint and the timestamps; never the epoch.
   'collab/persistence.ts#commitCollabPointer': {
     $set: ['revision', 'currentRevision', 'contentType', 'lastUpdateUser', 'updatedAt'],
+  },
+  // A maintenance repair's write of a diverged Page to its operation's fixed final, under that operation's own marker.
+  'service/page-access/recovery-repair-page.ts#repairDivergedPageUnderAccessTransition': {
+    $set: ['effectiveAccessPolicyId', 'authorizationPath', 'path', 'status'],
+  },
+  // A maintenance repair taking over an orphan or unknown marker: its own marker and the next generation, nothing else.
+  'service/page-access/recovery-repair-page.ts#adoptOrphanPageMarker': {
+    $set: ['accessPolicyTransition', 'accessGeneration'],
   },
 } as const satisfies Record<PageWriteSiteKey, PageWriteSiteProfile>;

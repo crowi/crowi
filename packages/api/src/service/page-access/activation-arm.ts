@@ -14,6 +14,7 @@ import {
 } from './model-authority-readiness';
 import { areUserPinnedWritersInterlocked, isMutationWriteClosureReady } from './mutation-write-readiness';
 import { assertPluginModelAccessReady, PAGE_WRITE_COMMANDS, PAGE_WRITE_SITES, REVISION_READ_SITES } from './page-write-registry';
+import { isRecoveryRepairReady } from './recovery-repair-maintenance';
 
 /**
  * The read side of the activation arms: the boot-time snapshot every Page-writing process runs under, the
@@ -22,8 +23,6 @@ import { assertPluginModelAccessReady, PAGE_WRITE_COMMANDS, PAGE_WRITE_SITES, RE
 
 /** Resolves whether one closure holds for this process's own build and loaded plugins. Never throws. */
 export type ActivationClosureCheck = (crowi: Crowi) => Promise<boolean>;
-
-const notConnected: ActivationClosureCheck = async () => false;
 
 /**
  * One check per closure. A leaf that lands the mechanism a closure stands for replaces its entry; until then the
@@ -50,7 +49,8 @@ export const ACTIVATION_CLOSURE_CHECKS: Record<ActivationClosure, ActivationClos
     registerHierarchyMoveExtension();
     return isHierarchyCreationReady();
   },
-  'recovery-repair-resumer': notConnected,
+  // The obligation resumer is registered, the maintenance entry and its finalizers exist, and the two repair sites landed.
+  'recovery-repair-resumer': async (crowi) => isRecoveryRepairReady(crowi),
   // The read predicate excludes `accessPolicyTransition` holders on every read surface, and the read-surface
   // tests (`page-authorization-read`) pin that predicate, so this holds in every build that passed CI.
   'marker-hidden-read-closure': async () => true,

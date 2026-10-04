@@ -1,0 +1,804 @@
+import type { RecoveryRepairCommand } from '@crowi/api-contract';
+import { Types } from 'mongoose';
+import { beginAuthorizationOperationRow, claimOperationForRepair, readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
+import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import {
+  binding,
+  clearCollections,
+  collectionOf,
+  hexOf,
+  makeUser,
+  newId,
+  pageUnder,
+  publishPolicy,
+  resetNonRootPolicies,
+} from 'src/test/authorization-fixtures';
+import { expireLease } from 'src/test/authorization-operation-fixtures';
+import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
+import { crowi } from 'src/test/setup';
+import { createAdminAuthorizationDispatcher } from './admin-operations';
+import * as anchorResolverModule from './anchor-resolver';
+import { readPageAccessPolicyState, writePageAccessPolicyCommand } from './anchor-ops';
+import type { AuthorizationOperationPorts } from './authorization-operations';
+import * as transitionModule from './page-transition';
+import { computeFence, setPageAccessTransition } from './page-transition';
+import { previewRecoveryRepair } from './recovery-repair';
+import { openRecoveryMaintenance, resumeMaintenanceRecoveryRepair, runMaintenanceRecoveryRepair } from './recovery-repair-maintenance';
+import * as pageModule from './recovery-repair-page';
+import { readRecoveryPageMetadata, repairDivergedPageUnderAccessTransition } from './recovery-repair-page';
+
+/**
+ * The Page side of the recovery repair (D-5 / D-6 / D-8): the diverged write under an operation's own marker, the
+ * `recovery-pointer` re-point of one broken pointer, and the adoption of a marker no known operation can finish —
+ * each against real Page rows, with crashes injected at the boundaries the spec names.
+ */
+
+const pages = () => collectionOf('pages');
+const operations = () => collectionOf('authorizationoperations');
+const revisions = () => collectionOf('revisions' as never);
+const gates = () => collectionOf('pointeroperationgates' as never);
+
+let keySeq = 0;
+const nextKey = () => `page-repair-${Date.now()}-${keySeq++}`;
+const capability = () => {
+  const opened = openRecoveryMaintenance({ maintenance: true, confirmQuiesced: true });
+  if (!opened) throw new Error('capability');
+  return opened;
+};
+const ports: Partial<AuthorizationOperationPorts> = { invalidationPublisher: async () => undefined };
+const dispatcher = () => createAdminAuthorizationDispatcher(crowi, ports);
+const oid = (hex: string) => new Types.ObjectId(hex);
+
+let admin: { _id: Types.ObjectId };
+
+async function makeAdmin(): Promise<{ _id: Types.ObjectId }> {
+  const user = await makeUser(crowi);
+  await collectionOf('users').updateOne({ _id: user._id }, { $set: { admin: true } });
+  return user;
+}
+
+async function rootHead(): Promise<PolicySnapshotHead> {
+  const root = await readPolicyByScope(crowi, { kind: 'root' });
+  if (!root) throw new Error('no root');
+  return root;
+}
+
+async function requestFor(command: RecoveryRepairCommand) {
+  const preview = await previewRecoveryRepair(crowi, command);
+  return { preview, request: { command, expected: preview.expected, confirmationDigest: preview.confirmationDigest, confirm: true as const } };
+}
+
+async function apply(command: RecoveryRepairCommand, options: { key?: string; actorId?: Types.ObjectId } = {}) {
+  const { request } = await requestFor(command);
+  return runMaintenanceRecoveryRepair(
+    crowi,
+    { actorId: options.actorId ?? admin._id, idempotencyKey: options.key ?? nextKey(), dispatcher: dispatcher() },
+    request,
+    capability(),
+  );
+}
+
+const resultOf = (outcome: Awaited<ReturnType<typeof apply>>) => {
+  if (outcome.kind !== 'result') throw new Error(`expected a result, got ${JSON.stringify(outcome)}`);
+  return outcome.result;
+};
+
+const uniquePath = (label: string) => `/${label}-${hexOf(newId()).slice(-10)}`;
+
+/** An install of a policy on `anchor` that stopped after marking its region, before any final was written. */
+async function stoppedInstall(owner: Types.ObjectId, memberCount = 1) {
+  // Each stopped install keeps the topology gate; a fresh one needs it free.
+  await gates().deleteMany({});
+  const root = await rootHead();
+  const anchorPath = uniquePath('div');
+  const anchor = await pageUnder(root, { path: anchorPath, creator: owner });
+  const members: Types.ObjectId[] = [];
+  for (let i = 0; i < memberCount; i++) members.push(await pageUnder(root, { path: `${anchorPath}/m${i}`, grantedUsers: [newId(), newId()] }));
+  const state = await readPageAccessPolicyState(crowi, anchor);
+  if (!state || state.kind !== 'inherited') throw new Error('setup: not inherited');
+  const key = nextKey();
+  const write = jest.spyOn(transitionModule, 'writePageUnderAccessTransition').mockRejectedValueOnce(new Error('stopped'));
+  await expect(
+    writePageAccessPolicyCommand(crowi, {
+      pageId: anchor,
+      actorId: owner,
+      idempotencyKey: key,
+      dispatcher: dispatcher(),
+      source: 'web',
+      action: {
+        kind: 'put',
+        bindings: [binding('user', owner, 'manage')],
+        expectedRevision: null,
+        expectedInheritedSource: { policyId: hexOf(state.effective._id), headRevision: state.effective.headRevision as string },
+      },
+    }),
+  ).rejects.toThrow('stopped');
+  write.mockRestore();
+  const operation = await operations().findOne({ idempotencyKey: key });
+  if (!operation) throw new Error('setup: no operation');
+  await expireLease(operations(), operation._id);
+  return { operationId: operation._id as Types.ObjectId, anchor, members, root };
+}
+
+/** A pending lifecycle transition over the given Pages, marked on each, flagged for a person. */
+async function pendingLifecycle(pageIds: Types.ObjectId[], options: { flagged?: boolean } = {}) {
+  const id = newId();
+  await operations().insertOne({
+    _id: id,
+    kind: 'page-transition',
+    state: 'pending',
+    actorKey: hexOf(admin._id),
+    command: 'test.lifecycle',
+    idempotencyKey: `life-${hexOf(id)}`,
+    requestFingerprint: 'e'.repeat(64),
+    intent: {
+      transition: { kind: 'lifecycle', status: 'deprecated', targetDigest: 'd'.repeat(64), region: { kind: 'pages', pageIds: pageIds.map(hexOf) } },
+      audit: null,
+      invalidation: { kind: 'page', pageId: hexOf(pageIds[0]) },
+    },
+    progress: {
+      firstDurableStep: true,
+      applyStarted: true,
+      ...(options.flagged === false ? {} : { recovery: 'required', recoveryCode: 'marker-source-mismatch' }),
+    },
+    result: null,
+    lease: { owner: 'w', until: new Date(Date.now() - 60_000), token: 't' },
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    finishedAt: null,
+  });
+  for (const pageId of pageIds) {
+    const set = await setPageAccessTransition(crowi, { operationId: id, kind: 'lifecycle', targetDigest: 'd'.repeat(64), pageId });
+    if (set.kind !== 'set') throw new Error(`setup: marker ${set.kind}`);
+  }
+  return id;
+}
+
+/** A Page holding a marker of an operation that does not exist. */
+async function orphanMarked(path = uniquePath('orphan'), fields: Record<string, unknown> = {}) {
+  const root = await rootHead();
+  const pageId = await pageUnder(root, { path, ...fields });
+  const set = await setPageAccessTransition(crowi, { operationId: newId(), kind: 'pointer', targetDigest: 'f'.repeat(64), pageId });
+  if (set.kind !== 'set') throw new Error('setup: marker');
+  const row = await pages().findOne({ _id: pageId });
+  return {
+    pageId,
+    root,
+    oldOperationId: (row?.accessPolicyTransition as { operationId: Types.ObjectId }).operationId,
+    generation: row?.accessGeneration as number,
+  };
+}
+
+beforeEach(async () => {
+  admin = await makeAdmin();
+  await enableArmsForTest('page-marker-producers');
+  setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+});
+
+afterEach(async () => {
+  jest.restoreAllMocks();
+  setRequestAuthorityForTests(crowi, null);
+  await resetArmsForTest();
+  await clearCollections('pages', 'authorizationoperations', 'authorizationauditevents');
+  await revisions().deleteMany({});
+  await gates().deleteMany({});
+  await resetNonRootPolicies();
+});
+
+describe('recovery page repair', () => {
+  // ---------------------------------------------------------------------------------------------
+  // D-5: the diverged write
+  // ---------------------------------------------------------------------------------------------
+
+  describe('overwrite fieldのmissing/null/value、stored-order array、preserve mismatch/foreign fence/renew loss、Revision不変', () => {
+    /** The stopped install claimed by a repair, its one member diverged with `pointer` (absent when undefined). */
+    async function divergedMember(pointer: Types.ObjectId | null | 'absent') {
+      const { operationId, members } = await stoppedInstall(admin._id);
+      const member = members[0];
+      const revision = newId();
+      await pages().updateOne({ _id: member }, { $set: { revision } });
+      if (pointer === 'absent') await pages().updateOne({ _id: member }, { $unset: { effectiveAccessPolicyId: '' } });
+      else await pages().updateOne({ _id: member }, { $set: { effectiveAccessPolicyId: pointer } });
+      const claimed = await claimOperationForRepair(crowi, { id: operationId, repairOperationId: newId(), owner: 'test', capability: capability() });
+      if (claimed.kind !== 'claimed') throw new Error(`setup: claim ${claimed.kind}`);
+      const observed = await readRecoveryPageMetadata(crowi, member);
+      if (observed.kind !== 'readable') throw new Error('setup: unreadable');
+      return { operationId, member, token: claimed.token, observed: observed.evidence, revision };
+    }
+
+    it('writes the fixed final over a missing, null or foreign pointer, keeps the content and every preserved field, and pins the stored order', async () => {
+      for (const pointer of ['absent', null, newId()] as const) {
+        const { operationId, member, token, observed, revision } = await divergedMember(pointer);
+        const before = await pages().findOne({ _id: member });
+        expect(await repairDivergedPageUnderAccessTransition(crowi, { operationId, token, pageId: member, observed, capability: capability() })).toBe(
+          'written',
+        );
+        const after = await pages().findOne({ _id: member });
+        const operation = await readAuthorizationOperationPrimary(crowi, operationId);
+        const target = (operation?.intent as { pointer: { targetPolicyId: string } }).pointer.targetPolicyId;
+        expect({ pointer: hexOf(after?.effectiveAccessPolicyId), path: after?.authorizationPath }).toEqual({ pointer: target, path: before?.path });
+        // Nothing else moved: the content pointer, the stored-order array, the marker and the generation.
+        expect(after?.revision).toEqual(revision);
+        expect(after?.grantedUsers).toEqual(before?.grantedUsers);
+        expect(after?.accessPolicyTransition).toEqual(before?.accessPolicyTransition);
+        expect(after?.accessGeneration).toBe(before?.accessGeneration);
+      }
+    });
+
+    it("writes nothing when a preserved field moved, the marker is another operation's, or the lease is gone", async () => {
+      const preserved = await divergedMember(newId());
+      await pages().updateOne(
+        { _id: preserved.member },
+        { $set: { grantedUsers: [...((await pages().findOne({ _id: preserved.member }))?.grantedUsers ?? [])].reverse() } },
+      );
+      const reordered = await readRecoveryPageMetadata(crowi, preserved.member);
+      if (reordered.kind !== 'readable') throw new Error('unreadable');
+      const before = await pages().findOne({ _id: preserved.member });
+      expect(
+        await repairDivergedPageUnderAccessTransition(crowi, {
+          operationId: preserved.operationId,
+          token: preserved.token,
+          pageId: preserved.member,
+          observed: reordered.evidence,
+          capability: capability(),
+        }),
+      ).toBe('not-repairable');
+      expect(await pages().findOne({ _id: preserved.member })).toEqual(before);
+
+      const foreign = await divergedMember(newId());
+      const other = await divergedMember(newId());
+      expect(
+        await repairDivergedPageUnderAccessTransition(crowi, {
+          operationId: foreign.operationId,
+          token: foreign.token,
+          pageId: other.member,
+          observed: other.observed,
+          capability: capability(),
+        }),
+      ).toBe('marker-conflict');
+
+      const lost = await divergedMember(newId());
+      expect(
+        await repairDivergedPageUnderAccessTransition(crowi, {
+          operationId: lost.operationId,
+          token: 'not-the-token',
+          pageId: lost.member,
+          observed: lost.observed,
+          capability: capability(),
+        }),
+      ).toBe('lease-lost');
+      // A Page that moved between the read and the write matches nothing and is reported once.
+      const raced = await divergedMember(newId());
+      await pages().updateOne({ _id: raced.member }, { $set: { effectiveAccessPolicyId: newId() } });
+      expect(
+        await repairDivergedPageUnderAccessTransition(crowi, {
+          operationId: raced.operationId,
+          token: raced.token,
+          pageId: raced.member,
+          observed: raced.observed,
+          capability: capability(),
+        }),
+      ).toBe('zero-match');
+    });
+  });
+
+  // ---------------------------------------------------------------------------------------------
+  // D-6: the recovery pointer
+  // ---------------------------------------------------------------------------------------------
+
+  describe('MANAGE無しactive adminのdangling pointerを `recovery-pointer` variantで修復（観測pointerでmarkし `region-pointer-missing` にならない、元policy不在でもR-3でabandonしない）、非admin/capability欠損/健康pointer/別Page・target拒否、通常MANAGE拒否を保持、`resolveNearestAnchor` の事前unavailableはmarkゼロ、mark後失敗→同ID再開、pointer適用後/clear前の停止は健康なown finalから再開', () => {
+    it('re-points a dangling pointer without MANAGE over anything, and keeps the ordinary MANAGE check', async () => {
+      const root = await rootHead();
+      // An anchor only another user manages: the administrator holds no MANAGE anywhere on this path.
+      const owner = await makeUser(crowi);
+      const anchorId = newId();
+      const anchorHead = await publishPolicy(crowi, [binding('user', owner._id, 'manage')], { kind: 'page', anchorPageId: anchorId });
+      const base = uniquePath('nomanage');
+      await pageUnder(anchorHead, { _id: anchorId, path: base, creator: owner._id });
+      const pageId = await pageUnder(anchorHead, { path: `${base}/dangling`, effectiveAccessPolicyId: newId(), accessGeneration: 6 });
+      const result = resultOf(await apply({ kind: 'repoint-page', pageId: hexOf(pageId), targetPolicyId: hexOf(anchorHead._id) }));
+      expect(result).toMatchObject({ outcome: 'repaired', resolution: 'applied' });
+      expect(await pages().findOne({ _id: pageId })).toMatchObject({
+        effectiveAccessPolicyId: anchorHead._id,
+        accessPolicyTransition: null,
+        accessGeneration: 8,
+      });
+      const child = await readAuthorizationOperationPrimary(crowi, oid(result.targetOperationId as string));
+      expect(child).toMatchObject({ kind: 'page-transition', state: 'succeeded', progress: { repairOperationId: oid(result.operationId) } });
+      // A Page with no pointer at all under model authority is broken too, and is marked with its observed (missing) pointer.
+      const missing = await pageUnder(root, { path: uniquePath('missing') });
+      await pages().updateOne({ _id: missing }, { $unset: { effectiveAccessPolicyId: '' } });
+      expect(resultOf(await apply({ kind: 'repoint-page', pageId: hexOf(missing), targetPolicyId: hexOf(root._id) }))).toMatchObject({ outcome: 'repaired' });
+      expect(await pages().findOne({ _id: missing })).toMatchObject({ effectiveAccessPolicyId: root._id });
+
+      // The ordinary command still requires MANAGE: the administrator is refused there.
+      const state = await readPageAccessPolicyState(crowi, pageId);
+      const refused = await writePageAccessPolicyCommand(crowi, {
+        pageId,
+        actorId: admin._id,
+        idempotencyKey: nextKey(),
+        dispatcher: dispatcher(),
+        source: 'web',
+        action: {
+          kind: 'put',
+          bindings: [binding('user', admin._id, 'manage')],
+          expectedRevision: null,
+          expectedInheritedSource: { policyId: hexOf(anchorHead._id), headRevision: (state as { effective: { headRevision: string } }).effective.headRevision },
+        },
+      });
+      // Not even readable to the administrator: refused as hidden, never applied.
+      expect(['forbidden', 'hidden']).toContain(refused.outcome);
+    });
+
+    it('refuses a non-admin, a missing capability, a healthy pointer and a target that is not canonical', async () => {
+      const root = await rootHead();
+      const pageId = await pageUnder(root, { path: uniquePath('refuse'), effectiveAccessPolicyId: newId() });
+      const command: RecoveryRepairCommand = { kind: 'repoint-page', pageId: hexOf(pageId), targetPolicyId: hexOf(root._id) };
+      const plain = await makeUser(crowi);
+      expect(await apply(command, { actorId: plain._id })).toEqual({ kind: 'not-admin' });
+      const { request } = await requestFor(command);
+      expect(await runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: nextKey(), dispatcher: dispatcher() }, request, null)).toEqual({
+        kind: 'refused',
+        code: 'REPAIR_MAINTENANCE_REQUIRED',
+      });
+      const healthy = await pageUnder(root, { path: uniquePath('healthy') });
+      expect(await previewRecoveryRepair(crowi, { kind: 'repoint-page', pageId: hexOf(healthy), targetPolicyId: hexOf(root._id) })).toMatchObject({
+        executable: false,
+        code: 'REPAIR_EVIDENCE_UNPROVEN',
+      });
+      // A target that is not the canonical anchor is refused, naming the one that is.
+      expect(await previewRecoveryRepair(crowi, { kind: 'repoint-page', pageId: hexOf(pageId), targetPolicyId: hexOf(newId()) })).toMatchObject({
+        executable: false,
+        code: 'REPAIR_PREVIEW_STALE',
+        expected: { canonicalTargetPolicyId: hexOf(root._id) },
+      });
+      expect(await operations().countDocuments()).toBe(0);
+    });
+
+    it('places no marker when the anchor cannot be resolved before the mark, and resumes the same child after a failure past it', async () => {
+      const root = await rootHead();
+      const pageId = await pageUnder(root, { path: uniquePath('unavail'), effectiveAccessPolicyId: newId(), accessGeneration: 2 });
+      const command: RecoveryRepairCommand = { kind: 'repoint-page', pageId: hexOf(pageId), targetPolicyId: hexOf(root._id) };
+      const { request } = await requestFor(command);
+      const real = anchorResolverModule.resolveNearestAnchor;
+      // The apply's own preview resolves twice; the child's check before its marker finds the anchor unavailable.
+      let calls = 0;
+      jest
+        .spyOn(anchorResolverModule, 'resolveNearestAnchor')
+        .mockImplementation(async (...args) => (++calls === 3 ? { kind: 'unavailable', code: 'null-head' } : real(...args)));
+      const refused = resultOf(
+        await runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: nextKey(), dispatcher: dispatcher() }, request, capability()),
+      );
+      jest.restoreAllMocks();
+      expect(refused).toMatchObject({ outcome: 'failed', code: 'REPAIR_INCOMPLETE', partial: false });
+      expect(await pages().findOne({ _id: pageId })).toMatchObject({ accessGeneration: 2 });
+      expect((await pages().findOne({ _id: pageId }))?.accessPolicyTransition ?? null).toBeNull();
+
+      // Now the check after the marker fails once: the marker stays, and the same child finishes on resume.
+      const { request: again } = await requestFor(command);
+      calls = 0;
+      jest
+        .spyOn(anchorResolverModule, 'resolveNearestAnchor')
+        .mockImplementation(async (...args) => (++calls === 4 ? { kind: 'unavailable', code: 'null-head' } : real(...args)));
+      const key = nextKey();
+      const waiting = resultOf(
+        await runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, again, capability()),
+      );
+      jest.restoreAllMocks();
+      expect(waiting).toMatchObject({ outcome: 'pending', code: 'REPAIR_RESOLVER_UNAVAILABLE' });
+      const marked = await pages().findOne({ _id: pageId });
+      expect(marked?.accessPolicyTransition).toBeTruthy();
+      const repairId = oid(waiting.operationId);
+      const child = (await readAuthorizationOperationPrimary(crowi, repairId))?.progress as { targetOperationId: string };
+      await expireLease(operations(), repairId);
+      await expireLease(operations(), oid(child.targetOperationId));
+      const resumed = await resumeMaintenanceRecoveryRepair(crowi, { actorId: admin._id, dispatcher: dispatcher() }, repairId, capability());
+      expect(resumed).toMatchObject({ kind: 'result', result: { outcome: 'repaired', targetOperationId: child.targetOperationId } });
+      expect(await pages().findOne({ _id: pageId })).toMatchObject({ effectiveAccessPolicyId: root._id, accessPolicyTransition: null });
+      expect(await operations().countDocuments({ kind: 'page-transition' })).toBe(2);
+    });
+
+    it('resumes from its own healthy final when it stopped after the pointer write and before the clear', async () => {
+      const root = await rootHead();
+      const pageId = await pageUnder(root, { path: uniquePath('clear'), effectiveAccessPolicyId: newId() });
+      const { request } = await requestFor({ kind: 'repoint-page', pageId: hexOf(pageId), targetPolicyId: hexOf(root._id) });
+      jest.spyOn(transitionModule, 'clearPageAccessTransition').mockRejectedValueOnce(new Error('stopped'));
+      const key = nextKey();
+      await expect(
+        runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability()),
+      ).rejects.toThrow('stopped');
+      jest.restoreAllMocks();
+      // The pointer is already healthy; the resend must not refuse it for that.
+      expect(await pages().findOne({ _id: pageId })).toMatchObject({ effectiveAccessPolicyId: root._id });
+      for (const row of await operations().find({}).toArray()) await expireLease(operations(), row._id);
+      const resent = resultOf(
+        await runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability()),
+      );
+      expect(resent).toMatchObject({ outcome: 'repaired', resolution: 'applied' });
+      expect(await pages().findOne({ _id: pageId })).toMatchObject({ accessPolicyTransition: null });
+    });
+  });
+
+  describe('own anchor/segment ancestor/壊れた祖先、target head変更、legacy null、trash/stub保持', () => {
+    it('picks the canonical anchor across segment boundaries and never falls back to the root over a broken ancestor', async () => {
+      const root = await rootHead();
+      const anchorId = newId();
+      const anchorHead = await publishPolicy(crowi, [binding('user', admin._id, 'manage')], { kind: 'page', anchorPageId: anchorId });
+      const base = uniquePath('seg');
+      await pageUnder(anchorHead, { _id: anchorId, path: base });
+      const below = await pageUnder(root, { path: `${base}/child`, effectiveAccessPolicyId: newId() });
+      const beside = await pageUnder(root, { path: `${base}x`, effectiveAccessPolicyId: newId() });
+      expect(await previewRecoveryRepair(crowi, { kind: 'repoint-page', pageId: hexOf(below), targetPolicyId: hexOf(anchorHead._id) })).toMatchObject({
+        executable: true,
+      });
+      expect(await previewRecoveryRepair(crowi, { kind: 'repoint-page', pageId: hexOf(beside), targetPolicyId: hexOf(root._id) })).toMatchObject({
+        executable: true,
+      });
+      // The anchor is the Page's own: it is not repaired by re-pointing.
+      expect(await previewRecoveryRepair(crowi, { kind: 'repoint-page', pageId: hexOf(anchorId), targetPolicyId: hexOf(root._id) })).toMatchObject({
+        executable: false,
+        code: 'REPAIR_EVIDENCE_UNPROVEN',
+      });
+      // A broken ancestor pointer: unavailable, no root fallback.
+      const brokenBase = uniquePath('broken');
+      await pageUnder(root, { path: brokenBase, effectiveAccessPolicyId: newId() });
+      const underBroken = await pageUnder(root, { path: `${brokenBase}/leaf`, effectiveAccessPolicyId: newId() });
+      expect(await previewRecoveryRepair(crowi, { kind: 'repoint-page', pageId: hexOf(underBroken), targetPolicyId: hexOf(root._id) })).toMatchObject({
+        executable: false,
+        code: 'REPAIR_RESOLVER_UNAVAILABLE',
+      });
+    });
+
+    it('refuses when the target head moved since the preview, keeps a legacy missing pointer, and never re-points trash or a stub', async () => {
+      const anchorId = newId();
+      const head = await publishPolicy(crowi, [binding('user', admin._id, 'manage')], { kind: 'page', anchorPageId: anchorId });
+      const base = uniquePath('moved');
+      await pageUnder(head, { _id: anchorId, path: base });
+      const child = await pageUnder(head, { path: `${base}/c`, effectiveAccessPolicyId: newId() });
+      const { request } = await requestFor({ kind: 'repoint-page', pageId: hexOf(child), targetPolicyId: hexOf(head._id) });
+      await collectionOf('pageaccesspolicies').updateOne({ _id: head._id }, { $inc: { authorizationEpoch: 1 } });
+      expect(
+        await runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: nextKey(), dispatcher: dispatcher() }, request, capability()),
+      ).toEqual({
+        kind: 'refused',
+        code: 'REPAIR_PREVIEW_STALE',
+      });
+
+      setRequestAuthorityForTests(crowi, { mode: 'legacy', version: 0 });
+      const legacy = await pageUnder(null, { path: uniquePath('legacy') });
+      expect(await previewRecoveryRepair(crowi, { kind: 'repoint-page', pageId: hexOf(legacy), targetPolicyId: hexOf((await rootHead())._id) })).toMatchObject({
+        executable: false,
+        code: 'REPAIR_EVIDENCE_UNPROVEN',
+      });
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+
+      const root = await rootHead();
+      const trashed = await pageUnder(root, { path: uniquePath('trash'), status: 'deleted', effectiveAccessPolicyId: newId() });
+      const stub = await pageUnder(root, { path: uniquePath('stub'), redirectTo: '/elsewhere', effectiveAccessPolicyId: newId() });
+      for (const pageId of [trashed, stub]) {
+        expect(await previewRecoveryRepair(crowi, { kind: 'repoint-page', pageId: hexOf(pageId), targetPolicyId: hexOf(root._id) })).toMatchObject({
+          executable: false,
+          code: 'RESTORE_METADATA_REQUIRED',
+        });
+      }
+    });
+  });
+
+  // ---------------------------------------------------------------------------------------------
+  // D-8: adoption
+  // ---------------------------------------------------------------------------------------------
+
+  describe('X不存在/unknown marker kind/fence不一致/terminal-diverged、Y receipt/採用CAS/clear各境界の停止、同identity再送、同Xの2 Pageを別Yで採用し旧Yの通知待ち中に相関交代', () => {
+    it('adopts a marker whose operation is missing, unknown, mis-fenced or finished-diverged, and re-points the Page to its canonical anchor', async () => {
+      const missing = await orphanMarked();
+      const adopted = resultOf(
+        await apply({
+          kind: 'adopt-marker',
+          pageId: hexOf(missing.pageId),
+          operationId: hexOf(missing.oldOperationId),
+          targetPolicyId: hexOf(missing.root._id),
+        }),
+      );
+      expect(adopted).toMatchObject({ outcome: 'repaired', resolution: 'applied', targetOperationId: hexOf(missing.oldOperationId) });
+      expect(await pages().findOne({ _id: missing.pageId })).toMatchObject({
+        accessPolicyTransition: null,
+        accessGeneration: missing.generation + 2,
+        effectiveAccessPolicyId: missing.root._id,
+      });
+      expect(await readAuthorizationOperationPrimary(crowi, missing.oldOperationId)).toBeNull();
+
+      // An operation of a kind this build does not know.
+      const unknown = await orphanMarked();
+      await operations().insertOne({
+        _id: unknown.oldOperationId,
+        kind: 'a-future-kind',
+        state: 'pending',
+        actorKey: 'a',
+        command: 'c',
+        idempotencyKey: 'k',
+        requestFingerprint: 'f'.repeat(64),
+        intent: {},
+        progress: {},
+        result: null,
+        lease: null,
+      });
+      expect(
+        resultOf(
+          await apply({
+            kind: 'adopt-marker',
+            pageId: hexOf(unknown.pageId),
+            operationId: hexOf(unknown.oldOperationId),
+            targetPolicyId: hexOf(unknown.root._id),
+          }),
+        ),
+      ).toMatchObject({ outcome: 'repaired' });
+      expect(await readAuthorizationOperationPrimary(crowi, unknown.oldOperationId)).toMatchObject({ kind: 'a-future-kind', state: 'pending', progress: {} });
+    });
+
+    it('resumes the same adoption after a stop at the receipt, at the compare-and-set and before the clear', async () => {
+      for (const stopAt of ['receipt', 'cas', 'clear'] as const) {
+        const orphan = await orphanMarked();
+        const command: RecoveryRepairCommand = {
+          kind: 'adopt-marker',
+          pageId: hexOf(orphan.pageId),
+          operationId: hexOf(orphan.oldOperationId),
+          targetPolicyId: hexOf(orphan.root._id),
+        };
+        const { request } = await requestFor(command);
+        const key = nextKey();
+        if (stopAt === 'cas') jest.spyOn(pageModule, 'adoptOrphanPageMarker').mockRejectedValueOnce(new Error('stopped'));
+        if (stopAt === 'clear') jest.spyOn(transitionModule, 'clearPageAccessTransition').mockRejectedValueOnce(new Error('stopped'));
+        if (stopAt === 'receipt') jest.spyOn(transitionModule, 'writePageUnderAccessTransition').mockRejectedValueOnce(new Error('stopped'));
+        await expect(
+          runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability()),
+        ).rejects.toThrow('stopped');
+        jest.restoreAllMocks();
+        for (const row of await operations().find({ state: 'pending' }).toArray()) await expireLease(operations(), row._id);
+        const resent = resultOf(
+          await runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability()),
+        );
+        expect({ stopAt, resent }).toMatchObject({ stopAt, resent: { outcome: 'repaired', resolution: 'applied' } });
+        expect(await pages().findOne({ _id: orphan.pageId })).toMatchObject({ accessPolicyTransition: null, accessGeneration: orphan.generation + 2 });
+      }
+      expect(await operations().countDocuments({ kind: 'recovery-repair' })).toBe(3);
+    });
+
+    it('adopts two Pages of one pending operation with two repairs, handing the operation over while the first still owes its notification', async () => {
+      const root = await rootHead();
+      const p1 = await pageUnder(root, { path: uniquePath('two-a') });
+      const p2 = await pageUnder(root, { path: uniquePath('two-b') });
+      const x = await pendingLifecycle([p1, p2]);
+      const unregistered = createAdminAuthorizationDispatcher(crowi, {
+        invalidationPublisher: async () => {
+          throw new (await import('./authorization-operations')).PortNotRegisteredError('invalidation');
+        },
+      });
+      const first = await requestFor({ kind: 'adopt-marker', pageId: hexOf(p1), operationId: hexOf(x), targetPolicyId: hexOf(root._id) });
+      const y1 = resultOf(
+        await runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: nextKey(), dispatcher: unregistered }, first.request, capability()),
+      );
+      expect(y1).toMatchObject({ outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' });
+      expect(await readAuthorizationOperationPrimary(crowi, x)).toMatchObject({
+        progress: { repairOperationId: oid(y1.operationId), repairRegionAdoptedAway: true, recovery: 'required' },
+      });
+      // The handover waits for neither the operation nor the first repair to hold a live lease.
+      await expireLease(operations(), x);
+      const blocked = resultOf(await apply({ kind: 'adopt-marker', pageId: hexOf(p2), operationId: hexOf(x), targetPolicyId: hexOf(root._id) }));
+      expect(blocked).toMatchObject({ outcome: 'pending', code: 'REPAIR_BUSY' });
+      for (const row of await operations().find({ state: 'pending' }).toArray()) await expireLease(operations(), row._id);
+      const y2 = resultOf(
+        await runMaintenanceRecoveryRepair(
+          crowi,
+          { actorId: admin._id, idempotencyKey: nextKey(), dispatcher: dispatcher() },
+          (await requestFor({ kind: 'adopt-marker', pageId: hexOf(p2), operationId: hexOf(x), targetPolicyId: hexOf(root._id) })).request,
+          capability(),
+        ),
+      );
+      expect(y2).toMatchObject({ outcome: 'repaired', resolution: 'applied' });
+      expect(await readAuthorizationOperationPrimary(crowi, x)).toMatchObject({
+        state: 'pending',
+        progress: { repairOperationId: oid(y2.operationId), repairRegionAdoptedAway: true },
+      });
+      expect(await pages().countDocuments({ 'accessPolicyTransition.operationId': x })).toBe(0);
+    });
+  });
+
+  describe('terminal Xのstate/result/progress不変、Y intentからwrite/clear fence再計算、Y markerを別Yで採用/clear/closeできない', () => {
+    it('adopts from a finished operation without writing it, fences its own marker from its intent, and keeps its marker from every other repair', async () => {
+      const root = await rootHead();
+      const pageId = await pageUnder(root, { path: uniquePath('term') });
+      const x = await pendingLifecycle([pageId], { flagged: false });
+      await operations().updateOne({ _id: x }, { $set: { state: 'succeeded', result: { kind: 'applied' }, lease: null } });
+      // Diverged: neither its source nor its final status.
+      await pages().updateOne({ _id: pageId }, { $set: { status: 'wip' } });
+      const before = await operations().findOne({ _id: x });
+      const command: RecoveryRepairCommand = { kind: 'adopt-marker', pageId: hexOf(pageId), operationId: hexOf(x), targetPolicyId: hexOf(root._id) };
+      const { request } = await requestFor(command);
+      const key = nextKey();
+      // Stop right after the compare-and-set: the Page carries the repair's own marker.
+      jest.spyOn(transitionModule, 'writePageUnderAccessTransition').mockRejectedValueOnce(new Error('stopped'));
+      await expect(
+        runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability()),
+      ).rejects.toThrow('stopped');
+      jest.restoreAllMocks();
+      const repair = await operations().findOne({ kind: 'recovery-repair' });
+      const marker = (await pages().findOne({ _id: pageId }))?.accessPolicyTransition as {
+        operationId: Types.ObjectId;
+        fence: string;
+        sourceDigestInputs: never;
+      };
+      expect(marker.operationId).toEqual(repair?._id);
+      const transition = (repair?.intent as { transition: { targetDigest: string } }).transition;
+      expect(
+        computeFence({
+          operationId: repair?._id,
+          kind: 'pointer',
+          targetDigest: transition.targetDigest,
+          pageId,
+          sourceDigestInputs: marker.sourceDigestInputs,
+        }),
+      ).toBe(marker.fence);
+
+      // No other repair can adopt, release or close the repair's own marker.
+      for (const other of [
+        { kind: 'adopt-marker', pageId: hexOf(pageId), operationId: hexOf(repair?._id), targetPolicyId: hexOf(root._id) },
+        { kind: 'repair-marker', pageId: hexOf(pageId), operationId: hexOf(repair?._id) },
+        { kind: 'close-unproven-operation', operationId: hexOf(repair?._id) },
+      ] as RecoveryRepairCommand[]) {
+        expect(await previewRecoveryRepair(crowi, other)).toMatchObject({ executable: false, code: 'REPAIR_MAINTENANCE_REQUIRED' });
+      }
+      await expireLease(operations(), repair?._id);
+      expect(
+        resultOf(await runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability())),
+      ).toMatchObject({
+        outcome: 'repaired',
+      });
+      expect(await operations().findOne({ _id: x })).toEqual(before);
+      expect(await pages().findOne({ _id: pageId })).toMatchObject({ status: 'wip', accessPolicyTransition: null, effectiveAccessPolicyId: root._id });
+    });
+  });
+
+  describe('lifecycle/hierarchyのP1/P2でP2 marker-conflict→adopt→別Y resume-operation拒否→残marker採用/復元→close-unproven、元再送は409でappliedを返さない、latch保存/CAS前後crash・相関交代でも保持、確定候補付きXの採用拒否', () => {
+    it('never lets an operation with an adopted Page succeed again, and closes it once its last marker is gone', async () => {
+      const root = await rootHead();
+      const p1 = await pageUnder(root, { path: uniquePath('p1') });
+      const p2 = await pageUnder(root, { path: uniquePath('p2') });
+      const x = await pendingLifecycle([p1, p2]);
+      await pages().updateOne({ _id: p2 }, { $set: { status: 'wip' } });
+      // The adoption stops after its latch and before its compare-and-set: the latch stays.
+      const command: RecoveryRepairCommand = { kind: 'adopt-marker', pageId: hexOf(p2), operationId: hexOf(x), targetPolicyId: hexOf(root._id) };
+      const { request } = await requestFor(command);
+      const key = nextKey();
+      jest.spyOn(pageModule, 'adoptOrphanPageMarker').mockRejectedValueOnce(new Error('stopped'));
+      await expect(
+        runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability()),
+      ).rejects.toThrow('stopped');
+      jest.restoreAllMocks();
+      expect(await readAuthorizationOperationPrimary(crowi, x)).toMatchObject({ progress: { repairRegionAdoptedAway: true } });
+      for (const row of await operations().find({ state: 'pending' }).toArray()) await expireLease(operations(), row._id);
+      expect(
+        resultOf(await runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability())),
+      ).toMatchObject({
+        outcome: 'repaired',
+      });
+
+      // Its own owner may not resume it to a success any more.
+      expect(await previewRecoveryRepair(crowi, { kind: 'resume-operation', operationId: hexOf(x) })).toMatchObject({
+        executable: false,
+        code: 'REPAIR_EVIDENCE_UNPROVEN',
+      });
+      // Its other marker is adopted too (the latch survives the handover), then it is closed as unproven.
+      await expireLease(operations(), x);
+      expect(resultOf(await apply({ kind: 'adopt-marker', pageId: hexOf(p1), operationId: hexOf(x), targetPolicyId: hexOf(root._id) }))).toMatchObject({
+        outcome: 'repaired',
+      });
+      expect(await readAuthorizationOperationPrimary(crowi, x)).toMatchObject({ progress: { repairRegionAdoptedAway: true } });
+      await expireLease(operations(), x);
+      expect(resultOf(await apply({ kind: 'close-unproven-operation', operationId: hexOf(x) }))).toMatchObject({
+        outcome: 'repaired',
+        resolution: 'closed-unproven',
+      });
+
+      // The original request's resend replays the closed failure; it never answers applied.
+      const stored = await operations().findOne({ _id: x });
+      const replay = await beginAuthorizationOperationRow(crowi, {
+        kind: 'page-transition',
+        actorKey: stored?.actorKey,
+        command: stored?.command,
+        idempotencyKey: stored?.idempotencyKey,
+        requestFingerprint: stored?.requestFingerprint,
+        intent: stored?.intent,
+        owner: 'resend',
+      });
+      expect(replay).toMatchObject({ kind: 'replay', state: 'failed', result: { failure: { code: 'repair-closed-unproven' } } });
+    });
+
+    it('refuses to adopt from an operation whose result candidate is already fixed', async () => {
+      const root = await rootHead();
+      const pageId = await pageUnder(root, { path: uniquePath('cand') });
+      const x = await pendingLifecycle([pageId]);
+      await operations().updateOne(
+        { _id: x },
+        {
+          $set: {
+            'progress.repairObligationCandidate': {
+              version: 1,
+              repairOperationId: hexOf(newId()),
+              result: { kind: 'applied' },
+              audit: null,
+              invalidation: { kind: 'page', pageId: hexOf(pageId) },
+            },
+          },
+        },
+      );
+      expect(
+        await previewRecoveryRepair(crowi, { kind: 'adopt-marker', pageId: hexOf(pageId), operationId: hexOf(x), targetPolicyId: hexOf(root._id) }),
+      ).toMatchObject({
+        executable: false,
+        code: 'REPAIR_BUSY',
+      });
+    });
+  });
+
+  describe('leaf 6の未採用stage/foreign/missing/published、revision-less正規Page、本文projection無し', () => {
+    it('adopts only over content pointers this Page owns, reads metadata without a body, and accepts a Page with no content yet', async () => {
+      const revisionless = await orphanMarked();
+      expect(
+        await previewRecoveryRepair(crowi, {
+          kind: 'adopt-marker',
+          pageId: hexOf(revisionless.pageId),
+          operationId: hexOf(revisionless.oldOperationId),
+          targetPolicyId: hexOf(revisionless.root._id),
+        }),
+      ).toMatchObject({
+        executable: true,
+      });
+
+      const own = newId();
+      const published = await orphanMarked(uniquePath('published'), { revision: own, currentRevision: own });
+      await revisions().insertOne({
+        _id: own,
+        page: published.pageId,
+        body: 'the body',
+        format: 'markdown',
+        authorizationStage: { id: newId(), pageId: published.pageId, accessVectorDigest: 'v' },
+      } as never);
+      expect(
+        await previewRecoveryRepair(crowi, {
+          kind: 'adopt-marker',
+          pageId: hexOf(published.pageId),
+          operationId: hexOf(published.oldOperationId),
+          targetPolicyId: hexOf(published.root._id),
+        }),
+      ).toMatchObject({
+        executable: true,
+      });
+
+      const foreignRevision = newId();
+      const foreign = await orphanMarked(uniquePath('foreign'), { revision: foreignRevision });
+      await revisions().insertOne({ _id: foreignRevision, page: newId(), body: 'someone else', format: 'markdown' } as never);
+      const missing = await orphanMarked(uniquePath('norev'), { revision: newId() });
+      for (const target of [foreign, missing]) {
+        expect(
+          await previewRecoveryRepair(crowi, {
+            kind: 'adopt-marker',
+            pageId: hexOf(target.pageId),
+            operationId: hexOf(target.oldOperationId),
+            targetPolicyId: hexOf(target.root._id),
+          }),
+        ).toMatchObject({
+          executable: false,
+          code: 'RESTORE_METADATA_REQUIRED',
+        });
+      }
+
+      // The metadata read never projects a body or a title.
+      const find = jest.spyOn((await import('mongoose')).default.model('Page').collection, 'findOne');
+      await readRecoveryPageMetadata(crowi, published.pageId);
+      const projection = (find.mock.calls[0]?.[1] as { projection?: Record<string, unknown> })?.projection ?? {};
+      expect(Object.keys(projection)).not.toEqual(expect.arrayContaining(['body']));
+      expect(Object.keys(projection).some((key) => ['body', 'title'].includes(key))).toBe(false);
+    });
+  });
+});

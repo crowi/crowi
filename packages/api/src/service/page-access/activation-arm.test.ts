@@ -17,6 +17,8 @@ import {
 import { ActivationMigrationError, assertArmMigrationReady } from 'src/migration/migrations/authorization-activation';
 import { ACTIVATION_REQUIRED_CLOSURES, type ActivationArm, type ActivationClosure } from './model-authority-readiness';
 import { deriveLiveCommandStatics, PAGE_WRITE_COMMANDS, PAGE_WRITE_SITES, REVISION_READ_SITES } from './page-write-registry';
+import { evaluateRecoveryRepairClosure, type RecoveryRepairClosureInputs } from './recovery-repair-maintenance';
+import { PAGE_WRITE_SITE_PROFILES } from 'src/models/page-write-site-keys';
 
 const ARMS: ActivationArm[] = ['revision-staging', 'page-marker-producers', 'model-authority'];
 const ALL_OFF = { 'revision-staging': false, 'page-marker-producers': false, 'model-authority': false };
@@ -55,7 +57,9 @@ describe('activation arm', () => {
     });
 
     it('answers false for every closure whose mechanism has not landed', async () => {
-      const notConnected: ActivationClosure[] = ['user-pinned-writers-interlocked', 'recovery-repair-resumer'];
+      const notConnected: ActivationClosure[] = ['user-pinned-writers-interlocked'];
+      // The recovery repair closure is connected: the obligation resumer, the maintenance entry and its sites landed.
+      expect(await runActivationClosureCheck(crowi, 'recovery-repair-resumer')).toBe(true);
       // The creation protocol holds: its check registers the path-move extension (the redirect stub port) itself,
       // so a process that builds no dispatcher answers for the same build a replica would.
       expect(await runActivationClosureCheck(crowi, 'creation-protocol')).toBe(true);
@@ -200,6 +204,56 @@ describe('activation arm', () => {
       jest.spyOn(mongoose.Query.prototype, 'exec').mockRejectedValue(Object.assign(new Error('timeout'), { code: 50 }));
       await expect(loadActivationSnapshot(crowi)).rejects.toBeInstanceOf(AuthorizationModelOperationalError);
       expect(getActivationSnapshot(crowi)).toBe(before);
+    });
+  });
+
+  describe('`recovery-repair-resumer` がCLI内登録判定でtrue、`evaluateRecoveryRepairClosure` の各入力欠落でfalse、他closure不変、DB/runtime起動不要', () => {
+    const complete = (): RecoveryRepairClosureInputs => ({
+      resumerRegistered: true,
+      maintenanceEntry: true,
+      pointerFinalizer: true,
+      recoveryPointerVariant: true,
+      reachabilityHelpers: true,
+      sites: PAGE_WRITE_SITES,
+      profiles: PAGE_WRITE_SITE_PROFILES as unknown as RecoveryRepairClosureInputs['profiles'],
+    });
+
+    it('holds for this build from its own declarations, and turns false when any one input is missing', async () => {
+      expect(evaluateRecoveryRepairClosure(complete())).toBe(true);
+      for (const flag of ['resumerRegistered', 'maintenanceEntry', 'pointerFinalizer', 'recoveryPointerVariant', 'reachabilityHelpers'] as const) {
+        expect({ flag, holds: evaluateRecoveryRepairClosure({ ...complete(), [flag]: false }) }).toEqual({ flag, holds: false });
+      }
+      const key = 'service/page-access/recovery-repair-page.ts#adoptOrphanPageMarker';
+      // A repair site that has not landed, is not interlocked, is user-reachable, or writes another field: false.
+      for (const change of [{ landed: false }, { interlocked: false }, { reachability: 'user' as const }]) {
+        const sites = PAGE_WRITE_SITES.map((site) => (site.key === key ? { ...site, ...change } : site));
+        expect(evaluateRecoveryRepairClosure({ ...complete(), sites })).toBe(false);
+      }
+      expect(evaluateRecoveryRepairClosure({ ...complete(), sites: PAGE_WRITE_SITES.filter((site) => site.key !== key) })).toBe(false);
+      expect(evaluateRecoveryRepairClosure({ ...complete(), profiles: { ...complete().profiles, [key]: { $set: ['accessPolicyTransition', 'path'] } } })).toBe(
+        false,
+      );
+    });
+
+    it('answers through the closure table without any database read, and leaves every other closure as it was', async () => {
+      const db = mongoose.connection.db;
+      const spy = db ? jest.spyOn(db, 'collection') : null;
+      const before = Object.fromEntries(
+        await Promise.all(
+          (Object.keys(ACTIVATION_CLOSURE_CHECKS) as ActivationClosure[])
+            .filter((closure) => closure !== 'recovery-repair-resumer')
+            .map(async (closure) => [closure, await runActivationClosureCheck(crowi, closure)] as const),
+        ),
+      );
+      spy?.mockClear();
+      const find = jest.spyOn(mongoose.Collection.prototype, 'findOne');
+      expect(await runActivationClosureCheck(crowi, 'recovery-repair-resumer')).toBe(true);
+      expect(spy?.mock.calls.length ?? 0).toBe(0);
+      expect(find).not.toHaveBeenCalled();
+      const after = Object.fromEntries(
+        await Promise.all(Object.keys(before).map(async (closure) => [closure, await runActivationClosureCheck(crowi, closure as ActivationClosure)] as const)),
+      );
+      expect(after).toEqual(before);
     });
   });
 });

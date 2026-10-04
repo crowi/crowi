@@ -330,15 +330,22 @@ describe('authorization model boundary', () => {
     expect(exportsOf(operationModule)).toEqual([
       'AUTHORIZATION_OPERATION_LEASE_MS',
       'beginAuthorizationOperationRow',
+      'claimOperationForRepair',
+      'claimRepairObligations',
       'ensureAuthorizationOperationIndexes',
       'failAuthorizationOperationInvalidIntent',
       'findExpiredPendingOperations',
       'findPendingMutationOperationPrimary',
+      'findRepairCorrelatedOperations',
+      'isRecoveryMaintenanceCapability',
+      'latchRepairRegionAdoptedAway',
       'listPendingPathPrefixOperations',
       'markRecoveryRequired',
+      'mintRecoveryMaintenanceCapability',
       'readAuthorizationOperationByIdentity',
       'readAuthorizationOperationPrimary',
       'readPrimaryServerTime',
+      'readRepairCorrelation',
       'reclaimExpiredLease',
       'recordProgress',
       'renewLease',
@@ -379,6 +386,7 @@ describe('authorization model boundary', () => {
       'decodeAuthorizationAuditCursor',
       'encodeAuthorizationAuditCursor',
       'ensureAuthorizationAuditEventIndexes',
+      'readAuthorizationAuditEventByOperationId',
       'readAuthorizationAuditEvents',
     ]);
     expect(exportsOf(externalKeyWriteModule)).toEqual([
@@ -730,5 +738,62 @@ describe('authorization model boundary', () => {
 }
 `);
     expect(await collectionOf('roles').countDocuments({})).toBeGreaterThan(0);
+  });
+
+  describe('追加sanctioned export、raw Model不公開、operational error redaction', () => {
+    it('mints the maintenance capability only in the maintenance entry, exposes no handle, and redacts a driver failure of every repair claim', async () => {
+      // The capability's mint is imported by exactly one production file: the stopped-maintenance entry.
+      const importers = productionFiles()
+        .map((file) => ({ file: path.relative(REPO_ROOT, file), source: stripComments(fs.readFileSync(file, 'utf8')) }))
+        .filter(({ file, source }) => file !== 'packages/api/src/models/authorization-operation.ts' && /\bmintRecoveryMaintenanceCapability\b/.test(source))
+        .map(({ file }) => file);
+      expect(importers).toEqual(['packages/api/src/service/page-access/recovery-repair-maintenance.ts']);
+      // No Model, schema or filter crosses with the new claims.
+      for (const name of [
+        'claimOperationForRepair',
+        'claimRepairObligations',
+        'latchRepairRegionAdoptedAway',
+        'findRepairCorrelatedOperations',
+        'readAuthorizationAuditEventByOperationId',
+      ])
+        expect(
+          typeof (operationModule as Record<string, unknown>)[name] === 'function' || typeof (auditModule as Record<string, unknown>)[name] === 'function',
+        ).toBe(true);
+      expect(findBoundaryViolations(productionFiles().map((file) => ({ file, source: fs.readFileSync(file, 'utf8') })))).toEqual([]);
+
+      // A driver failure reaches the caller as the redacted operational error, never as its own text.
+      const injected = (await import('src/test/authorization-fixtures')).newDriverFailure();
+      const { failNativeCalls, expectRedactedOperationalError } = await import('src/test/authorization-fixtures');
+      const failing = failNativeCalls('authorizationoperations', 'updateOne', injected);
+      for (const run of [
+        () =>
+          operationModule.claimOperationForRepair(crowi, {
+            id: newId(),
+            repairOperationId: newId(),
+            owner: 'o',
+            capability: operationModule.mintRecoveryMaintenanceCapability(),
+          }),
+        () => operationModule.claimRepairObligations(crowi, { id: newId(), repairOperationId: newId(), owner: 'o' }),
+        () => operationModule.latchRepairRegionAdoptedAway(crowi, { id: newId(), token: 't', repairOperationId: newId() }),
+      ]) {
+        let thrown: unknown;
+        try {
+          await run();
+        } catch (err) {
+          thrown = err;
+        }
+        expectRedactedOperationalError(thrown, injected);
+      }
+      failing.restore();
+      const findFailing = failNativeCalls('authorizationauditevents', 'findOne', injected);
+      let thrown: unknown;
+      try {
+        await auditModule.readAuthorizationAuditEventByOperationId(crowi, newId().toHexString());
+      } catch (err) {
+        thrown = err;
+      }
+      findFailing.restore();
+      expect(thrown).toBeInstanceOf(AuthorizationModelOperationalError);
+    });
   });
 });

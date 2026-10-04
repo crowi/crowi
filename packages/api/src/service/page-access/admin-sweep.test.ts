@@ -85,9 +85,8 @@ describe('admin sweep', () => {
     const dispatcher = createAdminAuthorizationDispatcher(crowi);
     const registered = AUTHORIZATION_OPERATION_KINDS.filter((kind) => dispatcher.isRegistered(kind));
     // The four admin kinds, plus the visibility / link-claim resumers the HTTP re-entry and the sweep share.
-    expect(registered.sort()).toEqual(['claim-change', 'membership-change', 'page-transition', 'policy-edit', 'role-delete', 'role-write']);
-    // The other kind keeps the default placeholder: nothing is stubbed to succeed.
-    expect(dispatcher.isRegistered('recovery-repair')).toBe(false);
+    // The recovery repair slot is the obligation-only driver; nothing is stubbed to succeed.
+    expect(registered.sort()).toEqual(['claim-change', 'membership-change', 'page-transition', 'policy-edit', 'recovery-repair', 'role-delete', 'role-write']);
 
     const admin = await makeUser(crowi);
     // A role-write left pending (no invalidation port) that the sweep can resume but not finish without the port.
@@ -127,13 +126,10 @@ describe('admin sweep', () => {
     await expireLease(operations(), pendingId);
 
     const report = await runAdminAuthorizationSweep(crowi, dispatcher, { batchSize: 10 });
-    expect(report.counts).toMatchObject({ resumed: 1, completed: 0, publishedRevisions: 0 });
-    expect(report.issues).toEqual(
-      expect.arrayContaining([
-        { code: 'port-not-registered', operationId: hexOf(pendingId) },
-        { code: 'resumer-not-registered', operationId: hexOf(transition) },
-      ]),
-    );
+    // The recovery repair with nothing decided is reached only by its obligation driver: it stays pending, unchanged.
+    expect(report.counts).toMatchObject({ resumed: 2, completed: 0, publishedRevisions: 0 });
+    expect(report.issues).toEqual(expect.arrayContaining([{ code: 'port-not-registered', operationId: hexOf(pendingId) }]));
+    expect(await operations().findOne({ _id: transition })).toMatchObject({ state: 'pending', progress: {} });
     expect(report.issues.some((issue) => 'operationId' in issue && issue.operationId === hexOf(flagged))).toBe(false);
     expect(await operations().findOne({ _id: flagged })).toMatchObject({ state: 'pending', lease: { token: 't' } });
     expect(report.nextCursor).toBeNull();
@@ -411,5 +407,144 @@ describe('admin sweep — dispatch, bounded resume and the terminal gate (AC-9)'
     ]) {
       expect(boot).not.toContain(sweep);
     }
+  });
+});
+
+describe('admin sweep — recovery repair isolation (RFC-0026 §9)', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const maintenance = require('./recovery-repair-maintenance') as typeof import('./recovery-repair-maintenance');
+  const repairModule = require('./recovery-repair') as typeof import('./recovery-repair');
+  const transition = require('./page-transition') as typeof import('./page-transition');
+  const model = require('src/models/authorization-operation') as typeof import('src/models/authorization-operation');
+  const searchIndex = require('src/util/page-search-index') as typeof import('src/util/page-search-index');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const pages = () => collectionOf('pages');
+  const gates = () => collectionOf('pointeroperationgates' as never);
+  const dispatcher = () => createAdminAuthorizationDispatcher(crowi, { invalidationPublisher: async () => undefined });
+  const capability = () => maintenance.openRecoveryMaintenance({ maintenance: true, confirmQuiesced: true });
+  let admin: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    admin = await makeUser(crowi);
+    await collectionOf('users').updateOne({ _id: admin._id }, { $set: { admin: true } });
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections('pages', 'authorizationoperations', 'authorizationauditevents');
+    await gates().deleteMany({});
+    await resetNonRootPolicies();
+  });
+
+  const rootHead = async () => {
+    const root = await readPolicyByScope(crowi, { kind: 'root' });
+    if (!root) throw new Error('no root');
+    return root;
+  };
+
+  describe('repoint child begin後にCLI停止・replica再起動、lease失効後もsweepはPage/gate/世代不変、停止CLIが同Y/同Xで再開', () => {
+    it("leaves a stopped repair's child, its marker and its gate alone in the online sweep, and the maintenance run finishes the same pair", async () => {
+      const root = await rootHead();
+      const pageId = await pageUnder(root, { path: `/sw-child-${hexOf(newId()).slice(-8)}`, effectiveAccessPolicyId: newId() });
+      const command = { kind: 'repoint-page' as const, pageId: hexOf(pageId), targetPolicyId: hexOf(root._id) };
+      const preview = await repairModule.previewRecoveryRepair(crowi, command);
+      const request = { command, expected: preview.expected, confirmationDigest: preview.confirmationDigest, confirm: true as const };
+      const key = `sw-${hexOf(newId())}`;
+      // The CLI stops right after the child marked the Page.
+      jest.spyOn(transition, 'writePageUnderAccessTransition').mockRejectedValueOnce(new Error('stopped'));
+      await expect(
+        maintenance.runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability()),
+      ).rejects.toThrow('stopped');
+      jest.restoreAllMocks();
+      const repair = await operations().findOne({ kind: 'recovery-repair' });
+      const child = await operations().findOne({ kind: 'page-transition' });
+      for (const row of [repair, child]) await expireLease(operations(), row?._id);
+      const pageBefore = await pages().findOne({ _id: pageId });
+      const gateBefore = await readPointerOperationGate(crowi);
+      expect(gateBefore.operationId).toEqual(child?._id);
+
+      // Replicas back up: the online sweep runs and changes nothing of the repair's domain.
+      jest.spyOn(searchIndex, 'indexPageInSearchByIdStrict').mockResolvedValue({ ok: true });
+      await runAdminAuthorizationSweep(crowi, dispatcher(), { batchSize: 10 });
+      expect(await pages().findOne({ _id: pageId })).toEqual(pageBefore);
+      expect(await readPointerOperationGate(crowi)).toEqual(gateBefore);
+      expect(await operations().findOne({ _id: child?._id })).toMatchObject({ state: 'pending', progress: { repairOperationId: repair?._id } });
+
+      // The next maintenance run finishes the same repair with the same child.
+      for (const row of [repair, child]) await expireLease(operations(), row?._id);
+      const resumed = await maintenance.resumeMaintenanceRecoveryRepair(crowi, { actorId: admin._id, dispatcher: dispatcher() }, repair?._id, capability());
+      expect(resumed).toMatchObject({ kind: 'result', result: { operationId: hexOf(repair?._id), outcome: 'repaired', targetOperationId: hexOf(child?._id) } });
+      expect(await pages().findOne({ _id: pageId })).toMatchObject({ effectiveAccessPolicyId: root._id, accessPolicyTransition: null });
+      expect(await operations().countDocuments({ kind: 'page-transition' })).toBe(1);
+    });
+  });
+
+  describe('相関無しterminal holderのO-6解放は従来どおり、coordinatorのterminal-applied markerは `marker-of-terminal-operation` として残る、相関付きX/Y所有のmarker/gateはsweepでclear/解放しない', () => {
+    it("releases an uncorrelated finished holder's gate, reports its applied markers, and leaves everything a repair holds", async () => {
+      const root = await rootHead();
+      const base = `/sw-term-${hexOf(newId()).slice(-8)}`;
+      const anchor = await pageUnder(root, { path: base, creator: admin._id });
+      await pageUnder(root, { path: `${base}/a` });
+      const strict = jest.spyOn(searchIndex, 'indexPageInSearchByIdStrict').mockResolvedValue({ ok: false, reason: 'SEARCH_INDEX_WRITE_FAILED' });
+      const state = await readPageAccessPolicyState(crowi, anchor);
+      const key = `sw-${hexOf(newId())}`;
+      await writePageAccessPolicyCommand(crowi, {
+        pageId: anchor,
+        actorId: admin._id,
+        idempotencyKey: key,
+        dispatcher: dispatcher(),
+        source: 'web',
+        action: {
+          kind: 'put',
+          bindings: [binding('user', admin._id, 'manage')],
+          expectedRevision: null,
+          expectedInheritedSource: { policyId: hexOf(root._id), headRevision: (state as { effective: { headRevision: string } }).effective.headRevision },
+        },
+      });
+      strict.mockRestore();
+      const install = await operations().findOne({ idempotencyKey: key });
+      if (!install?.lease) throw new Error('setup');
+      await model.terminalize(crowi, { id: install._id, token: install.lease.token, result: { kind: 'applied' } });
+      const report = await runAdminAuthorizationSweep(crowi, dispatcher(), { batchSize: 10 });
+      expect(report.issues.filter((issue) => issue.code === 'marker-of-terminal-operation')).toHaveLength(2);
+      expect(await pages().countDocuments({ 'accessPolicyTransition.operationId': install._id })).toBe(2);
+
+      // An uncorrelated finished holder that never applied gives the gate back online, as before.
+      const failedHolder = newId();
+      await operations().insertOne({
+        _id: failedHolder,
+        kind: 'page-transition',
+        state: 'failed',
+        actorKey: 'a',
+        command: 'pages.access.policy.put',
+        idempotencyKey: `f-${hexOf(failedHolder)}`,
+        requestFingerprint: 'f'.repeat(64),
+        intent: (install.intent as Record<string, unknown>) ?? {},
+        progress: { firstDurableStep: false },
+        result: { kind: 'failed', failure: { kind: 'conflict', code: 'policy-revision-stale' } },
+        lease: null,
+      });
+      await acquirePointerOperationGate(crowi, { operationId: failedHolder });
+      await runAdminAuthorizationSweep(crowi, dispatcher(), { batchSize: 10 });
+      expect((await readPointerOperationGate(crowi)).operationId).toBeNull();
+
+      // A correlated finished holder keeps its gate and its markers, even with nothing left that O-6 would wait for.
+      await operations().updateOne(
+        { _id: install._id },
+        { $set: { 'progress.repairOperationId': newId(), 'progress.repairMode': 'maintenance', 'progress.strictDone': true } },
+      );
+      const held = await acquirePointerOperationGate(crowi, { operationId: install._id });
+      await runAdminAuthorizationSweep(crowi, dispatcher(), { batchSize: 10 });
+      expect((await readPointerOperationGate(crowi)).operationId).toEqual(install._id);
+      expect(await pages().countDocuments({ 'accessPolicyTransition.operationId': install._id })).toBe(2);
+      await pages().updateMany({ 'accessPolicyTransition.operationId': install._id }, { $set: { accessPolicyTransition: null } });
+      await runAdminAuthorizationSweep(crowi, dispatcher(), { batchSize: 10 });
+      expect((await readPointerOperationGate(crowi)).operationId).toEqual(install._id);
+      await releasePointerOperationGate(crowi, { operationId: install._id, epoch: held.kind === 'acquired' ? held.epoch : 0 });
+    });
   });
 });
