@@ -151,6 +151,85 @@ Activating an account and preparing that user's page (`/user/<username>`) are ha
 
 When a page already holds the user page's path and that user cannot read it, or it is a redirect, preparation stops with `HOME_PATH_OCCUPIED`. Fix the permissions or the path of the existing page, then retry. An existing page is never renamed automatically.
 
+### Repairing what the recovery listing reports
+
+The recovery listing (`GET /api/admin/access/recovery`, and "Access" in the admin screens) names broken or stuck authorization state by identifier only, and gives each row the actions that can be taken (`repairActions`). An action is a guide, not a permission. The repair itself runs with `crowi-admin access-repair` during a maintenance stop, with every api replica stopped. From the admin screens and over HTTP you can only read a repair's result and retry the audit and notification a repair still owes once its result is decided.
+
+A repair never reads page content as an administrator. It repairs policies, page permission pointers, transition markers, operations and what they left behind, and it never replaces the original content, revisions or permission settings on its own.
+
+| Command (`kind`) | Target | What it does |
+| --- | --- | --- |
+| `add-manager` | A policy without a manager, or without grant rows | Gives one active user or Role `manage`. Every existing binding, including suspended users and deactivated Roles, is kept |
+| `repoint-page` | An ordinary page with a broken pointer | Points the page again at the correct ancestor policy for where it is now. Pages in the trash and redirects are not targets |
+| `resume-operation` | An operation waiting for recovery, or expired | Resumes it with its own processing, exactly as it was accepted |
+| `repair-marker` | A marker an ended operation left | Removes the marker only when the operation's stored result proves the page's state |
+| `adopt-marker` | A marker whose operation is missing, unknown or does not match | Keeps the page's current values, points it at the correct ancestor policy and removes the marker |
+| `close-unproven-operation` | An operation whose outcome cannot be judged | Ends it as "earlier outcome unknown, never runs again". It invents neither a success nor a failure |
+| `reconcile-relations` | A user's membership and link-claim relation rows | Rebuilds the relation rows from the user's canonical state |
+
+#### Procedure
+
+1. Take a [backup](./backup).
+2. Stop every api replica, worker, other CLI writer and the orchestrator's automatic restarts.
+3. Confirm that no request to the database or the search engine is still in flight.
+4. Use a single CLI process of the same build, configuration and plugin set as the replicas, and inspect the target:
+
+   ```bash
+   echo '{ "command": { "kind": "repoint-page", "pageId": "<pageId>", "targetPolicyId": "<policyId>" } }' > repair.json
+   crowi-admin access-repair preview --request-file repair.json --actor-user-id <adminUserId>
+   ```
+
+   `preview` writes nothing. When it says `executable: false`, `code` is the reason. When `repoint-page` or `adopt-marker` answers `REPAIR_PREVIEW_STALE` together with `expected.canonicalTargetPolicyId`, the policy you named is not the page's correct ancestor now; preview again with that id as `targetPolicyId`.
+
+5. Write a request file with the `command`, `expected` and `confirmationDigest` the preview returned plus `"confirm": true`, and apply it with the stop confirmations. When `add-manager` returned `bindingConfirmationDigest` and `confirmationReason`, add them together with `"confirmDestructive": true`.
+
+   ```bash
+   crowi-admin access-repair apply --request-file apply.json --actor-user-id <adminUserId> \
+     --idempotency-key <key> --maintenance --confirm-quiesced
+   ```
+
+6. Check the result. Settle any marker, gate, page waiting to be created or held search work that remains with its own procedure.
+7. Start every replica with the same build and restore automatic restarts.
+8. For a repair left at `AUTHORIZATION_INVALIDATION_PENDING`, finish its notification with "Retry notifications" in the admin screens or `POST /api/admin/access/recovery/operations/<operationId>/resume` with the body `{}`.
+
+`--maintenance` and `--confirm-quiesced` are required every time for `apply` and for a `resume` that continues the repair itself; one without the other is refused. A `resume` with neither only retries notifications. Sending the same request with the same `--idempotency-key` continues the same repair; a different request under that key is refused.
+
+```bash
+crowi-admin access-repair resume --operation-id <operationId> --actor-user-id <adminUserId> --maintenance --confirm-quiesced
+```
+
+The CLI exits 0 when the repair is done (or the preview can run), 1 when it is pending, refused, needs a metadata restore or stopped, and 2 when the input is wrong. It prints identifiers and fixed codes only, never the request file or an error's text.
+
+#### Reading a result
+
+| Result | Meaning |
+| --- | --- |
+| `repaired` / `applied` | The repair was applied |
+| `repaired` / `applied-then-superseded` | The repair was applied and another change landed after it |
+| `repaired` / `never-applied` | The target operation was shown to have applied nothing, and was cleaned up |
+| `repaired` / `closed-unproven` | The target operation was ended with its earlier outcome unknown. Its earlier application is treated as neither a success nor a failure |
+| `repaired` / `relations-reconciled` | The relation rows were rebuilt |
+| `pending` / `AUTHORIZATION_INVALIDATION_PENDING` | The repair is decided and its notification is still owed. Retry after starting the replicas |
+| `pending` / `REPAIR_MAINTENANCE_REQUIRED` | The rest needs the CLI during a maintenance stop |
+| `pending` / `REPAIR_BUSY` | Something else holds the target. Run again after its lease expires |
+| `failed` / `REPAIR_INCOMPLETE` | The repair stopped. With `partial: true` it may already have changed something |
+
+Not every repair finishes within one restart. When the target operation's notification has to be sent after the restart, send it, stop again, and finish the same repair with `resume`.
+
+#### What to do for each row
+
+- `dangling-pointer`: `repoint-page`.
+- `head-without-rows` and `manager-less`: `add-manager`. When a snapshot with rows is broken (`SNAPSHOT_REPAIR_REQUIRED` in `healthIssues`), restore it from a backup first.
+- `stale-marker`: `adopt-marker` for a marker whose operation is missing, unknown or does not match; `repair-marker` for a marker of an ended operation; `resume-operation` for a marker of an operation waiting for recovery. A repair's own marker is continued with that repair's `resume`.
+- `expired-operation` and `recovery-required-operation`: `resume-operation`, or `close-unproven-operation` when the outcome cannot be judged. An operation whose markers were partly taken over with `adopt-marker` cannot be resumed; settle its remaining markers, then end it with `close-unproven-operation`.
+- `marker-value-diverged`: `resume-operation`, or `adopt-marker` when that cannot fix it.
+- `pending-creation`: resume or cancel it as described in "Pages waiting to be created" above.
+- `held-search-work`: `crowi-admin rebuild search-work --repair` as described in "The search work queue" above. Time alone never releases it.
+- `pointer-gate`: `resume-operation` for the operation holding the gate, or `repair-marker` when that operation has ended.
+- `malformed-marker-evidence`: the page's permission values cannot be read. Restore them from a backup, then check the listing again.
+
+Nothing in the application proves that everything is stopped. A replica left running, or database tooling run at the same time, can still write to the same target; that window is avoided by following the procedure.
+
 ### When it fails
 
 When a prerequisite does not hold or the previous stage is not enabled, the migration fails without writing anything. Fix the reason it reports and run the same ID again. Stages that already succeeded stay enabled; a re-run never changes them.

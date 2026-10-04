@@ -151,6 +151,85 @@ page-marker-producers が有効なとき、ページと下書きの作成は「�
 
 ユーザーページのパスに既にページがあり、そのユーザーが読めない、またはリダイレクトのページになっている場合は `HOME_PATH_OCCUPIED` で止まります。既存のページの権限かパスを整えてから再試行してください。既にあるページの名前を自動で変えることはありません。
 
+### 回復一覧の状態を修復する
+
+回復一覧 (`GET /api/admin/access/recovery`、管理画面の「アクセス」) は、壊れた・取り残された認可の状態を識別子だけで示し、各行に行える対処 (`repairActions`) を添えます。対処は案内であって実行の許可ではありません。修復そのものは、すべての api レプリカを止めた保守停止中に、`crowi-admin access-repair` で行います。管理画面と HTTP でできるのは、修復の結果の確認と、結果が決まった修復がまだ済ませていない監査と通知の再試行だけです。
+
+修復はページの本文を管理者として読むことはありません。直すのはポリシー・ページの権限の参照・遷移中の印・操作とその後始末で、元の本文・リビジョン・権限の設定を勝手に置き換えることもありません。
+
+| コマンド (`kind`) | 対象 | すること |
+| --- | --- | --- |
+| `add-manager` | 管理者のいないポリシー、行のないポリシー | 有効なユーザーまたはロールを 1 つ `manage` で加える。既存の設定 (停止したユーザーや無効化したロールを含む) はそのまま残す |
+| `repoint-page` | 壊れた参照を持つ通常のページ | ページを、今の場所で正しい祖先のポリシーへ参照し直す。ゴミ箱のページとリダイレクトは対象外 |
+| `resume-operation` | 回復待ち・期限切れの操作 | 受け付けた内容のまま、その操作の本来の処理で再開する |
+| `repair-marker` | 終了した操作が残した印 | 操作の保存された結果が証明する状態に限り、印を外す |
+| `adopt-marker` | 操作がない・不明・内容が合わない印 | ページの今の値を保ったまま、正しい祖先のポリシーへ参照し直して印を外す |
+| `close-unproven-operation` | 結果を判定できない操作 | 「以前の適用は不明、今後は実行しない」として終える。成功も失敗もでっち上げない |
+| `reconcile-relations` | ユーザーの所属・リンク取得の関係行 | ユーザーの正本の状態から関係行を作り直す |
+
+#### 手順
+
+1. [バックアップ](./backup)を取る。
+2. 全 api レプリカ・ワーカー・他の CLI の書き込み・オーケストレータによる自動再起動を止める。
+3. データベースと検索エンジンへ処理中のリクエストがなくなったことを確かめる。
+4. レプリカと同じビルド・同じ設定・同じ plugin 構成の CLI を 1 プロセスだけ使い、対象を確認する。
+
+   ```bash
+   echo '{ "command": { "kind": "repoint-page", "pageId": "<pageId>", "targetPolicyId": "<policyId>" } }' > repair.json
+   crowi-admin access-repair preview --request-file repair.json --actor-user-id <adminUserId>
+   ```
+
+   `preview` は何も書き込みません。`executable: false` のときは `code` が理由です。`repoint-page` と `adopt-marker` で `REPAIR_PREVIEW_STALE` とともに `expected.canonicalTargetPolicyId` が返ったときは、指定したポリシーがそのページの今の正しい祖先ではありません。その id を `targetPolicyId` にして preview し直します。
+
+5. preview が返した `command`・`expected`・`confirmationDigest` に `"confirm": true` を加えた要求ファイルを作り、停止の確認を付けて適用する。`add-manager` で `bindingConfirmationDigest` と `confirmationReason` が返ったときは、それらと `"confirmDestructive": true` も加えます。
+
+   ```bash
+   crowi-admin access-repair apply --request-file apply.json --actor-user-id <adminUserId> \
+     --idempotency-key <key> --maintenance --confirm-quiesced
+   ```
+
+6. 結果を確かめる。印・ゲート・作成待ち・保留中の検索作業が残っていれば、それぞれの専用の手順で片付ける。
+7. 同じビルドで全レプリカを起動し、自動再起動を戻す。
+8. 結果が `AUTHORIZATION_INVALIDATION_PENDING` のまま残った修復は、管理画面の「通知を再試行」、または `POST /api/admin/access/recovery/operations/<operationId>/resume` (本文は `{}`) で通知を済ませる。
+
+`--maintenance` と `--confirm-quiesced` は `apply` と、修復の本体を再開する `resume` で毎回必要です。片方だけでは受け付けません。どちらも付けない `resume` は、通知の再試行だけを行います。同じ `--idempotency-key` で同じ要求を送ると同じ修復を続け、違う要求を送ると拒否されます。
+
+```bash
+crowi-admin access-repair resume --operation-id <operationId> --actor-user-id <adminUserId> --maintenance --confirm-quiesced
+```
+
+CLI の終了コードは、0 が修復済み (または実行できる preview)、1 が保留・拒否・復元が必要・停止、2 が入力の誤りです。出力は識別子と固定のコードだけで、要求ファイルの中身やエラーの本文は出しません。
+
+#### 結果の読み方
+
+| 結果 | 意味 |
+| --- | --- |
+| `repaired` / `applied` | 修復を適用した |
+| `repaired` / `applied-then-superseded` | 修復を適用し、その後に別の変更が重なった |
+| `repaired` / `never-applied` | 対象の操作は何も適用していなかったと確かめて片付けた |
+| `repaired` / `closed-unproven` | 対象の操作を、以前の結果が不明のまま終えた。以前の適用を成功とも失敗とも扱わない |
+| `repaired` / `relations-reconciled` | 関係行を作り直した |
+| `pending` / `AUTHORIZATION_INVALIDATION_PENDING` | 修復は決まり、通知が残っている。起動後に再試行する |
+| `pending` / `REPAIR_MAINTENANCE_REQUIRED` | 続きには保守停止中の CLI が必要 |
+| `pending` / `REPAIR_BUSY` | 別の処理が対象を使っている。期限が切れてから再実行する |
+| `failed` / `REPAIR_INCOMPLETE` | 修復は止まった。`partial: true` なら、すでに一部を変更している可能性がある |
+
+1 回の再起動ですべての修復が終わるとは限りません。対象の操作の通知が再起動後に必要なときは、通知を済ませた後にもう一度停止し、同じ修復を `resume` で終えます。
+
+#### 一覧の行ごとの対処
+
+- `dangling-pointer`: `repoint-page`。
+- `head-without-rows`・`manager-less`: `add-manager`。行のあるスナップショットが壊れている (`healthIssues` で `SNAPSHOT_REPAIR_REQUIRED`) ときは、バックアップから復元してから行う。
+- `stale-marker`: 操作がない・不明・内容が合わない印は `adopt-marker`、終了した操作の印は `repair-marker`、回復待ちの操作の印は `resume-operation`。修復自身の印は、その修復の `resume` で続ける。
+- `expired-operation`・`recovery-required-operation`: `resume-operation`、判定できなければ `close-unproven-operation`。一部の印を `adopt-marker` で引き取った操作は、再開できず、残りの印を片付けてから `close-unproven-operation` で終える。
+- `marker-value-diverged`: `resume-operation`。直せないときは `adopt-marker`。
+- `pending-creation`: 上の「作成待ちのページ」の再開・取り消し。
+- `held-search-work`: 上の「検索の作業キュー」の `crowi-admin rebuild search-work --repair`。時間が経っても解放されません。
+- `pointer-gate`: ゲートを持つ操作の `resume-operation`、終了した操作なら `repair-marker`。
+- `malformed-marker-evidence`: ページの権限に関わる値を読めません。バックアップから復元してから、改めて一覧を確認します。
+
+停止をアプリケーションの側で証明する仕組みはありません。止め忘れたレプリカや、同時に動かしたデータベースのツールが同じ対象へ書き込む余地は、運用の手順で避けるものとして残ります。
+
 ### 失敗したとき
 
 前提がそろっていない、または前の段階が無効のときは、何も書き込まずに失敗します。表示された理由を解消して、同じ ID で再実行してください。成功済みの段階はそのまま維持され、再実行で変わることはありません。
