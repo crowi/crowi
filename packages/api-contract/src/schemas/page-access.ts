@@ -1,0 +1,140 @@
+import { z } from '@hono/zod-openapi';
+import { DestructiveReasonSchema, PageAccessBindingSchema, UpdateRootPolicyRequestSchema } from './admin/access';
+import { ADMIN_AUTHORIZATION_ERROR_CODES, AdminRoleErrorSchema, ConfirmationDigestSchema, PagePermissionLevelSchema } from './admin/roles';
+
+/**
+ * Wire shapes of a Page's access policy (`/pages/{pageId}/access/*`): the summary every reader may see, the
+ * policy a manager edits, and the requests that set or remove the Page's own policy. Ids and revisions are
+ * lowercase ObjectId hex. Nothing here names a principal's display name or email, and an ancestor is named only
+ * by a path the caller may read (`path: null` otherwise), never by its id.
+ */
+
+const ObjectIdHexSchema = z.string().regex(/^[0-9a-f]{24}$/);
+
+/** Where a Page inherits its policy from: the root scope (`path: null`) or an ancestor anchor whose path is shown only when readable. */
+export const PageAccessInheritedFromSchema = z.object({
+  kind: z.enum(['root', 'page']),
+  path: z.string().nullable(),
+});
+export type PageAccessInheritedFrom = z.infer<typeof PageAccessInheritedFromSchema>;
+
+/**
+ * What the caller may know about a Page's access. Under legacy authority every RBAC field is `null`: the legacy
+ * visibility applies and nothing of the policy is evaluated or shown.
+ */
+export const PageAccessSummarySchema = z.discriminatedUnion('authorityMode', [
+  z.object({
+    authorityMode: z.literal('model'),
+    effectiveLevel: PagePermissionLevelSchema,
+    canManage: z.boolean(),
+    policyState: z.enum(['explicit', 'inherited']),
+    inheritedFrom: PageAccessInheritedFromSchema.nullable(),
+    linkClaimantEnabled: z.boolean(),
+  }),
+  z.object({
+    authorityMode: z.literal('legacy'),
+    effectiveLevel: z.null(),
+    canManage: z.literal(false),
+    policyState: z.null(),
+    inheritedFrom: z.null(),
+    linkClaimantEnabled: z.null(),
+  }),
+]);
+export type PageAccessSummary = z.infer<typeof PageAccessSummarySchema>;
+
+/** The effective policy a request compares against: the id and head revision of the policy the Page inherits right now. */
+export const PageAccessInheritedSourceSchema = z.object({
+  policyId: ObjectIdHexSchema,
+  headRevision: ObjectIdHexSchema,
+});
+export type PageAccessInheritedSource = z.infer<typeof PageAccessInheritedSourceSchema>;
+
+/** The policy a removal would land on, captured with the Page's own policy ignored. */
+export const PageAccessInheritedPolicySchema = z.object({
+  policyId: ObjectIdHexSchema,
+  headRevision: ObjectIdHexSchema,
+  authorizationEpoch: z.number().int(),
+  inheritedFrom: PageAccessInheritedFromSchema,
+  bindings: z.array(PageAccessBindingSchema),
+});
+export type PageAccessInheritedPolicy = z.infer<typeof PageAccessInheritedPolicySchema>;
+
+/**
+ * The policy in effect for a Page, as a manager reads it. `policyId` / `headRevision` / `bindings` are the
+ * captured head; for an inherited Page they are the inherited policy's, so a first own policy starts from them.
+ * `expectedRevision` is the own head revision of an explicit Page and `null` for an inherited one;
+ * `inheritedPolicy` is the removal target of an explicit Page and `null` for an inherited one.
+ */
+export const PageAccessPolicySchema = z.object({
+  policyState: z.enum(['explicit', 'inherited']),
+  policyId: ObjectIdHexSchema,
+  headRevision: ObjectIdHexSchema,
+  authorizationEpoch: z.number().int(),
+  bindings: z.array(PageAccessBindingSchema),
+  everyoneRoleId: ObjectIdHexSchema,
+  expectedRevision: ObjectIdHexSchema.nullable(),
+  inheritedPolicy: PageAccessInheritedPolicySchema.nullable(),
+});
+export type PageAccessPolicy = z.infer<typeof PageAccessPolicySchema>;
+
+const confirmationFields = {
+  confirmDestructive: z.boolean().optional(),
+  confirmationDigest: ConfirmationDigestSchema.optional(),
+  confirmationReason: DestructiveReasonSchema.optional(),
+};
+
+/**
+ * Set the Page's own policy. With `expectedRevision: null` the Page is inherited now and the request carries the
+ * source it inherits from; with a revision the Page's own policy is replaced over that revision. The bindings
+ * are passed through as written — their meaning is validated by the server, and errors come back by index.
+ */
+export const ReplacePageAccessPolicyRequestSchema = z.union([
+  z
+    .object({
+      expectedRevision: z.null(),
+      expectedInheritedSource: PageAccessInheritedSourceSchema,
+      bindings: UpdateRootPolicyRequestSchema.shape.bindings,
+      ...confirmationFields,
+    })
+    .strict(),
+  z
+    .object({
+      expectedRevision: ObjectIdHexSchema,
+      bindings: UpdateRootPolicyRequestSchema.shape.bindings,
+      ...confirmationFields,
+    })
+    .strict(),
+]);
+export type ReplacePageAccessPolicyRequest = z.infer<typeof ReplacePageAccessPolicyRequestSchema>;
+
+/** Remove the Page's own policy over its revision, onto the inherited source the caller reviewed. */
+export const RemovePageAccessPolicyRequestSchema = z
+  .object({
+    expectedRevision: ObjectIdHexSchema,
+    expectedInheritedSource: PageAccessInheritedSourceSchema,
+    ...confirmationFields,
+  })
+  .strict();
+export type RemovePageAccessPolicyRequest = z.infer<typeof RemovePageAccessPolicyRequestSchema>;
+
+/** The operation's own result: for a PUT the Page's own policy, for a DELETE the inherited one it now uses. */
+export const PageAccessMutationResultSchema = z.object({
+  operationId: ObjectIdHexSchema,
+  outcome: z.enum(['applied', 'applied-then-superseded']),
+  action: z.enum(['put', 'delete']),
+  policyId: ObjectIdHexSchema,
+  policyRevision: ObjectIdHexSchema,
+});
+export type PageAccessMutationResult = z.infer<typeof PageAccessMutationResultSchema>;
+
+export const PAGE_ACCESS_ERROR_CODES = [...ADMIN_AUTHORIZATION_ERROR_CODES, 'POLICY_MODEL_REQUIRED'] as const;
+
+/**
+ * A refusal of a policy read or write, in the admin authorization envelope. `POLICY_MODEL_REQUIRED` means the
+ * deployment still runs legacy authority. A first destructive-confirmation refusal carries `details.digest` and
+ * `details.reason`; a replayed refusal carries its code only.
+ */
+export const PageAccessErrorSchema = z.object({
+  error: AdminRoleErrorSchema.shape.error.extend({ code: z.enum(PAGE_ACCESS_ERROR_CODES) }),
+});
+export type PageAccessError = z.infer<typeof PageAccessErrorSchema>;

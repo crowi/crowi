@@ -102,6 +102,7 @@ import { oauthRoutes } from './contracts/oauth';
 import { oauthSessionRoutes } from './contracts/oauth-session';
 import { notificationRoutes } from './contracts/notification';
 import { artifactRoutes } from './contracts/artifact';
+import { pageAccessRoutes } from './contracts/page-access';
 import { pageCollabRoutes } from './contracts/page-collab';
 import { pageRoutes } from './contracts/page';
 import { pagePreviewRoutes } from './contracts/page-preview';
@@ -676,6 +677,7 @@ const appAuthMeUserChain = new OpenAPIHono()
         canSelfRegister: true,
         rendererStylesheets: [],
         artifactDelivery: { enabled: false, origin: null },
+        authorityMode: 'legacy',
       } satisfies AppInfoResponse,
       200,
     ),
@@ -979,6 +981,36 @@ const adminAuthorizationContractApp = new OpenAPIHono()
   .openapi(adminAccessRoutes.resumeAdminPageCreationRoute, (c) => c.json({ outcome: 'created' as const, pageId: '' }, 200))
   .openapi(adminAccessRoutes.cancelAdminPageCreationRoute, (c) => c.json({ outcome: 'cancelled' as const, pageId: '' }, 200));
 
+/**
+ * A Page's access policy (RFC-0026): the summary, the policy read and its two writes — on their own chain
+ * (TS2589 mitigation, see the file header).
+ */
+const stubPageAccessResult = { operationId: '', outcome: 'applied' as const, action: 'put' as const, policyId: '', policyRevision: '' };
+const pageAccessContractApp = new OpenAPIHono()
+  .openapi(pageAccessRoutes.getPageAccessSummaryRoute, (c) =>
+    c.json(
+      { authorityMode: 'legacy' as const, effectiveLevel: null, canManage: false as const, policyState: null, inheritedFrom: null, linkClaimantEnabled: null },
+      200,
+    ),
+  )
+  .openapi(pageAccessRoutes.getPageAccessPolicyRoute, (c) =>
+    c.json(
+      {
+        policyState: 'inherited' as const,
+        policyId: '',
+        headRevision: '',
+        authorizationEpoch: 0,
+        bindings: [],
+        everyoneRoleId: '',
+        expectedRevision: null,
+        inheritedPolicy: null,
+      },
+      200,
+    ),
+  )
+  .openapi(pageAccessRoutes.replacePageAccessPolicyRoute, (c) => c.json(stubPageAccessResult, 200))
+  .openapi(pageAccessRoutes.removePageAccessPolicyRoute, (c) => c.json({ ...stubPageAccessResult, action: 'delete' as const }, 200));
+
 const adminPageDeletionContractApp = new OpenAPIHono()
   .openapi(adminPageDeletionRoutes.listPageDeletionsRoute, (c) => c.json({ records: [] }, 200))
   .openapi(adminPageDeletionRoutes.getPageDeletionsByPathRoute, (c) => c.json({ records: [] }, 200))
@@ -1054,6 +1086,7 @@ export type LateContractApp = typeof lateContractApp;
 export type AdminSettingsContractApp = typeof adminSettingsContractApp;
 export type AdminUsersPluginsContractApp = typeof adminUsersPluginsContractApp;
 export type AdminPageDeletionContractApp = typeof adminPageDeletionContractApp;
+export type PageAccessContractApp = typeof pageAccessContractApp;
 export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp;
 export type OAuthContractApp = typeof oauthContractApp;
 export type FederatedAuthContractApp = typeof federatedAuthContractApp;
@@ -1096,6 +1129,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<AdminSettingsContractApp>> &
   ReturnType<typeof hc<AdminUsersPluginsContractApp>> &
   ReturnType<typeof hc<AdminPageDeletionContractApp>> &
+  ReturnType<typeof hc<PageAccessContractApp>> &
   ReturnType<typeof hc<AdminAuthorizationContractApp>> &
   ReturnType<typeof hc<OAuthContractApp>> &
   ReturnType<typeof hc<FederatedAuthContractApp>> &

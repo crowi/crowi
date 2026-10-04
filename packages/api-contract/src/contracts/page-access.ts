@@ -1,0 +1,128 @@
+/**
+ * `page.access` — a Page's access policy: the summary any reader may see, the policy a manager edits, and the
+ * requests that set or remove the Page's own policy.
+ *
+ * Auth: these routes ride on the `/pages/*` JWT apply the revision handler installs. The summary and the policy
+ * read need `pages:read`, the writes `pages:write`. Reading the policy and both writes answer
+ * `409 POLICY_MODEL_REQUIRED` while the deployment runs legacy authority. A write needs an `Idempotency-Key`; a
+ * resend with the same key answers from the operation it already started.
+ */
+import { createRoute, z } from '@hono/zod-openapi';
+
+import { AdminAuthorizationPendingSchema, AdminIdempotencyHeaderSchema } from '../schemas/admin/roles';
+import { AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../schemas/common';
+import { InsufficientScopeErrorSchema } from '../schemas/oauth';
+import { PageNotFoundErrorSchema, PageNotGrantedErrorSchema } from '../schemas/page';
+import {
+  PageAccessErrorSchema,
+  PageAccessMutationResultSchema,
+  PageAccessPolicySchema,
+  PageAccessSummarySchema,
+  RemovePageAccessPolicyRequestSchema,
+  ReplacePageAccessPolicyRequestSchema,
+} from '../schemas/page-access';
+
+const json = <T>(schema: T) => ({ 'application/json': { schema } });
+
+const PageAccessParamSchema = z.object({ pageId: z.string().regex(/^[0-9a-f]{24}$/) });
+
+const readResponses = {
+  400: { description: 'VALIDATION_ERROR (page id)', content: json(PageAccessErrorSchema) },
+  401: { description: 'Authentication required', content: json(AuthenticationRequiredErrorSchema) },
+  404: {
+    description: 'PAGE_NOT_FOUND: missing, a redirect, not readable, in transition, or its policy cannot be verified',
+    content: json(PageNotFoundErrorSchema),
+  },
+  500: { description: 'Internal server error', content: json(InternalServerErrorSchema) },
+} as const;
+
+const writeResponses = {
+  202: { description: 'Accepted and not finished yet; resend with the same key to learn how it ended', content: json(AdminAuthorizationPendingSchema) },
+  400: { description: 'VALIDATION_ERROR (request shape, idempotency key, binding index / code)', content: json(PageAccessErrorSchema) },
+  401: { description: 'Authentication required', content: json(AuthenticationRequiredErrorSchema) },
+  403: {
+    description: 'PAGE_NOT_GRANTED (the caller may read the Page but not manage it) / INSUFFICIENT_SCOPE',
+    content: json(z.union([PageNotGrantedErrorSchema, InsufficientScopeErrorSchema])),
+  },
+  404: { description: 'PAGE_NOT_FOUND: missing, a redirect, not readable or in transition', content: json(PageNotFoundErrorSchema) },
+  409: {
+    description:
+      'POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only',
+    content: json(PageAccessErrorSchema),
+  },
+  500: { description: 'Internal server error', content: json(InternalServerErrorSchema) },
+} as const;
+
+export const getPageAccessSummaryRoute = createRoute({
+  method: 'get',
+  path: '/pages/{pageId}/access/summary',
+  tags: ['page.access'],
+  security: [{ bearerAuth: [] }],
+  summary: "The caller's level on a Page, whether it has its own policy, and where it inherits from",
+  request: { params: PageAccessParamSchema },
+  responses: {
+    200: { description: 'The summary; every RBAC field is null under legacy authority', content: json(PageAccessSummarySchema) },
+    403: { description: 'INSUFFICIENT_SCOPE', content: json(InsufficientScopeErrorSchema) },
+    409: { description: 'POLICY_REVISION_STALE: the policy changed while it was read', content: json(PageAccessErrorSchema) },
+    ...readResponses,
+  },
+});
+
+export const getPageAccessPolicyRoute = createRoute({
+  method: 'get',
+  path: '/pages/{pageId}/access/policy',
+  tags: ['page.access'],
+  security: [{ bearerAuth: [] }],
+  summary: 'The policy in effect for a Page and, for its own policy, the policy a removal would land on',
+  request: { params: PageAccessParamSchema },
+  responses: {
+    200: { description: 'The captured policy', content: json(PageAccessPolicySchema) },
+    403: {
+      description: 'PAGE_NOT_GRANTED (readable, not manageable) / INSUFFICIENT_SCOPE',
+      content: json(z.union([PageNotGrantedErrorSchema, InsufficientScopeErrorSchema])),
+    },
+    409: { description: 'POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE', content: json(PageAccessErrorSchema) },
+    ...readResponses,
+  },
+});
+
+export const replacePageAccessPolicyRoute = createRoute({
+  method: 'put',
+  path: '/pages/{pageId}/access/policy',
+  tags: ['page.access'],
+  security: [{ bearerAuth: [] }],
+  summary: "Install, reinstall or replace the Page's own policy over the state the caller read",
+  request: {
+    params: PageAccessParamSchema,
+    headers: AdminIdempotencyHeaderSchema,
+    body: { content: json(ReplacePageAccessPolicyRequestSchema), required: true },
+  },
+  responses: {
+    200: { description: "The operation's own result", content: json(PageAccessMutationResultSchema) },
+    ...writeResponses,
+  },
+});
+
+export const removePageAccessPolicyRoute = createRoute({
+  method: 'delete',
+  path: '/pages/{pageId}/access/policy',
+  tags: ['page.access'],
+  security: [{ bearerAuth: [] }],
+  summary: "Remove the Page's own policy onto the inherited policy the caller reviewed",
+  request: {
+    params: PageAccessParamSchema,
+    headers: AdminIdempotencyHeaderSchema,
+    body: { content: json(RemovePageAccessPolicyRequestSchema), required: true },
+  },
+  responses: {
+    200: { description: "The operation's own result: the inherited policy the Page now uses", content: json(PageAccessMutationResultSchema) },
+    ...writeResponses,
+  },
+});
+
+export const pageAccessRoutes = {
+  getPageAccessSummaryRoute,
+  getPageAccessPolicyRoute,
+  replacePageAccessPolicyRoute,
+  removePageAccessPolicyRoute,
+};

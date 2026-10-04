@@ -65,6 +65,7 @@ import {
   oauthSessionRoutes,
   oauthRoutes,
   notificationRoutes,
+  pageAccessRoutes,
   pageCollabRoutes,
   pagePreviewRoutes,
   pageRoutes,
@@ -85,6 +86,12 @@ import {
   AdminRoleWriteResultSchema,
   AdminRootPolicyResultSchema,
   AuthorizationAuditEventSchema,
+  PageAccessErrorSchema,
+  PageAccessMutationResultSchema,
+  PageAccessPolicySchema,
+  PageAccessSummarySchema,
+  RemovePageAccessPolicyRequestSchema,
+  ReplacePageAccessPolicyRequestSchema,
   AuthorizationSweepCursorSchema,
   AuthorizationSweepWireSchema,
   RecoveryReportSchema,
@@ -347,6 +354,14 @@ const schemas = [
   ['SweepRequest', SweepRequestSchema],
   ['AuthorizationSweepCursor', AuthorizationSweepCursorSchema],
   ['AuthorizationSweep', AuthorizationSweepWireSchema],
+
+  // page access policy (RFC-0026)
+  ['PageAccessSummary', PageAccessSummarySchema],
+  ['PageAccessPolicy', PageAccessPolicySchema],
+  ['ReplacePageAccessPolicyRequest', ReplacePageAccessPolicyRequestSchema],
+  ['RemovePageAccessPolicyRequest', RemovePageAccessPolicyRequestSchema],
+  ['PageAccessMutationResult', PageAccessMutationResultSchema],
+  ['PageAccessError', PageAccessErrorSchema],
 ] as const;
 
 for (const [name, schema] of schemas) {
@@ -399,6 +414,8 @@ const routeGroups = [
   // -> pageCollab -> presence -> notification — see
   // `packages/api/src/hono/index.ts:buildHonoApp`).
   pageRoutes,
+  // A Page's access policy, registered between page and page-preview to mirror the buildHonoApp chain.
+  pageAccessRoutes,
   pagePreviewRoutes,
   // Artifact URL minting route, registered after page-preview.
   artifactRoutes,

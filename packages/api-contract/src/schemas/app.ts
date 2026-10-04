@@ -80,5 +80,10 @@ export const AppInfoResponseSchema = z.object({
   canSelfRegister: z.boolean(),
   rendererStylesheets: z.array(z.string()),
   artifactDelivery: z.object({ enabled: z.boolean(), origin: z.string().nullable() }),
+  /**
+   * The page authorization authority this server decides with: `legacy` (the visibility grant) until the
+   * operator-run cutover, `model` (access policies) after it. The web shows the policy editor only under `model`.
+   */
+  authorityMode: z.enum(['legacy', 'model']),
 });
 export type AppInfoResponse = z.infer<typeof AppInfoResponseSchema>;
