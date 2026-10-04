@@ -5,6 +5,7 @@ import { CliError, EXIT } from '../lib/http';
 import { info, render } from '../lib/output';
 import { normalisePath } from '../lib/page-ref';
 import { fetchCurrentPage, isRevisionConflict, postPage, putPage } from '../lib/page-write';
+import { reportCreateOutcome } from './create';
 import { requireProfile } from './_shared';
 
 /**
@@ -59,8 +60,8 @@ export function registerEdit(program: Command): void {
         if (edited.trim() === '') {
           throw new CliError('empty body — page not created', { exitCode: EXIT.INVALID });
         }
-        const result = await postPage(profile, { path: normalisePath(path), body: edited });
-        render({ path: result.path, pageId: result.pageId, revisionId: result.revisionId }, () => `Created ${result.path ?? normalisePath(path)}`, globals);
+        // A pending creation keeps the staged body on the server: resuming it never reopens the editor or resends it.
+        reportCreateOutcome(await postPage(profile, { path: normalisePath(path), body: edited }), normalisePath(path), globals);
         return;
       }
 
