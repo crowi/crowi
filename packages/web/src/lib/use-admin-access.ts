@@ -13,6 +13,7 @@ import type {
   ListRoleExternalKeysResponse,
   ListRoleMembersResponse,
   ListRolesResponse,
+  RecoveryRepairResult,
   RecoveryReport,
   RoleUsageResponse,
   RootPolicy,
@@ -45,6 +46,7 @@ export const adminAccessKeys = {
   rootPolicy: () => [...adminAccessKeys.all, 'root-policy'] as const,
   audit: (after?: string, roleId?: string) => [...adminAccessKeys.all, 'audit', after ?? '', roleId ?? ''] as const,
   recovery: () => [...adminAccessKeys.all, 'recovery'] as const,
+  repair: (operationId: string) => [...adminAccessKeys.all, 'repair', operationId] as const,
 };
 
 /** A fresh idempotency key for a new request. */
@@ -199,6 +201,44 @@ export function useAdminRecovery() {
   return useQuery({
     queryKey: adminAccessKeys.recovery(),
     queryFn: async () => readOrThrow<RecoveryReport>(await apiClient.admin.access.recovery.$get()),
+  });
+}
+
+/**
+ * A recovery repair's stored result by its operation id. 202 is a result too — the repair is pending, with its code —
+ * so both are data, never an error. Repairs themselves run only from the maintenance CLI.
+ */
+async function readRepairResult(response: WireResponse): Promise<RecoveryRepairResult> {
+  const body = await readJson(response);
+  if (response.status === 200 || response.status === 202) return body as unknown as RecoveryRepairResult;
+  const error = (body.error ?? {}) as { code?: string; message?: string };
+  throw new AdminAccessReadError(error.code, error.message ?? `Request failed (${response.status})`);
+}
+
+export function useRecoveryRepairResult(operationId: string | null) {
+  return useQuery({
+    queryKey: adminAccessKeys.repair(operationId ?? ''),
+    enabled: operationId !== null,
+    queryFn: async () =>
+      readRepairResult(await apiClient.admin.access.recovery.operations[':operationId'].$get({ param: { operationId: operationId as string } })),
+  });
+}
+
+/**
+ * Retry the audit and invalidation a repair still owes for the result it already stored. The body is always the empty
+ * object: no command, mode or confirmation is ever sent from here. The listing, the audit and the repair's own result
+ * are re-read afterwards, whether it finished or is still pending.
+ */
+export function useResumeRecoveryRepair() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (operationId: string) =>
+      readRepairResult(await apiClient.admin.access.recovery.operations[':operationId'].resume.$post({ param: { operationId }, json: {} })),
+    onSuccess: (result, operationId) => {
+      client.setQueryData(adminAccessKeys.repair(operationId), result);
+      void client.invalidateQueries({ queryKey: adminAccessKeys.recovery() });
+      void client.invalidateQueries({ queryKey: adminAccessKeys.audit() });
+    },
   });
 }
 

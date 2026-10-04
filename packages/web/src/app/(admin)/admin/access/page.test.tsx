@@ -9,6 +9,8 @@ const api = vi.hoisted(() => ({
   auditGet: vi.fn(),
   recoveryGet: vi.fn(),
   sweepPost: vi.fn(),
+  repairGet: vi.fn(),
+  repairResume: vi.fn(),
   calls: [] as string[],
 }));
 
@@ -18,7 +20,11 @@ vi.mock('@/lib/api-client', () => ({
       access: {
         'root-policy': { $get: api.rootGet, $put: api.rootPut },
         audit: { $get: api.auditGet },
-        recovery: { $get: api.recoveryGet, sweep: { $post: api.sweepPost } },
+        recovery: {
+          $get: api.recoveryGet,
+          sweep: { $post: api.sweepPost },
+          operations: { ':operationId': { $get: api.repairGet, resume: { $post: api.repairResume } } },
+        },
       },
     },
   },
@@ -30,8 +36,11 @@ import AdminAccessPage from './page';
 const respond = (status: number, body: unknown) => Promise.resolve({ status, json: async () => body });
 const EVERYONE = 'eeeeeeeeeeeeeeeeeeeeeeee';
 const OWNER = 'feature-rbac-phase5-recovery-repair';
-const category = (items: Record<string, unknown>[] = []) => ({
-  items: items.map((item) => ({ ...item, repairOwner: OWNER, repairAvailable: false })),
+const category = (
+  items: Record<string, unknown>[] = [],
+  repairActions: Record<string, unknown>[] = [{ kind: 'add-manager', mode: 'maintenance', available: true }],
+) => ({
+  items: items.map((item) => ({ ...item, repairOwner: OWNER, repairAvailable: repairActions.some((action) => action.available), repairActions })),
   total: items.length,
   truncated: false,
 });
@@ -53,7 +62,7 @@ const putBody = (index: number) => (api.rootPut.mock.calls[index][0] as { json: 
 const status = () => screen.getByTestId('admin-operation-status');
 
 beforeEach(() => {
-  for (const fn of [api.rootGet, api.rootPut, api.auditGet, api.recoveryGet, api.sweepPost]) fn.mockReset();
+  for (const fn of [api.rootGet, api.rootPut, api.auditGet, api.recoveryGet, api.sweepPost, api.repairGet, api.repairResume]) fn.mockReset();
   api.calls.length = 0;
   revision = '1'.repeat(24);
   api.rootGet.mockImplementation(() => {
@@ -80,6 +89,7 @@ beforeEach(() => {
         'pending-creation': category(),
         'held-search-work': category(),
         'pointer-gate': category(),
+        'malformed-marker-evidence': category(),
       },
       healthIssues: category([{ policyId: 'c'.repeat(24), headRevision: null, code: 'null-head' }]),
     }),
@@ -221,5 +231,70 @@ describe('AdminAccessPage', () => {
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_succeeded']()));
     expect(putBody(3)).toMatchObject({ confirmDestructive: true, confirmationDigest: 'd'.repeat(64), confirmationReason: 'root-everyone-lowered' });
     expect(new Set([putKey(0), putKey(2), putKey(3)]).size).toBe(3);
+  });
+
+  describe('一覧→CLI案内→202/ID維持→義務再試行→保存結果、closed-unproven/partial文言、修復form無し/本文GET無し', () => {
+    const REPAIR = 'r'.repeat(24);
+    const PAGE = '9'.repeat(24);
+
+    it("guides each row to its maintenance command, retries only a stored repair's notifications, and keeps the id until its result is final", async () => {
+      api.recoveryGet.mockImplementation(() =>
+        respond(200, {
+          categories: {
+            'dangling-pointer': category([{ pageId: PAGE, policyId: 'a'.repeat(24) }], [{ kind: 'repoint-page', mode: 'maintenance', available: true }]),
+            'head-without-rows': category(),
+            'manager-less': category(),
+            'stale-marker': category(),
+            'expired-operation': category(
+              [{ operationId: REPAIR, kind: 'recovery-repair', code: 'lease-expired' }],
+              [
+                { kind: 'resume-repair', mode: 'maintenance', available: true, repairOperationId: REPAIR },
+                { kind: 'retry-obligations', mode: 'online', available: true, repairOperationId: REPAIR },
+              ],
+            ),
+            'marker-value-diverged': category(),
+            'recovery-required-operation': category(),
+            'pending-creation': category(),
+            'held-search-work': category(),
+            'pointer-gate': category(),
+            'malformed-marker-evidence': category([{ pageId: PAGE, code: 'RESTORE_METADATA_REQUIRED' }], []),
+          },
+          healthIssues: category(),
+        }),
+      );
+      renderPage();
+      const dangling = await screen.findByRole('region', { name: m['admin.access.category_dangling_pointer']() });
+      expect(dangling).toHaveTextContent('crowi-admin access-repair preview');
+      expect(screen.getByRole('region', { name: m['admin.access.category_malformed_marker_evidence']() })).toHaveTextContent(
+        m['admin.access.repair_restore_metadata'](),
+      );
+      const expired = screen.getByRole('region', { name: m['admin.access.category_expired_operation']() });
+      expect(expired).toHaveTextContent(`crowi-admin access-repair resume --operation-id ${REPAIR} --maintenance --confirm-quiesced`);
+
+      // The retry posts the empty body for this id: 202 keeps the id and says the maintenance run is needed.
+      api.repairResume.mockImplementationOnce(() => respond(202, { operationId: REPAIR, outcome: 'pending', code: 'REPAIR_MAINTENANCE_REQUIRED' }));
+      fireEvent.click(within(expired).getByRole('button', { name: m['admin.access.repair_retry']() }));
+      await waitFor(() => expect(within(expired).getByTestId('repair-result')).toHaveTextContent(m['admin.access.repair_result_maintenance']()));
+      expect(api.repairResume).toHaveBeenCalledWith({ param: { operationId: REPAIR }, json: {} });
+      expect(within(expired).getByTestId('repair-result')).toHaveTextContent(REPAIR);
+
+      // Once the notifications are accepted, the stored result: closed as unproven says the earlier outcome is unknown.
+      api.repairResume.mockImplementationOnce(() =>
+        respond(200, { operationId: REPAIR, outcome: 'repaired', resolution: 'closed-unproven', targetOperationId: 'x'.repeat(24) }),
+      );
+      fireEvent.click(within(expired).getByRole('button', { name: m['admin.access.repair_retry']() }));
+      await waitFor(() => expect(within(expired).getByTestId('repair-result')).toHaveTextContent(m['admin.access.repair_result_closed_unproven']()));
+
+      // A stopped repair that may have changed something says so.
+      api.repairResume.mockImplementationOnce(() => respond(200, { operationId: REPAIR, outcome: 'failed', code: 'REPAIR_INCOMPLETE', partial: true }));
+      fireEvent.click(within(expired).getByRole('button', { name: m['admin.access.repair_retry']() }));
+      await waitFor(() => expect(within(expired).getByTestId('repair-result')).toHaveTextContent(m['admin.access.repair_result_failed_partial']()));
+
+      // No repair form, no command sent from the page, and nothing read about a Page beyond the listing.
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.queryAllByLabelText(/target|pointer|manager/i)).toEqual([]);
+      for (const call of api.repairResume.mock.calls) expect((call[0] as { json: unknown }).json).toEqual({});
+      expect(api.repairGet).not.toHaveBeenCalled();
+    });
   });
 });

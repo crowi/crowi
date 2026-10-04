@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { AuthorizationSweepReport, DestructiveReason, RecoveryReport, RootPolicy } from '@crowi/api-contract';
+import type { AuthorizationSweepReport, DestructiveReason, RecoveryAction, RecoveryRepairResult, RecoveryReport, RootPolicy } from '@crowi/api-contract';
 import { AdminOperationPanel } from '@/components/admin/admin-operation-status';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -17,6 +17,8 @@ import {
   useAdminRecovery,
   useAdminRootPolicy,
   useAdminSweep,
+  useRecoveryRepairResult,
+  useResumeRecoveryRepair,
 } from '@/lib/use-admin-access';
 import { m } from '@paraglide/messages.js';
 
@@ -32,7 +34,8 @@ const PRINCIPAL_TYPES = ['role', 'user', 'linkClaimant'] as const;
  * /admin/access
  *
  * The root policy, the administrators' audit trail, and the recovery listing with the explicit sweep. The
- * listing only names what is broken and which work owns its repair; no repair is offered here.
+ * listing names what is broken by identifier and what can be done about it; repairs run only from the
+ * maintenance CLI, so this page shows the command to run and retries only the notifications a repair still owes.
  */
 export default function AdminAccessPage() {
   return (
@@ -289,13 +292,97 @@ const CATEGORY_LABELS: Record<keyof RecoveryReport['categories'], () => string> 
   'pending-creation': () => m['admin.access.category_pending_creation'](),
   'held-search-work': () => m['admin.access.category_held_search_work'](),
   'pointer-gate': () => m['admin.access.category_pointer_gate'](),
+  'malformed-marker-evidence': () => m['admin.access.category_malformed_marker_evidence'](),
 };
 
 const describeRow = (row: Record<string, unknown>): string =>
   Object.entries(row)
-    .filter(([key]) => key !== 'repairOwner' && key !== 'repairAvailable')
+    .filter(([key]) => key !== 'repairOwner' && key !== 'repairAvailable' && key !== 'repairActions')
     .map(([key, value]) => `${key}: ${value ?? '-'}`)
     .join(' · ');
+
+/** The maintenance CLI line that runs one action on one row: identifiers only, to be run while every API server is stopped. */
+function cliCommandOf(action: RecoveryAction): string {
+  if (action.kind === 'resume-repair')
+    return `crowi-admin access-repair resume --operation-id ${action.repairOperationId ?? '<id>'} --maintenance --confirm-quiesced`;
+  if (action.kind === 'search-work-repair') return 'crowi-admin rebuild search-work --repair --drained';
+  return `crowi-admin access-repair preview --request-file <${action.kind}.json>`;
+}
+
+/** What a stored repair result says, in words: never a success unless it repaired, and a stop that may have changed something says so. */
+function RepairResultText({ result }: { result: RecoveryRepairResult }) {
+  if (result.outcome === 'repaired') {
+    return (
+      <span>
+        {result.resolution === 'closed-unproven'
+          ? m['admin.access.repair_result_closed_unproven']()
+          : m['admin.access.repair_result_repaired']({ resolution: result.resolution })}
+      </span>
+    );
+  }
+  if (result.outcome === 'failed') {
+    return <span>{result.partial ? m['admin.access.repair_result_failed_partial']() : m['admin.access.repair_result_failed_clean']()}</span>;
+  }
+  return (
+    <span>
+      {result.code === 'REPAIR_MAINTENANCE_REQUIRED'
+        ? m['admin.access.repair_result_maintenance']()
+        : m['admin.access.repair_result_pending']({ code: result.code })}
+    </span>
+  );
+}
+
+/**
+ * The actions of one listed row. A maintenance action is shown as the CLI line to run (with the identifiers it needs);
+ * the only button is the retry of a repair's own notifications. A creation is resumed or cancelled from its own
+ * routes. Nothing here selects a manager, a pointer or a target.
+ */
+function RowActions({ actions, pageId }: { actions: RecoveryAction[]; pageId?: string }) {
+  const resume = useResumeRecoveryRepair();
+  const [checked, setChecked] = useState<string | null>(null);
+  const stored = useRecoveryRepairResult(checked);
+  const result = resume.data ?? stored.data;
+  if (actions.length === 0) return <p className="text-muted-foreground">{m['admin.access.repair_restore_metadata']()}</p>;
+  return (
+    <ul className="space-y-1 pl-4" data-testid="repair-actions">
+      {actions.map((action, index) => (
+        <li key={`${action.kind}-${index}`}>
+          {action.kind === 'retry-obligations' ? (
+            <span className="space-x-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!action.available || !action.repairOperationId || resume.isPending}
+                onClick={() => action.repairOperationId && resume.mutate(action.repairOperationId)}
+              >
+                {m['admin.access.repair_retry']()}
+              </Button>
+              {action.repairOperationId && (
+                <Button type="button" size="sm" variant="ghost" onClick={() => setChecked(action.repairOperationId ?? null)}>
+                  {m['admin.access.repair_check']()}
+                </Button>
+              )}
+            </span>
+          ) : action.kind === 'creation-resume' || action.kind === 'creation-cancel' ? (
+            <span>{m['admin.access.repair_creation_hint']({ pageId: pageId ?? '-' })}</span>
+          ) : (
+            <span>
+              {action.available
+                ? m['admin.access.repair_action_maintenance']({ command: cliCommandOf(action) })
+                : m['admin.access.repair_action_unavailable']({ action: action.kind, code: action.code ?? '-' })}
+            </span>
+          )}
+        </li>
+      ))}
+      {result && (
+        <li data-testid="repair-result">
+          {result.operationId}: <RepairResultText result={result} />
+        </li>
+      )}
+    </ul>
+  );
+}
 
 function RecoverySection() {
   const recovery = useAdminRecovery();
@@ -304,7 +391,7 @@ function RecoverySection() {
 
   const runSweep = async (cursor: AuthorizationSweepReport['nextCursor']) => setReport(await sweep.mutateAsync({ cursor }));
 
-  type Group = { total: number; truncated: boolean; items: ({ repairOwner: string } & Record<string, unknown>)[] };
+  type Group = { total: number; truncated: boolean; items: ({ repairOwner: string; repairActions?: RecoveryAction[] } & Record<string, unknown>)[] };
   const groups: [string, Group][] = recovery.data
     ? [
         ...(Object.keys(CATEGORY_LABELS) as (keyof RecoveryReport['categories'])[]).map(
@@ -321,6 +408,7 @@ function RecoverySection() {
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-muted-foreground text-xs">{m['admin.access.recovery_note']()}</p>
+        <p className="text-muted-foreground text-xs">{m['admin.access.repair_cli_hint']()}</p>
         {recovery.isLoading && <LoadingSpinner />}
         {recovery.error && <ErrorAlert message={recovery.error instanceof Error ? recovery.error.message : m['admin.access.failed_to_load']()} />}
         {groups.map(([label, group]) => (
@@ -334,6 +422,7 @@ function RecoverySection() {
                 {group.items.map((row, index) => (
                   <li key={`${label}-${index}`} className="font-mono">
                     {describeRow(row)} — {m['admin.access.repair_owner']({ owner: row.repairOwner })}
+                    <RowActions actions={row.repairActions ?? []} pageId={typeof row.pageId === 'string' ? row.pageId : undefined} />
                   </li>
                 ))}
               </ul>
