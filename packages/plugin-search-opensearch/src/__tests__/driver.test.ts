@@ -4,6 +4,11 @@ import type { SearchableDoc } from '@crowi/plugin-api';
 
 const CONFIG: OpenSearchDriverConfig = { url: 'http://localhost:9200/crowi', indexName: 'crowi', requestTimeout: 5000, analyzer: 'default' };
 
+/** One acknowledged bulk item per document of an `[op, source, op, source, ...]` body. */
+const ackItems = (operations: readonly unknown[]) => operations.filter((_, i) => i % 2 === 0).map(() => ({ index: { status: 201 } }));
+/** A refresh every shard answered, in the SDK's response envelope. */
+const SHARDS_OK = { body: { _shards: { total: 1, successful: 1, failed: 0 } }, statusCode: 200 };
+
 describe('shouldIndex', () => {
   const base: PageStreamDoc = { _id: 'p1', path: '/foo', redirectTo: null, status: 'published', grant: 1 };
 
@@ -255,7 +260,10 @@ describe('createOpenSearchDriver rebuild()', () => {
     });
 
     const fakeCreate = jest.fn().mockResolvedValue({ body: { acknowledged: true }, statusCode: 200 });
-    const fakeBulk = jest.fn().mockResolvedValue({ body: { errors: false, took: 1, items: [] }, statusCode: 200 });
+    const fakeBulk = jest.fn(async ({ body }: { body: unknown[]; operations?: unknown }) => ({
+      body: { errors: false, took: 1, items: ackItems(body) },
+      statusCode: 200,
+    }));
     const fakeExistsAlias = jest.fn().mockResolvedValue({ body: false, statusCode: 404 });
     const fakeCatAliases = jest.fn().mockResolvedValue({ body: [], statusCode: 200 });
     const fakeCatIndices = jest.fn().mockResolvedValue({ body: [], statusCode: 200 });
@@ -275,6 +283,7 @@ describe('createOpenSearchDriver rebuild()', () => {
     client.indices.delete = fakeIndicesDelete;
     client.cat.aliases = fakeCatAliases;
     client.cat.indices = fakeCatIndices;
+    client.indices.refresh = jest.fn().mockResolvedValue(SHARDS_OK);
     client.bulk = fakeBulk;
 
     await driver.rebuild?.();
@@ -337,13 +346,14 @@ describe('createOpenSearchDriver rebuild()', () => {
     client.indices.create = jest.fn().mockResolvedValue({ body: { acknowledged: true }, statusCode: 200 });
     client.indices.existsAlias = jest.fn().mockResolvedValue({ body: false, statusCode: 404 });
     client.indices.updateAliases = jest.fn().mockResolvedValue({ body: { acknowledged: true }, statusCode: 200 });
+    (client.indices as unknown as Record<string, jest.Mock>).refresh = jest.fn().mockResolvedValue(SHARDS_OK);
     client.indices.delete = jest.fn().mockResolvedValue({ body: { acknowledged: true }, statusCode: 200 });
     client.cat.aliases = jest.fn().mockResolvedValue({ body: [], statusCode: 200 });
     client.cat.indices = jest.fn().mockResolvedValue({ body: [], statusCode: 200 });
     const bulkCalls: Array<Array<Record<string, unknown>>> = [];
     client.bulk = jest.fn(async ({ body }: { body: Array<Record<string, unknown>> }) => {
       bulkCalls.push(body);
-      return { body: { errors: false, took: 1, items: [] }, statusCode: 200 };
+      return { body: { errors: false, took: 1, items: ackItems(body) }, statusCode: 200 };
     });
 
     await driver.rebuild?.();
@@ -413,13 +423,14 @@ describe('createOpenSearchDriver rebuild()', () => {
     client.indices.create = jest.fn().mockResolvedValue({ body: { acknowledged: true }, statusCode: 200 });
     client.indices.existsAlias = jest.fn().mockResolvedValue({ body: false, statusCode: 404 });
     client.indices.updateAliases = jest.fn().mockResolvedValue({ body: { acknowledged: true }, statusCode: 200 });
+    (client.indices as unknown as Record<string, jest.Mock>).refresh = jest.fn().mockResolvedValue(SHARDS_OK);
     client.indices.delete = jest.fn().mockResolvedValue({ body: { acknowledged: true }, statusCode: 200 });
     client.cat.aliases = jest.fn().mockResolvedValue({ body: [], statusCode: 200 });
     client.cat.indices = jest.fn().mockResolvedValue({ body: [], statusCode: 200 });
     const body: Array<Record<string, unknown>> = [];
     client.bulk = jest.fn(async (call: { body: Array<Record<string, unknown>> }) => {
       body.push(...call.body);
-      return { body: { errors: false, took: 1, items: [] }, statusCode: 200 };
+      return { body: { errors: false, took: 1, items: ackItems(call.body) }, statusCode: 200 };
     });
 
     await driver.rebuild?.();
@@ -623,7 +634,8 @@ const installFakes = (client: unknown): FakeClient => {
   fake.cat.indices = jest.fn().mockResolvedValue(ok([]));
   fake.index = jest.fn().mockResolvedValue(ok({ result: 'created' }));
   fake.delete = jest.fn().mockResolvedValue(ok({ result: 'deleted' }));
-  fake.bulk = jest.fn().mockResolvedValue(ok({ errors: false, took: 1, items: [] }));
+  fake.bulk = jest.fn(async ({ body }: { body: unknown[] }) => ok({ errors: false, took: 1, items: ackItems(body) }));
+  fake.indices.refresh = jest.fn().mockResolvedValue(SHARDS_OK);
   fake.search = jest.fn().mockResolvedValue(ok({ hits: { total: 0, hits: [] } }));
   return fake;
 };
@@ -923,5 +935,156 @@ describe('N-1 single-document readiness and M-2 authorization mapping', () => {
     await driver.index({ id: 'live', path: '/live', body: 'edited' });
     expect(client.index).toHaveBeenCalledTimes(1);
     expect(client.index.mock.calls[0][0]).toMatchObject({ require_alias: true });
+  });
+});
+
+describe('同一fixtureでESと同じrebuild metadata/ACK/hits/total、先頭/中間/末尾bulk例外・item error・応答欠落でrejectかつalias/cleanup未実行、refresh/alias ACK失敗、existsAlias例外・不正応答とexists=true後cat.aliases例外・空/不正応答はrejectしてupdateAliases/cleanupゼロ・旧alias保持、正常falseだけ初回alias作成可、再試行成功', () => {
+  const OLD_INDEX = `${CONFIG.indexName}-20250101000000000-abcd`;
+  const docsOf = (count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      streamDoc(i.toString(16).padStart(24, '0'), {
+        effectiveAccessPolicyId: POLICY,
+        accessGeneration: i,
+        accessPolicyTransition: i === 0 ? { operationId: 'op' } : null,
+      }),
+    );
+
+  const rebuild = async (docs: PageStreamDoc[], arrange: (client: FakeClient) => void = () => undefined) => {
+    const { driver } = makeDriver({
+      log: makeLog(),
+      iteratePages: async (handler) => {
+        for (const doc of docs) await handler(doc);
+      },
+      countAllPages: async () => docs.length,
+      getBookmarkCountsBulk: async () => new Map(),
+      getLikeCountsBulk: async (pageIds) => new Map(pageIds.map((id) => [id, 0])),
+    });
+    const client = installFakes(driver.client);
+    client.indices.existsAlias.mockResolvedValue(ok(true));
+    client.cat.aliases.mockResolvedValue(ok([{ alias: CONFIG.indexName, index: OLD_INDEX }]));
+    client.cat.indices.mockResolvedValue(ok([{ index: OLD_INDEX }]));
+    arrange(client);
+    const outcome = await driver.rebuild?.().then(
+      () => 'ok' as const,
+      (err: unknown) => err as Error & { reason?: string },
+    );
+    return { driver, client, outcome };
+  };
+
+  const untouchedAlias = (client: FakeClient) => {
+    expect(client.indices.updateAliases).not.toHaveBeenCalled();
+    expect(client.indices.delete).not.toHaveBeenCalled();
+  };
+
+  it('indexes the same policy id, generation and marker as the ES driver, switches the acknowledged alias and cleans the old index', async () => {
+    const { client, outcome } = await rebuild(docsOf(3));
+    expect(outcome).toBe('ok');
+    const ops = client.bulk.mock.calls.flatMap((call) => bulkOpsOf(call[0]));
+    expect(ops[1]).toMatchObject({ effective_policy_id: POLICY, access_generation: 0, access_claim_key: `${'0'.repeat(24)}:${POLICY}` });
+    const actions = (client.indices.updateAliases.mock.calls[0][0] as { body: { actions: Record<string, { index: string }>[] } }).body.actions;
+    expect(actions).toEqual(expect.arrayContaining([expect.objectContaining({ remove: expect.objectContaining({ index: OLD_INDEX }) })]));
+    expect(client.indices.delete).toHaveBeenCalledWith({ index: [OLD_INDEX] });
+  });
+
+  it('answers the hits and exact total of the authority it is given, with no administrator bypass', async () => {
+    const { driver } = makeDriver();
+    const client = installFakes(driver.client);
+    client.search.mockResolvedValue(
+      ok({
+        hits: {
+          total: { value: 2, relation: 'eq' },
+          hits: [
+            { _id: 'a', _source: { path: '/a' } },
+            { _id: 'b', _source: { path: '/b' } },
+          ],
+        },
+      }),
+    );
+    const bodies: string[] = [];
+    for (const authority of ['legacy', 'model'] as const) {
+      const result = await driver.query({
+        q: 'x',
+        viewer: { id: 'u', username: 'alice', admin: true } as never,
+        authorization: { level: 'read', authority, allowedPolicyIds: [POLICY], allowedClaims: [], modelState: 'ready' },
+      });
+      expect({ authority, ids: result.hits.map((hit) => hit.id), total: result.total }).toEqual({ authority, ids: ['a', 'b'], total: 2 });
+      bodies.push(JSON.stringify(searchBodyOf(client.search.mock.calls[client.search.mock.calls.length - 1]?.[0]).query));
+    }
+    expect(bodies[1]).toContain('effective_policy_id');
+    for (const body of bodies) expect(body).not.toMatch(/admin/i);
+  });
+
+  it.each([
+    ['the first', 0],
+    ['a middle', 1],
+    ['the last', 2],
+  ])('rejects when %s bulk request throws, and never moves or cleans the alias', async (_label, failing) => {
+    const { client, outcome } = await rebuild(docsOf(4001), (fake) => {
+      let call = 0;
+      fake.bulk.mockImplementation(async ({ body }: { body: unknown[] }) => {
+        if (call++ === failing) throw new Error('connect ECONNRESET search.internal:9200');
+        return ok({ errors: false, items: ackItems(body) });
+      });
+    });
+    expect(outcome).toMatchObject({ reason: 'bulk-request-failed' });
+    expect(String((outcome as Error).message)).not.toContain('ECONNRESET');
+    untouchedAlias(client);
+  });
+
+  it('rejects an item error, an answer without items and an unreadable answer, and never moves the alias', async () => {
+    const answers: Array<[unknown, string]> = [
+      [ok({ errors: true, items: [{ index: { status: 400, error: { type: 'mapper_parsing_exception' } } }] }), 'bulk-item-failed'],
+      [ok({ errors: false, items: [{ index: { status: 500 } }] }), 'bulk-item-failed'],
+      [ok({ errors: false }), 'bulk-response-unreadable'],
+      [ok({ errors: false, items: [] }), 'bulk-response-unreadable'],
+      [{ statusCode: 200 }, 'bulk-response-unreadable'],
+    ];
+    for (const [answer, reason] of answers) {
+      const { client, outcome } = await rebuild(docsOf(1), (fake) => fake.bulk.mockResolvedValue(answer));
+      expect({ reason: (outcome as { reason?: string }).reason }).toEqual({ reason });
+      untouchedAlias(client);
+    }
+  });
+
+  it('rejects a failed or partial refresh before the switch, and an unacknowledged switch before the cleanup', async () => {
+    for (const refresh of [Promise.reject(new Error('refresh failed')), Promise.resolve(ok({ _shards: { total: 2, successful: 1, failed: 1 } }))]) {
+      refresh.catch(() => undefined);
+      const { client, outcome } = await rebuild(docsOf(1), (fake) => fake.indices.refresh.mockReturnValue(refresh));
+      expect(outcome).toMatchObject({ reason: 'refresh-failed' });
+      untouchedAlias(client);
+    }
+    for (const answer of [ok({ acknowledged: false }), ok({}), { statusCode: 200 }]) {
+      const { client, outcome } = await rebuild(docsOf(1), (fake) => fake.indices.updateAliases.mockResolvedValue(answer));
+      expect(outcome).toMatchObject({ reason: 'alias-switch-failed' });
+      expect(client.indices.delete).not.toHaveBeenCalled();
+    }
+  });
+
+  it('refuses to read an alias it cannot read as absent, keeping the old alias, and creates the first alias only on a plain false body', async () => {
+    const reads: Array<(fake: FakeClient) => void> = [
+      (fake) => fake.indices.existsAlias.mockRejectedValue(new Error('timeout')),
+      (fake) => fake.indices.existsAlias.mockResolvedValue({ statusCode: 200 }),
+      (fake) => fake.indices.existsAlias.mockResolvedValue(ok('false')),
+      (fake) => fake.cat.aliases.mockRejectedValue(new Error('cat failed')),
+      (fake) => fake.cat.aliases.mockResolvedValue(ok([])),
+      (fake) => fake.cat.aliases.mockResolvedValue(ok([{ alias: CONFIG.indexName }])),
+      (fake) => fake.cat.aliases.mockResolvedValue(ok('not-a-list')),
+    ];
+    for (const arrange of reads) {
+      const { client, outcome } = await rebuild(docsOf(1), arrange);
+      expect(outcome).toMatchObject({ reason: 'alias-read-failed' });
+      untouchedAlias(client);
+    }
+    const first = await rebuild(docsOf(1), (fake) => fake.indices.existsAlias.mockResolvedValue(ok(false)));
+    expect(first.outcome).toBe('ok');
+    expect((first.client.indices.updateAliases.mock.calls[0][0] as { body: { actions: unknown[] } }).body.actions).toHaveLength(1);
+  });
+
+  it('succeeds on a retry after a failed rebuild', async () => {
+    const failed = await rebuild(docsOf(2), (fake) => fake.bulk.mockRejectedValueOnce(new Error('boom')));
+    expect(failed.outcome).toMatchObject({ reason: 'bulk-request-failed' });
+    const retried = await rebuild(docsOf(2));
+    expect(retried.outcome).toBe('ok');
+    expect(retried.client.indices.updateAliases).toHaveBeenCalledTimes(1);
   });
 });

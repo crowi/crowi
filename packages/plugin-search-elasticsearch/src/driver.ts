@@ -330,6 +330,11 @@ export function createElasticsearchDriver(cell: StateCell<ESDriverState>, deps: 
           log,
         });
 
+        // Every document is in the new index and searchable before the alias moves; a refresh that failed on any
+        // shard leaves the old alias in place.
+        log?.info('rebuild: refreshing index %s', newIndexName);
+        await refreshRebuiltIndex(client, newIndexName);
+
         log?.info('rebuild: switching alias %s -> %s', aliasName, newIndexName);
         await switchAlias(client, aliasName, newIndexName);
 
@@ -597,17 +602,18 @@ async function indexAllPages(ctx: PageRebuildContext): Promise<void> {
       operations.push(source as unknown as Record<string, unknown>);
     }
 
+    // A rebuild is complete only when every document of every batch was acknowledged: a request that failed, an
+    // item that failed, or an answer whose items cannot be counted rejects the whole rebuild before the alias moves.
+    let response: unknown;
     try {
-      const response = await ctx.client.bulk({
+      response = await ctx.client.bulk({
         operations,
         timeout: '1d',
       });
-      if (response.errors) {
-        ctx.log?.warn('rebuild: bulk had item-level errors (took=%dms)', response.took);
-      }
-    } catch (err) {
-      ctx.log?.error('rebuild: bulk failed: %o', err);
+    } catch {
+      throw new RebuildBarrierError('bulk-request-failed');
     }
+    assertBulkAcknowledged(response, batch.length);
   };
 
   await ctx.iteratePages(async (doc: PageStreamDoc) => {
@@ -646,6 +652,45 @@ function hasSearchableBody(doc: PageStreamDoc): boolean {
   return typeof doc.revision?.body === 'string' && doc.revision.body !== '';
 }
 
+/**
+ * Why a rebuild stopped before its alias moved. A closed reason only: the backend's own error never leaves the driver,
+ * since it can carry document content or cluster details.
+ */
+export class RebuildBarrierError extends Error {
+  readonly reason: 'bulk-request-failed' | 'bulk-item-failed' | 'bulk-response-unreadable' | 'refresh-failed' | 'alias-read-failed' | 'alias-switch-failed';
+
+  constructor(reason: RebuildBarrierError['reason']) {
+    super(`@crowi/plugin-search-elasticsearch: rebuild stopped (${reason})`);
+    this.name = 'RebuildBarrierError';
+    this.reason = reason;
+  }
+}
+
+/** A bulk answer acknowledges a batch only with `errors: false` and one successful item per document sent. */
+function assertBulkAcknowledged(response: unknown, documents: number): void {
+  if (typeof response !== 'object' || response === null) throw new RebuildBarrierError('bulk-response-unreadable');
+  const { errors, items } = response as { errors?: unknown; items?: unknown };
+  if (errors === true) throw new RebuildBarrierError('bulk-item-failed');
+  if (errors !== false || !Array.isArray(items) || items.length !== documents) throw new RebuildBarrierError('bulk-response-unreadable');
+  for (const item of items) {
+    const action = typeof item === 'object' && item !== null ? (Object.values(item)[0] as { status?: unknown; error?: unknown } | undefined) : undefined;
+    if (!action || typeof action.status !== 'number') throw new RebuildBarrierError('bulk-response-unreadable');
+    if (action.status < 200 || action.status >= 300 || action.error !== undefined) throw new RebuildBarrierError('bulk-item-failed');
+  }
+}
+
+/** Refresh the new index and require every shard to have answered: a partial refresh is not a barrier. */
+async function refreshRebuiltIndex(client: Client, index: string): Promise<void> {
+  let response: unknown;
+  try {
+    response = await client.indices.refresh({ index });
+  } catch {
+    throw new RebuildBarrierError('refresh-failed');
+  }
+  const shards = (response as { _shards?: { total?: unknown; successful?: unknown; failed?: unknown } } | null)?._shards;
+  if (!shards || typeof shards.total !== 'number' || shards.failed !== 0 || shards.successful !== shards.total) throw new RebuildBarrierError('refresh-failed');
+}
+
 async function switchAlias(client: Client, aliasName: string, newIndex: string): Promise<void> {
   const aliasInfo = await getCurrentAliasInfo(client, aliasName);
 
@@ -655,19 +700,39 @@ async function switchAlias(client: Client, aliasName: string, newIndex: string):
     actions.push({ remove: { index: aliasInfo.index, alias: aliasName } });
   }
 
-  await client.indices.updateAliases({ actions });
+  let response: unknown;
+  try {
+    response = await client.indices.updateAliases({ actions });
+  } catch {
+    throw new RebuildBarrierError('alias-switch-failed');
+  }
+  if ((response as { acknowledged?: unknown } | null)?.acknowledged !== true) throw new RebuildBarrierError('alias-switch-failed');
 }
 
+/**
+ * The index the alias names now, or null when there is no alias yet. Only a plain `false` from `existsAlias` means
+ * "no alias"; a failed or unreadable check, or an alias that exists but cannot be listed, stops the switch instead of
+ * being read as absent (which would add the alias without removing it from the old index).
+ */
 async function getCurrentAliasInfo(client: Client, aliasName: string): Promise<{ alias: string; index: string } | null> {
+  let exists: unknown;
   try {
-    const exists = await client.indices.existsAlias({ name: aliasName });
-    if (!exists) return null;
+    exists = await client.indices.existsAlias({ name: aliasName });
   } catch {
-    return null;
+    throw new RebuildBarrierError('alias-read-failed');
   }
-  const aliases = await client.cat.aliases({ name: aliasName, format: 'json' });
-  const list = aliases as unknown as Array<{ alias: string; index: string }>;
-  return list.length > 0 ? { alias: list[0].alias, index: list[0].index } : null;
+  if (exists === false) return null;
+  if (exists !== true) throw new RebuildBarrierError('alias-read-failed');
+  let aliases: unknown;
+  try {
+    aliases = await client.cat.aliases({ name: aliasName, format: 'json' });
+  } catch {
+    throw new RebuildBarrierError('alias-read-failed');
+  }
+  if (!Array.isArray(aliases) || aliases.length === 0) throw new RebuildBarrierError('alias-read-failed');
+  const first = aliases[0] as { alias?: unknown; index?: unknown };
+  if (typeof first.alias !== 'string' || typeof first.index !== 'string') throw new RebuildBarrierError('alias-read-failed');
+  return { alias: first.alias, index: first.index };
 }
 
 async function deleteOldIndices(client: Client, baseIndexName: string, keepIndexName: string): Promise<void> {

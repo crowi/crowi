@@ -589,3 +589,27 @@ describe('mongo search driver — query()', () => {
     });
   });
 });
+
+describe('同一fixtureでlive queryのhits/total、no rebuild', () => {
+  it('answers the same fixture live from the collection under each authority, with exact totals and nothing to rebuild', async () => {
+    const policy = new Types.ObjectId();
+    const owner = new Types.ObjectId();
+    await seedPage({ path: '/fixture/policy-shared', body: 'fixture body', grant: 4, creator: owner, effectiveAccessPolicyId: policy });
+    await seedPage({ path: '/fixture/public-unpointed', body: 'fixture body', grant: 1 });
+    await seedPage({ path: '/fixture/marked', body: 'fixture body', grant: 1, effectiveAccessPolicyId: policy, accessPolicyTransition: { operationId: 'op' } });
+    const driver = createMongoSearchDriver(makeCtx());
+    expect(driver.rebuild).toBeUndefined();
+    const viewer = { id: new Types.ObjectId().toString(), username: 'viewer' };
+
+    const legacy = await driver.query({ q: 'fixture', viewer, authorization: legacyAuthorization() } as SearchQuery);
+    const model = await driver.query({ q: 'fixture', viewer, authorization: modelAuthorization({ allowedPolicyIds: [policy.toString()] }) } as SearchQuery);
+    // A Page held by a transition marker is left out under either authority.
+    expect({ paths: legacy.hits.map((hit) => hit.path).sort(), total: legacy.total }).toEqual({ paths: ['/fixture/public-unpointed'], total: 1 });
+    expect({ paths: model.hits.map((hit) => hit.path), total: model.total }).toEqual({ paths: ['/fixture/policy-shared'], total: 1 });
+
+    // A write lands at once: no index stands between the Page and the next query.
+    await seedPage({ path: '/fixture/late', body: 'fixture body', grant: 1, effectiveAccessPolicyId: policy });
+    const after = await driver.query({ q: 'fixture', viewer, authorization: modelAuthorization({ allowedPolicyIds: [policy.toString()] }) } as SearchQuery);
+    expect(after.total).toBe(2);
+  });
+});

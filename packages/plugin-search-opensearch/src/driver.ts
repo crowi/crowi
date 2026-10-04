@@ -340,6 +340,11 @@ export function createOpenSearchDriver(state: OSDriverState, deps: OpenSearchDri
         log,
       });
 
+      // Every document is in the new index and searchable before the alias moves; a refresh that failed on any
+      // shard leaves the old alias in place.
+      log?.info('rebuild: refreshing index %s', newIndexName);
+      await refreshRebuiltIndex(client, newIndexName);
+
       log?.info('rebuild: switching alias %s -> %s', aliasName, newIndexName);
       await switchAlias(client, aliasName, newIndexName);
 
@@ -600,20 +605,20 @@ async function indexAllPages(ctx: PageRebuildContext): Promise<void> {
       operations.push(source as unknown as Record<string, unknown>);
     }
 
+    // OpenSearch 3.x SDK: bulk operations go under `body`, not `operations`, and the answer is
+    // `{ body: { errors, took, items, ... } }`. A rebuild is complete only when every document of every batch was
+    // acknowledged: a request that failed, an item that failed, or an answer whose items cannot be counted rejects the
+    // whole rebuild before the alias moves.
+    let response: { body?: unknown } | undefined;
     try {
-      // OpenSearch 3.x SDK: bulk operations go under `body`, not
-      // `operations`. The response is `{ body: { errors, took, items, ... } }`.
-      const response = await ctx.client.bulk({
+      response = await ctx.client.bulk({
         body: operations,
         timeout: '1d',
       });
-      const payload = (response.body ?? {}) as { errors?: boolean; took?: number };
-      if (payload.errors) {
-        ctx.log?.warn('rebuild: bulk had item-level errors (took=%dms)', payload.took);
-      }
-    } catch (err) {
-      ctx.log?.error('rebuild: bulk failed: %o', err);
+    } catch {
+      throw new RebuildBarrierError('bulk-request-failed');
     }
+    assertBulkAcknowledged(response?.body, batch.length);
   };
 
   await ctx.iteratePages(async (doc: PageStreamDoc) => {
@@ -652,6 +657,45 @@ function hasSearchableBody(doc: PageStreamDoc): boolean {
   return typeof doc.revision?.body === 'string' && doc.revision.body !== '';
 }
 
+/**
+ * Why a rebuild stopped before its alias moved. A closed reason only: the backend's own error never leaves the driver,
+ * since it can carry document content or cluster details.
+ */
+export class RebuildBarrierError extends Error {
+  readonly reason: 'bulk-request-failed' | 'bulk-item-failed' | 'bulk-response-unreadable' | 'refresh-failed' | 'alias-read-failed' | 'alias-switch-failed';
+
+  constructor(reason: RebuildBarrierError['reason']) {
+    super(`@crowi/plugin-search-opensearch: rebuild stopped (${reason})`);
+    this.name = 'RebuildBarrierError';
+    this.reason = reason;
+  }
+}
+
+/** A bulk answer body acknowledges a batch only with `errors: false` and one successful item per document sent. */
+function assertBulkAcknowledged(body: unknown, documents: number): void {
+  if (typeof body !== 'object' || body === null) throw new RebuildBarrierError('bulk-response-unreadable');
+  const { errors, items } = body as { errors?: unknown; items?: unknown };
+  if (errors === true) throw new RebuildBarrierError('bulk-item-failed');
+  if (errors !== false || !Array.isArray(items) || items.length !== documents) throw new RebuildBarrierError('bulk-response-unreadable');
+  for (const item of items) {
+    const action = typeof item === 'object' && item !== null ? (Object.values(item)[0] as { status?: unknown; error?: unknown } | undefined) : undefined;
+    if (!action || typeof action.status !== 'number') throw new RebuildBarrierError('bulk-response-unreadable');
+    if (action.status < 200 || action.status >= 300 || action.error !== undefined) throw new RebuildBarrierError('bulk-item-failed');
+  }
+}
+
+/** Refresh the new index and require every shard to have answered: a partial refresh is not a barrier. */
+async function refreshRebuiltIndex(client: Client, index: string): Promise<void> {
+  let response: { body?: unknown } | undefined;
+  try {
+    response = await client.indices.refresh({ index });
+  } catch {
+    throw new RebuildBarrierError('refresh-failed');
+  }
+  const shards = (response?.body as { _shards?: { total?: unknown; successful?: unknown; failed?: unknown } } | undefined)?._shards;
+  if (!shards || typeof shards.total !== 'number' || shards.failed !== 0 || shards.successful !== shards.total) throw new RebuildBarrierError('refresh-failed');
+}
+
 async function switchAlias(client: Client, aliasName: string, newIndex: string): Promise<void> {
   const aliasInfo = await getCurrentAliasInfo(client, aliasName);
 
@@ -661,21 +705,40 @@ async function switchAlias(client: Client, aliasName: string, newIndex: string):
     actions.push({ remove: { index: aliasInfo.index, alias: aliasName } });
   }
 
-  await client.indices.updateAliases({ body: { actions } });
+  let response: { body?: unknown } | undefined;
+  try {
+    response = await client.indices.updateAliases({ body: { actions } });
+  } catch {
+    throw new RebuildBarrierError('alias-switch-failed');
+  }
+  if ((response?.body as { acknowledged?: unknown } | undefined)?.acknowledged !== true) throw new RebuildBarrierError('alias-switch-failed');
 }
 
+/**
+ * The index the alias names now, or null when there is no alias yet. Only a plain `false` body from `existsAlias`
+ * means "no alias"; a failed or unreadable check, or an alias that exists but cannot be listed, stops the switch instead
+ * of being read as absent (which would add the alias without removing it from the old index).
+ */
 async function getCurrentAliasInfo(client: Client, aliasName: string): Promise<{ alias: string; index: string } | null> {
+  let exists: { body?: unknown } | undefined;
   try {
-    const exists = await client.indices.existsAlias({ name: aliasName });
-    // SDK 3.x: existsAlias returns `{ body: boolean, statusCode, ... }`.
-    // Treat anything that doesn't unwrap to `true` as "not present".
-    if (!exists.body) return null;
+    exists = await client.indices.existsAlias({ name: aliasName });
   } catch {
-    return null;
+    throw new RebuildBarrierError('alias-read-failed');
   }
-  const aliases = await client.cat.aliases({ name: aliasName, format: 'json' });
-  const list = (aliases.body ?? []) as unknown as Array<{ alias: string; index: string }>;
-  return list.length > 0 ? { alias: list[0].alias, index: list[0].index } : null;
+  if (exists?.body === false) return null;
+  if (exists?.body !== true) throw new RebuildBarrierError('alias-read-failed');
+  let aliases: { body?: unknown } | undefined;
+  try {
+    aliases = await client.cat.aliases({ name: aliasName, format: 'json' });
+  } catch {
+    throw new RebuildBarrierError('alias-read-failed');
+  }
+  const list = aliases?.body;
+  if (!Array.isArray(list) || list.length === 0) throw new RebuildBarrierError('alias-read-failed');
+  const first = list[0] as { alias?: unknown; index?: unknown };
+  if (typeof first.alias !== 'string' || typeof first.index !== 'string') throw new RebuildBarrierError('alias-read-failed');
+  return { alias: first.alias, index: first.index };
 }
 
 async function deleteOldIndices(client: Client, baseIndexName: string, keepIndexName: string): Promise<void> {
