@@ -376,14 +376,15 @@ describe('Page write and Revision read registry gate', () => {
       'packages/api/src/util/dedup-users.ts#reassignUserReferences:updateMany-pull-grantedUsers-liker-seenUsers',
       'packages/api/src/models/page.ts#createDraftPage:create',
       'packages/api/src/models/page.ts#createPage:create',
-      'packages/collab/src/persist-yjs-state.ts#persistYjsState:updateOne',
     ]) {
       expect({ key, discovered: discovered.has(key), registered: keys.has(key) }).toEqual({ key, discovered: true, registered: true });
     }
-    // The runner's Yjs invalidation and the handler's own draft insert are gone and stay registered as tombstones.
+    // The runner's Yjs invalidation, the handler's own draft insert and the collab checkpoint's raw update are gone and
+    // stay registered as tombstones.
     for (const key of [
       'packages/api/src/migration/runner.ts#buildContext.invalidateYjsPersistence:updateMany',
       'packages/api/src/hono/handlers/draft.ts#registerDraftRoutes:create',
+      'packages/collab/src/persist-yjs-state.ts#persistYjsState:updateOne',
     ]) {
       const site = PAGE_WRITE_SITES.find((entry) => entry.key === key);
       expect({ key, discovered: discovered.has(key), expected: site?.expected }).toEqual({ key, discovered: false, expected: 'expected-absent' });
@@ -393,7 +394,6 @@ describe('Page write and Revision read registry gate', () => {
     expect(dedupSet).toMatchObject({ receiverKind: 'native-collection', operators: ['$set'], fields: ['creator', 'lastUpdateUser'] });
     // The read-only `pages` alias in chooseSurvivor (countDocuments only) is not a write site.
     expect([...discovered].filter((key) => key.includes('#chooseSurvivor'))).toEqual([]);
-    // The injected-parameter checkpoint (`persistYjsState`) resolves through every call site to the Page handout.
     expect(pageScan.unresolved).toEqual([]);
   });
 
@@ -623,9 +623,10 @@ describe('Page write and Revision read registry gate', () => {
   it('registers enterTransition as one set plus inc site and excludes delegated exitTransition from the site bijection', () => {
     const enter = PAGE_WRITE_SITES.find((site) => site.key === 'service/page-history/transition.ts#enterTransition');
     expect(enter).toMatchObject({ kind: 'site-writer', landed: true, writesPinnedFields: true });
-    // The history claim's `$inc`, and the joint move's final path / status / pointer with its literal base + 1 epoch.
+    // The history claim's `$inc` (a trash or restore also drops the checkpoint in the same write), and the joint move's
+    // final path / status / pointer with its literal base + 1 epoch.
     expect(PAGE_WRITE_SITE_PROFILES['service/page-history/transition.ts#enterTransition']).toEqual({
-      $set: ['path', 'status', 'historyTransition', 'effectiveAccessPolicyId', 'authorizationPath', 'collabLifecycleVersion'],
+      $set: ['path', 'status', 'historyTransition', 'effectiveAccessPolicyId', 'authorizationPath', 'collabLifecycleVersion', 'yjsState', 'yjsCheckpointAt'],
       $inc: ['collabLifecycleVersion'],
     });
     // exitTransition hands its write to runPageEventCommand: a delegate, never a site of its own.
@@ -991,12 +992,23 @@ describe('Page write and Revision read registry gate', () => {
       );
 
       // Another leaf's readers and writers keep the readiness red.
-      expect(REVISION_READ_SITES.some((site) => site.ownerLeaf === 'feature-rbac-phase5-realtime-revocation' && !site.landed)).toBe(true);
+      expect(REVISION_READ_SITES.some((site) => site.ownerLeaf === 'feature-rbac-phase6-migration-and-cutover' && !site.landed)).toBe(true);
       expect(
         PAGE_WRITE_SITES.some((site) => site.ownerLeaf !== 'feature-rbac-phase3-mutation-levels' && site.expected === 'expected-present' && !site.landed),
       ).toBe(true);
       expect(evaluateUserPinnedWritersInterlocked(PAGE_WRITE_SITES)).toBe(false);
-      expect(evaluateMutationWriteClosure({ sites: PAGE_WRITE_SITES, commands: PAGE_WRITE_COMMANDS, writers: PROTECTED_CONTENT_WRITER_CLOSURES })).toBe(false);
+      // The mutation closure is whole once the collab pointer writer carries its arm; dropping any writer's part reopens it.
+      expect(evaluateMutationWriteClosure({ sites: PAGE_WRITE_SITES, commands: PAGE_WRITE_COMMANDS, writers: PROTECTED_CONTENT_WRITER_CLOSURES })).toBe(true);
+      expect(
+        evaluateMutationWriteClosure({
+          sites: PAGE_WRITE_SITES,
+          commands: PAGE_WRITE_COMMANDS,
+          writers: {
+            ...PROTECTED_CONTENT_WRITER_CLOSURES,
+            'collab-pointer': { ...PROTECTED_CONTENT_WRITER_CLOSURES['collab-pointer'], readerReachability: false },
+          },
+        }),
+      ).toBe(false);
     });
   });
 });
@@ -1029,5 +1041,77 @@ describe('creation publication registry (RFC-0026 C-2(e), AC-20)', () => {
       const missing = allOthersReady.map((site) => (site.key === key ? { ...site, interlocked: false } : site));
       expect({ key, ready: evaluateUserPinnedWritersInterlocked(missing) }).toEqual({ key, ready: false });
     }
+  });
+});
+
+describe('D-9: 全単射、旧3terminal/raw handout/fallback不在、D-9表の旧9入口不在とR-B/R-D後継model-access/terminal登録、event再populate無し', () => {
+  const OLD_WRITERS = [
+    'packages/collab/src/persist-yjs-state.ts#persistYjsState:updateOne',
+    'packages/collab/src/save-flow.ts#createSaveFlow.executeSave:updateOne-set-revision-currentRevision-contentType-lastUpdateUser-updatedAt',
+    'packages/collab/src/save-flow.ts#createSaveFlow.executeSave:updateOne-set-status',
+    'packages/api/src/collab/attach.ts#attachCollabServer.models.Page',
+  ];
+  const OLD_READERS = [
+    'packages/api/src/collab/attach.ts#attachCollabServer.publish:populate',
+    'packages/api/src/collab/attach.ts#attachCollabServer:model-access',
+    'packages/collab/src/compaction.ts#createCompactor.latestRevisionBody:findById',
+    'packages/collab/src/compaction.ts#createCompactor:model-access',
+    'packages/collab/src/hooks/on-load-document.ts#createOnLoadDocument:findById',
+    'packages/collab/src/hooks/on-load-document.ts#createOnLoadDocument:model-access',
+    'packages/collab/src/save-flow.ts#createSaveFlow:model-access',
+    'packages/collab/src/save-flow.ts#tryCoalesce:findById',
+    'packages/collab/src/server.ts#createCollabServer:model-access',
+  ];
+  const ADAPTER = 'packages/api/src/collab/persistence.ts#createCollabPersistenceAdapter';
+
+  it('keeps the old collab terminals, the raw handout and the inline fallback as expected-absent tombstones', () => {
+    for (const key of OLD_WRITERS) {
+      expect({ key, entry: PAGE_WRITE_SITES.find((site) => site.key === key)?.expected }).toEqual({ key, entry: 'expected-absent' });
+    }
+  });
+
+  it('registers the two sanctioned adapter sites with exact profiles, landed and interlocked', () => {
+    expect(PAGE_WRITE_SITE_PROFILES['collab/persistence.ts#commitCollabCheckpoint']).toEqual({ $set: ['yjsState', 'yjsCheckpointAt'] });
+    expect(PAGE_WRITE_SITE_PROFILES['collab/persistence.ts#commitCollabPointer']).toEqual({
+      $set: ['revision', 'currentRevision', 'contentType', 'lastUpdateUser', 'updatedAt'],
+    });
+    for (const key of ['collab/persistence.ts#commitCollabCheckpoint', 'collab/persistence.ts#commitCollabPointer']) {
+      expect(PAGE_WRITE_SITES.find((site) => site.key === key)).toMatchObject({
+        kind: 'site-writer',
+        landed: true,
+        interlocked: true,
+        expected: 'expected-present',
+      });
+    }
+  });
+
+  it('retires all nine registered readers and registers the R-B / R-D successors in the adapter only', () => {
+    for (const key of OLD_READERS) {
+      expect({ key, expected: REVISION_READ_SITES.find((site) => site.key === key)?.expected }).toEqual({ key, expected: 'expected-absent' });
+    }
+    const successors = REVISION_READ_SITES.filter((site) => site.key.startsWith(ADAPTER));
+    expect(successors.map((site) => `${site.class}:${site.key.slice(ADAPTER.length)}`).sort()).toEqual(
+      [
+        'B:.readCanonicalRevision:model-access',
+        'B:.readCanonicalRevision:native-findOne',
+        'B:.tryCoalesce:model-access',
+        'B:.tryCoalesce:native-findOne',
+        'D:.prepareRevision:model-access',
+      ].sort(),
+    );
+    expect(successors.every((site) => site.landed && site.expected === 'expected-present')).toBe(true);
+    // No collab-package reader and no event re-populate remain anywhere in the inventory.
+    expect(REVISION_READ_SITES.filter((site) => site.file.startsWith('packages/collab/') && site.expected === 'expected-present')).toEqual([]);
+    expect(REVISION_READ_SITES.filter((site) => site.family === 'collab-event-publish' && site.expected === 'expected-present')).toEqual([]);
+  });
+
+  it('closes the collab pointer writer arm as one whole: base-pinned CAS, staging and reader reachability together', () => {
+    expect(PROTECTED_CONTENT_WRITER_CLOSURES['collab-pointer']).toEqual({
+      basePinnedCas: true,
+      revisionStaging: true,
+      readerReachability: true,
+      ownerLeaf: 'feature-rbac-phase5-realtime-revocation',
+    });
+    expect(markerProducerInterlockSites().filter((site) => site.ownerLeaf === 'feature-rbac-phase5-realtime-revocation')).toEqual([]);
   });
 });

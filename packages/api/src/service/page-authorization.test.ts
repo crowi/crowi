@@ -38,7 +38,9 @@ const oid = (text: string) => new Types.ObjectId(text);
 const probeOf = async (pageId: Types.ObjectId, actorId: Types.ObjectId): Promise<CollabAuthorizationProbeResult> =>
   service().createCollabAuthorizationProbe()((await rawRow(pageId)) as never, actorId);
 
-const versioned = (result: CollabAuthorizationProbeResult): { decisions: { read: Decision; edit: Decision }; vector: AccessVector } => {
+const versioned = (
+  result: CollabAuthorizationProbeResult,
+): { decisions: { read: Decision; edit: Decision }; vector: AccessVector; facts: Record<string, unknown> } => {
   if (result.kind !== 'versioned') throw new Error(`expected a versioned probe, got ${result.code}`);
   return result;
 };
@@ -753,8 +755,8 @@ describe('PageAuthorizationService', () => {
       });
     });
 
-    describe('R-8: a private creator-less Page listing the actor is hidden only at the read-level adapters; other levels, direct decisions, probes and recipients keep their answers', () => {
-      it('R-8のcreator欠損・granted actorでread-level adapterだけhidden、他level adapter・直接edit decide・probe read/edit・filterRecipientsは現行結果、両authority、captured不正でも非read normalizer不変', async () => {
+    describe('R-8: a private creator-less Page listing the actor is hidden only at the read-level entries (the read adapters and the collab probe read); other levels, direct decisions and recipients keep their answers', () => {
+      it('R-8のcreator欠損・granted actorでread-level adapterとprobe readだけhidden、他level adapter・直接edit decide・probe edit・filterRecipientsは現行結果、両authority', async () => {
         const head = await publishPolicy(crowi, [
           binding('role', await everyoneId(), 'read'),
           binding('user', actor._id, 'edit'),
@@ -774,7 +776,7 @@ describe('PageAuthorizationService', () => {
           const context = await contextFor(actor._id, [id]);
           expect({ authority, directRead: await service().decide(row, context, 'read') }).toEqual({ authority, directRead: 'allow' });
           expect({ authority, directEdit: await service().decide(row, context, 'edit') }).toEqual({ authority, directEdit: 'allow' });
-          expect({ authority, probe: versioned(await probeOf(id, actor._id)).decisions }).toEqual({ authority, probe: { read: 'allow', edit: 'allow' } });
+          expect({ authority, probe: versioned(await probeOf(id, actor._id)).decisions }).toEqual({ authority, probe: { read: 'deny-hidden', edit: 'allow' } });
           const recipients = await service().filterRecipients(row, [actor._id]);
           expect({ authority, allowed: recipients.allowed.map(hexOf) }).toEqual({ authority, allowed: [hexOf(actor._id)] });
         }
@@ -890,5 +892,77 @@ describe('PageAuthorizationService', () => {
     await authorizePageRead(crowi, rows[0], actor._id);
     model.restore();
     expect(model.records.filter((r) => r.model === 'User').length).toBeGreaterThanOrEqual(2);
+  });
+
+  describe('D-1: creator/policy/grantedUsers/_idの埋込object・文字列をraw insertし、legacy/model tokenと通常readの拒否一致、bare ObjectId/missing/nullの許容条件、同一facts/vector', () => {
+    const malformedReferences: ReadonlyArray<[string, Record<string, unknown>]> = [
+      ['creator as an embedded object', { creator: { _id: new Types.ObjectId() } }],
+      ['creator as a string', { creator: new Types.ObjectId().toHexString() }],
+      ['grantedUsers holding an embedded object', { grantedUsers: [{ _id: new Types.ObjectId() }] }],
+      ['grantedUsers holding a string', { grantedUsers: [new Types.ObjectId().toHexString()] }],
+      ['effectiveAccessPolicyId as an embedded object', { effectiveAccessPolicyId: { _id: new Types.ObjectId() } }],
+    ];
+
+    it('refuses a raw row with a populated-looking or string reference at the probe read exactly as an ordinary read does, under both authorities', async () => {
+      for (const authority of ['legacy', 'model'] as const) {
+        setRequestAuthorityForTests(crowi, authority === 'model' ? { mode: 'model', version: 1 } : null);
+        for (const [name, fields] of malformedReferences) {
+          const id = await insertRawPage({ status: 'published', grant: 1, creator: actor._id, ...fields });
+          const probe = await probeOf(id, actor._id);
+          const read = await authorizePageRead(crowi, (await crowi.model('Page').findById(id).exec()) as never, actor._id);
+          const probeRead = probe.kind === 'versioned' ? probe.decisions.read : 'deny-hidden';
+          expect({ authority, name, probeRead, read }).toEqual({ authority, name, probeRead: 'deny-hidden', read: 'deny-hidden' });
+        }
+      }
+      setRequestAuthorityForTests(crowi, null);
+    });
+
+    it('accepts bare ObjectId, missing and null references, and returns the facts of the same evidence that rests the vector', async () => {
+      setRequestAuthorityForTests(crowi, null);
+      for (const [name, fields] of [
+        ['bare ids', { creator: actor._id, grantedUsers: [actor._id] }],
+        ['missing references', {}],
+        ['null references', { creator: null, grantedUsers: null, effectiveAccessPolicyId: null }],
+      ] as const) {
+        const id = await insertRawPage({ status: 'published', grant: 1, collabLifecycleVersion: 7, ...fields });
+        const probe = versioned(await probeOf(id, actor._id));
+        expect({ name, read: probe.decisions.read }).toEqual({ name, read: 'allow' });
+        expect(probe.facts).toEqual({
+          epoch: 7,
+          status: 'published',
+          creatorId: (fields as { creator?: Types.ObjectId | null }).creator ? hexOf(actor._id) : null,
+          contentType: 'markdown',
+        });
+        expect(probe.vector.pageId.equals(id)).toBe(true);
+      }
+    });
+
+    it('reports artifact and deleted kinds in its facts, and a malformed kind as an unversioned denial', async () => {
+      setRequestAuthorityForTests(crowi, null);
+      const artifact = await insertRawPage({ status: 'published', grant: 1, creator: actor._id, contentType: 'artifact' });
+      expect(versioned(await probeOf(artifact, actor._id)).facts).toMatchObject({ contentType: 'artifact' });
+      const deleted = await insertRawPage({ status: 'deleted', grant: 1, creator: actor._id });
+      expect(versioned(await probeOf(deleted, actor._id)).facts).toMatchObject({ status: 'deleted' });
+      const malformed = await insertRawPage({ status: 'published', grant: 1, creator: actor._id, contentType: 'html' });
+      expect(await probeOf(malformed, actor._id)).toMatchObject({ kind: 'unversioned-deny', code: 'malformed-page-evidence' });
+    });
+
+    it('discards an attempt whose epoch moved between its two reads: the facts never mix two states', async () => {
+      setRequestAuthorityForTests(crowi, null);
+      const id = await insertRawPage({ status: 'published', grant: 1, creator: actor._id, collabLifecycleVersion: 1 });
+      const original = evaluatorModule.loadRawPageVersionEvidence;
+      let calls = 0;
+      const spy = jest.spyOn(evaluatorModule, 'loadRawPageVersionEvidence').mockImplementation(async (c, pageId) => {
+        calls += 1;
+        const read = await original(c, pageId);
+        // The epoch moves right after the attempt's first read: its final read sees another state.
+        if (calls === 1) await collectionOf('pages').updateOne({ _id: id }, { $set: { collabLifecycleVersion: 2 } });
+        return read;
+      });
+      const probe = versioned(await probeOf(id, actor._id));
+      spy.mockRestore();
+      expect(probe.facts).toMatchObject({ epoch: 2 });
+      expect(calls).toBeGreaterThan(2);
+    });
   });
 });

@@ -257,6 +257,92 @@ describe('service/page-history/commands/restore (RFC-0021 Phase 2c-2a)', () => {
       expect(String(raw.revision)).toBe(revisionIdBefore);
     });
   });
+  describe('D-8: arm off restoreのenter CASがepoch前進と同じwriteでreset、commit後cleanupはenteredEpoch−1以下だけで直前の新epoch checkpoint/appendが残る、失敗/再開/二重cleanup', () => {
+    const PageYjsUpdate = () => crowi.model('PageYjsUpdate');
+    const append = (pageId: Types.ObjectId, epoch: number | null) =>
+      PageYjsUpdate().collection.insertOne({
+        pageId,
+        payload: Buffer.from([epoch ?? 9]),
+        createdAt: new Date(),
+        ...(epoch === null ? {} : { collabLifecycleVersion: epoch }),
+      });
+
+    test('the checkpoint is dropped in the entering write that advances the epoch', async () => {
+      const page = await createTrashedPage('/restore-cmd/d8-reset');
+      await Page.collection.updateOne({ _id: page._id }, { $set: { yjsState: Buffer.from([1, 2]), yjsCheckpointAt: new Date(), collabLifecycleVersion: 3 } });
+      const seen: Array<{ epoch: number; yjsState: unknown; scope: unknown }> = [];
+      const purge = jest.spyOn(Page, 'purgeCollabLineage').mockImplementation((async (_id: unknown, scope: unknown) => {
+        const raw = await Page.collection.findOne({ _id: page._id });
+        seen.push({ epoch: raw.collabLifecycleVersion, yjsState: raw.yjsState ?? null, scope });
+        return 'cleaned';
+      }) as never);
+      try {
+        expect((await run(await Page.findById(page._id))).status).toBe('committed');
+      } finally {
+        purge.mockRestore();
+      }
+      expect(seen).toEqual([{ epoch: 4, yjsState: null, scope: { previousEpoch: 3 } }]);
+    });
+
+    test('the commit cleanup removes only the superseded epochs: a checkpoint and an append of the new epoch survive', async () => {
+      const page = await createTrashedPage('/restore-cmd/d8-bounded');
+      await Page.collection.updateOne({ _id: page._id }, { $set: { collabLifecycleVersion: 2 } });
+      await append(page._id, 1);
+      await append(page._id, 2);
+      await append(page._id, null);
+      const original = Page.purgeCollabLineage;
+      const purge = jest.spyOn(Page, 'purgeCollabLineage').mockImplementation((async (id: Types.ObjectId, scope: unknown) => {
+        // Right before the cleanup a new-epoch session checkpoints and appends.
+        await Page.collection.updateOne({ _id: page._id }, { $set: { yjsState: Buffer.from([7]), yjsCheckpointAt: new Date() } });
+        await append(page._id, 3);
+        return original(id, scope);
+      }) as never);
+      try {
+        await run(await Page.findById(page._id));
+      } finally {
+        purge.mockRestore();
+      }
+      const rows = await PageYjsUpdate().collection.find({ pageId: page._id }).toArray();
+      expect(rows.map((row) => row.collabLifecycleVersion)).toEqual([3]);
+      expect((await Page.collection.findOne({ _id: page._id })).yjsState).toBeTruthy();
+    });
+
+    test('a cleanup failure never fails the restore; a resumed restore cleans the same bounded scope and a second cleanup is a no-op', async () => {
+      const page = await createTrashedPage('/restore-cmd/d8-resume');
+      await Page.collection.updateOne({ _id: page._id }, { $set: { collabLifecycleVersion: 5 } });
+      await append(page._id, 5);
+      // The first delivery enters and crashes before its event; the resume re-reads the entered row.
+      const operationId = nextOperationId();
+      const fresh = await Page.findById(page._id);
+      const input = { page: fresh, ...durableFor(fresh, Page.getRevertDeletedPageName(fresh.path), operationId) };
+      await Page.collection.updateOne(
+        { _id: page._id },
+        {
+          $set: { path: input.toPath, status: STATUS_RENAMING, historyTransition: { operationId, kind: 'restore' }, yjsState: null, yjsCheckpointAt: null },
+          $inc: { collabLifecycleVersion: 1 },
+        },
+      );
+      const scopes: unknown[] = [];
+      const original = Page.purgeCollabLineage;
+      const purge = jest.spyOn(Page, 'purgeCollabLineage').mockImplementation((async (id: Types.ObjectId, scope: unknown) => {
+        scopes.push(scope);
+        return original(id, scope);
+      }) as never);
+      const first = await restorePageCommand(crowi, input);
+      purge.mockRestore();
+      expect(first.status).toBe('committed');
+      expect(scopes).toEqual([{ previousEpoch: 5 }]);
+      expect(await PageYjsUpdate().countDocuments({ pageId: page._id })).toBe(0);
+      expect(await Page.purgeCollabLineage(page._id, { previousEpoch: 5 })).toBe('cleaned');
+      const failing = jest.spyOn(PageYjsUpdate(), 'deleteMany').mockImplementation((() => ({ exec: async () => Promise.reject(new Error('down')) })) as never);
+      expect(await Page.purgeCollabLineage(page._id, { previousEpoch: 5 })).toBe('cleanup-failed');
+      failing.mockRestore();
+      // The journal-only form never writes the Page.
+      const before = await Page.collection.findOne({ _id: page._id });
+      await Page.purgeCollabLineage(page._id, { previousEpoch: 99 });
+      expect(await Page.collection.findOne({ _id: page._id })).toEqual(before);
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------------------------

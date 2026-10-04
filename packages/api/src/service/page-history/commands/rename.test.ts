@@ -685,6 +685,74 @@ describe('service/page-history/commands/rename (RFC-0021 Phase 2c-2a)', () => {
       expect(events[0].payload).toMatchObject({ redirectCreated: false });
     });
   });
+
+  describe('D-4: 初回/resume-ownのafterEnter先頭でpage-renamed通知、Revision path更新失敗でも通知済、未採用では呼ばない', () => {
+    test('the page-renamed notification precedes the revision path sync, and still went out when that sync fails', async () => {
+      const page = await createReadyPage('/rename-cmd/d4-first');
+      const order: string[] = [];
+      const invalidate = jest.spyOn(Page, 'invalidateLiveCollabDoc').mockImplementation(((id: Types.ObjectId, reason: string) => {
+        order.push(`invalidate:${String(id)}:${reason}`);
+      }) as never);
+      const sync = jest.spyOn(Revision, 'updateRevisionListByPath').mockImplementationOnce((async () => {
+        order.push('sync');
+        throw new Error('sync failed');
+      }) as never);
+      try {
+        await expect(run(page, '/rename-cmd/d4-first-moved')).rejects.toThrow('sync failed');
+      } finally {
+        invalidate.mockRestore();
+        sync.mockRestore();
+      }
+      expect(order).toEqual([`invalidate:${String(page._id)}:page-renamed`, 'sync']);
+    });
+
+    test('a resume of the same operation notifies again; a rename that never entered and an already-settled resend do not', async () => {
+      const page = await createReadyPage('/rename-cmd/d4-resume');
+      const operationId = nextOperationId();
+      const input = {
+        page,
+        fromPath: page.path,
+        toPath: '/rename-cmd/d4-resume-moved',
+        fromStatus: page.status ?? null,
+        fromStatusPresent: page.status != null,
+        operationId,
+        actor: user._id,
+        user,
+        source: 'web' as const,
+        createRedirectPage: false,
+      };
+      const reasons: string[] = [];
+      const invalidate = jest.spyOn(Page, 'invalidateLiveCollabDoc').mockImplementation(((_id: Types.ObjectId, reason: string) => {
+        reasons.push(reason);
+      }) as never);
+      try {
+        const sync = jest.spyOn(Revision, 'updateRevisionListByPath').mockImplementationOnce((async () => {
+          throw new Error('interrupted');
+        }) as never);
+        await expect(renamePageCommand(crowi, input)).rejects.toThrow('interrupted');
+        sync.mockRestore();
+        // resume-own: the Page still holds this operation's transition.
+        expect((await renamePageCommand(crowi, { ...input, page: await Page.findById(page._id) })).status).toBe('committed');
+        expect(reasons).toEqual(['page-renamed', 'page-renamed']);
+        // already-settled: nothing enters, nothing is told.
+        expect((await renamePageCommand(crowi, { ...input, page: await Page.findById(page._id) })).status).toBe('already-settled');
+        // never entered: another operation holds the Page.
+        const other = await createReadyPage('/rename-cmd/d4-held');
+        await Page.collection.updateOne({ _id: other._id }, { $set: { historyTransition: { operationId: 'someone-else', kind: 'rename' } } });
+        const held = await renamePageCommand(crowi, {
+          ...input,
+          page: other,
+          fromPath: other.path,
+          toPath: '/rename-cmd/d4-held-moved',
+          operationId: nextOperationId(),
+        });
+        expect(held.status).toBe('owned-elsewhere');
+        expect(reasons).toEqual(['page-renamed', 'page-renamed']);
+      } finally {
+        invalidate.mockRestore();
+      }
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------------------------

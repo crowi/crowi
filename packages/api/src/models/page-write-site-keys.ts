@@ -26,7 +26,9 @@ export type PageWriteSiteKey =
   | 'service/page-history/repair.ts#commitRepairSequenceClaim'
   | 'service/page-access/hierarchy-creation.ts#fenceProvisionalCreation'
   | 'service/page-access/hierarchy-creation.ts#cancelHierarchyCreation'
-  | 'service/page-access/hierarchy-operations.ts#markRedirectStub';
+  | 'service/page-access/hierarchy-operations.ts#markRedirectStub'
+  | 'collab/persistence.ts#commitCollabCheckpoint'
+  | 'collab/persistence.ts#commitCollabPointer';
 
 /**
  * The key of the plugin metadata writer. It is not a profile row: its one field is derived from the plugin's opaque
@@ -68,10 +70,11 @@ export const PAGE_WRITE_SITE_PROFILES = {
   'service/page-history/materialize.ts#drainPendingHistoryEntry': {
     $unset: ['pendingHistoryEntry'],
   },
-  // The history move's claim ($inc of the epoch) and the joint move under a path operation's own marker (the final
-  // path, status and pointer with the epoch at its sealed base + 1).
+  // The history move's claim ($inc of the epoch; a trash or restore also drops the Yjs checkpoint in the same write)
+  // and the joint move under a path operation's own marker (the final path, status and pointer with the epoch at its
+  // sealed base + 1).
   'service/page-history/transition.ts#enterTransition': {
-    $set: ['path', 'status', 'historyTransition', 'effectiveAccessPolicyId', 'authorizationPath', 'collabLifecycleVersion'],
+    $set: ['path', 'status', 'historyTransition', 'effectiveAccessPolicyId', 'authorizationPath', 'collabLifecycleVersion', 'yjsState', 'yjsCheckpointAt'],
     $inc: ['collabLifecycleVersion'],
   },
   'service/page-history/content-sequence.ts#allocateContentSequence': {
@@ -101,5 +104,13 @@ export const PAGE_WRITE_SITE_PROFILES = {
   // marker back on a stub it never removed: the marker and its generation, pinned to the stub's sealed identity.
   'service/page-access/hierarchy-operations.ts#markRedirectStub': {
     $set: ['accessPolicyTransition', 'accessGeneration'],
+  },
+  // The collab checkpoint: a maintenance write of exactly the two Yjs fields, pinned to its base and the stored bytes.
+  'collab/persistence.ts#commitCollabCheckpoint': {
+    $set: ['yjsState', 'yjsCheckpointAt'],
+  },
+  // The collab save's pointer: both pointers, the kind hint and the timestamps; never the epoch.
+  'collab/persistence.ts#commitCollabPointer': {
+    $set: ['revision', 'currentRevision', 'contentType', 'lastUpdateUser', 'updatedAt'],
   },
 } as const satisfies Record<PageWriteSiteKey, PageWriteSiteProfile>;

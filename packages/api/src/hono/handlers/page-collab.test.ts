@@ -6,6 +6,12 @@
 // otherwise polluted test output on every util instance.
 process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secret-base64-32bytes-=';
 
+import { Types } from 'mongoose';
+import * as collabAuthorization from 'src/collab/authorization';
+import { probeCollabAccess } from 'src/collab/authorization';
+import * as evaluator from 'src/service/page-authorization-evaluator';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import { binding, pageUnder, publishPolicy } from 'src/test/authorization-fixtures';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { _setEditorCapCounterForTesting } from 'src/util/collab-cap';
@@ -92,13 +98,6 @@ describe('Routes /api/pages/:id/yjs-token (Hono getYjsToken)', () => {
 
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('INVALID_PAGE_ID');
-  });
-
-  it('returns 404 PAGE_NOT_FOUND for a well-formed but nonexistent page id', async () => {
-    const res = await request(app).get('/api/pages/000000000000000000000000/yjs-token').set(authHeaders(accessToken));
-
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
   });
 
   describe('returns 404 PAGE_NOT_FOUND when the caller is not granted access (does not leak existence)', () => {
@@ -192,28 +191,6 @@ describe('Routes /api/pages/:id/yjs-token (Hono getYjsToken)', () => {
     expect(decoded.epoch).toBe(4);
   });
 
-  it('returns 200 with readonly:true once the editor cap is reached (Phase 6 cap-driven readonly path)', async () => {
-    // Inject a counter that reports 20-of-20 editors so `checkEditorCap`
-    // flips to readonly:true. The wsToken still issues — readonly
-    // clients live-subscribe but can't write.
-    _setEditorCapCounterForTesting(makeCappedCounter(20, 20));
-    const pageId = await createPage('cap-reached');
-
-    const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(accessToken));
-
-    expect(res.status).toBe(200);
-    expect(res.body.pageId).toBe(pageId);
-    expect(res.body.readonly).toBe(true);
-    expect(typeof res.body.wsToken).toBe('string');
-    expect(res.body.wsToken.length).toBeGreaterThan(0);
-
-    // The JWT payload must also carry readonly:true so the collab
-    // process re-enforces it on `onAuthenticate` (defence-in-depth).
-    const [, payloadB64] = (res.body.wsToken as string).split('.');
-    const decoded = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
-    expect(decoded.readonly).toBe(true);
-  });
-
   // RFC-0004 Phase 2: a draft page may only mint a wsToken for its
   // author. The collab WebSocket carries this token, so refusing to
   // sign it for a non-author is the first of the two draft gates.
@@ -285,21 +262,143 @@ describe('Routes /api/pages/:id/yjs-token (Hono getYjsToken)', () => {
     });
   });
 
-  it('signs and verifies a wsToken within a single ws-token util instance (sign↔verify round trip)', async () => {
-    // This bypasses HTTP — it asserts the in-process invariant that
-    // `verifyWsToken` accepts a token freshly produced by the same
-    // helper, including the schema-level shape check on the decoded
-    // payload. Both the Phase 2 handler and the Phase 3 Hocuspocus
-    // `onAuthenticate` rely on this invariant holding for any given
-    // process.
+  it('signs and verifies a wsToken whose access vector names the token own actor and Page; a token without one no longer verifies', async () => {
     const util = createWsTokenUtil();
-    const { token } = util.signWsToken({ userId: 'user-1', pageId: 'page-1', readonly: true, epoch: 0 });
+    const userHex = '0123456789abcdef01234567';
+    const pageHex = 'fedcba9876543210fedcba98';
+    const av = {
+      version: 1 as const,
+      authorityMode: 'legacy' as const,
+      pageId: pageHex,
+      pageAccessGeneration: 0,
+      effectivePolicyId: null,
+      actorId: userHex,
+      authorityVersion: 0,
+      legacyPageAuthorizationDigest: 'a'.repeat(64),
+    };
+    const { token } = util.signWsToken({ userId: userHex, pageId: pageHex, readonly: true, epoch: 0, av });
     const payload = util.verifyWsToken(token);
-    expect(payload).not.toBeNull();
-    expect(payload?.userId).toBe('user-1');
-    expect(payload?.pageId).toBe('page-1');
-    expect(payload?.readonly).toBe(true);
-    expect(payload?.epoch).toBe(0);
-    expect(payload?.exp).toBeGreaterThan(payload?.iat ?? 0);
+    expect(payload).toMatchObject({ userId: userHex, pageId: pageHex, readonly: true, epoch: 0, av });
+    const foreign = util.signWsToken({ userId: userHex, pageId: pageHex, readonly: true, epoch: 0, av: { ...av, actorId: 'b'.repeat(24) } });
+    expect(util.verifyWsToken(foreign.token)).toBeNull();
+    const legacy = (util.signWsToken as unknown as (claims: Record<string, unknown>) => { token: string })({
+      userId: userHex,
+      pageId: pageHex,
+      readonly: true,
+      epoch: 0,
+    });
+    expect(util.verifyWsToken(legacy.token)).toBeNull();
+  });
+
+  describe('D-1: 最初のPage read失敗500、missing/malformed/inactive404、pending500、read-only/cap、legacy/model', () => {
+    const decode = (token: string) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+
+    it('signs the probe whole vector and epoch, under the legacy and the model authority alike', async () => {
+      const pageId = await createPage('vector');
+      const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(accessToken));
+      expect(res.status).toBe(200);
+      const claims = decode(res.body.wsToken);
+      const probe = await probeCollabAccess(crowi, pageId, userId);
+      if (probe.kind !== 'versioned') throw new Error('expected a versioned probe');
+      expect(claims.av).toEqual(probe.av);
+      expect(claims.av).toMatchObject({ authorityMode: 'legacy', actorId: userId, pageId });
+      expect(createWsTokenUtil().verifyWsToken(res.body.wsToken)).toMatchObject({ av: probe.av, epoch: probe.facts.epoch });
+    });
+
+    it('signs a model vector under the model authority, and refuses an actor the policy does not let read', async () => {
+      const head = await publishPolicy(crowi, [binding('user', new Types.ObjectId(userId), 'edit')]);
+      const pageId = (await pageUnder(head, { creator: new Types.ObjectId(userId), path: `${PATH_PREFIX}model-${Date.now()}` })).toHexString();
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      try {
+        const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(accessToken));
+        expect(res.status).toBe(200);
+        expect(res.body.readonly).toBe(false);
+        expect(decode(res.body.wsToken).av).toMatchObject({ authorityMode: 'model', actorId: userId, pageId });
+        const other = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(otherAccessToken));
+        expect(other.status).toBe(404);
+      } finally {
+        setRequestAuthorityForTests(crowi, null);
+      }
+    });
+
+    it('answers 500 when the first Page read fails, without minting a token', async () => {
+      const pageId = await createPage('read-failure');
+      const spy = jest.spyOn(evaluator, 'loadRawPageVersionEvidence').mockRejectedValueOnce(new Error('primary unavailable at 10.0.0.1'));
+      const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(accessToken));
+      spy.mockRestore();
+      expect(res.status).toBe(500);
+      expect(res.body.error.code).toBe('INTERNAL_ERROR');
+      expect(JSON.stringify(res.body)).not.toMatch(/10\.0\.0\.1|primary unavailable/);
+    });
+
+    it('answers 404 for a malformed Page and for an inactive actor', async () => {
+      const malformed = await createPage('malformed');
+      await crowi.model('Page').collection.updateOne({ _id: new Types.ObjectId(malformed) }, { $set: { creator: malformed } });
+      expect((await request(app).get(`/api/pages/${malformed}/yjs-token`).set(authHeaders(accessToken))).status).toBe(404);
+
+      const inactive = await createTestUser({ name: 'Collab Inactive', username: 'collabInactive', email: 'collab-inactive@example.com' });
+      const pageId = await createPage('inactive');
+      const access = jest.spyOn(evaluator, 'readActiveUserPrimary').mockResolvedValue(false);
+      const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(inactive.accessToken));
+      access.mockRestore();
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+    });
+
+    it('returns 404 PAGE_NOT_FOUND for a well-formed but nonexistent page id', async () => {
+      const res = await request(app).get('/api/pages/000000000000000000000000/yjs-token').set(authHeaders(accessToken));
+
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+    });
+
+    it('answers 500 while the read is pending (a transition holds the Page)', async () => {
+      const pageId = await createPage('pending');
+      await crowi
+        .model('Page')
+        .collection.updateOne(
+          { _id: new Types.ObjectId(pageId) },
+          { $set: { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'visibility', fence: 'f', previousEffectiveAccessPolicyId: null } } },
+        );
+      const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(accessToken));
+      expect(res.status).toBe(500);
+      expect(res.body.error.code).toBe('INTERNAL_ERROR');
+    });
+
+    it('mints a readonly token when the actor may read but not edit', async () => {
+      const pageId = await createPage('read-only');
+      const probe = await probeCollabAccess(crowi, pageId, userId);
+      if (probe.kind !== 'versioned') throw new Error('expected a versioned probe');
+      const spy = jest
+        .spyOn(collabAuthorization, 'probeCollabAccess')
+        .mockResolvedValueOnce({ ...probe, decisions: { read: 'allow', edit: 'deny-forbidden' } });
+      const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(accessToken));
+      spy.mockRestore();
+      expect(res.status).toBe(200);
+      expect(res.body.readonly).toBe(true);
+      expect(decode(res.body.wsToken).readonly).toBe(true);
+    });
+
+    it('returns 200 with readonly:true once the editor cap is reached (Phase 6 cap-driven readonly path)', async () => {
+      // Inject a counter that reports 20-of-20 editors so `checkEditorCap`
+      // flips to readonly:true. The wsToken still issues — readonly
+      // clients live-subscribe but can't write.
+      _setEditorCapCounterForTesting(makeCappedCounter(20, 20));
+      const pageId = await createPage('cap-reached');
+
+      const res = await request(app).get(`/api/pages/${pageId}/yjs-token`).set(authHeaders(accessToken));
+
+      expect(res.status).toBe(200);
+      expect(res.body.pageId).toBe(pageId);
+      expect(res.body.readonly).toBe(true);
+      expect(typeof res.body.wsToken).toBe('string');
+      expect(res.body.wsToken.length).toBeGreaterThan(0);
+
+      // The JWT payload must also carry readonly:true so the collab
+      // process re-enforces it on `onAuthenticate` (defence-in-depth).
+      const [, payloadB64] = (res.body.wsToken as string).split('.');
+      const decoded = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+      expect(decoded.readonly).toBe(true);
+    });
   });
 });

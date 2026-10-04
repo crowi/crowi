@@ -115,6 +115,14 @@ export type PageVersionEvidence = DecisionPageEvidence & {
   authorizationPath: string | null;
   historyTransition: PageHistoryTransition | null;
   collabLifecycleVersion: number;
+  /** The stored kind hint: absent or null is legacy Markdown; any other value than the two kinds is malformed. */
+  contentType: 'markdown' | 'artifact' | 'malformed';
+  /**
+   * Whether the raw row passes what a read-level entry requires of it: every stored reference a bare ObjectId (never
+   * a populated-looking object or a string) and the read-evidence conditions. Computed from the same raw row, before
+   * normalization could hide either.
+   */
+  readEntryValid: boolean;
   raw: {
     redirectTo: RawFieldEvidence<string | null>;
     effectiveAccessPolicyId: RawFieldEvidence<Types.ObjectId | null>;
@@ -252,6 +260,8 @@ function normalizeRawPageVersionEvidence(record: Record<string, unknown>): PageV
   const raw = <T>(name: string, value: T): RawFieldEvidence<T> => (has(name) ? { present: true, value } : { present: false });
   const revision = nullableId('revision');
   const currentRevision = nullableId('currentRevision');
+  const contentTypeRaw = record.contentType ?? null;
+  const contentType = contentTypeRaw === null || contentTypeRaw === 'markdown' ? 'markdown' : contentTypeRaw === 'artifact' ? 'artifact' : 'malformed';
 
   return {
     ...decision,
@@ -261,6 +271,8 @@ function normalizeRawPageVersionEvidence(record: Record<string, unknown>): PageV
     authorizationPath: authorizationPathRaw,
     historyTransition: historyRaw as PageHistoryTransition | null,
     collabLifecycleVersion: epochRaw,
+    contentType,
+    readEntryValid: hasPersistedReferenceShape(record) && isReadEvidenceValid(decision),
     raw: {
       redirectTo: raw('redirectTo', decision.redirectTo),
       effectiveAccessPolicyId: raw('effectiveAccessPolicyId', decision.effectiveAccessPolicyId),

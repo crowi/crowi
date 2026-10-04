@@ -89,21 +89,26 @@ describe('Page write boundary', () => {
     expect(String(updated._id)).toBe(String(created._id));
   });
 
-  it('runs phase-one collab save publish and checkpoint in compatibility mode and keeps all three sites unlanded', () => {
+  it('retires the three collab-side Page writes and the model handout, and registers the two collab persistence sites in their place', () => {
     const collabSites = PAGE_WRITE_SITES.filter((site) => site.file.startsWith('packages/collab/src/'));
     const pointer = collabSites.find((site) => site.symbol === 'createSaveFlow.executeSave' && site.operation.startsWith('updateOne-set-revision'));
     const fallback = collabSites.find((site) => site.symbol === 'createSaveFlow.executeSave' && site.operation === 'updateOne-set-status');
     const checkpoint = collabSites.find((site) => site.symbol === 'persistYjsState');
     for (const site of [pointer, fallback, checkpoint]) {
       expect(site).toBeDefined();
-      expect(site?.landed).toBe(false);
-      expect(site?.expected).toBe('expected-present');
+      expect(site?.expected).toBe('expected-absent');
       expect(site?.ownerLeaf).toBe('feature-rbac-phase5-realtime-revocation');
     }
-    // The api hands the raw Page model to collab today; the model handout is a registered site too.
+    // Collab receives the typed persistence port; the raw Page model is no longer handed out.
     const handout = PAGE_WRITE_SITES.find((site) => site.kind === 'model-handout');
     expect(handout?.key).toBe('packages/api/src/collab/attach.ts#attachCollabServer.models.Page');
-    expect(handout?.landed).toBe(false);
+    expect(handout?.expected).toBe('expected-absent');
+    const successors = PAGE_WRITE_SITES.filter((site) => site.file === 'packages/api/src/collab/persistence.ts');
+    expect(successors.map((site) => site.symbol).sort()).toEqual(['commitCollabCheckpoint', 'commitCollabPointer']);
+    for (const site of successors) {
+      expect(site.expected).toBe('expected-present');
+      expect(site.landed).toBe(true);
+    }
     expect(getPageWriteBoundaryMode(crowi)).toBe('compatibility');
   });
 
@@ -647,7 +652,8 @@ describe('the writers a path operation owns (RFC-0026 row 8b, AC-14)', () => {
       Page.rename(page, `${page.path}-b`, await hierarchy.loadUser(user._id), { invalidation: { mode: 'skip', reason: 'test' } } as never),
     ).rejects.toThrow();
     await collectionOf('pages').updateOne({ _id: page._id }, { $set: { yjsState: Buffer.from('held') } });
-    expect(await Page.purgeCollabLineage(page._id)).toBe('zero-match');
+    // The journal-only cleanup never writes the Page: a held Page keeps its checkpoint.
+    expect(await Page.purgeCollabLineage(page._id, { previousEpoch: 0 })).toBe('cleaned');
     expect((await collectionOf('pages').findOne({ _id: page._id }))?.yjsState).not.toBeNull();
     expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: page.path });
 

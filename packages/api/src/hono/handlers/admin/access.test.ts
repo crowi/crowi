@@ -6,6 +6,7 @@ import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admi
 import * as opsModule from 'src/service/page-access/authorization-operations';
 import { CreationNotPublishedError } from 'src/service/page-access/hierarchy-creation';
 import { setPageAccessTransition } from 'src/service/page-access/page-transition';
+import { createAuthorizationInvalidationRuntime } from 'src/service/page-access/realtime-invalidation';
 import {
   binding,
   captureNativeCalls,
@@ -519,6 +520,46 @@ describe('Routes /api/admin/access (Hono)', () => {
     expect(swept.body.counts).toMatchObject({ resumed: 1, completed: 1 });
     expect(await operations().findOne({ _id: new Types.ObjectId(res.body.operationId) })).toMatchObject({ state: 'succeeded', result: { kind: 'applied' } });
     expect(await audits().countDocuments({ operationId: res.body.operationId })).toBe(1);
+  });
+
+  describe('D-4: policy-editのdomain適用後にproduction publisherがrejectしても202/operationId、復旧sweepで同operationを完了し監査を重複しない', () => {
+    it('D-4: a root policy edit whose production publisher rejects after the head moved answers 202, and the recovery sweep completes the same operation once', async () => {
+      // A configured Redis whose client is missing: the runtime stays unready and rejects every publish.
+      const unready = createAuthorizationInvalidationRuntime({ redis: null, redisUrl: 'redis://configured' });
+      await unready.start();
+      crowi.authorizationInvalidation = unready;
+      try {
+        const res = await request(app)
+          .put('/api/admin/access/root-policy')
+          .set({ ...authHeaders(adminToken), 'idempotency-key': key() })
+          .send({
+            expectedRevision: await rootRevision(),
+            bindings: [binding('role', newIdFrom(await everyoneHex()), 'manage'), binding('user', admin._id, 'manage')],
+          });
+        expect(res.status).toBe(202);
+        expect(res.body).toEqual({ operationId: expect.stringMatching(/^[0-9a-f]{24}$/), outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' });
+        const operationId = new Types.ObjectId(res.body.operationId);
+        const pending = await operations().findOne({ _id: operationId });
+        expect(pending).toMatchObject({
+          state: 'pending',
+          progress: { audit: { appended: true }, invalidation: { accepted: false, lastFailureCode: 'publish-failed' } },
+        });
+        expect(await rootRevision()).toBe(pending?.intent.policy.policyRevision);
+
+        // Recovery: the runtime becomes ready; the sweep finishes the very same operation with its one audit row.
+        await unready.shutdown();
+        const ready = createAuthorizationInvalidationRuntime({ redis: null, redisUrl: null });
+        await ready.start();
+        crowi.authorizationInvalidation = ready;
+        await expireLease(operations(), operationId);
+        await opsModule.sweepAuthorizationOperations(crowi, createAdminAuthorizationDispatcher(crowi));
+        expect(await operations().findOne({ _id: operationId })).toMatchObject({ state: 'succeeded', result: { kind: 'applied' } });
+        expect(await audits().countDocuments({ operationId: res.body.operationId })).toBe(1);
+      } finally {
+        await crowi.authorizationInvalidation?.shutdown();
+        crowi.authorizationInvalidation = null;
+      }
+    });
   });
 
   it('D-2c の root replace の applied / applied-then-superseded で実 terminalize 後の初回・同一 key 成功 replay が同じ status / body、自操作 revision を返し後続 head の値を混ぜない', async () => {

@@ -145,7 +145,7 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
   siteWriter(
     'service/page-history/transition.ts#enterTransition',
     true,
-    '$set path/status/historyTransition + $inc collabLifecycleVersion; accessPolicyTransition: null in the filter',
+    '$set path/status/historyTransition (a trash or restore also nulls yjsState / yjsCheckpointAt) + $inc collabLifecycleVersion; accessPolicyTransition: null in the filter',
     { interlocked: true },
   ),
   siteWriter(
@@ -469,46 +469,54 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
   ),
 
   // ---- phase 5: realtime collaboration ----
-  terminal({
-    key: 'packages/collab/src/persist-yjs-state.ts#persistYjsState:updateOne',
-    file: 'packages/collab/src/persist-yjs-state.ts',
-    symbol: 'persistYjsState',
-    operation: 'updateOne',
-    receiverKind: 'model',
-    operators: ['$set'],
-    fields: ['yjsState', 'yjsCheckpointAt'],
-    writesPinnedFields: false,
-    reachability: 'user',
-    ownerLeaf: PHASE5,
-    closure: 'checkpoint fence: base-pinned CAS with the access vector evidence',
-  }),
-  terminal({
-    key: 'packages/collab/src/save-flow.ts#createSaveFlow.executeSave:updateOne-set-revision-currentRevision-contentType-lastUpdateUser-updatedAt',
-    file: 'packages/collab/src/save-flow.ts',
-    symbol: 'createSaveFlow.executeSave',
-    operation: 'updateOne-set-revision-currentRevision-contentType-lastUpdateUser-updatedAt',
-    receiverKind: 'model',
-    operators: ['$set'],
-    fields: ['revision', 'currentRevision', 'contentType', 'lastUpdateUser', 'updatedAt'],
-    writesPinnedFields: false,
-    reachability: 'user',
-    ownerLeaf: PHASE5,
-    closure:
-      'base-pinned CAS with Revision staging, publish and reachability in one activation arm; today it pins currentRevision, status, contentType and the epoch but not grant or historyTransition',
-  }),
-  terminal({
-    key: 'packages/collab/src/save-flow.ts#createSaveFlow.executeSave:updateOne-set-status',
-    file: 'packages/collab/src/save-flow.ts',
-    symbol: 'createSaveFlow.executeSave',
-    operation: 'updateOne-set-status',
-    receiverKind: 'model',
-    operators: ['$set'],
-    fields: ['status'],
-    writesPinnedFields: true,
-    reachability: 'user',
-    ownerLeaf: PHASE5,
-    closure: 'inline draft-publish fallback: removed once the draft publisher is a required dependency (then an expected-absent tombstone)',
-  }),
+  tombstone(
+    terminal({
+      key: 'packages/collab/src/persist-yjs-state.ts#persistYjsState:updateOne',
+      file: 'packages/collab/src/persist-yjs-state.ts',
+      symbol: 'persistYjsState',
+      operation: 'updateOne',
+      receiverKind: 'model',
+      operators: ['$set'],
+      fields: ['yjsState', 'yjsCheckpointAt'],
+      writesPinnedFields: false,
+      reachability: 'user',
+      ownerLeaf: PHASE5,
+      closure: '',
+    }),
+    'removed: the checkpoint commits at the collab persistence checkpoint site',
+  ),
+  tombstone(
+    terminal({
+      key: 'packages/collab/src/save-flow.ts#createSaveFlow.executeSave:updateOne-set-revision-currentRevision-contentType-lastUpdateUser-updatedAt',
+      file: 'packages/collab/src/save-flow.ts',
+      symbol: 'createSaveFlow.executeSave',
+      operation: 'updateOne-set-revision-currentRevision-contentType-lastUpdateUser-updatedAt',
+      receiverKind: 'model',
+      operators: ['$set'],
+      fields: ['revision', 'currentRevision', 'contentType', 'lastUpdateUser', 'updatedAt'],
+      writesPinnedFields: false,
+      reachability: 'user',
+      ownerLeaf: PHASE5,
+      closure: '',
+    }),
+    'removed: the pointer commits at the collab persistence pointer site',
+  ),
+  tombstone(
+    terminal({
+      key: 'packages/collab/src/save-flow.ts#createSaveFlow.executeSave:updateOne-set-status',
+      file: 'packages/collab/src/save-flow.ts',
+      symbol: 'createSaveFlow.executeSave',
+      operation: 'updateOne-set-status',
+      receiverKind: 'model',
+      operators: ['$set'],
+      fields: ['status'],
+      writesPinnedFields: true,
+      reachability: 'user',
+      ownerLeaf: PHASE5,
+      closure: '',
+    }),
+    'removed: the draft publisher is a required dependency; no inline status write remains',
+  ),
   {
     key: 'packages/api/src/collab/attach.ts#attachCollabServer.models.Page',
     kind: 'model-handout',
@@ -521,10 +529,22 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     writesPinnedFields: false,
     reachability: 'user',
     ownerLeaf: PHASE5,
-    closure: 'the collab writers come from page-write-site.ts and are handed over as dependencies instead of opts.models.Page',
-    landed: false,
-    expected: 'expected-present',
+    closure: 'removed: collab receives the typed persistence port, never a Page model',
+    landed: true,
+    expected: 'expected-absent',
   },
+  siteWriter(
+    'collab/persistence.ts#commitCollabCheckpoint',
+    false,
+    'maintenance checkpoint: exact $set { yjsState, yjsCheckpointAt } pinned to the maintenance base (path, both pointers, epoch, Page-local authorization fields, both transitions and redirect null, not deleted, not an artifact) and to the exact stored checkpoint bytes and time',
+    { ownerLeaf: PHASE5, reachability: 'maintenance', interlocked: true },
+  ),
+  siteWriter(
+    'collab/persistence.ts#commitCollabPointer',
+    false,
+    'collab save pointer: exact $set { revision, currentRevision, contentType, lastUpdateUser, updatedAt } under the base-pinned protected predicate and not an artifact, after the save-linked checkpoint was accepted; staging, publish and reader reachability under the revision-staging arm',
+    { ownerLeaf: PHASE5, interlocked: true },
+  ),
 
   // ---- phase 6: boot migrations, raw migrations, dedup, plugin boundary ----
   terminal({
@@ -859,7 +879,8 @@ export const PAGE_WRITE_COMMANDS: readonly PageWriteCommand[] = [
     landed: true,
     liveness: 'live',
     effects: [],
-    shape: '$set { path, status: renaming, historyTransition } + $inc { collabLifecycleVersion: 1 }',
+    shape:
+      '$set { path, status: renaming, historyTransition } (+ { yjsState: null, yjsCheckpointAt: null } for a trash or restore) + $inc { collabLifecycleVersion: 1 }',
   },
   {
     id: 'allocate-content-sequence',
@@ -960,8 +981,9 @@ export const PAGE_WRITE_COMMANDS: readonly PageWriteCommand[] = [
     ownerLeaf: PHASE4,
     landed: true,
     liveness: 'live',
-    effects: ['page-yjs-update-purge-by-page'],
-    shape: '$set { yjsState: null, yjsCheckpointAt: null }',
+    effects: ['page-yjs-update-lineage-cleanup'],
+    shape:
+      'owner (joint trash / restore): $set { yjsState: null, yjsCheckpointAt: null, collabLifecycleVersion: base + 1 } pinned to the owned marker; journal-only ({ previousEpoch }): no Page write, removes only the rows of that epoch and older',
   },
   {
     id: 'hard-delete',
@@ -981,8 +1003,9 @@ export const PAGE_WRITE_COMMANDS: readonly PageWriteCommand[] = [
     ownerLeaf: PHASE4,
     landed: false,
     liveness: 'dead',
-    effects: ['live-doc-invalidation', 'page-yjs-update-purge-by-page', 'share-cleanup'],
-    shape: '$set { status, lastUpdateUser } + $inc { collabLifecycleVersion: 1 }; target closure adds updatedAt and the base + 1 $set',
+    effects: ['live-doc-invalidation', 'share-cleanup'],
+    shape:
+      '$set { status, lastUpdateUser, yjsState: null, yjsCheckpointAt: null, collabLifecycleVersion: base + 1 } pinned to the base; the journal is left to the TTL',
   },
   {
     id: 'revert-deleted-page',
@@ -992,7 +1015,8 @@ export const PAGE_WRITE_COMMANDS: readonly PageWriteCommand[] = [
     landed: false,
     liveness: 'dead',
     effects: ['live-doc-invalidation'],
-    shape: '$set { status, lastUpdateUser } + $inc { collabLifecycleVersion: 1 }; target closure adds updatedAt and the base + 1 $set',
+    shape:
+      '$set { status, lastUpdateUser, yjsState: null, yjsCheckpointAt: null, collabLifecycleVersion: base + 1 } pinned to the base; the journal is left to the TTL',
   },
   {
     id: 'rename-tree',
@@ -1070,7 +1094,6 @@ export type ProtectedContentWriterId = 'pushRevision' | 'createPage' | 'createDr
  * Every writer of a Page content pointer and whether its arm is wired: the base-pinned compare-and-set, Revision
  * staging with publish-before-supersede, and reader reachability. A declaration of this build, backed by the
  * source gate and the writers' own on/off and fault-injection tests — never an inference about a running fleet.
- * The collab pointer writer belongs to the realtime leaf and stays unwired until that leaf connects it.
  */
 export const PROTECTED_CONTENT_WRITER_CLOSURES: Readonly<Record<ProtectedContentWriterId, ProtectedContentWriterClosure>> = {
   pushRevision: { basePinnedCas: true, revisionStaging: true, readerReachability: true, ownerLeaf: PHASE3 },
@@ -1078,7 +1101,7 @@ export const PROTECTED_CONTENT_WRITER_CLOSURES: Readonly<Record<ProtectedContent
   createDraft: { basePinnedCas: true, revisionStaging: true, readerReachability: true, ownerLeaf: PHASE3 },
   'maintenance-event': { basePinnedCas: true, revisionStaging: true, readerReachability: true, ownerLeaf: PHASE3 },
   'maintenance-quiet': { basePinnedCas: true, revisionStaging: true, readerReachability: true, ownerLeaf: PHASE3 },
-  'collab-pointer': { basePinnedCas: false, revisionStaging: false, readerReachability: false, ownerLeaf: PHASE5 },
+  'collab-pointer': { basePinnedCas: true, revisionStaging: true, readerReachability: true, ownerLeaf: PHASE5 },
 };
 
 /**

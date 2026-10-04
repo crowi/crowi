@@ -1075,18 +1075,24 @@ describe('protected Page write gateway', () => {
       ]);
       // The joint path move writes its final pointer and a literal base + 1 epoch through the same site.
       expect(profiles['service/page-history/transition.ts#enterTransition']).toEqual({
-        $set: ['path', 'status', 'historyTransition', 'effectiveAccessPolicyId', 'authorizationPath', 'collabLifecycleVersion'],
+        $set: ['path', 'status', 'historyTransition', 'effectiveAccessPolicyId', 'authorizationPath', 'collabLifecycleVersion', 'yjsState', 'yjsCheckpointAt'],
         $inc: ['collabLifecycleVersion'],
       });
+      // The collab checkpoint writes only the two Yjs fields; the collab pointer only its pointers, kind and timestamps.
+      expect(setFieldsOf('collab/persistence.ts#commitCollabCheckpoint')).toEqual(['yjsState', 'yjsCheckpointAt']);
+      expect(setFieldsOf('collab/persistence.ts#commitCollabPointer')).toEqual(['revision', 'currentRevision', 'contentType', 'lastUpdateUser', 'updatedAt']);
       // The quiet maintenance rewrite is the one generic site that writes content: it is the lifecycle owner of the
       // maintenance-rewrite command and its profile is exactly that command's.
       const quietKey = 'service/page-access/maintenance-page-write.ts#commitQuietMaintenancePage';
       expect([...setFieldsOf(quietKey)].sort()).toEqual([...PAGE_CONTENT_COMMAND_PROFILES['maintenance-rewrite'].always].sort());
-      for (const key of (Object.keys(profiles) as (keyof typeof profiles)[]).filter((entry) => entry !== quietKey)) {
+      // Besides those lifecycle owners only the history claim touches a content field: a trash or restore drops the
+      // checkpoint in the write that advances the epoch.
+      const lifecycleOwners: readonly string[] = [quietKey, 'collab/persistence.ts#commitCollabCheckpoint', 'collab/persistence.ts#commitCollabPointer'];
+      for (const key of (Object.keys(profiles) as (keyof typeof profiles)[]).filter((entry) => !lifecycleOwners.includes(entry))) {
         expect({
           key,
           overlap: setFieldsOf(key).filter((field) => ['revision', 'currentRevision', 'contentType', 'yjsState', 'yjsCheckpointAt'].includes(field)),
-        }).toEqual({ key, overlap: [] });
+        }).toEqual({ key, overlap: key === 'service/page-history/transition.ts#enterTransition' ? ['yjsState', 'yjsCheckpointAt'] : [] });
       }
     });
   });
@@ -1199,7 +1205,7 @@ describe('protected Page write gateway', () => {
       expect(owned.length).toBeGreaterThan(40);
       for (const site of owned)
         expect({ key: site.key, landed: site.landed, closure: site.closure.length > 0 }).toEqual({ key: site.key, landed: true, closure: true });
-      expect(REVISION_READ_SITES.filter((site) => site.ownerLeaf === PHASE5).every((site) => !site.landed)).toBe(true);
+      expect(REVISION_READ_SITES.filter((site) => site.ownerLeaf === PHASE5).every((site) => site.landed)).toBe(true);
       expect(assertModelAuthorityWriteReady(crowi)).toMatchObject({ ok: false });
     });
 
@@ -1235,7 +1241,9 @@ describe('protected Page write gateway', () => {
       expectClass('page-history', 'C', PHASE3, true);
       expectClass('mention-previous', 'C', PHASE3, true);
       expectClass('mention-current', 'B', PHASE3, true);
-      for (const family of ['collab-load', 'collab-save', 'collab-compaction']) expectClass(family, 'B', PHASE5, false);
+      for (const family of ['collab-load', 'collab-save']) expectClass(family, 'B', PHASE5, true);
+      // The compactor reads no Revision any more: its baseline is the adapter's canonical read of the checkpoint base.
+      expect(revisionSites('collab-compaction').every((site) => site.expected === 'expected-absent')).toBe(true);
     });
 
     it('classifies metadata-only consumers as D pointer-derived backlink as B and id-list consumers as C', () => {
@@ -1320,7 +1328,7 @@ describe('protected Page write gateway', () => {
       };
       expectSymbol('models/backlink.ts#createByAllPages', 'backlink-rebuild', 'user', true);
       expectSymbol('util/rebuild-rendered-ast.ts#runRenderedAstRebuild', 'rendered-ast-rebuild', 'maintenance', true);
-      expectSymbol('collab/src/compaction.ts#createCompactor', 'collab-compaction', 'user', false);
+      expectSymbol('collab/persistence.ts#createCollabPersistenceAdapter.readCanonicalRevision', 'collab-load', 'user', true);
       expectSymbol('util/replace-url.ts#scan', 'replace-url', 'maintenance', true);
       expectSymbol('maintenance-page-write.ts#readBaseBody', 'maintenance-quiet-body', 'maintenance', true);
       expectSymbol('migration/migrations/published-current-revision.ts#forEachPublishedCurrentRevision', 'migration-published-current', 'maintenance', true);

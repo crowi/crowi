@@ -598,83 +598,6 @@ describe('admin operations', () => {
       expect(racerOp).toMatchObject({ state: 'failed', result: { failure: { kind: 'before-start', code: 'actor-generation-stale' } } });
     });
 
-    it('F-0b / D-2a の write・証拠保存・progress・audit 各境界の crash、外部鍵の曖昧な発行は recovery-required、terminal replay と他要求の結果混入拒否', async () => {
-      // Crash after the create inserted its row, before its progress is recorded: the same key finishes it, one Role and one audit.
-      const createKey = key();
-      const realAdvance = opsModule.advanceOperationProgress;
-      jest.spyOn(opsModule, 'advanceOperationProgress').mockImplementationOnce(async () => {
-        throw new Error('crash after write');
-      });
-      await expect(runRoleWrite(crowi, contextOf(undefined, createKey), { action: 'create', values: { displayName: 'Crashy' } })).rejects.toThrow(
-        'crash after write',
-      );
-      jest.restoreAllMocks();
-      const createOp = await latestOperation('role-write');
-      const resumed = succeeded(
-        await resendAfterExpiry(createOp._id, () =>
-          runRoleWrite(crowi, contextOf(undefined, createKey), { action: 'create', values: { displayName: 'Crashy' } }),
-        ),
-      );
-      expect(await roles().countDocuments({ normalizedName: 'crashy' })).toBe(1);
-      expect((resumed.body.role as { id: string }).id).toBe(createOp.intent.roleWrite.roleId);
-      expect(await auditRowsFor(createOp._id)).toHaveLength(1);
-      void realAdvance;
-
-      // Crash at the audit append: pending, and the same key converges on one change and one audit row.
-      const roleId = oid((resumed.body.role as { id: string }).id);
-      const flaky = createAdminAuditAppender();
-      let auditFailures = 1;
-      const auditPorts: Partial<AuthorizationOperationPorts> = {
-        ...workingPorts().ports,
-        auditAppender: async (c, payload) => {
-          if (auditFailures-- > 0) throw new Error('audit down');
-          return flaky(c, payload);
-        },
-      };
-      const updateKey = key();
-      expect(await runRoleWrite(crowi, contextOf(auditPorts, updateKey), { action: 'update', roleId, values: { description: 'first' } })).toEqual({
-        kind: 'internal-error',
-      });
-      const updateOp = await latestOperation('role-write');
-      const updated = succeeded(
-        await resendAfterExpiry(updateOp._id, () =>
-          runRoleWrite(crowi, contextOf(auditPorts, updateKey), { action: 'update', roleId, values: { description: 'first' } }),
-        ),
-      );
-      expect(updated.body.role).toMatchObject({ description: 'first' });
-      expect(await auditRowsFor(updateOp._id)).toHaveLength(1);
-
-      // Another request changes the Role afterwards: the first request's replay still reports its own result.
-      succeeded(await runRoleWrite(crowi, contextOf(), { action: 'update', roleId, values: { description: 'second' } }));
-      expect(succeeded(await runRoleWrite(crowi, contextOf(undefined, updateKey), { action: 'update', roleId, values: { description: 'first' } }))).toEqual(
-        updated,
-      );
-
-      // An external-key command whose outcome was never recorded is never issued again: the operation waits for a person.
-      const setKey = key();
-      jest.spyOn(externalKeyWriteModel, 'applyRoleExternalKeyWrite').mockImplementationOnce(async (_c, input) => {
-        await collectionOf('roleexternalkeywritestates').updateOne(
-          { provider: input.pair.provider, externalId: input.pair.externalId, operationId: input.operationId },
-          { $set: { phase: 'issuing' } },
-        );
-        throw new Error('crash after issuing');
-      });
-      const set = { action: 'external-key.set' as const, roleId, pair: { provider: 'okta', externalId: 'uncertain' } };
-      await expect(runRoleWrite(crowi, contextOf(undefined, setKey), set)).rejects.toThrow('crash after issuing');
-      jest.restoreAllMocks();
-      const setOp = await latestOperation('role-write');
-      const insert = jest.spyOn(crowi.model('RoleExternalKey').collection, 'insertOne');
-      expect(await resendAfterExpiry(setOp._id, () => runRoleWrite(crowi, contextOf(undefined, setKey), set))).toEqual({ kind: 'internal-error' });
-      expect(insert).not.toHaveBeenCalled();
-      expect(await operationRow(setOp._id)).toMatchObject({
-        state: 'pending',
-        progress: { recovery: 'required', recoveryCode: 'external-key-write-uncertain' },
-      });
-      expect(await auditRowsFor(setOp._id)).toHaveLength(0);
-      // A resend of the flagged operation does not resume it.
-      expect(await resendAfterExpiry(setOp._id, () => runRoleWrite(crowi, contextOf(undefined, setKey), set))).toMatchObject({ kind: 'busy' });
-    });
-
     it('F-0b / D-2a の実障害注入: pair の applied receipt 保存後・Role 転記前、set / unset の raw write 後・receipt 保存前、update / delete の domain 適用後の crash から再開結果・回復 marker・監査非重複', async () => {
       const { roleId } = await createRoleOp();
       const Key = crowi.model('RoleExternalKey');
@@ -840,7 +763,84 @@ describe('admin operations', () => {
     });
   });
 
-  describe('D-2 監査と port', () => {
+  describe('D-4: finishのobligations reasonを保持しaudit/publish/terminalize待ちはpendingへ写す。既存audit failureのinternal-error期待を更新し、適用未確認のrecovery-required/別pendingは成功へ変えない', () => {
+    it('F-0b / D-2a の write・証拠保存・progress・audit 各境界の crash、外部鍵の曖昧な発行は recovery-required、terminal replay と他要求の結果混入拒否', async () => {
+      // Crash after the create inserted its row, before its progress is recorded: the same key finishes it, one Role and one audit.
+      const createKey = key();
+      const realAdvance = opsModule.advanceOperationProgress;
+      jest.spyOn(opsModule, 'advanceOperationProgress').mockImplementationOnce(async () => {
+        throw new Error('crash after write');
+      });
+      await expect(runRoleWrite(crowi, contextOf(undefined, createKey), { action: 'create', values: { displayName: 'Crashy' } })).rejects.toThrow(
+        'crash after write',
+      );
+      jest.restoreAllMocks();
+      const createOp = await latestOperation('role-write');
+      const resumed = succeeded(
+        await resendAfterExpiry(createOp._id, () =>
+          runRoleWrite(crowi, contextOf(undefined, createKey), { action: 'create', values: { displayName: 'Crashy' } }),
+        ),
+      );
+      expect(await roles().countDocuments({ normalizedName: 'crashy' })).toBe(1);
+      expect((resumed.body.role as { id: string }).id).toBe(createOp.intent.roleWrite.roleId);
+      expect(await auditRowsFor(createOp._id)).toHaveLength(1);
+      void realAdvance;
+
+      // Crash at the audit append: pending, and the same key converges on one change and one audit row.
+      const roleId = oid((resumed.body.role as { id: string }).id);
+      const flaky = createAdminAuditAppender();
+      let auditFailures = 1;
+      const auditPorts: Partial<AuthorizationOperationPorts> = {
+        ...workingPorts().ports,
+        auditAppender: async (c, payload) => {
+          if (auditFailures-- > 0) throw new Error('audit down');
+          return flaky(c, payload);
+        },
+      };
+      const updateKey = key();
+      const firstUpdate = await runRoleWrite(crowi, contextOf(auditPorts, updateKey), { action: 'update', roleId, values: { description: 'first' } });
+      const updateOp = await latestOperation('role-write');
+      // The update applied and its audit is owed: accepted-pending with the operation id, never a 500.
+      expect(firstUpdate).toEqual({ kind: 'pending', operationId: updateOp._id.toHexString() });
+      const updated = succeeded(
+        await resendAfterExpiry(updateOp._id, () =>
+          runRoleWrite(crowi, contextOf(auditPorts, updateKey), { action: 'update', roleId, values: { description: 'first' } }),
+        ),
+      );
+      expect(updated.body.role).toMatchObject({ description: 'first' });
+      expect(await auditRowsFor(updateOp._id)).toHaveLength(1);
+
+      // Another request changes the Role afterwards: the first request's replay still reports its own result.
+      succeeded(await runRoleWrite(crowi, contextOf(), { action: 'update', roleId, values: { description: 'second' } }));
+      expect(succeeded(await runRoleWrite(crowi, contextOf(undefined, updateKey), { action: 'update', roleId, values: { description: 'first' } }))).toEqual(
+        updated,
+      );
+
+      // An external-key command whose outcome was never recorded is never issued again: the operation waits for a person.
+      const setKey = key();
+      jest.spyOn(externalKeyWriteModel, 'applyRoleExternalKeyWrite').mockImplementationOnce(async (_c, input) => {
+        await collectionOf('roleexternalkeywritestates').updateOne(
+          { provider: input.pair.provider, externalId: input.pair.externalId, operationId: input.operationId },
+          { $set: { phase: 'issuing' } },
+        );
+        throw new Error('crash after issuing');
+      });
+      const set = { action: 'external-key.set' as const, roleId, pair: { provider: 'okta', externalId: 'uncertain' } };
+      await expect(runRoleWrite(crowi, contextOf(undefined, setKey), set)).rejects.toThrow('crash after issuing');
+      jest.restoreAllMocks();
+      const setOp = await latestOperation('role-write');
+      const insert = jest.spyOn(crowi.model('RoleExternalKey').collection, 'insertOne');
+      expect(await resendAfterExpiry(setOp._id, () => runRoleWrite(crowi, contextOf(undefined, setKey), set))).toEqual({ kind: 'internal-error' });
+      expect(insert).not.toHaveBeenCalled();
+      expect(await operationRow(setOp._id)).toMatchObject({
+        state: 'pending',
+        progress: { recovery: 'required', recoveryCode: 'external-key-write-uncertain' },
+      });
+      expect(await auditRowsFor(setOp._id)).toHaveLength(0);
+      // A resend of the flagged operation does not resume it.
+      expect(await resendAfterExpiry(setOp._id, () => runRoleWrite(crowi, contextOf(undefined, setKey), set))).toMatchObject({ kind: 'busy' });
+    });
+
     it('D-2 の4 kind の descriptor union、port failure と未登録の区別、acceptance 前 terminal 不可、Role / pair 予約保持、登録後に既存 sweep で収束', async () => {
       const { roleId } = await createRoleOp();
       const user = await makeUser(crowi);
@@ -880,10 +880,10 @@ describe('admin operations', () => {
       // A registered port that fails is a different case: a recorded attempt, still pending, never terminal.
       const failing = workingPorts();
       failing.recording.failInvalidations(1);
-      expect(await runRoleWrite(crowi, contextOf(failing.ports), { action: 'create', values: { displayName: 'Failing Port Role' } })).toEqual({
-        kind: 'internal-error',
-      });
+      // The domain change applied: the request answers the accepted-pending outcome with its operation id, never 500.
+      const failingOutcome = await runRoleWrite(crowi, contextOf(failing.ports), { action: 'create', values: { displayName: 'Failing Port Role' } });
       const failingRow = await latestOperation('role-write');
+      expect(failingOutcome).toEqual({ kind: 'pending', operationId: failingRow._id.toHexString() });
       expect(failingRow).toMatchObject({ state: 'pending', progress: { invalidation: { accepted: false, attempts: 1, lastFailureCode: 'publish-failed' } } });
 
       // Once the port is registered, the existing sweep finishes every one of them, each with its one audit row.
@@ -913,8 +913,10 @@ describe('admin operations', () => {
       const runTwice = async (request: Parameters<typeof runRoleWrite>[2]) => {
         const k = key();
         failNext = true;
-        expect(await runRoleWrite(crowi, contextOf(ports, k), request)).toEqual({ kind: 'internal-error' });
+        const first = await runRoleWrite(crowi, contextOf(ports, k), request);
         const operation = await latestOperation('role-write');
+        // The change applied and only its audit is owed: accepted-pending with the operation id.
+        expect(first).toEqual({ kind: 'pending', operationId: operation._id.toHexString() });
         const done = succeeded(await resendAfterExpiry(operation._id, () => runRoleWrite(crowi, contextOf(ports, k), request)));
         expect(await auditRowsFor(operation._id)).toHaveLength(1);
         return { done, operation };
@@ -930,7 +932,9 @@ describe('admin operations', () => {
       expect(await collectionOf('roleexternalkeys').countDocuments({ roleId })).toBe(0);
       expect(await audits().countDocuments({ 'target.roleId': roleId })).toBe(4);
     });
+  });
 
+  describe('D-2 監査と port', () => {
     it('D-2 の action 表を create / update / external-key.set / external-key.unset / delete / add / remove / root replace の8ケースで検証。各 descriptor の必須 field・kind・target・outcome と operationId の監査行への写像、Role action の roleId filter 検索、superseded も成功監査1件。各 action で descriptor 不在 / null / 必須 field 欠落 / action 不一致は begin 0回、拒否・失敗は成功監査0件、再開でも null skip から成功しない', async () => {
       const { roleId } = await createRoleOp('Audit Table');
       succeeded(await runRoleWrite(crowi, contextOf(), { action: 'update', roleId, values: { description: 'd' } }));

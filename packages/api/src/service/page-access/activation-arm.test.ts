@@ -55,7 +55,7 @@ describe('activation arm', () => {
     });
 
     it('answers false for every closure whose mechanism has not landed', async () => {
-      const notConnected: ActivationClosure[] = ['page-write-source-gate', 'user-pinned-writers-interlocked', 'recovery-repair-resumer'];
+      const notConnected: ActivationClosure[] = ['user-pinned-writers-interlocked', 'recovery-repair-resumer'];
       // The creation protocol holds: its check registers the path-move extension (the redirect stub port) itself,
       // so a process that builds no dispatcher answers for the same build a replica would.
       expect(await runActivationClosureCheck(crowi, 'creation-protocol')).toBe(true);
@@ -63,16 +63,18 @@ describe('activation arm', () => {
       // The structural ones hold in any build that passed CI.
       expect(await runActivationClosureCheck(crowi, 'revision-read-source-gate')).toBe(true);
       expect(await runActivationClosureCheck(crowi, 'marker-hidden-read-closure')).toBe(true);
+      // Every content-pointer writer, the collab pointer included, carries its whole arm.
+      expect(await runActivationClosureCheck(crowi, 'page-write-source-gate')).toBe(true);
 
       // An unconnected closure refuses its arm with the fixed reason and nothing but the closure name.
       for (const closure of ACTIVATION_REQUIRED_CLOSURES['revision-staging']) {
-        if (closure !== 'page-write-source-gate') jest.spyOn(ACTIVATION_CLOSURE_CHECKS, closure).mockResolvedValue(true);
+        if (closure !== 'revision-reader-closure') jest.spyOn(ACTIVATION_CLOSURE_CHECKS, closure).mockResolvedValue(true);
       }
       const error = await assertArmMigrationReady(crowi, 'revision-staging').catch((e: unknown) => e);
       expect(error).toBeInstanceOf(ActivationMigrationError);
-      expect(error).toMatchObject({ reason: 'required-closure-not-ready', closures: ['page-write-source-gate'], writeReadinessReason: null });
+      expect(error).toMatchObject({ reason: 'required-closure-not-ready', closures: ['revision-reader-closure'], writeReadinessReason: null });
       expect((error as Error).message).toBe(
-        'authorization-enable-revision-staging: arm revision-staging not enabled (required-closure-not-ready) closures=page-write-source-gate',
+        'authorization-enable-revision-staging: arm revision-staging not enabled (required-closure-not-ready) closures=revision-reader-closure',
       );
     });
 

@@ -14,6 +14,7 @@ import { createHonoApp } from '../../app';
 import { registerAdminUsersRoutes } from './users';
 import { registerAdminRolesRoutes } from './roles';
 import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
+import { type AuthorizationInvalidationRuntime, createAuthorizationInvalidationRuntime } from 'src/service/page-access/realtime-invalidation';
 
 /** The routes with a registered invalidation port: every mutation can finish. */
 const finishing = () => {
@@ -550,6 +551,163 @@ describe('Routes /api/admin/roles (Hono)', () => {
     // Remove the rest, then the Role can be deleted.
     for (const u of users.slice(0, 4)) expect((await call('DELETE', `/admin/roles/${roleId}/members/${hexOf(u)}`, { body: {} })).status).toBe(200);
     expect(await call('DELETE', `/admin/roles/${roleId}`)).toMatchObject({ status: 200, body: { status: 'inactive' } });
+  });
+
+  describe('D-4: production publisher/runtimeのconfigured null・subscribe失敗・queue full・publish例外/5秒timeout・shutdownでmembership removeが適用されHTTP 202/operationId、publish-failed/non-terminal。同key再送も202で同ID、復旧sweep後成功replay、domain/audit重複ゼロ。role write/deleteも同写像', () => {
+    /** A Redis double: the runtime's subscriber and publish surface, failing the way each case needs. */
+    const fakeRedis = (behaviour: { subscribe?: 'reject' | 'ok'; publish?: 'reject' | 'hang' | 'ok' }) => {
+      const client = {
+        duplicate: () => client,
+        on: () => client,
+        connect: async () => undefined,
+        subscribe: async () => {
+          if (behaviour.subscribe === 'reject') throw new Error('redis://user:secret@10.0.0.9:6379 refused');
+        },
+        unsubscribe: async () => undefined,
+        quit: async () => undefined,
+        publish: (): Promise<unknown> => {
+          if (behaviour.publish === 'reject') return Promise.reject(new Error('redis://user:secret@10.0.0.9:6379 broken pipe'));
+          if (behaviour.publish === 'hang') return new Promise(() => undefined);
+          return Promise.resolve(1);
+        },
+      };
+      return client;
+    };
+
+    const cases: ReadonlyArray<[string, () => Promise<AuthorizationInvalidationRuntime>]> = [
+      [
+        'Redis configured but the client is missing',
+        async () => {
+          const runtime = createAuthorizationInvalidationRuntime({ redis: null, redisUrl: 'redis://configured' });
+          await runtime.start();
+          return runtime;
+        },
+      ],
+      [
+        'the subscription failed',
+        async () => {
+          const runtime = createAuthorizationInvalidationRuntime({ redis: fakeRedis({ subscribe: 'reject' }), redisUrl: 'redis://configured' });
+          await runtime.start();
+          return runtime;
+        },
+      ],
+      [
+        'the local queue is full',
+        async () => {
+          const runtime = createAuthorizationInvalidationRuntime({ redis: null, redisUrl: null }, { queueLimit: 0 });
+          await runtime.start();
+          return runtime;
+        },
+      ],
+      [
+        'PUBLISH failed',
+        async () => {
+          const runtime = createAuthorizationInvalidationRuntime({ redis: fakeRedis({ subscribe: 'ok', publish: 'reject' }), redisUrl: 'redis://configured' });
+          await runtime.start();
+          return runtime;
+        },
+      ],
+      [
+        'PUBLISH timed out',
+        async () => {
+          const runtime = createAuthorizationInvalidationRuntime(
+            { redis: fakeRedis({ subscribe: 'ok', publish: 'hang' }), redisUrl: 'redis://configured' },
+            { publishTimeoutMs: 50 },
+          );
+          await runtime.start();
+          return runtime;
+        },
+      ],
+      [
+        'the runtime shut down',
+        async () => {
+          const runtime = createAuthorizationInvalidationRuntime({ redis: null, redisUrl: null });
+          await runtime.start();
+          await runtime.shutdown();
+          return runtime;
+        },
+      ],
+    ];
+
+    const send = async (method: 'post' | 'delete' | 'put', path: string, body: object, idempotencyKey: string) => {
+      const verbs = request(app) as unknown as Record<string, (p: string) => request.Test>;
+      const res = await verbs[method](`/api${path}`)
+        .set({ ...authHeaders(adminToken), 'idempotency-key': idempotencyKey })
+        .send(body);
+      return { status: res.status, body: res.body as Record<string, unknown> };
+    };
+
+    afterEach(async () => {
+      await crowi.authorizationInvalidation?.shutdown();
+      crowi.authorizationInvalidation = null;
+    });
+
+    it.each(
+      cases,
+    )('a membership remove answers 202 with its operation id when %s, keeps publish-failed pending, and the sweep finishes it once', async (_name, build) => {
+      const logged: string[] = [];
+      const capture = (...args: unknown[]) => logged.push(args.map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg))).join(' '));
+      jest.spyOn(console, 'warn').mockImplementation(capture);
+      jest.spyOn(console, 'error').mockImplementation(capture);
+      jest.spyOn(console, 'log').mockImplementation(capture);
+      const roleId = await createRole();
+      const member = await makeUser(crowi);
+      expect((await call('POST', `/admin/roles/${roleId}/members`, { body: { userId: hexOf(member._id) } })).status).toBe(200);
+      crowi.authorizationInvalidation = await build();
+
+      const removeKey = key();
+      const removed = await send('delete', `/admin/roles/${roleId}/members/${hexOf(member._id)}`, {}, removeKey);
+      expect(removed).toMatchObject({
+        status: 202,
+        body: { outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING', operationId: expect.stringMatching(/^[0-9a-f]{24}$/) },
+      });
+      const operationId = newIdOf(removed.body.operationId as string);
+      // The domain change applied; the operation is pending with a recorded, unaccepted publish.
+      expect(await collectionOf('rolememberships').findOne({ roleId: newIdOf(roleId), userId: member._id })).toMatchObject({ present: false });
+      expect(await operations().findOne({ _id: operationId })).toMatchObject({
+        state: 'pending',
+        progress: { invalidation: { accepted: false, lastFailureCode: 'publish-failed' } },
+      });
+      // The same key resends to the same operation and still answers 202.
+      await expireLease(operations(), operationId);
+      const resent = await send('delete', `/admin/roles/${roleId}/members/${hexOf(member._id)}`, {}, removeKey);
+      expect(resent).toMatchObject({ status: 202, body: { operationId: hexOf(operationId) } });
+
+      // Recovery: a ready runtime, then the existing sweep finishes it; one domain change and one audit row.
+      await crowi.authorizationInvalidation?.shutdown();
+      const ready = createAuthorizationInvalidationRuntime({ redis: null, redisUrl: null });
+      await ready.start();
+      crowi.authorizationInvalidation = ready;
+      await expireLease(operations(), operationId);
+      await opsModule.sweepAuthorizationOperations(crowi, createAdminAuthorizationDispatcher(crowi));
+      expect(await operations().findOne({ _id: operationId })).toMatchObject({ state: 'succeeded' });
+      expect(await audits().countDocuments({ operationId: hexOf(operationId) })).toBe(1);
+      const replay = await send('delete', `/admin/roles/${roleId}/members/${hexOf(member._id)}`, {}, removeKey);
+      expect(replay).toMatchObject({ status: 200, body: { outcome: 'applied', operationId: hexOf(operationId) } });
+      expect((await readUserAuthorizationState(crowi, member._id)).generation).toBe(2);
+      expect(logged.join('\n')).not.toMatch(/secret|10\.0\.0\.9|redis:\/\//);
+    });
+
+    it('a role write and a role delete map the same way', async () => {
+      crowi.authorizationInvalidation = await cases[0][1]();
+      const created = await send('post', '/admin/roles', { displayName: 'Runtime Pending Role' }, key());
+      expect(created).toMatchObject({ status: 202, body: { outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' } });
+      const roleId = (await operations().findOne({ _id: newIdOf(created.body.operationId as string) }))?.intent.roleWrite.roleId as string;
+      expect(await roles().countDocuments({ _id: newIdOf(roleId) })).toBe(1);
+
+      crowi.authorizationInvalidation = null;
+      const finished = createAuthorizationInvalidationRuntime({ redis: null, redisUrl: null });
+      await finished.start();
+      crowi.authorizationInvalidation = finished;
+      await expireLease(operations(), newIdOf(created.body.operationId as string));
+      await opsModule.sweepAuthorizationOperations(crowi, createAdminAuthorizationDispatcher(crowi));
+
+      await crowi.authorizationInvalidation?.shutdown();
+      crowi.authorizationInvalidation = await cases[1][1]();
+      const deleted = await send('delete', `/admin/roles/${roleId}`, {}, key());
+      expect(deleted).toMatchObject({ status: 202, body: { outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' } });
+      expect((await roles().findOne({ _id: newIdOf(roleId) }))?.status).toBe('inactive');
+    });
   });
 
   it('D-5 の User 存在 / 欠損を混在させた members paging と count、欠損行を落とさず userId / actorGeneration / user:null を返し remove 後に消える', async () => {

@@ -83,8 +83,12 @@ export interface PageTransitionInput {
    * a result.
    */
   buildEvent: () => TransitionEvent;
-  /** Command-specific, idempotent work that must happen once the Page is claimed. Re-run on resume. */
-  afterEnter?: () => Promise<void>;
+  /**
+   * Command-specific, idempotent work that must happen once the Page is claimed. Re-run on resume. `enteredEpoch` is
+   * the epoch the claim left the Page at — the claim's own post-image on the first run, the re-read row on a resume —
+   * so cleanup can be bounded to the lineage the claim superseded and never read a later epoch.
+   */
+  afterEnter?: (entered: { enteredEpoch: number }) => Promise<void>;
   /** Command-specific handling of the path the Page just left (a redirect stub, or nothing). Re-run on resume. */
   settleVacatedPath?: () => Promise<void>;
   options?: { maxEnterAttempts?: number };
@@ -173,8 +177,16 @@ export async function enterTransition(crowi: Crowi, input: PageTransitionInput):
     accessPolicyTransition: null,
     status: input.fromStatusPresent ? input.fromStatus : { $exists: false },
   };
+  // A trash or a restore ends the Page's collab lineage: its checkpoint is dropped in the very write that advances the
+  // epoch, so no later write can find a checkpoint the new epoch never made. A rename keeps it.
+  const resetsLineage = input.kind === 'trash' || input.kind === 'restore';
   return writeEnter(crowi, filter, {
-    $set: { path: input.toPath, status: STATUS_RENAMING, historyTransition: { operationId: input.operationId, kind: input.kind } },
+    $set: {
+      path: input.toPath,
+      status: STATUS_RENAMING,
+      historyTransition: { operationId: input.operationId, kind: input.kind },
+      ...(resetsLineage ? { yjsState: null, yjsCheckpointAt: null } : {}),
+    },
     // Every existing path-moving write advances the collab lifecycle epoch
     // (`updatePageProperty`'s `advanceEpoch`, which `rename` / `deletePage` /
     // `revertDeletedPage` all pass) — that is what forces an editor attached
@@ -270,7 +282,8 @@ export async function runPageTransition(crowi: Crowi, input: PageTransitionInput
 
   if (entered == null) return { status: 'contended' };
 
-  await input.afterEnter?.();
+  const enteredEpoch = typeof entered.collabLifecycleVersion === 'number' ? entered.collabLifecycleVersion : 0;
+  await input.afterEnter?.({ enteredEpoch });
   await input.settleVacatedPath?.();
   return exitTransition(crowi, input);
 }

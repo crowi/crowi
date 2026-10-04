@@ -1,7 +1,7 @@
 import { STATUS_DELETED, STATUS_PUBLISHED } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
 import { crowi } from 'src/test/setup';
-import { creationFor } from 'src/test/page-write-helpers';
+import { creationFor, updatePageForTest } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0017 Phase 1 §D1/§D7/§D8/§D9/§D10 — the `Page` model lifecycle
@@ -109,7 +109,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
     });
   });
 
-  test('AC-23/AC-24: Page.deletePage emits page-deleted + advances epoch + purges collab lineage right after the status write, surviving a later throw', async () => {
+  test('AC-23/AC-24: Page.deletePage emits page-deleted + advances epoch + resets the checkpoint in the status write, leaving the journal to the TTL, surviving a later throw', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('delete-a');
       const page = await Page().createPage('/epoch-delete-a', 'body', user, { creation: creationFor(user) });
@@ -132,7 +132,8 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
       expect(deleted.collabLifecycleVersion).toBe(2);
       expect(deleted.yjsState ?? null).toBeNull();
       expect(deleted.yjsCheckpointAt ?? null).toBeNull();
-      expect(await PageYjsUpdate().countDocuments({ pageId: page._id }).exec()).toBe(0);
+      // No page-wide journal delete: the old row carries no current epoch, so no load replays it, and the TTL sweeps it.
+      expect(await PageYjsUpdate().countDocuments({ pageId: page._id }).exec()).toBe(1);
 
       await Promise.resolve();
       expect(invalidatePages).toHaveBeenCalledWith([page._id.toString()], 'page-deleted');
@@ -282,7 +283,7 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
     });
   });
 
-  test('AC-28/AC-29: revertDeletedPage uses skip semantics internally, advances the epoch via status flip + rename, and idempotently re-purges the collab lineage', async () => {
+  test('AC-28/AC-29: revertDeletedPage uses skip semantics internally, advances the epoch via status flip + rename and resets the checkpoint in the status write', async () => {
     await withInvalidateSpy(async (invalidatePages) => {
       const user = await seedUser('revert-a');
       const page = await Page().createPage('/epoch-revert-a', 'body', user, { creation: creationFor(user) });
@@ -305,10 +306,14 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
       // Two MORE epoch advances on top of the post-delete epoch (2): status
       // flip to published, then the internal restoration rename.
       expect(reverted.collabLifecycleVersion).toBe(4);
-      // Re-purge cleared the yjsState/PageYjsUpdate lineage again
-      // (idempotent), including the stale-epoch row appended mid-drain.
+      // The status write reset the checkpoint; the stale-epoch row appended mid-drain is never replayed (its epoch is
+      // older than the Page's) and is left to the TTL.
       expect(reverted.yjsState ?? null).toBeNull();
-      expect(await PageYjsUpdate().countDocuments({ pageId: page._id }).exec()).toBe(0);
+      expect(
+        await PageYjsUpdate()
+          .countDocuments({ pageId: page._id, collabLifecycleVersion: { $gte: reverted.collabLifecycleVersion } })
+          .exec(),
+      ).toBe(0);
 
       await Promise.resolve();
       // No page-renamed / page-deleted emitted for the internal repair steps.
@@ -377,5 +382,60 @@ describe('Page lifecycle — RFC-0017 Phase 1 collabLifecycleVersion contract', 
     } finally {
       crowi.collabAttachment = previous;
     }
+  });
+
+  describe('D-8: restore/HTTP本文置換の遅延cleanup直前に新epoch checkpoint/append、旧scope以外は残る。journal-only overloadはPageを書かない', () => {
+    const append = (pageId: unknown, epoch: number | null) =>
+      PageYjsUpdate().collection.insertOne({
+        pageId,
+        payload: Buffer.from([epoch ?? 9]),
+        createdAt: new Date(),
+        ...(epoch === null ? {} : { collabLifecycleVersion: epoch }),
+      });
+
+    test('an HTTP body replace cleans only the epochs it superseded, even when a new-epoch checkpoint and append land right before the cleanup', async () => {
+      const user = await seedUser('d8-http');
+      const page = await Page().createPage('/epoch-d8-http', 'body', user, { creation: creationFor(user) });
+      await append(page._id, 0);
+      await append(page._id, null);
+      const deleteMany = PageYjsUpdate().deleteMany.bind(PageYjsUpdate());
+      const spy = jest.spyOn(PageYjsUpdate(), 'deleteMany').mockImplementation(((filter: unknown) => {
+        const query = deleteMany(filter as never);
+        const exec = query.exec.bind(query);
+        query.exec = (async () => {
+          await Page().collection.updateOne({ _id: page._id }, { $set: { yjsState: Buffer.from([1]), yjsCheckpointAt: new Date() } });
+          await append(page._id, 1);
+          return exec();
+        }) as typeof query.exec;
+        return query;
+      }) as never);
+      try {
+        await updatePageForTest(page, 'replaced body', user);
+        await crowi.drainSideEffects();
+      } finally {
+        spy.mockRestore();
+      }
+      const row = await Page().collection.findOne({ _id: page._id });
+      expect(row.collabLifecycleVersion).toBe(1);
+      expect(row.yjsState).toBeTruthy();
+      expect(
+        (await PageYjsUpdate().collection.find({ pageId: page._id }).toArray()).map((r: { collabLifecycleVersion?: number }) => r.collabLifecycleVersion),
+      ).toEqual([1]);
+    });
+
+    test('the journal-only cleanup never writes the Page and removes only the named epoch and older', async () => {
+      const user = await seedUser('d8-journal');
+      const page = await Page().createPage('/epoch-d8-journal', 'body', user, { creation: creationFor(user) });
+      await Page().collection.updateOne({ _id: page._id }, { $set: { yjsState: Buffer.from([4]), collabLifecycleVersion: 4 } });
+      await append(page._id, 2);
+      await append(page._id, 3);
+      await append(page._id, 4);
+      const before = await Page().collection.findOne({ _id: page._id });
+      expect(await Page().purgeCollabLineage(page._id, { previousEpoch: 3 })).toBe('cleaned');
+      expect(await Page().collection.findOne({ _id: page._id })).toEqual(before);
+      expect(
+        (await PageYjsUpdate().collection.find({ pageId: page._id }).toArray()).map((r: { collabLifecycleVersion?: number }) => r.collabLifecycleVersion),
+      ).toEqual([4]);
+    });
   });
 });

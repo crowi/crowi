@@ -299,6 +299,14 @@ export interface CollabLineageOwner {
   context: JointPageWriteContext;
 }
 
+/**
+ * The journal-only cleanup after a lifecycle write whose own update already reset the checkpoint and advanced the
+ * epoch: the rows of `previousEpoch` and older (and rows carrying no epoch) go; rows of a newer epoch stay.
+ */
+export interface CollabJournalCleanup {
+  previousEpoch: number;
+}
+
 export type CreateDraftPageResult =
   | { kind: 'created'; page: PageDocument }
   /** The seed did not land (`not-applied`: the caller may remove the empty draft) or could not be judged (`indeterminate`: leave it). */
@@ -437,8 +445,8 @@ export interface PageModel extends Model<PageDocument> {
    * Page model, so reaching them here costs nothing.
    */
   invalidateLiveCollabDoc(pageId: Types.ObjectId | string, reason?: InvalidateReason): void;
-  /** `undefined` when the best-effort reset (no owner) failed. */
-  purgeCollabLineage(pageId: Types.ObjectId | string): Promise<'written' | 'zero-match' | undefined>;
+  /** Journal-only: never writes the Page. `'cleaned'`, or `'cleanup-failed'` (best-effort; the TTL sweeps the rest). */
+  purgeCollabLineage(pageId: Types.ObjectId | string, cleanup: CollabJournalCleanup): Promise<'cleaned' | 'cleanup-failed'>;
   purgeCollabLineage(pageId: Types.ObjectId | string, owner: CollabLineageOwner): Promise<'written' | 'zero-match'>;
   pushToGrantedUsers(page, userData): any;
   pushRevision(context: PageContentWriteContext, newRevision: RevisionDocument, options?: PushRevisionOptions): Promise<CommittedContentPointerWrite>;
@@ -782,37 +790,44 @@ export default (crowi: Crowi) => {
   }
 
   /**
-   * RFC-0017 Phase 1 §D9/§D10 — defense-in-depth cleanup of the collab
-   * lineage at a delete boundary (soft delete / hard delete / draft cancel)
-   * and re-run (idempotently) after a revert. NOT load-bearing for
-   * correctness: the `collabLifecycleVersion` epoch advance already makes a
-   * pre-transition `yjsState` / `PageYjsUpdate` row non-replayable (stale
-   * epoch), so a purge failure can never resurrect deleted content — this
-   * only reclaims storage / limits how long deleted content is readable from
-   * the append log (privacy). Best-effort: swallow + warn, never throw.
+   * The collab lineage cleanup of a lifecycle transition, in one of two forms.
+   *
+   *  - The owner form (a joint trash / restore): the Y.Doc reset and the epoch's sealed base + 1 in one
+   *    compare-and-set pinned to the owning marker and the content base; then only the captured epoch's rows go, so an
+   *    append that already carries the new epoch survives.
+   *  - The journal-only form: the caller's own write already reset the checkpoint and advanced the epoch, so this
+   *    never writes the Page — it removes the journal rows of `previousEpoch` and older (and rows with no epoch). A row
+   *    of a newer epoch, and any checkpoint, is left alone. Best-effort: the TTL sweeps what a failure leaves.
    */
-  async function purgeCollabLineage(pageId: Types.ObjectId | string, owner?: CollabLineageOwner): Promise<'written' | 'zero-match' | undefined> {
+  async function purgeCollabLineage(
+    pageId: Types.ObjectId | string,
+    scope: CollabLineageOwner | CollabJournalCleanup,
+  ): Promise<'written' | 'zero-match' | 'cleaned' | 'cleanup-failed'> {
     const PageYjsUpdate = crowi.model('PageYjsUpdate');
-    // The lifecycle-owner profile (a joint trash / restore): the Y.Doc reset and the epoch's sealed base + 1 in one
-    // compare-and-set pinned to the owning marker and the content base. Only the captured epoch's rows are removed,
-    // so an append that already carries the new epoch survives. Without an owner: the best-effort cleanup it always was.
-    if (owner) assertJointPageWriteContext(owner.context);
-    const base = owner ? (nullOrValue(owner.context.source.collabLifecycleVersion) ?? 0) : 0;
-    // A Page a path operation holds is only reset by that operation, through the owner variant.
-    const filter: Record<string, unknown> = owner ? jointPageBaseFilter(owner.context) : { _id: pageId, accessPolicyTransition: null };
-    const rows: Record<string, unknown> = owner
-      ? { pageId: owner.context.pageId, $or: [{ collabLifecycleVersion: { $lte: base } }, { collabLifecycleVersion: { $exists: false } }] }
-      : { pageId };
-    try {
-      const written = await Page.updateOne(filter, {
-        $set: { yjsState: null, yjsCheckpointAt: null, ...(owner ? { collabLifecycleVersion: base + 1 } : {}) },
-      }).exec();
-      if (written.matchedCount === 1) await PageYjsUpdate.deleteMany(rows).exec();
-      return written.matchedCount === 1 ? 'written' : 'zero-match';
-    } catch (err) {
-      if (owner) throw err;
-      debug('purgeCollabLineage failed for page %s: %s', String(pageId), (err as Error)?.message ?? err);
+    if ('previousEpoch' in scope) {
+      try {
+        await PageYjsUpdate.deleteMany({
+          pageId,
+          $or: [{ collabLifecycleVersion: { $lte: scope.previousEpoch } }, { collabLifecycleVersion: { $exists: false } }],
+        }).exec();
+        return 'cleaned';
+      } catch (err) {
+        debug('purgeCollabLineage cleanup failed for page %s: %s', String(pageId), (err as Error)?.message ?? err);
+        return 'cleanup-failed';
+      }
     }
+    assertJointPageWriteContext(scope.context);
+    const base = nullOrValue(scope.context.source.collabLifecycleVersion) ?? 0;
+    const written = await Page.updateOne(jointPageBaseFilter(scope.context), {
+      $set: { yjsState: null, yjsCheckpointAt: null, collabLifecycleVersion: base + 1 },
+    }).exec();
+    if (written.matchedCount === 1) {
+      await PageYjsUpdate.deleteMany({
+        pageId: scope.context.pageId,
+        $or: [{ collabLifecycleVersion: { $lte: base } }, { collabLifecycleVersion: { $exists: false } }],
+      }).exec();
+    }
+    return written.matchedCount === 1 ? 'written' : 'zero-match';
   }
 
   /**
@@ -1941,7 +1956,8 @@ export default (crowi: Crowi) => {
   // reachable from the path-moving command services. The bodies stay where
   // they are so they keep their `crowi` capture.
   pageSchema.statics.invalidateLiveCollabDoc = (pageId: Types.ObjectId | string, reason?: InvalidateReason) => invalidateLiveCollabDoc(pageId, reason);
-  pageSchema.statics.purgeCollabLineage = (pageId: Types.ObjectId | string, owner?: CollabLineageOwner) => purgeCollabLineage(pageId, owner);
+  pageSchema.statics.purgeCollabLineage = (pageId: Types.ObjectId | string, scope: CollabLineageOwner | CollabJournalCleanup) =>
+    purgeCollabLineage(pageId, scope);
 
   pageSchema.statics.updatePageProperty = async function (page, updateData, options?: { advanceEpoch?: boolean }) {
     // RFC-0017 Phase 1 §D1/§D10 — a lifecycle caller (rename / soft delete /
@@ -2372,16 +2388,14 @@ export default (crowi: Crowi) => {
       // `updateOne` as the STATUS_DELETED write. The `throw` above (non-
       // deletable) never reaches this line, so a validation failure never
       // advances the epoch.
-      await Page.updatePageProperty(pageData, { status: STATUS_DELETED, lastUpdateUser: user }, { advanceEpoch: true });
+      // The checkpoint reset rides the same write as the status and the epoch advance; the old journal rows are
+      // left to the TTL (they carry an epoch no load replays).
+      await Page.updatePageProperty(pageData, { status: STATUS_DELETED, lastUpdateUser: user, yjsState: null, yjsCheckpointAt: null }, { advanceEpoch: true });
       pageData.status = STATUS_DELETED;
 
-      // AC-23/AC-24 — emit + collab-lineage purge run IMMEDIATELY after the
-      // status write is durable, so a throw in a later step (Share cleanup,
-      // the `/trash/` rename below) can never suppress the reload prompt or
-      // leave stale yjsState/PageYjsUpdate rows behind. The epoch already
-      // advanced above regardless of either outcome.
+      // The reload prompt fires immediately after the status write is durable, so a throw in a later step (Share
+      // cleanup, the `/trash/` rename below) can never suppress it.
       invalidateLiveCollabDoc(pageData._id, 'page-deleted');
-      await purgeCollabLineage(pageData._id);
 
       await Share.deleteByPageId(pageData._id);
 
@@ -2425,7 +2439,7 @@ export default (crowi: Crowi) => {
     // correctness-load-bearing advance: once it lands, the pre-delete
     // yjsState/PageYjsUpdate lineage is stamped with a stale epoch and can
     // never be replayed by a future onLoadDocument (AC-29).
-    await Page.updatePageProperty(pageData, { status: STATUS_PUBLISHED, lastUpdateUser: user }, { advanceEpoch: true });
+    await Page.updatePageProperty(pageData, { status: STATUS_PUBLISHED, lastUpdateUser: user, yjsState: null, yjsCheckpointAt: null }, { advanceEpoch: true });
     pageData.status = STATUS_PUBLISHED;
 
     debug('Revert deleted the page, and rename again it', pageData, newPath);
@@ -2433,14 +2447,6 @@ export default (crowi: Crowi) => {
     // advances unconditionally.
     await Page.rename(pageData, newPath, user, { invalidation: { mode: 'skip', reason: 'revert-deleted' } });
     pageData.path = newPath;
-
-    // §D9 — idempotent re-purge AFTER both epoch-advancing writes landed.
-    // NOT load-bearing for correctness (the epoch advance above already
-    // makes the pre-delete lineage non-replayable) — this only reclaims
-    // storage / bounds how long deleted-era content is readable from the
-    // append log, including any row appended mid-drain before the
-    // `deletePage`-time purge ran (AC-29).
-    await purgeCollabLineage(pageData._id);
     return pageData;
   };
 

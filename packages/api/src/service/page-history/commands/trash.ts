@@ -82,15 +82,13 @@ export async function trashPageCommand(crowi: Crowi, input: TrashPageCommandInpu
     actor: input.actor,
     source: input.source,
     buildEvent: () => ({ kind: 'page_trashed' as const, payload: { fromPath, toPath } }),
-    afterEnter: async () => {
-      // Order matters and is inherited from the legacy delete: the reload
-      // prompt and the lineage purge go FIRST, immediately after the write
-      // that made the move durable. Anything later here can throw — and if it
-      // did, a prompt that never fired would leave an editor attached to a
-      // page the user just deleted, and an unpurged yjsState would keep the
-      // deleted content readable from the append log.
+    afterEnter: async ({ enteredEpoch }) => {
+      // The entering write already dropped the checkpoint and advanced the epoch. The reload prompt and the journal
+      // cleanup go first, right after that write, so a later throw here can neither suppress the prompt nor keep the
+      // deleted lineage's rows around; the cleanup is bounded to the epochs the entering write superseded, so an
+      // append that already carries the new epoch is never removed.
       Page.invalidateLiveCollabDoc(input.page._id, 'page-deleted');
-      await Page.purgeCollabLineage(input.page._id);
+      await Page.purgeCollabLineage(input.page._id, { previousEpoch: enteredEpoch - 1 });
 
       await Share.deleteByPageId(input.page._id);
       await Revision.updateRevisionListByPath(fromPath, { path: toPath });

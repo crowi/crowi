@@ -116,11 +116,15 @@ describe('page-visibility', () => {
           expect(backlink).toContain('readViewer(crowi');
           expect(backlink).not.toMatch(/isGrantedFor\(|isDraftStatusHiddenFrom\(/);
 
+          // The collab token decides through the collab probe, whose read entry applies the draft rule.
+          const pageCollab = stripComments(read('hono/handlers/page-collab.ts'));
+          expect(pageCollab).toContain('probeCollabAccess(crowi');
+          expect(pageCollab).not.toMatch(/\.isCreator\(|isGrantedFor\(/);
+
           // The sites this leaf leaves alone keep delegating to the helper with no direct creator check on a draft.
           for (const [file, helper] of [
             ['hono/handlers/search.ts', 'isDraftHiddenFrom('],
             ['hono/handlers/page-history.ts', 'isDraftStatusHiddenFrom('],
-            ['hono/handlers/page-collab.ts', 'isDraftHiddenFrom('],
             ['hono/handlers/draft.ts', 'isDraftHiddenFrom('],
           ] as const) {
             const source = stripComments(read(file));

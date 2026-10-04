@@ -577,6 +577,8 @@ type ExecOutcome =
   | { kind: 'completed' }
   | { kind: 'failed'; code: string; details?: AdminFailureDetails }
   | { kind: 'port-not-registered' }
+  /** The domain change applied and its audit / invalidation / terminal result is still owed: answered as accepted-pending. */
+  | { kind: 'obligations-pending' }
   | { kind: 'pending' }
   | { kind: 'lease-lost' };
 
@@ -626,7 +628,8 @@ async function finish(exec: Exec, results: { applied: SettleResult; appliedSuper
     case 'failed':
       return { kind: 'failed', code: settled.code };
     case 'pending':
-      return settled.reason === 'port-not-registered' ? { kind: 'port-not-registered' } : { kind: 'pending' };
+      if (settled.reason === 'port-not-registered') return { kind: 'port-not-registered' };
+      return settled.reason === 'obligations' ? { kind: 'obligations-pending' } : { kind: 'pending' };
     case 'recovery-required':
       return { kind: 'pending' };
     case 'lease-lost':
@@ -1186,8 +1189,7 @@ function createAdminDispatcherPorts(ports: Partial<AuthorizationOperationPorts>)
  * The dispatcher the admin routes, the admin sweep and the Page mutation routes share: real resumers for the four
  * admin kinds, the visibility and link-claim operations, the admin audit appender, and whatever other ports the
  * caller supplies.
- * Production invalidation is registered by the realtime-revocation leaf; until then the default refuses,
- * and an applied change waits for it.
+ * The invalidation port is the default one: the production runtime wherever the server started one.
  */
 export function createAdminAuthorizationDispatcher(crowi: Crowi, ports: Partial<AuthorizationOperationPorts> = {}): AuthorizationOperationDispatcher {
   const resolvedPorts: AuthorizationOperationPorts = { ...createDefaultAuthorizationPorts(), ...createAdminDispatcherPorts(ports) };
@@ -1302,6 +1304,7 @@ export async function startAdminOperation(crowi: Crowi, context: AdminOperationC
         case 'failed':
           return { kind: 'failed', code: outcome.code, replay: false, details: outcome.details, operationId };
         case 'port-not-registered':
+        case 'obligations-pending':
           return { kind: 'pending', operationId };
         default:
           return unregistered ? { kind: 'pending', operationId } : { kind: 'internal-error' };

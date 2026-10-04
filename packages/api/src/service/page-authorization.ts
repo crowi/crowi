@@ -120,8 +120,19 @@ export type ModelAccessVector = {
 
 export type AccessVector = LegacyAccessVector | ModelAccessVector;
 
+/**
+ * The readonly facts of the primary Page row the probe's decisions rest on: taken from the same evidence that passed
+ * the final consistency read, never from a separate read.
+ */
+export type CollabProbeFacts = Readonly<{
+  epoch: number;
+  status: string | null;
+  creatorId: string | null;
+  contentType: 'markdown' | 'artifact';
+}>;
+
 export type CollabAuthorizationProbeResult =
-  | { kind: 'versioned'; decisions: { read: Decision; edit: Decision }; vector: AccessVector }
+  | { kind: 'versioned'; decisions: { read: Decision; edit: Decision }; vector: AccessVector; facts: CollabProbeFacts }
   | {
       kind: 'unversioned-deny';
       decisions: { read: 'deny-hidden'; edit: 'deny-hidden' };
@@ -515,19 +526,25 @@ class Service implements PageAuthorizationService {
       if (err instanceof PageEvidenceMalformedError) return unversionedProbeDenial('malformed-page-evidence');
       throw err;
     }
-    if (!fresh || fresh.redirectTo !== null) return unversionedProbeDenial('malformed-page-evidence');
+    if (!fresh || fresh.redirectTo !== null || fresh.contentType === 'malformed') return unversionedProbeDenial('malformed-page-evidence');
+
+    // The read decision is a read-level entry under either authority: a row whose stored references or read evidence
+    // an ordinary read refuses is hidden here too. The edit decision keeps the level's own semantics — the protected
+    // write path decides edit the same way and never applies the read-entry conditions.
+    const readEntryHidden = !fresh.readEntryValid;
+    const decisionsOf = (read: Decision, edit: Decision): { read: Decision; edit: Decision } => ({ read: readEntryHidden ? 'deny-hidden' : read, edit });
 
     // Whether a later read of the Page still shows the evidence the decisions below were computed from.
     let restsOn: (later: DecisionPageEvidence) => boolean;
-    let result: CollabAuthorizationProbeResult;
+    let decided: Omit<Extract<CollabAuthorizationProbeResult, { kind: 'versioned' }>, 'facts'>;
     if (authority.mode === 'legacy') {
       restsOn = (later) => decisionEvidenceKey(later) === decisionEvidenceKey(fresh);
-      result = {
+      decided = {
         kind: 'versioned',
-        decisions: {
-          read: decideLegacyEvidence(fresh, actorId, 'read', { lifecycle: 'any' }),
-          edit: decideLegacyEvidence(fresh, actorId, 'edit', { lifecycle: 'any' }),
-        },
+        decisions: decisionsOf(
+          decideLegacyEvidence(fresh, actorId, 'read', { lifecycle: 'any', readEntry: true }),
+          decideLegacyEvidence(fresh, actorId, 'edit', { lifecycle: 'any' }),
+        ),
         vector: {
           authorityMode: 'legacy',
           pageId: fresh.pageId,
@@ -546,12 +563,12 @@ class Service implements PageAuthorizationService {
       if (description.kind === 'unversioned') return unversionedProbeDenial(description.code);
       const facts = describeModelHandle(resolved.handle);
       restsOn = (later) => modelHandleRestsOnEvidence(resolved.handle, page._id, later);
-      result = {
+      decided = {
         kind: 'versioned',
-        decisions: {
-          read: decideByModel(page._id, resolved.handle, 'read', { lifecycle: 'any' }),
-          edit: decideByModel(page._id, resolved.handle, 'edit', { lifecycle: 'any' }),
-        },
+        decisions: decisionsOf(
+          decideByModel(page._id, resolved.handle, 'read', { lifecycle: 'any', readEntry: true }),
+          decideByModel(page._id, resolved.handle, 'edit', { lifecycle: 'any' }),
+        ),
         vector: {
           authorityMode: 'model',
           pageId: description.pageId,
@@ -583,7 +600,22 @@ class Service implements PageAuthorizationService {
       throw err;
     }
     if (!final || final.redirectTo !== null || !restsOn(final)) return 'changed';
-    return result;
+    if (
+      final.collabLifecycleVersion !== fresh.collabLifecycleVersion ||
+      final.contentType !== fresh.contentType ||
+      final.readEntryValid !== fresh.readEntryValid
+    ) {
+      return 'changed';
+    }
+    return {
+      ...decided,
+      facts: Object.freeze({
+        epoch: final.collabLifecycleVersion,
+        status: final.status,
+        creatorId: final.creator ? hex(final.creator) : null,
+        contentType: final.contentType === 'artifact' ? 'artifact' : 'markdown',
+      }),
+    };
   }
 }
 

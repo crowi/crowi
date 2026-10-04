@@ -37,6 +37,7 @@ import type {
   PointerFinalResolver,
 } from './authorization-operation-types';
 import { markerFenceMatches, markerOwnedBy, readPageTransitionIntent, repairTerminalPageTransition } from './page-transition';
+import { createAuthorizationInvalidationPublisher } from './realtime-invalidation';
 import type { CompletePolicySnapshotRef } from './policy-bindings';
 import { sweepStagedRevisions } from './revision-staging';
 
@@ -436,15 +437,23 @@ export class PortNotRegisteredError extends Error {
   }
 }
 
-/** Phase 1 defaults: nothing can say where a pointer belongs, and nothing can append audit or publish invalidation. */
+/**
+ * The defaults every dispatcher starts from: nothing can say where a pointer belongs and nothing appends audit. The
+ * invalidation port is the production one wherever a realtime invalidation runtime exists: it looks the runtime up on
+ * the `crowi` of each call, so every dispatcher — admin routes and sweep, page hierarchy operations, visibility and link
+ * claims, resumers — reaches the same runtime without being handed it. A process with no runtime (the CLI, a test that
+ * never starts the server) still answers `PortNotRegisteredError`.
+ */
 export function createDefaultAuthorizationPorts(): AuthorizationOperationPorts {
   const pointerFinalResolver: PointerFinalResolver = async () => ({ kind: 'unavailable' as const });
   const hierarchyFinalResolver: HierarchyFinalResolver = async () => ({ kind: 'unavailable' as const });
   const auditAppender: AuditAppender = async () => {
     throw new PortNotRegisteredError('audit');
   };
-  const invalidationPublisher: InvalidationPublisher = async () => {
-    throw new PortNotRegisteredError('invalidation');
+  const production = createAuthorizationInvalidationPublisher();
+  const invalidationPublisher: InvalidationPublisher = async (crowi, target) => {
+    if (!crowi.authorizationInvalidation) throw new PortNotRegisteredError('invalidation');
+    await production(crowi, target);
   };
   return { pointerFinalResolver, hierarchyFinalResolver, auditAppender, invalidationPublisher };
 }

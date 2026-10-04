@@ -40,6 +40,8 @@ export async function restorePageCommand(crowi: Crowi, input: RestorePageCommand
   const Page = crowi.model('Page');
   const { fromPath, toPath, fromStatus, fromStatusPresent } = input;
 
+  // The epoch the entering write left the Page at: the commit's cleanup is bounded by it and never reads it again.
+  let enteredEpoch: number | null = null;
   const outcome = await runPageTransition(crowi, {
     pageId: input.page._id,
     operationId: input.operationId,
@@ -52,24 +54,21 @@ export async function restorePageCommand(crowi: Crowi, input: RestorePageCommand
     actor: input.actor,
     source: input.source,
     buildEvent: () => ({ kind: 'page_restored' as const, payload: { fromPath, toPath } }),
-    // Nothing to do on entry, and nothing to settle on the vacated `/trash/`
-    // path — the legacy restore asks for no redirect stub there.
+    // Nothing to settle on the vacated `/trash/` path — the legacy restore asks for no redirect stub there.
+    afterEnter: async (entered) => {
+      enteredEpoch = entered.enteredEpoch;
+    },
   });
 
-  if (outcome.status === 'committed') {
-    // Storage reclamation only. The entering CAS already advanced the epoch,
-    // which is what makes the pre-delete lineage unreplayable; this just clears
-    // rows the delete-time purge could not, including any appended while it was
-    // draining.
-    //
-    // Swallowed on purpose: the page is already back by now, so reporting a
-    // failed restore because some disk space could not be reclaimed would tell
-    // the user their page did not come back when it did. Re-running the repair
-    // sweep, or the next delete, picks the rows up.
+  if (outcome.status === 'committed' && enteredEpoch !== null) {
+    // Storage reclamation only: the entering write already dropped the checkpoint and advanced the epoch, which is
+    // what makes the pre-restore lineage unreplayable. Bounded to the epochs it superseded, so a checkpoint or an
+    // append of the new epoch that landed meanwhile is never touched. A failure leaves the rows to the TTL and never
+    // reports the restore as failed.
     try {
-      await Page.purgeCollabLineage(input.page._id);
+      await Page.purgeCollabLineage(input.page._id, { previousEpoch: enteredEpoch - 1 });
     } catch {
-      // Intentionally ignored — see above.
+      // Storage only; the TTL sweeps what is left.
     }
   }
 

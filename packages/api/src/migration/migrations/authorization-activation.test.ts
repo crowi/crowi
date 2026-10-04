@@ -117,7 +117,7 @@ describe('migration/authorization-activation', () => {
     it('detect reports the arm state and its prerequisite verdicts for disabled and enabled arms and writes nothing', async () => {
       const runner = new MigrationRunner(crowi);
       const disabled = await runner.detect(enableRevisionStaging);
-      expect(disabled?.summary).toMatch(/^arm revision-staging is disabled; prerequisites do not hold \(closures not ready: .*page-write-source-gate/);
+      expect(disabled?.summary).toMatch(/^arm revision-staging is disabled; prerequisites do not hold \(closures not ready: .*revision-reader-closure/);
       expect(disabled?.counts).toMatchObject({ enabled: 0, prerequisitesReady: 0 });
       const authority = await runner.detect(enableModelAuthority);
       expect(authority?.summary).toMatch(/write readiness: [a-z-]+; cutover prerequisites not ready\)$/);
@@ -222,12 +222,14 @@ describe('migration/authorization-activation', () => {
     });
 
     it('stops at the first closure that does not hold and names only that one', async () => {
-      // Unconnected by default: the first required closure of revision-staging.
-      const later = readinessModule.ACTIVATION_REQUIRED_CLOSURES['revision-staging'].slice(1);
+      // Unconnected by default: the first required closure of revision-staging that this build does not satisfy (the
+      // readers a later leaf still owes); every closure after it is never evaluated.
+      const required = readinessModule.ACTIVATION_REQUIRED_CLOSURES['revision-staging'];
+      const later = required.slice(required.indexOf('revision-reader-closure') + 1);
       const spies = later.map((closure) => jest.spyOn(ACTIVATION_CLOSURE_CHECKS, closure).mockResolvedValue(false));
       const error = await rejection(() => assertArmMigrationReady(crowi, 'revision-staging'));
-      expect(error).toMatchObject({ reason: 'required-closure-not-ready', closures: ['page-write-source-gate'], writeReadinessReason: null });
-      expect(error.message).toBe(`${IDS[0]}: arm revision-staging not enabled (required-closure-not-ready) closures=page-write-source-gate`);
+      expect(error).toMatchObject({ reason: 'required-closure-not-ready', closures: ['revision-reader-closure'], writeReadinessReason: null });
+      expect(error.message).toBe(`${IDS[0]}: arm revision-staging not enabled (required-closure-not-ready) closures=revision-reader-closure`);
       for (const spy of spies) expect(spy).not.toHaveBeenCalled();
 
       // For model-authority, a failing closure stops before the write readiness and the cutover check.

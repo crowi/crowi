@@ -213,6 +213,10 @@ export async function renamePageCommand(crowi: Crowi, input: RenamePageCommandIn
       payload: { fromPath, toPath: input.toPath, redirectCreated, subtree: input.subtree === true },
     }),
     afterEnter: async () => {
+      // The entering write advanced the epoch: tell the live documents first, so a failing path sync below can never
+      // suppress it. Runs on the first entry and on a resume of this same operation, never for a rename that did not
+      // enter.
+      crowi.model('Page').invalidateLiveCollabDoc(input.page._id, 'page-renamed');
       // Display-only sync of the denormalised `revision.path`. Idempotent, and
       // re-run on resume: history retrieval resolves the owning page through
       // the immutable `revision.page`, so a stale path here is cosmetic.

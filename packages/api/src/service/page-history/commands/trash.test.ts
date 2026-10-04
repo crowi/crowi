@@ -250,6 +250,55 @@ describe('service/page-history/commands/trash (RFC-0021 Phase 2c-2a)', () => {
       expect(await PageHistoryEvent.countDocuments({ page: page._id, kind: 'page_trashed' })).toBe(1);
     });
   });
+
+  describe('D-8: arm off trashのenter CASがreset、afterEnterのcleanupはenteredEpoch−1以下だけ、resume-ownでも同じepochを使う', () => {
+    const PageYjsUpdate = () => crowi.model('PageYjsUpdate');
+
+    test('the entering CAS drops the checkpoint with the epoch advance, and the cleanup is bounded by the entered epoch', async () => {
+      const page = await createReadyPage('/trash-cmd/d8-reset');
+      await Page.collection.updateOne({ _id: page._id }, { $set: { yjsState: Buffer.from([1]), yjsCheckpointAt: new Date(), collabLifecycleVersion: 6 } });
+      await PageYjsUpdate().collection.insertOne({ pageId: page._id, payload: Buffer.from([6]), createdAt: new Date(), collabLifecycleVersion: 6 });
+      const original = Page.purgeCollabLineage;
+      const seen: unknown[] = [];
+      const purge = jest.spyOn(Page, 'purgeCollabLineage').mockImplementation((async (id: Types.ObjectId, scope: unknown) => {
+        const raw = await Page.collection.findOne({ _id: page._id });
+        seen.push({ epoch: raw.collabLifecycleVersion, yjsState: raw.yjsState ?? null, scope });
+        // A new-epoch append lands right before the cleanup: it must survive.
+        await PageYjsUpdate().collection.insertOne({ pageId: page._id, payload: Buffer.from([7]), createdAt: new Date(), collabLifecycleVersion: 7 });
+        return original(id, scope);
+      }) as never);
+      try {
+        expect((await run(await Page.findById(page._id))).status).toBe('committed');
+      } finally {
+        purge.mockRestore();
+      }
+      expect(seen).toEqual([{ epoch: 7, yjsState: null, scope: { previousEpoch: 6 } }]);
+      expect((await PageYjsUpdate().collection.find({ pageId: page._id }).toArray()).map((row) => row.collabLifecycleVersion)).toEqual([7]);
+    });
+
+    test('a resumed trash re-reads the entered row and uses the same epoch', async () => {
+      const page = await createReadyPage('/trash-cmd/d8-resume');
+      await Page.collection.updateOne({ _id: page._id }, { $set: { collabLifecycleVersion: 2 } });
+      const operationId = nextOperationId();
+      const durable = durableFor(await Page.findById(page._id), operationId);
+      const scopes: unknown[] = [];
+      const original = Page.purgeCollabLineage;
+      const purge = jest.spyOn(Page, 'purgeCollabLineage').mockImplementation((async (id: Types.ObjectId, scope: unknown) => {
+        scopes.push(scope);
+        return original(id, scope);
+      }) as never);
+      const shareSpy = jest.spyOn(Share, 'deleteByPageId').mockImplementationOnce((() => {
+        throw new Error('interrupted');
+      }) as never);
+      await expect(trashPageCommand(crowi, { page, ...durable })).rejects.toThrow('interrupted');
+      shareSpy.mockRestore();
+      const resumed = await trashPageCommand(crowi, { page: await Page.findById(page._id), ...durable });
+      purge.mockRestore();
+      expect(resumed.status).toBe('committed');
+      expect(scopes).toEqual([{ previousEpoch: 2 }, { previousEpoch: 2 }]);
+      expect((await Page.collection.findOne({ _id: page._id })).collabLifecycleVersion).toBe(3);
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------------------------

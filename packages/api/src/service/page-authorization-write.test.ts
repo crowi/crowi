@@ -1347,8 +1347,9 @@ describe('page-authorization-write (test plan)', () => {
       // G-1 and G-2 are the two closure entries, evaluated in-process by the same gate the API boot and the CLI migration use.
       expect(await ACTIVATION_CLOSURE_CHECKS['page-write-source-gate'](crowi)).toBe(await isMutationWriteClosureReady());
       expect(await ACTIVATION_CLOSURE_CHECKS['user-pinned-writers-interlocked'](crowi)).toBe(await areUserPinnedWritersInterlocked());
-      // The collab pointer writer and the hierarchy creation marker are other leaves': both stay red.
-      expect(await isMutationWriteClosureReady()).toBe(false);
+      // Every content-pointer writer, the collab pointer included, carries its whole arm; the user-pinned interlock stays
+      // red while another leaf's writers are not interlocked.
+      expect(await isMutationWriteClosureReady()).toBe(true);
       expect(await areUserPinnedWritersInterlocked()).toBe(false);
       expect(activationReadinessGate.assertActivationReady).toBe(assertActivationReady);
       expect((await assertActivationReady(crowi, 'page-marker-producers')).ok).toBe(false);
