@@ -64,9 +64,13 @@ test('a normalized bare <br> renders as a real second line in a table cell and i
     expect(multiHeight).toBeLessThan(referenceHeight * 2.5);
   });
 
-  await test.step('white-space:pre span: the bare <br> span is between 1x and 2.5x the height of the single-line reference span in the same paragraph', async () => {
-    const refSpan = userAPage.locator('span[style*="white-space"]').nth(0);
-    const multiSpan = userAPage.locator('span[style*="white-space"]').nth(1);
+  await test.step('author span: the bare <br> span is between 1x and 2.5x the height of the single-line reference span in the same paragraph', async () => {
+    // The page body policy (RFC-0026 §13 H-4) does not keep `white-space`
+    // in an author's inline style, so the spans are found by their text;
+    // the real `<br>` element is what makes the second line either way.
+    const refSpan = userAPage.locator('p span', { hasText: `${token}-ref-span` });
+    const multiSpan = userAPage.locator('p span', { hasText: `${token}-multi-a` });
+    await expect(multiSpan).not.toHaveAttribute('style', /white-space/);
     await expect(refSpan).toBeVisible();
     await expect(multiSpan).toBeVisible();
     await expect(refSpan).toContainText(`${token}-ref-span`);

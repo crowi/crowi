@@ -200,3 +200,197 @@ test('KaTeX / Mermaid: real activation → save render → cache → serialized 
     await expect(userAPage.getByRole('dialog')).toBeVisible();
   });
 });
+
+/**
+ * RFC-0026 §13 P-1 / B-2 / P-2 — the body policy must not move KaTeX ink or
+ * break Mermaid images.
+ *
+ * The baseline is the producer's own, unsanitised KaTeX HTML (read back
+ * from the stored AST) drawn on an isolated test surface (`setContent` in a
+ * separate page, never the application) with the same KaTeX stylesheet,
+ * font and column width as the real paragraph. Each formula's boxes are
+ * measured relative to their paragraph (inline) or their own root
+ * (display) and must match the sanitised page within 1 CSS px.
+ */
+test('KaTeX geometry matches the unsanitised producer output; display math is contained; Mermaid images load in both themes', async ({ userAPage }) => {
+  test.setTimeout(120_000);
+  const token = `e2egeometry${Date.now()}`;
+  const pagePath = `/e2e/renderer-plugins/${token}`;
+  const inlineFormulas = [
+    String.raw`\frac{a_1}{\sqrt{x^2+1}}`,
+    'a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q+r+s+t+u+v+w+x+y+z+a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q+r+s+t+u+v+w+x+y+z',
+    String.raw`\rlap{x} \mathrlap{y} \llap{z} \mathllap{w}`,
+    String.raw`\color{red}{x} \fcolorbox{red}{blue}{w} \cancel{y} \pmb{x}`,
+    String.raw`\text{日本語テキスト} + \hat{a} \widehat{abc}`,
+  ];
+  const displayFormulas = [
+    String.raw`\sum_{i=0}^{n} i^2 = \frac{n(n+1)(2n+1)}{6}`,
+    `\\left( ${Array.from({ length: 60 }, (_, i) => `\\frac{a_{${i}}}{b_{${i}}}`).join(' + ')} \\right)`,
+    String.raw`\xrightarrow[below]{above} \overbrace{a+b}^{n}`,
+  ];
+  const body = [
+    '# Geometry',
+    ...inlineFormulas.map((tex, i) => `Formula ${i}: $${tex}$ trailing words for the line.`),
+    ...displayFormulas.map((tex) => `$$\n${tex}\n$$`),
+    '```mermaid\nflowchart TD\n  A --> B\n```',
+  ].join('\n\n');
+  const pageId = await createPageViaApi(userAPage.context(), { path: pagePath, body });
+  const producerHtml = collectHtmlValues(await getPageRenderedAst(userAPage.context(), pageId)).filter((v) => v.includes('katex'));
+  expect(producerHtml).toHaveLength(inlineFormulas.length + displayFormulas.length);
+
+  await userAPage.setViewportSize({ width: 1280, height: 900 });
+  await userAPage.goto(pagePath);
+  const boundary = userAPage.locator('[data-crowi-content-boundary="document"]');
+  await expect(boundary.locator('.katex').first()).toBeVisible();
+  await userAPage.evaluate(() => document.fonts.ready.then(() => undefined));
+  type Box = { x: number; y: number; w: number; h: number };
+
+  const actual = await boundary.evaluate((root) => {
+    const measure = (p: Element) => {
+      const origin = p.getBoundingClientRect();
+      return Array.from(p.querySelectorAll('.katex .base')).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height };
+      });
+    };
+    const inline = Array.from(root.querySelectorAll('.katex-inline')).map((span) => {
+      const p = span.closest('p') as HTMLElement;
+      const cs = getComputedStyle(p);
+      return {
+        boxes: measure(p),
+        lead: (p.firstChild?.textContent ?? '').toString(),
+        tail: (span.nextSibling?.textContent ?? '').toString(),
+        style: {
+          width: `${p.clientWidth}px`,
+          font: cs.font,
+          lineHeight: cs.lineHeight,
+          letterSpacing: cs.letterSpacing,
+          wordSpacing: cs.wordSpacing,
+          overflowWrap: cs.overflowWrap,
+          whiteSpace: cs.whiteSpace,
+        },
+        // A new scrollport would be an overflow other than `visible` on
+        // the paragraph or anything between it and the formula.
+        scrolls: [p, ...Array.from(p.querySelectorAll('.katex-inline, .katex-inline > .katex'))].some((el) => {
+          const style = getComputedStyle(el);
+          return style.overflowX !== 'visible' || style.overflowY !== 'visible';
+        }),
+      };
+    });
+    const display = Array.from(root.querySelectorAll('.crowi-math-boundary')).map((wrapper) => {
+      const katexRoot = wrapper.querySelector('.katex') as HTMLElement;
+      const origin = katexRoot.getBoundingClientRect();
+      const w = wrapper as HTMLElement;
+      return {
+        boxes: Array.from(katexRoot.querySelectorAll('.base')).map((el) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height };
+        }),
+        overflowX: getComputedStyle(w).overflowX,
+        contain: getComputedStyle(w).contain,
+        scrollable: w.scrollWidth > w.clientWidth,
+        width: w.clientWidth,
+        // Vertical ink stays within the wrapper (no clipped sub/superscripts).
+        verticalInkInside: w.scrollHeight <= w.clientHeight + 1,
+      };
+    });
+    return { inline, display };
+  });
+  expect(actual.inline).toHaveLength(inlineFormulas.length);
+  expect(actual.display).toHaveLength(displayFormulas.length);
+
+  // Baseline: the producer's unsanitised HTML on a test-only surface the
+  // test itself appends to this document, off-screen and outside the
+  // application root, so it uses exactly the stylesheets and web fonts the
+  // page has loaded. Nothing in the application renders it.
+  const inlineProducer = producerHtml.filter((v) => v.startsWith('<span class="katex-inline">'));
+  const displayProducer = producerHtml.filter((v) => v.startsWith('<div class="katex-block">'));
+  const paragraphs = actual.inline
+    .map((m, i) => {
+      const s = m.style;
+      const style = `margin:0 0 2em 0;width:${s.width};font:${s.font};line-height:${s.lineHeight};letter-spacing:${s.letterSpacing};word-spacing:${s.wordSpacing};overflow-wrap:${s.overflowWrap};white-space:${s.whiteSpace}`;
+      return `<p class="probe" style="${escapeAttribute(style)}">${escapeText(m.lead)}${inlineProducer[i]}${escapeText(m.tail)}</p>`;
+    })
+    .join('');
+  const displays = displayProducer
+    .map(
+      (html, i) =>
+        `<div class="display-probe" style="${escapeAttribute(`width:${actual.display[i].width}px;font:${actual.inline[0].style.font}`)}">${html}</div>`,
+    )
+    .join('');
+  const baseline = await userAPage.evaluate((surfaceHtml) => {
+    const surface = document.createElement('div');
+    surface.setAttribute('data-e2e-baseline-surface', '');
+    surface.style.cssText = 'position:absolute;left:-30000px;top:0;';
+    surface.innerHTML = surfaceHtml;
+    document.body.appendChild(surface);
+    const measure = (p: Element) => {
+      const origin = p.getBoundingClientRect();
+      return Array.from(p.querySelectorAll('.katex .base')).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height };
+      });
+    };
+    const result = {
+      inline: Array.from(surface.querySelectorAll('p.probe')).map((p) => measure(p)),
+      display: Array.from(surface.querySelectorAll('.display-probe')).map((d) => {
+        const katexRoot = d.querySelector('.katex') as HTMLElement;
+        const origin = katexRoot.getBoundingClientRect();
+        return Array.from(katexRoot.querySelectorAll('.base')).map((el) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height };
+        });
+      }),
+    };
+    surface.remove();
+    return result;
+  }, `${paragraphs}${displays}`);
+
+  {
+    const close = (a: Box[], b: Box[]) =>
+      a.length === b.length &&
+      a.every((box, i) => Math.abs(box.x - b[i].x) <= 1 && Math.abs(box.y - b[i].y) <= 1 && Math.abs(box.w - b[i].w) <= 1 && Math.abs(box.h - b[i].h) <= 1);
+    actual.inline.forEach((m, i) => {
+      expect(
+        close(m.boxes, baseline.inline[i]),
+        `inline formula ${i}: ${JSON.stringify({ actual: m.boxes.slice(0, 4), baseline: baseline.inline[i].slice(0, 4), style: m.style })}`,
+      ).toBe(true);
+      expect(m.scrolls, `inline formula ${i} paragraph scrollport`).toBe(false);
+    });
+    // The long inline formula still breaks between bases (it is not one atomic box).
+    expect(new Set(actual.inline[1].boxes.map((b) => Math.round(b.y))).size).toBeGreaterThan(1);
+    actual.display.forEach((m, i) => {
+      expect(
+        close(m.boxes, baseline.display[i]),
+        `display formula ${i}: ${JSON.stringify({ actual: m.boxes.slice(0, 4), baseline: baseline.display[i].slice(0, 4) })}`,
+      ).toBe(true);
+      expect(m.overflowX).toBe('auto');
+      expect(m.contain).toContain('paint');
+      expect(m.verticalInkInside, `display formula ${i} vertical ink`).toBe(true);
+    });
+    // The very wide display formula scrolls inside its own box.
+    expect(actual.display[1].scrollable).toBe(true);
+  }
+
+  for (const scheme of ['light', 'dark'] as const) {
+    await userAPage.emulateMedia({ colorScheme: scheme });
+    await userAPage.reload();
+    // The ready diagram's markers sit on its zoom wrapper; the image is inside it (lazy-loaded, so scrolled to).
+    const image = userAPage.locator('[data-crowi-content-boundary="document"] .mermaid-embed img');
+    await image.scrollIntoViewIfNeeded({ timeout: 30_000 });
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBeGreaterThan(0);
+    await userAPage.getByRole('button', { name: ZOOM_BUTTON_PATTERN }).click();
+    await expect(userAPage.locator('[role="dialog"] [data-crowi-content-boundary="expanded"] img')).toBeVisible();
+    await userAPage.keyboard.press('Escape');
+  }
+  await userAPage.emulateMedia({ colorScheme: null });
+});
+
+function escapeAttribute(text: string): string {
+  return escapeText(text).replace(/"/g, '&quot;');
+}
+
+function escapeText(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
