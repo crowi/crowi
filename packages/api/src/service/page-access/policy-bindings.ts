@@ -17,6 +17,8 @@ import { claimSnapshotManifest, completeSnapshotManifest } from 'src/models/page
 import { compareLevel, isPagePermissionLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
 import { readActiveRoles, readEveryoneRole } from 'src/models/role';
 import { findActiveUserIdsPrimary } from 'src/models/user';
+import { readActivationAndCutover } from 'src/models/authorization-activation-state';
+import { readRawPageRowForAuthorization } from 'src/models/page';
 import { findActiveEveryoneManageWitness, findActiveRoleManageWitness } from 'src/models/user-authorization-state';
 
 export type { CanonicalBindingDigest, CanonicalPageAccessBinding, LowercaseObjectIdHex, PrincipalKey, ValidatedPageAccessBindings };
@@ -125,14 +127,13 @@ export async function computeActionableManagers(
   return managers;
 }
 
-/**
- * The single validation entrance for every producer of policy bindings. It checks every input, keeping
- * the caller's indexes in its errors and nothing else — never a name, id or path — and only on success
- * sorts the bindings into canonical order and computes the digest. Role and user principals must be
- * active, `none` is a user-override level only, `linkClaimant` is spelled `*` and reaches at most `edit`, and
- * `everyone` must be the protected implicit-all Role.
- */
-export async function validatePageAccessBindings(crowi: Crowi, input: readonly UnvalidatedBinding[]): Promise<ValidateBindingsResult> {
+type ShapeResult =
+  | { kind: 'ok'; candidates: { index: number; binding: CanonicalPageAccessBinding }[] }
+  | { kind: 'invalid'; errors: Array<{ index: number; code: BindingValidationErrorCode }> }
+  | { kind: 'limit-exceeded'; limit: typeof MAX_BINDINGS_PER_POLICY };
+
+/** The checks every binding set passes before any principal is looked up: count, shape, level rules and duplicates. */
+function checkBindingShapes(input: readonly UnvalidatedBinding[]): ShapeResult {
   if (input.length > MAX_BINDINGS_PER_POLICY) return { kind: 'limit-exceeded', limit: MAX_BINDINGS_PER_POLICY };
   if (input.length === 0) return { kind: 'invalid', errors: [{ index: 0, code: 'no-bindings' }] };
 
@@ -162,31 +163,34 @@ export async function validatePageAccessBindings(crowi: Crowi, input: readonly U
     candidates.push({ index, binding });
   });
   if (errors.length > 0) return { kind: 'invalid', errors };
+  return { kind: 'ok', candidates };
+}
 
-  const everyone = await readEveryoneRole(crowi);
-  if (!everyone || everyone.membership !== 'implicit-all' || !everyone.protected || everyone.normalizedName !== 'everyone') {
-    return { kind: 'invalid', errors: [{ index: 0, code: 'everyone-invalid' }] };
-  }
+const isUsableEveryone = (everyone: Awaited<ReturnType<typeof readEveryoneRole>>): boolean =>
+  !!everyone && everyone.membership === 'implicit-all' && everyone.protected && everyone.normalizedName === 'everyone';
 
+/** The Role principals of `candidates` that are not active Roles. */
+async function inactiveRoleErrors(
+  crowi: Crowi,
+  candidates: readonly { index: number; binding: CanonicalPageAccessBinding }[],
+): Promise<Array<{ index: number; code: BindingValidationErrorCode }>> {
   const roleCandidates = candidates.filter((c) => c.binding.principalType === 'role');
-  const userCandidates = candidates.filter((c) => c.binding.principalType === 'user');
-  if (roleCandidates.length > 0) {
-    const activeRoles = new Set<string>();
-    let after: Types.ObjectId | undefined;
-    do {
-      const page = await readActiveRoles(crowi, { ids: roleCandidates.map((c) => new Types.ObjectId(c.binding.principalId)), after });
-      for (const role of page.items) activeRoles.add(hex(role._id));
-      after = page.next ?? undefined;
-    } while (after);
-    for (const c of roleCandidates) if (!activeRoles.has(c.binding.principalId)) errors.push({ index: c.index, code: 'inactive-principal' });
-  }
-  if (userCandidates.length > 0) {
-    const ids = userCandidates.map((c) => new Types.ObjectId(c.binding.principalId));
-    const activeUsers = new Set((await findActiveUserIdsPrimary(crowi, { ids, limit: ids.length })).map(hex));
-    for (const c of userCandidates) if (!activeUsers.has(c.binding.principalId)) errors.push({ index: c.index, code: 'inactive-principal' });
-  }
-  if (errors.length > 0) return { kind: 'invalid', errors: errors.sort((a, b) => a.index - b.index) };
+  if (roleCandidates.length === 0) return [];
+  const activeRoles = new Set<string>();
+  let after: Types.ObjectId | undefined;
+  do {
+    const page = await readActiveRoles(crowi, { ids: roleCandidates.map((c) => new Types.ObjectId(c.binding.principalId)), after });
+    for (const role of page.items) activeRoles.add(hex(role._id));
+    after = page.next ?? undefined;
+  } while (after);
+  return roleCandidates.filter((c) => !activeRoles.has(c.binding.principalId)).map((c) => ({ index: c.index, code: 'inactive-principal' as const }));
+}
 
+/** Sort, digest and assess a binding set that passed validation. */
+async function acceptedBindings(
+  crowi: Crowi,
+  candidates: readonly { binding: CanonicalPageAccessBinding }[],
+): Promise<Extract<ValidateBindingsResult, { kind: 'ok' }>> {
   const canonical = canonicalizeBindings(candidates.map((c) => c.binding));
   const actionableManagers = await computeActionableManagers(crowi, canonical.sorted);
   return {
@@ -197,6 +201,150 @@ export async function validatePageAccessBindings(crowi: Crowi, input: readonly U
     canonicalBytes: canonical.bytes,
     digest: canonical.digest,
   };
+}
+
+/**
+ * The single validation entrance for every producer of policy bindings. It checks every input, keeping
+ * the caller's indexes in its errors and nothing else — never a name, id or path — and only on success
+ * sorts the bindings into canonical order and computes the digest. Role and user principals must be
+ * active, `none` is a user-override level only, `linkClaimant` is spelled `*` and reaches at most `edit`, and
+ * `everyone` must be the protected implicit-all Role.
+ */
+export async function validatePageAccessBindings(crowi: Crowi, input: readonly UnvalidatedBinding[]): Promise<ValidateBindingsResult> {
+  const shapes = checkBindingShapes(input);
+  if (shapes.kind !== 'ok') return shapes;
+  const { candidates } = shapes;
+
+  if (!isUsableEveryone(await readEveryoneRole(crowi))) return { kind: 'invalid', errors: [{ index: 0, code: 'everyone-invalid' }] };
+
+  const errors = await inactiveRoleErrors(crowi, candidates);
+  const userCandidates = candidates.filter((c) => c.binding.principalType === 'user');
+  if (userCandidates.length > 0) {
+    const ids = userCandidates.map((c) => new Types.ObjectId(c.binding.principalId));
+    const activeUsers = new Set((await findActiveUserIdsPrimary(crowi, { ids, limit: ids.length })).map(hex));
+    for (const c of userCandidates) if (!activeUsers.has(c.binding.principalId)) errors.push({ index: c.index, code: 'inactive-principal' });
+  }
+  if (errors.length > 0) return { kind: 'invalid', errors: errors.sort((a, b) => a.index - b.index) };
+
+  return acceptedBindings(crowi, candidates);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The legacy ACL migration (B-1 / B-1a)
+// ---------------------------------------------------------------------------------------------
+
+/** Raw legacy grant values, as `models/page-grants.ts` spells them. */
+const LEGACY_GRANT_PUBLIC = 1;
+const LEGACY_GRANT_RESTRICTED = 2;
+const LEGACY_GRANT_SPECIFIED = 3;
+const LEGACY_GRANT_OWNER = 4;
+
+export type LegacyAccessBlocker = 'unknown-grant' | 'malformed-id' | 'malformed-array' | 'creator-missing' | 'binding-limit';
+
+export type LegacyAccessTarget =
+  | {
+      kind: 'ok';
+      /** The canonical bindings the legacy ACL means, sorted. */
+      bindings: readonly CanonicalPageAccessBinding[];
+      digest: CanonicalBindingDigest;
+      /** The actors holding an exact claim of this Page: everyone listed on a RESTRICTED Page but its creator, sorted hex. */
+      claimants: readonly string[];
+      /** Every user principal the bindings and claims name (dormant or not), sorted hex. */
+      userIds: readonly string[];
+    }
+  | { kind: 'blocked'; code: LegacyAccessBlocker };
+
+/** The raw ACL fields of one stored Page row, exactly as BSON holds them (absent and null included). */
+export type RawLegacyAcl = Readonly<{ grant?: unknown; grantedUsers?: unknown; creator?: unknown }>;
+
+const idHexOf = (value: unknown): string | null => {
+  if (value instanceof Types.ObjectId) return hex(value);
+  if (typeof value === 'object' && value !== null && typeof (value as { toHexString?: unknown }).toHexString === 'function') {
+    const out = (value as { toHexString(): string }).toHexString().toLowerCase();
+    return isLowercaseObjectIdHex(out) ? out : null;
+  }
+  return null;
+};
+
+/**
+ * What a legacy ACL means in the policy model, as a pure function of the stored row. Missing, null, `0` and PUBLIC
+ * grant `everyone: manage`; OWNER and SPECIFIED grant the creator and every listed user `manage`; RESTRICTED grants the
+ * creator `manage` and link claimants `edit`, and every listed user but the creator holds an exact claim of the Page.
+ * Duplicates collapse. An unknown grant, a malformed id or list, a missing creator where one is needed, or more than
+ * 256 bindings is a blocker: nothing is cut, guessed or reissued. A listed user who is inactive or whose User row is
+ * gone keeps the same binding (a dormant one).
+ */
+export function deriveLegacyAccessTarget(row: RawLegacyAcl, everyoneHex: string): LegacyAccessTarget {
+  const grant = row.grant;
+  const isPublic = grant === undefined || grant === null || grant === 0 || grant === LEGACY_GRANT_PUBLIC;
+  if (!isPublic && grant !== LEGACY_GRANT_RESTRICTED && grant !== LEGACY_GRANT_SPECIFIED && grant !== LEGACY_GRANT_OWNER) {
+    return { kind: 'blocked', code: 'unknown-grant' };
+  }
+  if (isPublic) {
+    const bindings = canonicalizeBindings([{ principalType: 'role', principalId: everyoneHex as LowercaseObjectIdHex, level: 'manage' }]);
+    return { kind: 'ok', bindings: bindings.sorted, digest: bindings.digest, claimants: [], userIds: [] };
+  }
+
+  const listed = row.grantedUsers;
+  if (listed !== undefined && listed !== null && !Array.isArray(listed)) return { kind: 'blocked', code: 'malformed-array' };
+  const listedHexes: string[] = [];
+  for (const entry of (listed as unknown[] | null | undefined) ?? []) {
+    const value = idHexOf(entry);
+    if (!value) return { kind: 'blocked', code: 'malformed-id' };
+    listedHexes.push(value);
+  }
+  if (row.creator === undefined || row.creator === null) return { kind: 'blocked', code: 'creator-missing' };
+  const creatorHex = idHexOf(row.creator);
+  if (!creatorHex) return { kind: 'blocked', code: 'malformed-id' };
+
+  const unique = (values: readonly string[]) => [...new Set(values)].sort();
+  let bindings: CanonicalPageAccessBinding[];
+  let claimants: string[] = [];
+  if (grant === LEGACY_GRANT_RESTRICTED) {
+    bindings = [
+      { principalType: 'user', principalId: creatorHex as LowercaseObjectIdHex, level: 'manage' },
+      { principalType: 'linkClaimant', principalId: '*', level: 'edit' },
+    ];
+    claimants = unique(listedHexes.filter((id) => id !== creatorHex));
+  } else {
+    bindings = unique([creatorHex, ...listedHexes]).map((id) => ({ principalType: 'user', principalId: id as LowercaseObjectIdHex, level: 'manage' }));
+  }
+  if (bindings.length > MAX_BINDINGS_PER_POLICY) return { kind: 'blocked', code: 'binding-limit' };
+  const canonical = canonicalizeBindings(bindings);
+  const userIds = unique([...canonical.sorted.filter((b) => b.principalType === 'user').map((b) => b.principalId), ...claimants]);
+  return { kind: 'ok', bindings: canonical.sorted, digest: canonical.digest, claimants, userIds };
+}
+
+export type LegacyBindingsValidation = ValidateBindingsResult | { kind: 'not-migration-target' } | { kind: 'model-authority' };
+
+/**
+ * The migration's own validation entrance: the one producer that may keep a user principal who is no longer active.
+ * It reads the cutover, the model-authority arm and the Page's raw ACL from the primary, derives the target with
+ * `deriveLegacyAccessTarget`, and accepts `bindings` only when they are exactly that target. Every other check — shape,
+ * duplicates, the protected `everyone`, the binding cap, active Roles — is the one ordinary producers pass. It refuses
+ * outright under the model authority or with the arm on, so no running request can reach it.
+ */
+export async function validateLegacyPageAccessBindings(
+  crowi: Crowi,
+  input: { pageId: Types.ObjectId; bindings: readonly UnvalidatedBinding[] },
+): Promise<LegacyBindingsValidation> {
+  const activation = await readActivationAndCutover(crowi);
+  if (activation.cutover.mode === 'model' || activation.arms['model-authority']) return { kind: 'model-authority' };
+
+  const shapes = checkBindingShapes(input.bindings);
+  if (shapes.kind !== 'ok') return shapes;
+  const everyone = await readEveryoneRole(crowi);
+  if (!everyone || !isUsableEveryone(everyone)) return { kind: 'invalid', errors: [{ index: 0, code: 'everyone-invalid' }] };
+
+  const row = await readRawPageRowForAuthorization(crowi, input.pageId);
+  if (!row) return { kind: 'not-migration-target' };
+  const target = deriveLegacyAccessTarget(row as RawLegacyAcl, hex(everyone._id));
+  if (target.kind !== 'ok') return { kind: 'not-migration-target' };
+  if (canonicalizeBindings(shapes.candidates.map((c) => c.binding)).digest !== target.digest) return { kind: 'not-migration-target' };
+
+  const errors = await inactiveRoleErrors(crowi, shapes.candidates);
+  if (errors.length > 0) return { kind: 'invalid', errors };
+  return acceptedBindings(crowi, shapes.candidates);
 }
 
 export interface CreateSnapshotInput {

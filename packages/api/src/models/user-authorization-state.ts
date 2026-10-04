@@ -812,3 +812,37 @@ export async function reconcileActorRelations(crowi: Crowi, userId: Types.Object
   const claims = await reconcilePageLinkClaimsForUser(crowi, authoritative);
   return { generation: snapshot.generation, roleRows: roles.upserted + roles.tombstoned, claimRows: claims.upserted + claims.tombstoned };
 }
+
+const STATE_SCAN_MAX = 100;
+
+/**
+ * Every actor state, from the primary in `userId` order with an exclusive cursor: the actor id, the validated snapshot
+ * and how many claim reservations it holds. Read-only; the private Model never leaves this module.
+ */
+export async function scanUserAuthorizationStates(
+  crowi: Crowi,
+  input: { after?: Types.ObjectId | null; limit?: number } = {},
+): Promise<{ items: readonly Readonly<{ snapshot: UserAuthorizationSnapshot; claimReservations: number }>[]; next: Types.ObjectId | null }> {
+  const limit = Math.min(Math.max(input.limit ?? STATE_SCAN_MAX, 1), STATE_SCAN_MAX);
+  return guarded(MODULE, async () => {
+    const filter: Record<string, unknown> = input.after ? { userId: { $gt: input.after } } : {};
+    const rows = await compileUserAuthorizationState(crowi)
+      .find(filter)
+      .sort({ userId: 1 })
+      .limit(limit + 1)
+      .read('primary')
+      .lean<(StateFields & { _id: Types.ObjectId })[]>()
+      .exec();
+    const page = rows.slice(0, limit);
+    const next = rows.length > limit ? page[page.length - 1].userId : null;
+    return Object.freeze({
+      items: Object.freeze(page.map((row) => Object.freeze({ snapshot: snapshotFromRow(row.userId, row), claimReservations: reservationsOf(row).length }))),
+      next,
+    });
+  });
+}
+
+/** How many claim reservations one actor holds, from the primary. */
+export async function countClaimReservationsPrimary(crowi: Crowi, userId: Types.ObjectId): Promise<number> {
+  return guarded(MODULE, async () => reservationsOf(await readRow(crowi, userId)).length);
+}

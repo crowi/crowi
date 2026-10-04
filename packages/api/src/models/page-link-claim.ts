@@ -140,3 +140,63 @@ export async function readPageLinkClaims(
     return Object.freeze({ items: Object.freeze(page.map((row) => Object.freeze({ userId: row.userId }))), next });
   });
 }
+
+const ACTOR_SCAN_MAX = 100;
+
+/**
+ * The distinct actors that have any claim row (present or a tombstone), from the primary in `userId` order with an
+ * exclusive cursor: the reconciliation's way to reach an actor whose only trace is a relation row.
+ */
+export async function scanPageLinkClaimActors(
+  crowi: Crowi,
+  input: { after?: Types.ObjectId | null; limit?: number } = {},
+): Promise<{ items: readonly Types.ObjectId[]; next: Types.ObjectId | null }> {
+  const limit = Math.min(Math.max(input.limit ?? ACTOR_SCAN_MAX, 1), ACTOR_SCAN_MAX);
+  return guarded(MODULE, async () => {
+    const match: Record<string, unknown> = input.after ? { userId: { $gt: input.after } } : {};
+    const rows = (await compilePageLinkClaim(crowi)
+      .aggregate<{ _id: Types.ObjectId }>([{ $match: match }, { $group: { _id: '$userId' } }, { $sort: { _id: 1 } }, { $limit: limit + 1 }])
+      .read('primary')
+      .exec()) as { _id: Types.ObjectId }[];
+    const ids = rows.slice(0, limit).map((row) => row._id);
+    return Object.freeze({ items: Object.freeze(ids), next: rows.length > limit ? ids[ids.length - 1] : null });
+  });
+}
+
+export type PageLinkClaimRelationCheck = Readonly<{
+  /** Rows that disagree with the actor state below its generation: the relation reconcile moves them. */
+  repairable: number;
+  /** Rows that disagree at or above the actor generation: no reconcile touches them, so the state cannot be trusted. */
+  blocked: number;
+}>;
+
+/**
+ * Compare one actor's claim rows with its authoritative claim set, read-only. A Page the state claims needs a present
+ * row; a present row needs the state to claim its Page. A disagreeing row below the state's generation is something
+ * `reconcileActorRelations` repairs; one at or above it is a blocker, and so is any present row of an actor whose state
+ * is missing (generation 0).
+ */
+export async function checkPageLinkClaimRelations(
+  crowi: Crowi,
+  state: Readonly<{ userId: Types.ObjectId; generation: number; claims: readonly Readonly<{ pageId: Types.ObjectId }>[] }>,
+): Promise<PageLinkClaimRelationCheck> {
+  return guarded(MODULE, async () => {
+    const rows = await compilePageLinkClaim(crowi).find({ userId: state.userId }).read('primary').lean<ClaimFields[]>().exec();
+    const wanted = new Set(state.claims.map((claim) => claim.pageId.toHexString()));
+    const byPage = new Map(rows.map((row) => [row.pageId.toHexString(), row]));
+    let repairable = 0;
+    let blocked = 0;
+    const judge = (row: ClaimFields | undefined) => {
+      if (row && row.actorGeneration >= state.generation) blocked += 1;
+      else repairable += 1;
+    };
+    for (const pageHex of wanted) {
+      const row = byPage.get(pageHex);
+      if (!row || !row.present) judge(row);
+    }
+    for (const row of rows) {
+      if (row.present && !wanted.has(row.pageId.toHexString())) judge(row);
+    }
+    return Object.freeze({ repairable, blocked });
+  });
+}

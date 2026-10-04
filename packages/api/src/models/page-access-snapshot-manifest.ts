@@ -213,3 +213,29 @@ export async function completeSnapshotManifest(crowi: Crowi, input: { claim: Sna
     return { kind: 'already-complete' as const, ref: ref() };
   });
 }
+
+const MANIFEST_SCAN_MAX = 100;
+
+/**
+ * Every manifest, from the primary in `_id` order with an exclusive cursor, as its read-only view: the reconciliation's
+ * walk for snapshots no head names (left by an interrupted producer) and for incomplete ones. Never a write.
+ */
+export async function scanSnapshotManifests(
+  crowi: Crowi,
+  input: { after?: Types.ObjectId | null; limit?: number } = {},
+): Promise<{ items: readonly (SnapshotManifestView & { id: Types.ObjectId })[]; next: Types.ObjectId | null }> {
+  const limit = Math.min(Math.max(input.limit ?? MANIFEST_SCAN_MAX, 1), MANIFEST_SCAN_MAX);
+  return guarded(MODULE, async () => {
+    const filter: Record<string, unknown> = input.after ? { _id: { $gt: input.after } } : {};
+    const rows = await compilePageAccessSnapshotManifest(crowi)
+      .find(filter)
+      .sort({ _id: 1 })
+      .limit(limit + 1)
+      .read('primary')
+      .lean<(ManifestFields & { _id: Types.ObjectId })[]>()
+      .exec();
+    const page = rows.slice(0, limit);
+    const next = rows.length > limit ? page[page.length - 1]._id : null;
+    return Object.freeze({ items: Object.freeze(page.map((row) => Object.freeze({ ...toView(row), id: row._id }))), next });
+  });
+}

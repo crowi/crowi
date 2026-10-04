@@ -172,7 +172,13 @@ describe('PageAccessSnapshotManifest', () => {
     await completeSnapshotManifest(crowi, { claim });
     // The manifest module exports no writer beyond claim/complete.
     const exported = Object.keys(await import('./page-access-snapshot-manifest'));
-    expect(exported.sort()).toEqual(['claimSnapshotManifest', 'completeSnapshotManifest', 'ensurePageAccessSnapshotManifestIndexes', 'readSnapshotManifest']);
+    expect(exported.sort()).toEqual([
+      'claimSnapshotManifest',
+      'completeSnapshotManifest',
+      'ensurePageAccessSnapshotManifestIndexes',
+      'readSnapshotManifest',
+      'scanSnapshotManifests',
+    ]);
     expect((await manifests().findOne({ policyId: claim.policyId }))?.state).toBe('complete');
   });
 });
