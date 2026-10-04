@@ -72,43 +72,6 @@ export const WsTokenResponseSchema = z.object({
 });
 export type WsTokenResponse = z.infer<typeof WsTokenResponseSchema>;
 
-/**
- * Decoded payload of the short-lived wsToken JWT. The server signs
- * this with `SECRET_TOKEN` (Phase 2) and Hocuspocus verifies it on
- * `onAuthenticate` (Phase 3). Phase 1 exports the schema so both
- * ends can validate the payload shape with the same source of truth.
- *
- *   - `userId`   — JWT subject = the connecting user's `_id`
- *   - `pageId`   — scoping the token to a single page; Hocuspocus
- *                  rejects mismatches in `onAuthenticate`
- *   - `readonly` — sticky readonly bit set when the editor cap is
- *                  exhausted at issue time
- *   - `epoch`    — RFC-0017 Phase 1: the page's `collabLifecycleVersion`
- *                  at the moment this token was minted. `onAuthenticate`
- *                  refuses (reject-and-remint, never accept-with-fallback)
- *                  any token whose `epoch` doesn't equal the page's CURRENT
- *                  value — including a token from BEFORE this field
- *                  existed, since the schema makes it required (a decoded
- *                  payload missing it fails `safeParse` and `verifyWsToken`
- *                  returns `null`, same as any other invalid token). This
- *                  is what closes the rename/delete self-invalidation hole
- *                  (see `docs/rfcs/0017-collab-invalidate-on-rename-delete.md`
- *                  §0.1): a token minted before a transition must never
- *                  authenticate a load that would re-baseline the doc on
- *                  the POST-transition state.
- *   - `iat`/`exp` — standard JWT claims (seconds since epoch);
- *                  `exp - iat` is 5 minutes
- */
-export const WsTokenPayloadSchema = z.object({
-  userId: z.string(),
-  pageId: z.string(),
-  readonly: z.boolean(),
-  epoch: z.number().int().nonnegative(),
-  iat: z.number().int(),
-  exp: z.number().int(),
-});
-export type WsTokenPayload = z.infer<typeof WsTokenPayloadSchema>;
-
 const ObjectIdHexSchema = z.string().regex(/^[0-9a-f]{24}$/);
 const Sha256HexSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
@@ -144,8 +107,8 @@ export const SerializedModelAccessVectorV1Schema = z
  * Wire form of an `AccessVector` — the evidence of exactly which authorization state a decision
  * was made under (RFC-0026). It is an internal, shared contract between the api's decision
  * service and whatever carries the vector across a boundary (the realtime token, a save, a
- * checkpoint): deliberately independent of `WsTokenPayloadSchema`, and referenced from no HTTP
- * route, so it never appears in the OpenAPI document.
+ * checkpoint). The realtime token carries it as an internal claim; no HTTP route references it, so it
+ * never appears in the OpenAPI document.
  *
  * Two variants, discriminated by `authorityMode`. The legacy variant carries a digest of the four
  * legacy decision inputs and no policy epoch or actor generation, because none exists to invent;
@@ -159,6 +122,42 @@ export const SerializedAccessVectorV1Schema = z.discriminatedUnion('authorityMod
   SerializedModelAccessVectorV1Schema,
 ]);
 export type SerializedAccessVectorV1 = z.infer<typeof SerializedAccessVectorV1Schema>;
+
+/**
+ * Decoded payload of the short-lived wsToken JWT. The server signs
+ * this with `SECRET_TOKEN` and Hocuspocus verifies it on
+ * `onAuthenticate`; both ends validate the payload shape with this schema.
+ *
+ *   - `userId`   — JWT subject = the connecting user's `_id`
+ *   - `pageId`   — scoping the token to a single page; Hocuspocus
+ *                  rejects mismatches in `onAuthenticate`
+ *   - `readonly` — sticky readonly bit set when the editor cap is
+ *                  exhausted or the actor may read but not edit at issue time
+ *   - `epoch`    — the page's `collabLifecycleVersion` when the token was
+ *                  minted. `onAuthenticate` refuses (reject-and-remint) any
+ *                  token whose `epoch` doesn't equal the page's current value,
+ *                  so a token minted before a rename/delete never authenticates
+ *                  a load on the post-transition state.
+ *   - `av`       — the whole serialized access vector the mint decision was
+ *                  made under. `onAuthenticate` re-probes and compares every
+ *                  component; its actor and Page must be the token's own. A
+ *                  token without one (minted before the field existed) fails
+ *                  this schema and is re-fetched by the client.
+ *   - `iat`/`exp` — standard JWT claims (seconds since epoch);
+ *                  `exp - iat` is 5 minutes
+ */
+export const WsTokenPayloadSchema = z
+  .object({
+    userId: z.string(),
+    pageId: z.string(),
+    readonly: z.boolean(),
+    epoch: z.number().int().nonnegative(),
+    av: SerializedAccessVectorV1Schema,
+    iat: z.number().int(),
+    exp: z.number().int(),
+  })
+  .refine((payload) => payload.av.actorId === payload.userId && payload.av.pageId === payload.pageId, { message: 'access vector identity mismatch' });
+export type WsTokenPayload = z.infer<typeof WsTokenPayloadSchema>;
 
 /** Whole-vector equality: same variant and every field equal. There is no partial comparison on purpose. */
 export function equalSerializedAccessVector(a: SerializedAccessVectorV1, b: SerializedAccessVectorV1): boolean {

@@ -56,7 +56,7 @@ const serializedAccessVectorV1Cases: ReadonlyArray<{ variant: string; base: Seri
 
 describe('schemas/collab — serialized access vector', () => {
   it('keeps the current token schema valid and round trips both independent serialized access vector variants', () => {
-    const token = WsTokenPayloadSchema.safeParse({ userId: hex(2), pageId: hex(1), readonly: false, epoch: 0, iat: 1, exp: 2 });
+    const token = WsTokenPayloadSchema.safeParse({ userId: hex(2), pageId: hex(1), readonly: false, epoch: 0, av: legacyVector, iat: 1, exp: 2 });
     assert.equal(token.success, true);
 
     for (const vector of [legacyVector, modelVector]) {
@@ -117,6 +117,34 @@ describe('schemas/collab — serialized access vector', () => {
     for (const file of routeSources) {
       const text = readFileSync(file, 'utf8');
       for (const name of names) assert.equal(text.includes(name), false, `${file} must not reference ${name}`);
+    }
+  });
+});
+
+describe('D-1: av欠損、variant/shape/actor/page不一致、全component比較', () => {
+  const claims = { userId: hex(2), pageId: hex(1), readonly: false, epoch: 0, iat: 1, exp: 2 };
+
+  it('requires the vector and accepts either variant whose actor and Page are the token own', () => {
+    assert.equal(WsTokenPayloadSchema.safeParse(claims).success, false);
+    assert.equal(WsTokenPayloadSchema.safeParse({ ...claims, av: legacyVector }).success, true);
+    assert.equal(WsTokenPayloadSchema.safeParse({ ...claims, av: modelVector }).success, true);
+  });
+
+  it('rejects an unknown variant, a malformed shape and a vector of another actor or Page', () => {
+    assert.equal(WsTokenPayloadSchema.safeParse({ ...claims, av: { ...modelVector, authorityMode: 'hybrid' } }).success, false);
+    assert.equal(WsTokenPayloadSchema.safeParse({ ...claims, av: { ...legacyVector, version: 2 } }).success, false);
+    assert.equal(WsTokenPayloadSchema.safeParse({ ...claims, av: { ...legacyVector, extra: 1 } }).success, false);
+    assert.equal(WsTokenPayloadSchema.safeParse({ ...claims, av: { ...legacyVector, actorId: hex(9) } }).success, false);
+    assert.equal(WsTokenPayloadSchema.safeParse({ ...claims, av: { ...modelVector, pageId: hex(9) } }).success, false);
+  });
+
+  it('keeps every component of the parsed vector so a boundary can compare the whole of it', () => {
+    for (const { base, field, changed } of serializedAccessVectorV1Cases) {
+      if (field === 'actorId' || field === 'pageId') continue;
+      const parsed = WsTokenPayloadSchema.parse({ ...claims, av: base });
+      const other = { ...base, [field]: changed } as SerializedAccessVectorV1;
+      assert.equal(equalSerializedAccessVector(parsed.av, base), true);
+      assert.equal(equalSerializedAccessVector(parsed.av, other), false, `${field} must survive the token round trip`);
     }
   });
 });
