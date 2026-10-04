@@ -883,10 +883,25 @@ export type PageCreationCancelledResponse = z.infer<typeof PageCreationCancelled
  * (`PATH_CONFLICT`), or — for a cancel — it already published or its publication cannot be ruled out
  * (`CREATION_NOT_CANCELLABLE`). The Page id lets its author resume or cancel; nothing about the scope is returned.
  */
+/**
+ * A legacy page access change refused because the authority cutover froze them: a visibility change or a link claim
+ * while frozen, a visibility change after the cutover, and a creation that would set a private legacy ACL (any creation
+ * while frozen). A fixed code and message; clients branch on the code.
+ */
+export const AuthorizationFrozenErrorSchema = z
+  .object({
+    error: z.object({
+      code: z.literal('AUTHORIZATION_FROZEN'),
+      message: z.literal('Authorization changes are frozen'),
+    }),
+  })
+  .openapi('AuthorizationFrozenError');
+export type AuthorizationFrozenError = z.infer<typeof AuthorizationFrozenErrorSchema>;
+
 export const PageCreationConflictErrorSchema = z
   .object({
     error: z.object({
-      code: z.enum(['CREATION_SCOPE_CHANGED', 'CREATION_CANCELLED', 'PATH_CONFLICT', 'CREATION_NOT_CANCELLABLE']),
+      code: z.enum(['CREATION_SCOPE_CHANGED', 'CREATION_CANCELLED', 'PATH_CONFLICT', 'CREATION_NOT_CANCELLABLE', 'AUTHORIZATION_FROZEN']),
       message: z.string(),
       details: z.object({ pageId: z.string() }).optional(),
     }),

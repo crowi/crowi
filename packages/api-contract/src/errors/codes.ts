@@ -114,6 +114,8 @@ export const ERROR_CODES = [
   'CREATION_NOT_CANCELLABLE',
   'PATH_CONFLICT',
   'HOME_PATH_OCCUPIED',
+  // --- authority cutover (RFC-0026 §14) ---
+  'AUTHORIZATION_FROZEN',
   // --- artifact (RFC-0020) ---
   'ARTIFACT_SETTINGS_REJECTED',
   'ARTIFACT_WRITE_REJECTED',

@@ -20,7 +20,7 @@
 import { createRoute, z } from '@hono/zod-openapi';
 
 import { AuthenticationRequiredErrorSchema } from '../schemas/common';
-import { PageCreationConflictErrorSchema, PageCreationPendingResponseSchema } from '../schemas/page';
+import { AuthorizationFrozenErrorSchema, PageCreationConflictErrorSchema, PageCreationPendingResponseSchema } from '../schemas/page';
 import {
   CreateDraftRequestSchema,
   CreateDraftResponseSchema,
@@ -65,7 +65,7 @@ export const createDraftRoute = createRoute({
     },
     409: {
       description: "Another user's draft already occupies the path, or the accepted creation cannot publish as requested",
-      content: { 'application/json': { schema: z.union([DraftPathConflictErrorSchema, PageCreationConflictErrorSchema]) } },
+      content: { 'application/json': { schema: z.union([DraftPathConflictErrorSchema, PageCreationConflictErrorSchema, AuthorizationFrozenErrorSchema]) } },
     },
   },
 });

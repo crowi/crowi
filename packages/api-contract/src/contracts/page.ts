@@ -66,6 +66,7 @@ import {
   MovePreviewSchema,
   IdempotencyKeyRequiredErrorSchema,
   PageCreationCancelledResponseSchema,
+  AuthorizationFrozenErrorSchema,
   PageCreationConflictErrorSchema,
   PageCreationIdParamSchema,
   PageCreationPendingResponseSchema,
@@ -334,8 +335,9 @@ export const createPageRoute = createRoute({
       content: { 'application/json': { schema: z.union([PageBadRequestErrorSchema, ArtifactWriteRejectionSchema]) } },
     },
     409: {
-      description: 'The accepted creation cannot publish as requested (CREATION_SCOPE_CHANGED / PATH_CONFLICT / CREATION_CANCELLED)',
-      content: { 'application/json': { schema: PageCreationConflictErrorSchema } },
+      description:
+        'The accepted creation cannot publish as requested (CREATION_SCOPE_CHANGED / PATH_CONFLICT / CREATION_CANCELLED), or the authority cutover refuses its initial access (AUTHORIZATION_FROZEN: any creation while frozen, a private legacy grant after the cutover)',
+      content: { 'application/json': { schema: z.union([PageCreationConflictErrorSchema, AuthorizationFrozenErrorSchema]) } },
     },
     401: {
       description: 'Authentication required',
@@ -512,6 +514,10 @@ export const setPageGrantRoute = createRoute({
       description: 'Page not found (also covers grant-denied)',
       content: { 'application/json': { schema: PageNotFoundErrorSchema } },
     },
+    409: {
+      description: 'Legacy visibility changes are frozen by the authority cutover (AUTHORIZATION_FROZEN): while frozen and after the cutover',
+      content: { 'application/json': { schema: AuthorizationFrozenErrorSchema } },
+    },
   },
 });
 
@@ -683,6 +689,11 @@ export const claimPageLinkAccessRoute = createRoute({
     404: {
       description: 'Page not found',
       content: { 'application/json': { schema: PageNotFoundErrorSchema } },
+    },
+    409: {
+      description:
+        'A new legacy link claim is frozen while the authority cutover is frozen (AUTHORIZATION_FROZEN); a reader who needs no new claim is answered as usual',
+      content: { 'application/json': { schema: AuthorizationFrozenErrorSchema } },
     },
     // Per-user rate limit (30 req/min) — same wire shape as autocomplete's
     // 429 (`{ error: 'rate_limited', message, retryAfterSeconds }`), reused

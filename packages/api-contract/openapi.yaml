@@ -118,6 +118,7 @@ components:
         - CREATION_NOT_CANCELLABLE
         - PATH_CONFLICT
         - HOME_PATH_OCCUPIED
+        - AUTHORIZATION_FROZEN
         - ARTIFACT_SETTINGS_REJECTED
         - ARTIFACT_WRITE_REJECTED
         - ARTIFACT_URL_UNAVAILABLE
@@ -8198,6 +8199,7 @@ components:
                 - CREATION_CANCELLED
                 - PATH_CONFLICT
                 - CREATION_NOT_CANCELLABLE
+                - AUTHORIZATION_FROZEN
             message:
               type: string
             details:
@@ -8207,6 +8209,25 @@ components:
                   type: string
               required:
                 - pageId
+          required:
+            - code
+            - message
+      required:
+        - error
+    AuthorizationFrozenError:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              enum:
+                - AUTHORIZATION_FROZEN
+            message:
+              type: string
+              enum:
+                - Authorization changes are frozen
           required:
             - code
             - message
@@ -19250,11 +19271,16 @@ paths:
         '409':
           description: >-
             The accepted creation cannot publish as requested
-            (CREATION_SCOPE_CHANGED / PATH_CONFLICT / CREATION_CANCELLED)
+            (CREATION_SCOPE_CHANGED / PATH_CONFLICT / CREATION_CANCELLED), or
+            the authority cutover refuses its initial access
+            (AUTHORIZATION_FROZEN: any creation while frozen, a private legacy
+            grant after the cutover)
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PageCreationConflictError'
+                anyOf:
+                  - $ref: '#/components/schemas/PageCreationConflictError'
+                  - $ref: '#/components/schemas/AuthorizationFrozenError'
         '413':
           description: >-
             The HTML artifact exceeds the configured size/complexity limit
@@ -22802,6 +22828,14 @@ paths:
                       - message
                 required:
                   - error
+        '409':
+          description: >-
+            Legacy visibility changes are frozen by the authority cutover
+            (AUTHORIZATION_FROZEN): while frozen and after the cutover
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthorizationFrozenError'
   /pages/seen:
     post:
       tags:
@@ -24386,6 +24420,15 @@ paths:
                       - message
                 required:
                   - error
+        '409':
+          description: >-
+            A new legacy link claim is frozen while the authority cutover is
+            frozen (AUTHORIZATION_FROZEN); a reader who needs no new claim is
+            answered as usual
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthorizationFrozenError'
         '429':
           description: >-
             Rate limit exceeded for POST /pages/link-access (per-user). Same
@@ -30909,6 +30952,7 @@ paths:
                       - owner
                       - message
                   - $ref: '#/components/schemas/PageCreationConflictError'
+                  - $ref: '#/components/schemas/AuthorizationFrozenError'
     get:
       tags:
         - draft

@@ -135,6 +135,7 @@
           "CREATION_NOT_CANCELLABLE",
           "PATH_CONFLICT",
           "HOME_PATH_OCCUPIED",
+          "AUTHORIZATION_FROZEN",
           "ARTIFACT_SETTINGS_REJECTED",
           "ARTIFACT_WRITE_REJECTED",
           "ARTIFACT_URL_UNAVAILABLE"
@@ -11856,7 +11857,8 @@
                   "CREATION_SCOPE_CHANGED",
                   "CREATION_CANCELLED",
                   "PATH_CONFLICT",
-                  "CREATION_NOT_CANCELLABLE"
+                  "CREATION_NOT_CANCELLABLE",
+                  "AUTHORIZATION_FROZEN"
                 ]
               },
               "message": {
@@ -11871,6 +11873,35 @@
                 },
                 "required": [
                   "pageId"
+                ]
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "AuthorizationFrozenError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "AUTHORIZATION_FROZEN"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "enum": [
+                  "Authorization changes are frozen"
                 ]
               }
             },
@@ -28634,11 +28665,18 @@
             }
           },
           "409": {
-            "description": "The accepted creation cannot publish as requested (CREATION_SCOPE_CHANGED / PATH_CONFLICT / CREATION_CANCELLED)",
+            "description": "The accepted creation cannot publish as requested (CREATION_SCOPE_CHANGED / PATH_CONFLICT / CREATION_CANCELLED), or the authority cutover refuses its initial access (AUTHORIZATION_FROZEN: any creation while frozen, a private legacy grant after the cutover)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PageCreationConflictError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PageCreationConflictError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AuthorizationFrozenError"
+                    }
+                  ]
                 }
               }
             }
@@ -33971,6 +34009,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Legacy visibility changes are frozen by the authority cutover (AUTHORIZATION_FROZEN): while frozen and after the cutover",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationFrozenError"
+                }
+              }
+            }
           }
         }
       }
@@ -36375,6 +36423,16 @@
                   "required": [
                     "error"
                   ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A new legacy link claim is frozen while the authority cutover is frozen (AUTHORIZATION_FROZEN); a reader who needs no new claim is answered as usual",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationFrozenError"
                 }
               }
             }
@@ -46230,6 +46288,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/PageCreationConflictError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AuthorizationFrozenError"
                     }
                   ]
                 }
