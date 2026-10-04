@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { StrictMode } from 'react';
-import { render, cleanup, screen, waitFor } from '@testing-library/react';
+import { act, render, cleanup, screen, waitFor } from '@testing-library/react';
 
 /**
  * RFC-0005 Phase 3 — the `_edit?path=X` create flow (`CreatePageEditor`).
@@ -73,12 +73,21 @@ vi.mock('@/lib/use-page-mutations', () => ({
 // `QueryClientProvider`.
 vi.mock('@tanstack/react-query', async () => {
   const actual = await vi.importActual<typeof import('@tanstack/react-query')>('@tanstack/react-query');
-  return { ...actual, useQueryClient: () => ({ invalidateQueries: vi.fn() }) };
+  // One stable client: the access panel's request store is keyed by it.
+  const client = new actual.QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return { ...actual, useQueryClient: () => client };
 });
+// --- app info + the access panel's reads (the settings drawer) --------
+const { useAppInfo, accessSummary } = vi.hoisted(() => ({ useAppInfo: vi.fn(), accessSummary: vi.fn() }));
+vi.mock('@/lib/use-app-info', () => ({ useAppInfo, useLinkCardEnabled: () => true }));
+vi.mock('@/lib/api-client', () => ({
+  apiClient: { pages: { ':pageId': { access: { summary: { $get: accessSummary }, policy: { $get: vi.fn() } } } } },
+}));
 
+import { fireEvent } from '@testing-library/react';
 import { DraftPathConflictError } from '@/lib/use-drafts';
 import { m } from '@paraglide/messages.js';
-import { EditPageClient } from './edit-page-client';
+import { EditorSettingsDrawer, EditPageClient } from './edit-page-client';
 
 beforeEach(() => {
   replace.mockReset();
@@ -186,5 +195,82 @@ describe('CreatePageEditor (_edit?path=)', () => {
     // orphaned on the destroyed first-mount observer).
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/_edit?page_id=draft-1'));
     expect(createDraftMutateAsync).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('U-4: 実 drawer を組み合わせ、既存/新規編集の legacy は GrantSelect と callback が動作、model/未取得/失敗は非表示で callback 未配線。open ごとに app-info 再取得し成功を待つ', () => {
+  const LEGACY_SUMMARY = { authorityMode: 'legacy', effectiveLevel: null, canManage: false, policyState: null, inheritedFrom: null, linkClaimantEnabled: null };
+  const appInfoAnswering = (answers: Array<Promise<unknown>>) => {
+    const refetch = vi.fn();
+    for (const answer of answers) refetch.mockReturnValueOnce(answer);
+    useAppInfo.mockReturnValue({ data: undefined, refetch });
+    return refetch;
+  };
+  const openDrawer = () => fireEvent.click(screen.getByRole('button', { name: m['edit.page_settings']() }));
+  const closeDrawer = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+  const grantSelect = () => screen.queryByText(m['edit.grant_label']());
+
+  beforeEach(() => {
+    accessSummary.mockReset();
+    accessSummary.mockResolvedValue({ status: 200, json: async () => LEGACY_SUMMARY });
+  });
+
+  it.each([
+    ['an existing page', 'page-1'],
+    ['a page not saved yet', null],
+  ] as const)('legacy: %s shows the visibility selector wired to the callback, after that open read succeeded', async (_label, pageId) => {
+    let release: (value: unknown) => void = () => undefined;
+    const refetch = appInfoAnswering([new Promise((resolve) => (release = resolve))]);
+    const onChangeGrant = vi.fn();
+    render(<EditorSettingsDrawer pageId={pageId} pagePath="/p" grant={1} onChangeGrant={onChangeGrant} />);
+    openDrawer();
+    expect(refetch).toHaveBeenCalledTimes(1);
+    // Until this open's read succeeds, nothing of the legacy selector is shown.
+    expect(grantSelect()).toBeNull();
+    release({ isSuccess: true, data: { authorityMode: 'legacy' } });
+    await waitFor(() => expect(grantSelect()).not.toBeNull());
+    if (pageId === null) expect(screen.getByText(m['edit.page_access.unsaved']())).toBeTruthy();
+    Element.prototype.scrollIntoView ??= vi.fn();
+    Element.prototype.hasPointerCapture ??= vi.fn(() => false);
+    Element.prototype.releasePointerCapture ??= vi.fn();
+    act(() => {
+      screen.getByRole('combobox').click();
+    });
+    const options = screen.getAllByRole('option');
+    act(() => {
+      options[options.length - 1].click();
+    });
+    expect(onChangeGrant).toHaveBeenCalledWith(expect.any(Number));
+  });
+
+  it.each([
+    ['model', Promise.resolve({ isSuccess: true, data: { authorityMode: 'model' } })],
+    ['a failed read', Promise.resolve({ isSuccess: false, data: undefined })],
+  ] as const)('%s: hides the selector and wires no callback', async (label, answer) => {
+    appInfoAnswering([answer]);
+    const onChangeGrant = vi.fn();
+    render(<EditorSettingsDrawer pageId="page-1" pagePath="/p" grant={1} onChangeGrant={onChangeGrant} />);
+    openDrawer();
+    if (label === 'model') await waitFor(() => expect(screen.getByText(m['edit.page_access.policy_managed']())).toBeTruthy());
+    else await act(async () => undefined);
+    expect(grantSelect()).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(onChangeGrant).not.toHaveBeenCalled();
+  });
+
+  it('reads the authority again on every open and does not reuse the previous answer', async () => {
+    let second: (value: unknown) => void = () => undefined;
+    const refetch = appInfoAnswering([Promise.resolve({ isSuccess: true, data: { authorityMode: 'legacy' } }), new Promise((resolve) => (second = resolve))]);
+    render(<EditorSettingsDrawer pageId="page-1" pagePath="/p" grant={1} onChangeGrant={vi.fn()} />);
+    openDrawer();
+    await waitFor(() => expect(grantSelect()).not.toBeNull());
+    closeDrawer();
+    await waitFor(() => expect(screen.queryByText(m['edit.page_settings_description']())).toBeNull());
+    openDrawer();
+    expect(refetch).toHaveBeenCalledTimes(2);
+    expect(grantSelect()).toBeNull();
+    second({ isSuccess: true, data: { authorityMode: 'model' } });
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.policy_managed']())).toBeTruthy());
+    expect(grantSelect()).toBeNull();
   });
 });

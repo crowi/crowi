@@ -17,7 +17,7 @@ import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-q
 import { useMemo, useRef } from 'react';
 import { apiClient } from './api-client';
 import { errorMessage } from './error-message';
-import { invalidateUserSubpagesQueries, PAGE_LIST_FAMILY_ROOT, pageHistoryKeys, pageKeys, userPageKeys } from './page-query-keys';
+import { invalidateUserSubpagesQueries, PAGE_LIST_FAMILY_ROOT, pageAccessKeys, pageHistoryKeys, pageKeys, userPageKeys } from './page-query-keys';
 import { draftsKeys } from './use-drafts';
 
 /**
@@ -32,6 +32,7 @@ import { draftsKeys } from './use-drafts';
  *   - `pageHistoryKeys.all`   — the merged timeline, which shows those revisions
  *                               alongside metadata events
  *   - `draftsKeys.all`        — the "creating pages" list (a first save publishes a draft)
+ *   - `pageAccessKeys.all`    — the access summary / policy, which an access change moves for descendants too
  *
  * Both save paths route through here — the realtime `crowi:save` flow
  * (which bypasses react-query entirely; see `handleAfterSave`) and the HTTP
@@ -48,6 +49,7 @@ export function invalidatePageContentQueries(queryClient: QueryClient): void {
   queryClient.invalidateQueries({ queryKey: PAGE_LIST_FAMILY_ROOT });
   queryClient.invalidateQueries({ queryKey: pageHistoryKeys.all });
   queryClient.invalidateQueries({ queryKey: draftsKeys.all });
+  queryClient.invalidateQueries({ queryKey: pageAccessKeys.all });
 }
 
 /**

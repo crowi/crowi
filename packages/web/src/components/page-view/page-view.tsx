@@ -6,7 +6,8 @@ import { m } from '@paraglide/messages.js';
 import { useQueryClient } from '@tanstack/react-query';
 import { Edit2, FilePlus2, Info, Loader2, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { PageAccessOperationRecovery } from '@/components/editor/page-access-operation-recovery';
 import { PageComments } from '@/components/page-comments';
 import { AccessDeniedCard } from '@/components/ui/access-denied-card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -16,10 +17,13 @@ import { ErrorAlert } from '@/components/ui/error-alert';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { NotFoundCard } from '@/components/ui/not-found-card';
 import { apiClient } from '@/lib/api-client';
+import { getPageAccessOperationStore } from '@/lib/page-access-operation-store';
 import { isUserHomePath, pagePathToHref, recoverOverEncodedPagePath } from '@/lib/page-path';
 import { isStalePageRevision } from '@/lib/page-revision';
+import { useAppInfo } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import { usePage } from '@/lib/use-page';
+import { usePageAccessSummary } from '@/lib/use-page-access';
 import { usePageChildren } from '@/lib/use-page-children';
 import { commentKeys } from '@/lib/use-page-comments';
 import { usePageGrantAccent } from '@/lib/use-page-grant-accent';
@@ -157,8 +161,33 @@ export function PageView({ path, revisionId }: PageViewProps) {
   // `/presence` WebSocket is shared with PageHeader / LivePresenceRow via
   // the `presence` prop — opening a second socket here would regress the
   // 2-3s viewer-list lag the header lift originally fixed.
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const queryClient = useQueryClient();
+
+  // U-5: under model authority the share banner follows the Page's policy, read from the summary — and only for
+  // the latest published version, the one a link claim would reach.
+  const { data: appInfo } = useAppInfo();
+  const authorityMode = appInfo?.authorityMode ?? null;
+  const viewingLatestPublished = !!page && !isDeleted && !isStalePageRevision(page) && (page.status == null || page.status === PageStatusEnum.PUBLISHED);
+  const bannerSummary = usePageAccessSummary(page?._id ?? null, { enabled: isAuthenticated && authorityMode === 'model' && viewingLatestPublished });
+
+  // Q-4: access changes this actor sent for a Page at this path stay checkable when the Page itself answers 404
+  // (a removal in progress hides it), by the id they were sent for — the path only finds them.
+  const actorId = user?.id ?? null;
+  const accessStore = getPageAccessOperationStore(queryClient);
+  useSyncExternalStore(accessStore.subscribe, accessStore.getSnapshot, accessStore.getSnapshot);
+  const [knownPage, setKnownPage] = useState<{ actorId: string; path: string; pageId: string } | null>(null);
+  if (page && actorId && !isDeleted && (knownPage?.actorId !== actorId || knownPage.path !== path || knownPage.pageId !== page._id)) {
+    setKnownPage({ actorId, path, pageId: page._id });
+  }
+  const recoverablePageIds = actorId
+    ? [
+        ...new Set([
+          ...(knownPage && knownPage.actorId === actorId && knownPage.path === path ? [knownPage.pageId] : []),
+          ...accessStore.heldAtPath(actorId, path).map((entry) => entry.pageId),
+        ]),
+      ]
+    : [];
   const [bannerState, dispatchBanner] = useReducer(reduceLiveSyncBanner, initialLiveSyncBannerState);
   // Mirrors `bannerState` synchronously (dispatch alone is not enough — a
   // reconcile flight awaits the head-GET and must re-check the CURRENT
@@ -685,14 +714,19 @@ export function PageView({ path, revisionId }: PageViewProps) {
         }
         body={m['page.not_found_body']()}
         actions={
-          <div className="flex gap-2">
-            <Button variant="default" onClick={() => router.push(`/_edit?path=${encodeURIComponent(path)}`)}>
-              <FilePlus2 className="h-4 w-4 mr-2" />
-              {m['page.create_page']()}
-            </Button>
-            <Button variant="outline" onClick={() => router.back()}>
-              {m['common.go_back']()}
-            </Button>
+          <div className="space-y-3">
+            {recoverablePageIds.map((pageId) => (
+              <PageAccessOperationRecovery key={pageId} actorId={actorId} pageId={pageId} />
+            ))}
+            <div className="flex gap-2">
+              <Button variant="default" onClick={() => router.push(`/_edit?path=${encodeURIComponent(path)}`)}>
+                <FilePlus2 className="h-4 w-4 mr-2" />
+                {m['page.create_page']()}
+              </Button>
+              <Button variant="outline" onClick={() => router.back()}>
+                {m['common.go_back']()}
+              </Button>
+            </div>
           </div>
         }
       />
@@ -775,7 +809,12 @@ export function PageView({ path, revisionId }: PageViewProps) {
     // user-home page (which can't be renamed), and artifact pages (RFC-0020 —
     // what an artifact body means at the portal position is undefined).
     const showPortalizeBanner = !isStaleRevision && !isDraft && !isArtifact && hasDescendants && !isUserHomePath(page.path);
-    const showRestrictedShareBanner = shouldShowRestrictedShareBanner(page, { isStaleRevision, isDraft });
+    const showRestrictedShareBanner = shouldShowRestrictedShareBanner(page, {
+      isStaleRevision,
+      isDraft,
+      authorityMode,
+      summary: bannerSummary.isSuccess ? bannerSummary.data : null,
+    });
     const handleEdit = () => {
       router.push(`/_edit?page_id=${encodeURIComponent(page._id)}`);
     };
@@ -806,7 +845,7 @@ export function PageView({ path, revisionId }: PageViewProps) {
             activeTocId={activeTocId}
             presence={presence}
           />
-          {showRestrictedShareBanner && <RestrictedShareBanner pageId={page._id} />}
+          {showRestrictedShareBanner && <RestrictedShareBanner pageId={page._id} variant={authorityMode === 'model' ? 'model' : 'legacy'} />}
           {showPortalizeBanner && (
             <PortalizeBanner page={page} title={m['page.portalize_descendants_title']()} description={m['page.portalize_descendants_body']()} />
           )}

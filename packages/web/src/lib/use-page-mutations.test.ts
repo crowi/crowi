@@ -37,7 +37,7 @@ import {
   useSetPageGrant,
   useUpdatePage,
 } from './use-page-mutations';
-import { PAGE_LIST_FAMILY_ROOT, pageHistoryKeys, pageKeys, userPageKeys } from './page-query-keys';
+import { PAGE_LIST_FAMILY_ROOT, pageAccessKeys, pageHistoryKeys, pageKeys, userPageKeys } from './page-query-keys';
 import { draftsKeys } from './use-drafts';
 
 beforeEach(() => {
@@ -96,6 +96,18 @@ describe('invalidatePageContentQueries', () => {
     expect(keys).toContainEqual(PAGE_LIST_FAMILY_ROOT);
     expect(keys).toContainEqual(pageHistoryKeys.all);
     expect(keys).toContainEqual(draftsKeys.all);
+  });
+});
+
+describe('Q-1 の共通 invalidation helper の既存全 family と pageAccess', () => {
+  it('keeps every existing family and adds the whole page access family', () => {
+    const invalidateQueries = vi.fn();
+    invalidatePageContentQueries({ invalidateQueries } as never);
+    const keys = invalidateQueries.mock.calls.map((c) => c[0].queryKey);
+    expect(keys).toEqual([pageKeys.all, PAGE_LIST_FAMILY_ROOT, pageHistoryKeys.all, draftsKeys.all, pageAccessKeys.all]);
+    // The family root covers every Page's summary and policy, not only one id.
+    expect(pageAccessKeys.summary('p1').slice(0, pageAccessKeys.all.length)).toEqual([...pageAccessKeys.all]);
+    expect(pageAccessKeys.policy('p2').slice(0, pageAccessKeys.all.length)).toEqual([...pageAccessKeys.all]);
   });
 });
 

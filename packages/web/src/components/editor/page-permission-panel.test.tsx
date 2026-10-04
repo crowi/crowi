@@ -1,0 +1,525 @@
+import { m } from '@paraglide/messages.js';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/** The panel with its real hooks and store; only the typed API client and the signed-in user are faked. */
+const api = vi.hoisted(() => ({
+  summary: vi.fn(),
+  policy: vi.fn(),
+  put: vi.fn(),
+  del: vi.fn(),
+  admin: vi.fn(),
+}));
+const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
+
+vi.mock('@/lib/api-client', () => ({
+  apiClient: {
+    pages: {
+      ':pageId': { access: { summary: { $get: api.summary }, policy: { $get: api.policy, $put: api.put, $delete: api.del } } },
+    },
+    admin: new Proxy({}, { get: () => api.admin }),
+  },
+}));
+vi.mock('@/lib/use-auth', () => ({ useAuth }));
+vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
+
+import { CONTENT_BOUNDARY_CLASS } from '@/components/page-view/page-content-boundary';
+import { getPageAccessOperationStore } from '@/lib/page-access-operation-store';
+import { PageSettingsDrawer } from './page-settings-drawer';
+import { PagePermissionPanel } from './page-permission-panel';
+import { PagePermissionSheet } from './page-permission-sheet';
+
+const respond = (status: number, body: unknown) => Promise.resolve({ status, json: async () => body });
+const id = (c: string) => c.repeat(24);
+const EVERYONE = id('e');
+const ROOT_POLICY = id('a');
+const ROOT_HEAD = id('b');
+const OWN_POLICY = id('c');
+const OWN_HEAD = id('d');
+const DIGEST = 'f'.repeat(64);
+
+const summary = (overrides: Record<string, unknown> = {}) => ({
+  authorityMode: 'model',
+  effectiveLevel: 'manage',
+  canManage: true,
+  policyState: 'inherited',
+  inheritedFrom: { kind: 'root', path: null },
+  linkClaimantEnabled: false,
+  ...overrides,
+});
+const LEGACY = { authorityMode: 'legacy', effectiveLevel: null, canManage: false, policyState: null, inheritedFrom: null, linkClaimantEnabled: null };
+const inheritedPolicy = (overrides: Record<string, unknown> = {}) => ({
+  policyState: 'inherited',
+  policyId: ROOT_POLICY,
+  headRevision: ROOT_HEAD,
+  authorizationEpoch: 1,
+  bindings: [{ principalType: 'role', principalId: EVERYONE, level: 'manage' }],
+  everyoneRoleId: EVERYONE,
+  expectedRevision: null,
+  inheritedPolicy: null,
+  ...overrides,
+});
+const explicitPolicy = (overrides: Record<string, unknown> = {}) => ({
+  policyState: 'explicit',
+  policyId: OWN_POLICY,
+  headRevision: OWN_HEAD,
+  authorizationEpoch: 1,
+  bindings: [{ principalType: 'user', principalId: id('1'), level: 'manage' }],
+  everyoneRoleId: EVERYONE,
+  expectedRevision: OWN_HEAD,
+  inheritedPolicy: {
+    policyId: ROOT_POLICY,
+    headRevision: ROOT_HEAD,
+    authorizationEpoch: 1,
+    inheritedFrom: { kind: 'root', path: null },
+    bindings: [
+      { principalType: 'role', principalId: EVERYONE, level: 'read' },
+      { principalType: 'user', principalId: id('2'), level: 'edit' },
+    ],
+  },
+  ...overrides,
+});
+
+const SUCCESS = { operationId: id('9'), outcome: 'applied', action: 'put', policyId: OWN_POLICY, policyRevision: OWN_HEAD };
+const confirmRefusal = { error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'x', details: { digest: DIGEST, reason: 'no-actionable-manager' } } };
+const staleRefusal = { error: { code: 'POLICY_REVISION_STALE', message: 'x' } };
+
+const callArg = (fn: ReturnType<typeof vi.fn>, index: number) => fn.mock.calls[index][0] as { header: Record<string, string>; json: Record<string, unknown> };
+const keyOf = (fn: ReturnType<typeof vi.fn>, index: number) => callArg(fn, index).header['idempotency-key'];
+
+function renderPanel(props: { pageId?: string | null; open?: boolean } = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+  const utils = render(
+    <QueryClientProvider client={client}>
+      <PagePermissionPanel pageId={props.pageId === undefined ? 'page1' : props.pageId} pagePath="/docs" open={props.open ?? true} />
+    </QueryClientProvider>,
+  );
+  const reopen = (open: boolean) =>
+    utils.rerender(
+      <QueryClientProvider client={client}>
+        <PagePermissionPanel pageId="page1" pagePath="/docs" open={open} />
+      </QueryClientProvider>,
+    );
+  return { client, reopen, ...utils };
+}
+
+const button = (name: string) => screen.getByRole('button', { name });
+const ready = () => waitFor(() => expect(screen.queryByTestId('page-access-summary')).not.toBeNull());
+
+beforeEach(() => {
+  for (const fn of Object.values(api)) fn.mockReset();
+  useAuth.mockReturnValue({ user: { id: 'u1', admin: false }, isAuthenticated: true });
+  api.summary.mockImplementation(() => respond(200, summary()));
+  api.policy.mockImplementation(() => respond(200, inheritedPolicy()));
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe('U-2 の inherited/explicit、root と null path、bindings と source を一組で固定し background refetch で base を付け替えない', () => {
+  it('shows where the settings come from — the root, a readable path, or a page that cannot be named', async () => {
+    renderPanel();
+    await ready();
+    expect(screen.getByText(m['edit.page_access.state_inherited']())).toBeTruthy();
+    expect(screen.getByText(m['edit.page_access.inherited_from_root']())).toBeTruthy();
+    cleanup();
+
+    api.summary.mockImplementation(() => respond(200, summary({ inheritedFrom: { kind: 'page', path: '/team' } })));
+    renderPanel();
+    await ready();
+    expect(screen.getByText(m['edit.page_access.inherited_from_page']({ path: '/team' }))).toBeTruthy();
+    cleanup();
+
+    api.summary.mockImplementation(() => respond(200, summary({ inheritedFrom: { kind: 'page', path: null } })));
+    renderPanel();
+    await ready();
+    expect(screen.getByText(m['edit.page_access.inherited_from_hidden']())).toBeTruthy();
+    cleanup();
+
+    api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
+    api.policy.mockImplementation(() => respond(200, explicitPolicy()));
+    renderPanel();
+    await ready();
+    expect(screen.getByText(m['edit.page_access.state_explicit']())).toBeTruthy();
+  });
+
+  it('fixes the bindings and the inherited source together when an own policy is started, whatever is read later', async () => {
+    const { client } = renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    // A background read brings a newer head; the draft keeps the one it started from.
+    api.policy.mockImplementation(() => respond(200, inheritedPolicy({ headRevision: id('7'), bindings: [] })));
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    api.put.mockImplementation(() => respond(200, SUCCESS));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(callArg(api.put, 0).json).toEqual({
+      expectedRevision: null,
+      expectedInheritedSource: { policyId: ROOT_POLICY, headRevision: ROOT_HEAD },
+      bindings: [{ principalType: 'role', principalId: EVERYONE, level: 'manage' }],
+    });
+  });
+});
+
+describe('R-3/C-4: a Page whose settings cannot be verified answers 404 with the recovery guidance', () => {
+  it('tells everyone to contact the operator and links an administrator to the recovery listing', async () => {
+    api.summary.mockImplementation(() => respond(404, { error: { code: 'PAGE_NOT_FOUND' } }));
+    renderPanel();
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.not_found']())).toBeTruthy());
+    expect(screen.getByText(m['edit.page_access.confirm_contact_admin']())).toBeTruthy();
+    expect(screen.queryByText(m['edit.page_access.confirm_admin_link']())).toBeNull();
+    cleanup();
+
+    useAuth.mockReturnValue({ user: { id: 'u1', admin: true }, isAuthenticated: true });
+    renderPanel();
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.not_found']())).toBeTruthy());
+    expect(screen.getByText(m['edit.page_access.confirm_admin_link']()).closest('a')?.getAttribute('href')).toBe('/admin/access');
+  });
+});
+
+describe('U-2/R-2: explicit の解除確定前に継承先 path と全 binding の要約を表示、root/非公開を区別。preview 未取得/失敗は確定不可、現在 revision と preview source を DELETE body に固定し refetch で付け替えない', () => {
+  beforeEach(() => {
+    api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
+  });
+
+  it('previews where a removal lands and every binding there before it is sent, and sends the pinned revision and source', async () => {
+    api.policy.mockImplementation(() => respond(200, explicitPolicy()));
+    const { client } = renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.revert']() }));
+    const preview = screen.getByTestId('page-access-removal-preview');
+    expect(within(preview).getByText(m['edit.page_access.inherited_from_root']())).toBeTruthy();
+    expect(within(preview).getByText(m['edit.page_access.principal_everyone']())).toBeTruthy();
+    expect(within(preview).getByText(`${m['edit.page_access.principal_user']()} ${id('2')}`)).toBeTruthy();
+    expect(api.del).not.toHaveBeenCalled();
+
+    api.policy.mockImplementation(() =>
+      respond(200, explicitPolicy({ expectedRevision: id('6'), inheritedPolicy: { ...explicitPolicy().inheritedPolicy, headRevision: id('5') } })),
+    );
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    api.del.mockImplementation(() => respond(200, { ...SUCCESS, action: 'delete' }));
+    fireEvent.click(within(preview).getByRole('button', { name: m['edit.page_access.revert_confirm']() }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(1));
+    expect(callArg(api.del, 0).json).toEqual({ expectedRevision: OWN_HEAD, expectedInheritedSource: { policyId: ROOT_POLICY, headRevision: ROOT_HEAD } });
+  });
+
+  it('names a hidden ancestor as such, and offers no removal while the preview is missing', async () => {
+    api.policy.mockImplementation(() =>
+      respond(200, explicitPolicy({ inheritedPolicy: { ...explicitPolicy().inheritedPolicy, inheritedFrom: { kind: 'page', path: null } } })),
+    );
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.revert']() }));
+    expect(within(screen.getByTestId('page-access-removal-preview')).getByText(m['edit.page_access.inherited_from_hidden']())).toBeTruthy();
+    cleanup();
+
+    api.policy.mockImplementation(() => respond(200, explicitPolicy({ inheritedPolicy: null })));
+    renderPanel();
+    await ready();
+    const revert = await screen.findByRole('button', { name: m['edit.page_access.revert']() });
+    expect((revert as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(m['edit.page_access.revert_preview_unavailable']())).toBeTruthy();
+    cleanup();
+
+    api.policy.mockImplementation(() => respond(500, {}));
+    renderPanel();
+    await ready();
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.load_failed']())).toBeTruthy());
+    expect(screen.queryByRole('button', { name: m['edit.page_access.revert']() })).toBeNull();
+  });
+});
+
+describe('U-3 の everyoneRoleId、Role/user、none、admin API を呼ばない', () => {
+  it('shows everyone by its Role id, edits Role and user rows, allows none only for a user, and never calls an admin route', async () => {
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    expect(screen.getAllByText(m['edit.page_access.principal_everyone']()).length).toBeGreaterThan(0);
+    fireEvent.click(button(m['edit.page_access.add_role']()));
+    fireEvent.click(button(m['edit.page_access.add_user']()));
+    const ids = screen.getAllByLabelText(m['edit.page_access.principal_id']());
+    fireEvent.change(ids[0], { target: { value: id('3') } });
+    fireEvent.change(ids[1], { target: { value: id('4') } });
+    const levels = screen.getAllByLabelText(m['edit.page_access.level']()) as HTMLSelectElement[];
+    // Role rows offer no `none`; user rows do.
+    expect([...levels[1].options].map((o) => o.value)).not.toContain('none');
+    expect([...levels[2].options].map((o) => o.value)).toContain('none');
+    fireEvent.change(levels[2], { target: { value: 'none' } });
+    api.put.mockImplementation(() => respond(200, SUCCESS));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(callArg(api.put, 0).json.bindings).toEqual([
+      { principalType: 'role', principalId: EVERYONE, level: 'manage' },
+      { principalType: 'role', principalId: id('3'), level: 'read' },
+      { principalType: 'user', principalId: id('4'), level: 'none' },
+    ]);
+    expect(api.admin).not.toHaveBeenCalled();
+  });
+});
+
+describe('U-3/R-5: link-holder 有効化で * 行を追加、read/comment/edit のみ選択可能で manage がなく、level 選択を保存 body に反映、無効化で行を除去し他の bindings を維持', () => {
+  it('adds and removes the * row, offers no manage, and keeps the other rows', async () => {
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    const toggle = screen.getByLabelText(m['edit.page_access.link_holder_toggle']());
+    fireEvent.click(toggle);
+    const select = screen.getByLabelText(m['edit.page_access.principal_link_holder']()) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual(['read', 'comment', 'edit']);
+    fireEvent.change(select, { target: { value: 'edit' } });
+    api.put.mockImplementationOnce(() =>
+      respond(400, { error: { code: 'VALIDATION_ERROR', message: 'x', details: { bindingErrors: [{ index: 1, code: 'x' }] } } }),
+    );
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(callArg(api.put, 0).json.bindings).toEqual([
+      { principalType: 'role', principalId: EVERYONE, level: 'manage' },
+      { principalType: 'linkClaimant', principalId: '*', level: 'edit' },
+    ]);
+    fireEvent.click(screen.getByLabelText(m['edit.page_access.link_holder_toggle']()));
+    expect(screen.queryByLabelText(m['edit.page_access.principal_link_holder']())).toBeNull();
+    api.put.mockImplementationOnce(() => respond(200, SUCCESS));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+    expect(callArg(api.put, 1).json.bindings).toEqual([{ principalType: 'role', principalId: EVERYONE, level: 'manage' }]);
+  });
+});
+
+describe('U-2/C-3: ancestor で user を失効後、旧 draft の保存が stale になり再読と見直しを要求する。source を自動更新して再保存しない', () => {
+  it('asks to read and review after a stale refusal, and never re-sends the old draft with a newer source', async () => {
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    api.put.mockImplementationOnce(() => respond(409, staleRefusal));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.stale']())).toBeTruthy());
+    expect((button(m['edit.page_access.save']()) as HTMLButtonElement).disabled).toBe(true);
+    expect(api.put).toHaveBeenCalledTimes(1);
+
+    api.policy.mockImplementation(() => respond(200, inheritedPolicy({ headRevision: id('8') })));
+    fireEvent.click(button(m['edit.page_access.reload']()));
+    await waitFor(() => expect(screen.getByRole('button', { name: m['edit.page_access.create_own']() })).toBeTruthy());
+    // The old draft is gone; nothing was re-sent on its own.
+    expect(screen.queryByRole('button', { name: m['edit.page_access.save']() })).toBeNull();
+    expect(api.put).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('C-2〜C-4 の新 key、code-only 再確認、revision/source 固定、回復文面', () => {
+  it('confirms the exact digest and reason under a new key with the recovery wording', async () => {
+    api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
+    api.policy.mockImplementation(() => respond(200, explicitPolicy()));
+    useAuth.mockReturnValue({ user: { id: 'u1', admin: true }, isAuthenticated: true });
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
+    api.put.mockImplementationOnce(() => respond(409, confirmRefusal));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(m['edit.page_access.confirm_body']())).toBeTruthy();
+    expect(within(dialog).getByText(m['edit.page_access.confirm_admin_link']()).closest('a')?.getAttribute('href')).toBe('/admin/access');
+    expect(dialog.textContent).not.toMatch(/閲覧権|read access is granted/);
+    api.put.mockImplementationOnce(() => respond(200, SUCCESS));
+    fireEvent.click(within(dialog).getByRole('button', { name: m['edit.page_access.confirm_apply']() }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+    expect(keyOf(api.put, 1)).not.toBe(keyOf(api.put, 0));
+    expect(callArg(api.put, 1).json).toEqual({
+      ...callArg(api.put, 0).json,
+      confirmDestructive: true,
+      confirmationDigest: DIGEST,
+      confirmationReason: 'no-actionable-manager',
+    });
+    expect(callArg(api.put, 1).json.expectedRevision).toBe(OWN_HEAD);
+  });
+
+  it('re-reads and asks again under a new key when a status check answers with the code alone', async () => {
+    const { client } = renderPanel();
+    await ready();
+    // A held request whose resend is answered by its replayed refusal (code only).
+    const store = getPageAccessOperationStore(client);
+    const body = { expectedRevision: null, expectedInheritedSource: { policyId: ROOT_POLICY, headRevision: ROOT_HEAD }, bindings: [] };
+    act(() => {
+      store.register({ method: 'put', body, actorId: 'u1', pageId: 'page1', pagePath: '/docs', authorityMode: 'model', key: 'held-key' });
+      store.settle('held-key', { kind: 'pending', operationId: id('9') });
+    });
+    api.put.mockImplementationOnce(() => respond(409, { error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'x' } }));
+    api.put.mockImplementationOnce(() => respond(409, confirmRefusal));
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.held_recheck']() }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+    expect(keyOf(api.put, 0)).toBe('held-key');
+    expect(keyOf(api.put, 1)).not.toBe('held-key');
+    expect(callArg(api.put, 1).json).toEqual(body);
+    expect(await screen.findByRole('alertdialog')).toBeTruthy();
+  });
+});
+
+describe('C-2/C-3/C-5: DELETE の preview 内容確認→manager 不在409→回復案内→新 key の確認済み DELETE。method/revision/source/digest/reason を固定し、code-only は再読、stale は preview を見直すまで再送禁止', () => {
+  beforeEach(() => {
+    api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
+    api.policy.mockImplementation(() => respond(200, explicitPolicy()));
+  });
+
+  it('confirms a removal under a new key with the same revision and source, and tells a non-admin to contact the operator', async () => {
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.revert']() }));
+    api.del.mockImplementationOnce(() => respond(409, confirmRefusal));
+    fireEvent.click(within(screen.getByTestId('page-access-removal-preview')).getByRole('button', { name: m['edit.page_access.revert_confirm']() }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(m['edit.page_access.confirm_contact_admin']())).toBeTruthy();
+    expect(within(dialog).queryByText(m['edit.page_access.confirm_admin_link']())).toBeNull();
+    api.del.mockImplementationOnce(() => respond(200, { ...SUCCESS, action: 'delete' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: m['edit.page_access.confirm_apply']() }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(2));
+    expect(api.put).not.toHaveBeenCalled();
+    expect(keyOf(api.del, 1)).not.toBe(keyOf(api.del, 0));
+    expect(callArg(api.del, 1).json).toEqual({
+      expectedRevision: OWN_HEAD,
+      expectedInheritedSource: { policyId: ROOT_POLICY, headRevision: ROOT_HEAD },
+      confirmDestructive: true,
+      confirmationDigest: DIGEST,
+      confirmationReason: 'no-actionable-manager',
+    });
+  });
+
+  it('holds a stale removal until the preview is read again', async () => {
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.revert']() }));
+    api.del.mockImplementationOnce(() => respond(409, staleRefusal));
+    const confirmButton = within(screen.getByTestId('page-access-removal-preview')).getByRole('button', { name: m['edit.page_access.revert_confirm']() });
+    fireEvent.click(confirmButton);
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.stale']())).toBeTruthy());
+    expect((confirmButton as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(button(m['edit.page_access.reload']()));
+    await waitFor(() => expect(screen.queryByTestId('page-access-removal-preview')).toBeNull());
+    expect(api.del).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Q-3/R-4: 60秒内の再表示で旧 bindings を loading 中に出さず、summary の legacy/canManage:false/失敗で policy を取得しない。policy 拒否でも旧値を表示しない', () => {
+  it('shows no earlier bindings while a reopen loads, and reads no policy without model MANAGE', async () => {
+    const { reopen } = renderPanel();
+    await waitFor(() => expect(screen.getByTestId('page-access-bindings')).toBeTruthy());
+    reopen(false);
+    let release: (value: unknown) => void = () => undefined;
+    api.summary.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+    reopen(true);
+    expect(screen.queryByTestId('page-access-bindings')).toBeNull();
+    await act(async () => release({ status: 200, json: async () => summary() }));
+    await waitFor(() => expect(screen.getByTestId('page-access-bindings')).toBeTruthy());
+    cleanup();
+
+    for (const answer of [respond(200, LEGACY), respond(200, summary({ canManage: false, effectiveLevel: 'read' })), respond(500, {})]) {
+      api.policy.mockClear();
+      api.summary.mockImplementationOnce(() => answer);
+      renderPanel();
+      await waitFor(() => expect(api.summary).toHaveBeenCalled());
+      await act(async () => undefined);
+      expect(api.policy).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('page-access-bindings')).toBeNull();
+      cleanup();
+    }
+
+    // A refused policy read leaves nothing of an earlier cycle on screen.
+    const { reopen: again } = renderPanel();
+    await waitFor(() => expect(screen.getByTestId('page-access-bindings')).toBeTruthy());
+    again(false);
+    api.policy.mockImplementationOnce(() => respond(403, { error: { code: 'PAGE_NOT_GRANTED' } }));
+    again(true);
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.load_failed']())).toBeTruthy());
+    expect(screen.queryByTestId('page-access-bindings')).toBeNull();
+  });
+});
+
+describe('U-4/Q-4: Sheet/drawer と panel を組み合わせ、Esc/外側クリック/drawer 閉鎖/forceClose で draft と確認だけを破棄し、未確定要求は同じ actor/page の再表示から結果確認可能。legacy は summary のみ', () => {
+  const openSheet = async () => {
+    fireEvent.click(screen.getByRole('button', { name: m['edit.page_access.open']() }));
+    await ready();
+  };
+
+  function SheetHost({ forceClose }: { forceClose: boolean }) {
+    return <PagePermissionSheet pageId="page1" pagePath="/docs" forceClose={forceClose} />;
+  }
+
+  it('drops the draft on Esc and on a forced close, keeps a sent request checkable, and renders outside the page content', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <div className={CONTENT_BOUNDARY_CLASS} data-testid="content" />
+        <SheetHost forceClose={false} />
+      </QueryClientProvider>,
+    );
+    await openSheet();
+    const sheet = screen.getByTestId('page-permission-sheet');
+    expect(screen.getByTestId('content').contains(sheet)).toBe(false);
+    expect(sheet.closest(`.${CONTENT_BOUNDARY_CLASS}`)).toBeNull();
+
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    api.put.mockImplementationOnce(() => respond(202, { operationId: id('9'), outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' }));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(screen.getByTestId('page-access-held-operation')).toBeTruthy());
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('page-permission-sheet')).toBeNull());
+    await openSheet();
+    expect(screen.queryByRole('button', { name: m['edit.page_access.save']() })).toBeNull();
+    expect(screen.getByTestId('page-access-held-operation')).toBeTruthy();
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <div className={CONTENT_BOUNDARY_CLASS} data-testid="content" />
+        <SheetHost forceClose={true} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.queryByTestId('page-permission-sheet')).toBeNull());
+    expect(getPageAccessOperationStore(client).heldFor('u1', 'page1')).toHaveLength(1);
+
+    // Another actor sees nothing of it.
+    useAuth.mockReturnValue({ user: { id: 'someone-else' }, isAuthenticated: true });
+    rerender(
+      <QueryClientProvider client={client}>
+        <SheetHost forceClose={false} />
+      </QueryClientProvider>,
+    );
+    await openSheet();
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
+  });
+
+  it('closes the drawer the same way and shows only the summary under legacy authority', async () => {
+    api.summary.mockImplementation(() => respond(200, LEGACY));
+    function DrawerHost() {
+      const [open, setOpen] = useState(false);
+      return (
+        <PageSettingsDrawer
+          pageId="page1"
+          pagePath="/docs"
+          authorityMode="legacy"
+          open={open}
+          onOpenChange={setOpen}
+          grant={1}
+          onChangeGrant={() => undefined}
+        />
+      );
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <DrawerHost />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: m['edit.page_settings']() }));
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.legacy_notice']())).toBeTruthy());
+    expect(api.policy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: m['edit.page_access.create_own']() })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText(m['edit.page_access.legacy_notice']())).toBeNull());
+  });
+});

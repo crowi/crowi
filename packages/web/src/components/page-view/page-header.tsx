@@ -6,10 +6,12 @@ import { m } from '@paraglide/messages.js';
 import { ArrowUp, Edit2, LayoutFreeform } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Breadcrumb } from '@/components/breadcrumb';
+import { PagePermissionSheet } from '@/components/editor/page-permission-sheet';
 import { GrantChip } from '@/components/grant-chip';
 import { KindTag } from '@/components/kind-tag';
 import { Button } from '@/components/ui/button';
 import { isLinkOnlyGrant, isPrivateGrant } from '@/lib/page-grant';
+import { useAppInfo } from '@/lib/use-app-info';
 import { pageDisplayName } from '@/lib/page-path';
 import { useAuth } from '@/lib/use-auth';
 import type { UsePresenceResult } from '@/lib/use-presence';
@@ -169,8 +171,14 @@ export function PageHeader({
   // from "private" (SPECIFIED / OWNER — listed users only) so the
   // header reflects the actual sharing posture instead of collapsing
   // both into one Lock icon.
-  const isLinkOnly = isLinkOnlyGrant(page.grant);
-  const isPrivate = isPrivateGrant(page.grant);
+  //
+  // The legacy grant describes access only while the server decides with legacy authority; under model
+  // authority, or before the authority is known, it would describe nothing true, so it is not shown.
+  const { data: appInfo } = useAppInfo();
+  const showLegacyGrant = appInfo?.authorityMode === 'legacy';
+  const legacyGrant = showLegacyGrant ? page.grant : null;
+  const isLinkOnly = showLegacyGrant && isLinkOnlyGrant(page.grant);
+  const isPrivate = showLegacyGrant && isPrivateGrant(page.grant);
   // Drafts (creator-only, unpublished) hide the social interactions
   // — like / watch / bookmark / link-share have no audience yet. The
   // dotmenu and edit button stay so the creator can still operate on
@@ -236,9 +244,9 @@ export function PageHeader({
             the icon-button toolbar (chip + edit live next to the title
             on md+, watch / bookmark / link surface as own buttons). */}
         <div className="flex items-center gap-2 md:gap-1 shrink-0 self-end md:self-auto">
-          {page.grant != null && (
+          {legacyGrant != null && (
             <span className="md:hidden">
-              <GrantChip grant={page.grant} />
+              <GrantChip grant={legacyGrant} />
             </span>
           )}
           {!isDraft && isAuthenticated && <LikeButton pageId={page._id} isLiked={isLiked} />}
@@ -257,6 +265,7 @@ export function PageHeader({
               <LinkSharePopover page={page} forceClose={compact} />
             </span>
           )}
+          {isAuthenticated && page.status !== PageStatusEnum.DELETED && <PagePermissionSheet pageId={page._id} pagePath={page.path} forceClose={compact} />}
           {editButton && <span className="md:hidden">{editButton}</span>}
           {showActions && (
             <>
@@ -319,7 +328,7 @@ export function PageHeader({
             {/* md+ only — mobile keeps the title row bare (chip + edit
                 live next to the breadcrumb on mobile). */}
             <div className="hidden md:flex shrink-0 items-center justify-end gap-3 empty:hidden">
-              {page.grant != null && <GrantChip grant={page.grant} />}
+              {legacyGrant != null && <GrantChip grant={legacyGrant} />}
               {editButton}
             </div>
           </div>
@@ -327,7 +336,7 @@ export function PageHeader({
       ) : (
         (isLinkOnly || isPrivate || onEdit) && (
           <div className="flex items-center justify-end gap-3">
-            {page.grant != null && <GrantChip grant={page.grant} />}
+            {legacyGrant != null && <GrantChip grant={legacyGrant} />}
             {editButton}
           </div>
         )

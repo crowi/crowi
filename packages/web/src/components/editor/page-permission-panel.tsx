@@ -1,0 +1,577 @@
+'use client';
+
+import type {
+  DestructiveReason,
+  PageAccessBinding,
+  PageAccessInheritedFrom,
+  PageAccessInheritedPolicy,
+  PageAccessInheritedSource,
+  PageAccessPolicy,
+} from '@crowi/api-contract';
+import { m } from '@paraglide/messages.js';
+import Link from 'next/link';
+import { useState } from 'react';
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import type { HeldPageAccessOperation, PageAccessOutcome, PageAccessRequest } from '@/lib/page-access-operation-store';
+import { useAuth } from '@/lib/use-auth';
+import { usePageAccessCycle, usePageAccessOperationRunner } from '@/lib/use-page-access';
+import { PageAccessOperationRecovery } from './page-access-operation-recovery';
+
+type Row = { principalType: string; principalId: string; level: string };
+
+/**
+ * An edit and the state it was started from, fixed together: an install carries the inherited source it
+ * compares against, a replacement the own revision. A later read never moves either.
+ */
+type Draft = { kind: 'install'; rows: Row[]; source: PageAccessInheritedSource } | { kind: 'replace'; rows: Row[]; expectedRevision: string };
+
+/** A removal under review: the current own revision and the inherited policy it lands on, captured together. */
+type Removal = { expectedRevision: string; preview: PageAccessInheritedPolicy };
+
+/** A refusal that asked for a destructive confirmation, bound to the exact request, digest and reason it named. */
+type Confirmation = { request: PageAccessRequest; digest: string; reason: DestructiveReason };
+
+type Notice = { kind: 'saved' | 'stale' | 'forbidden' | 'not-found' | 'model-required' | 'held' | 'blocked' } | { kind: 'failed'; code: string };
+
+const ROLE_LEVELS = ['read', 'comment', 'edit', 'manage'] as const;
+const USER_LEVELS = ['none', 'read', 'comment', 'edit', 'manage'] as const;
+/** R-5: a link holder never holds MANAGE. */
+const LINK_HOLDER_LEVELS = ['read', 'comment', 'edit'] as const;
+
+const levelLabel = (level: string): string => {
+  switch (level) {
+    case 'none':
+      return m['edit.page_access.level_none']();
+    case 'read':
+      return m['edit.page_access.level_read']();
+    case 'comment':
+      return m['edit.page_access.level_comment']();
+    case 'edit':
+      return m['edit.page_access.level_edit']();
+    case 'manage':
+      return m['edit.page_access.level_manage']();
+    default:
+      return level;
+  }
+};
+
+const inheritedFromText = (from: PageAccessInheritedFrom | null): string | null => {
+  if (!from) return null;
+  if (from.kind === 'root') return m['edit.page_access.inherited_from_root']();
+  return from.path === null ? m['edit.page_access.inherited_from_hidden']() : m['edit.page_access.inherited_from_page']({ path: from.path });
+};
+
+const principalText = (row: Pick<PageAccessBinding, 'principalType' | 'principalId'>, everyoneRoleId: string | null): string => {
+  if (row.principalType === 'linkClaimant') return m['edit.page_access.principal_link_holder']();
+  if (row.principalType === 'role' && row.principalId === everyoneRoleId) return m['edit.page_access.principal_everyone']();
+  const type = row.principalType === 'role' ? m['edit.page_access.principal_role']() : m['edit.page_access.principal_user']();
+  return `${type} ${row.principalId}`;
+};
+
+const copyRows = (bindings: readonly PageAccessBinding[]): Row[] =>
+  bindings.map((b) => ({ principalType: b.principalType, principalId: b.principalId, level: b.level }));
+
+const requestOf = (draft: Draft): PageAccessRequest =>
+  draft.kind === 'install'
+    ? { method: 'put', body: { expectedRevision: null, expectedInheritedSource: { ...draft.source }, bindings: draft.rows.map((row) => ({ ...row })) } }
+    : { method: 'put', body: { expectedRevision: draft.expectedRevision, bindings: draft.rows.map((row) => ({ ...row })) } };
+
+const removalRequestOf = (removal: Removal): PageAccessRequest => ({
+  method: 'delete',
+  body: {
+    expectedRevision: removal.expectedRevision,
+    expectedInheritedSource: { policyId: removal.preview.policyId, headRevision: removal.preview.headRevision },
+  },
+});
+
+/** The same request without its confirmation: what a code-only refusal is sent again as, under a new key. */
+const CONFIRMATION_FIELDS = new Set(['confirmDestructive', 'confirmationDigest', 'confirmationReason']);
+const unconfirmed = (request: PageAccessRequest): PageAccessRequest =>
+  ({ method: request.method, body: Object.fromEntries(Object.entries(request.body).filter(([key]) => !CONFIRMATION_FIELDS.has(key))) }) as PageAccessRequest;
+
+const confirmed = (confirmation: Confirmation): PageAccessRequest =>
+  ({
+    method: confirmation.request.method,
+    body: { ...confirmation.request.body, confirmDestructive: true, confirmationDigest: confirmation.digest, confirmationReason: confirmation.reason },
+  }) as PageAccessRequest;
+
+interface PagePermissionPanelProps {
+  pageId: string | null;
+  pagePath: string;
+  open: boolean;
+}
+
+/**
+ * A Page's access, shown outside the Page content: what the reader may do and where the settings come from, and —
+ * for a manager under model authority — the policy and its edits. Each open reads afresh (Q-3); a sent change is
+ * held by the client store until its result is final (Q-4), so closing this panel never loses it.
+ */
+export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPanelProps) {
+  const { user } = useAuth();
+  const actorId = user?.id ?? null;
+  const { cycle, reload } = usePageAccessCycle(pageId, open);
+  const runner = usePageAccessOperationRunner({ actorId, pageId, pagePath });
+
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [removal, setRemoval] = useState<Removal | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [bindingErrors, setBindingErrors] = useState<{ index: number; code: string }[]>([]);
+  const [sending, setSending] = useState(false);
+
+  const discardLocal = () => {
+    setDraft(null);
+    setRemoval(null);
+    setConfirmation(null);
+    setBindingErrors([]);
+  };
+
+  const manageable = cycle.status === 'ready' && cycle.summary.authorityMode === 'model' && cycle.summary.canManage && cycle.policy !== null;
+
+  // Adjusted during render: closing (Esc, outside click, the drawer, a forced close) drops what was not sent, and a
+  // cycle that can no longer manage drops every edit and confirmation it held. Sent requests stay in the store.
+  const [seen, setSeen] = useState({ open, cycle });
+  if (seen.open !== open || seen.cycle !== cycle) {
+    setSeen({ open, cycle });
+    const closed = !open;
+    if (closed || cycle.status === 'error' || (cycle.status === 'ready' && !manageable)) {
+      discardLocal();
+      if (closed) setNotice(null);
+    }
+  }
+
+  const send = async (request: PageAccessRequest): Promise<void> => {
+    setSending(true);
+    setBindingErrors([]);
+    try {
+      const result = await runner.run(request);
+      if (result.kind === 'blocked') {
+        setNotice({ kind: 'blocked' });
+        return;
+      }
+      await followUp(request, result.outcome);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  /** What an answer leads to, from a first send or from a status check that resent it. */
+  const followUp = async (request: PageAccessRequest, outcome: PageAccessOutcome): Promise<void> => {
+    if (outcome.kind === 'succeeded') {
+      discardLocal();
+      setNotice({ kind: 'saved' });
+      reload();
+      return;
+    }
+    if (outcome.kind !== 'failed') {
+      setNotice({ kind: 'held' });
+      return;
+    }
+    if (outcome.status >= 500 || outcome.code === 'AUTHORIZATION_OPERATION_IN_PROGRESS') {
+      setNotice({ kind: 'held' });
+      return;
+    }
+    switch (outcome.code) {
+      case 'DESTRUCTIVE_CONFIRMATION_REQUIRED': {
+        const digest = outcome.details?.digest;
+        const reason = outcome.details?.reason as DestructiveReason | undefined;
+        if (digest && reason) {
+          setConfirmation({ request: unconfirmed(request), digest, reason });
+          return;
+        }
+        // A replayed refusal names no digest: read again, then ask anew under a new key.
+        reload();
+        await send(unconfirmed(request));
+        return;
+      }
+      case 'POLICY_REVISION_STALE':
+        setConfirmation(null);
+        setNotice({ kind: 'stale' });
+        return;
+      case 'VALIDATION_ERROR':
+        setBindingErrors(outcome.details?.bindingErrors ?? []);
+        setNotice({ kind: 'failed', code: outcome.code });
+        return;
+      case 'PAGE_NOT_FOUND':
+        discardLocal();
+        setNotice({ kind: 'not-found' });
+        reload();
+        return;
+      case 'PAGE_NOT_GRANTED':
+        discardLocal();
+        setNotice({ kind: 'forbidden' });
+        reload();
+        return;
+      case 'POLICY_MODEL_REQUIRED':
+        discardLocal();
+        setNotice({ kind: 'model-required' });
+        reload();
+        return;
+      default:
+        setNotice({ kind: 'failed', code: outcome.code });
+    }
+  };
+
+  const onRecheckOutcome = (entry: HeldPageAccessOperation, outcome: PageAccessOutcome) => {
+    void followUp({ method: entry.method, body: entry.body } as PageAccessRequest, outcome);
+  };
+
+  /** C-3: a stale edit is never re-sent with a fresh source; the caller reads the latest and edits again. */
+  const reviewLatest = () => {
+    discardLocal();
+    setNotice(null);
+    reload();
+  };
+
+  const recovery = <PageAccessOperationRecovery actorId={actorId} pageId={pageId} onRecheckOutcome={onRecheckOutcome} />;
+
+  if (pageId === null) {
+    return <p className="text-muted-foreground text-sm">{m['edit.page_access.unsaved']()}</p>;
+  }
+
+  return (
+    <div className="space-y-4" data-testid="page-permission-panel">
+      {recovery}
+      {notice && <NoticeLine notice={notice} onReview={reviewLatest} />}
+      {(cycle.status === 'loading' || cycle.status === 'idle') && <LoadingSpinner message={m['edit.page_access.loading']()} />}
+      {cycle.status === 'error' && (
+        <div className="space-y-1 text-sm" role="alert">
+          <p>{cycle.error.status === 404 ? m['edit.page_access.not_found']() : m['edit.page_access.load_failed']()}</p>
+          {/* C-4: a Page whose settings cannot be verified is repaired by an operator; nothing here repairs it. */}
+          {cycle.error.status === 404 && <RecoveryGuidance admin={user?.admin === true} />}
+        </div>
+      )}
+      {cycle.status === 'ready' && cycle.summary.authorityMode === 'legacy' && <p className="text-sm">{m['edit.page_access.legacy_notice']()}</p>}
+      {cycle.status === 'ready' && cycle.summary.authorityMode === 'model' && (
+        <div className="space-y-1 text-sm" data-testid="page-access-summary">
+          <p>{m['edit.page_access.your_level']({ level: levelLabel(cycle.summary.effectiveLevel) })}</p>
+          <p>{cycle.summary.policyState === 'explicit' ? m['edit.page_access.state_explicit']() : m['edit.page_access.state_inherited']()}</p>
+          {cycle.summary.inheritedFrom && <p>{inheritedFromText(cycle.summary.inheritedFrom)}</p>}
+        </div>
+      )}
+      {cycle.status === 'ready' && cycle.summary.authorityMode === 'model' && cycle.summary.canManage && cycle.policyError && (
+        <p className="text-sm" role="alert">
+          {cycle.policyError.status === 404 ? m['edit.page_access.not_found']() : m['edit.page_access.load_failed']()}
+        </p>
+      )}
+
+      {manageable && cycle.status === 'ready' && cycle.policy && (
+        <PolicyEditor
+          policy={cycle.policy}
+          draft={draft}
+          removal={removal}
+          bindingErrors={bindingErrors}
+          locked={sending || runner.isHolding || notice?.kind === 'stale'}
+          onDraft={(next) => {
+            setDraft(next);
+            setConfirmation(null);
+          }}
+          onRemoval={(next) => {
+            setRemoval(next);
+            setConfirmation(null);
+          }}
+          onSave={() => draft && void send(requestOf(draft))}
+          onRemove={() => removal && void send(removalRequestOf(removal))}
+        />
+      )}
+
+      <AlertDialog open={confirmation !== null} onOpenChange={(next) => !next && setConfirmation(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{m['edit.page_access.confirm_title']()}</AlertDialogTitle>
+            <AlertDialogDescription>{m['edit.page_access.confirm_body']()}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <RecoveryGuidance admin={user?.admin === true} />
+          <AlertDialogFooter>
+            <AlertDialogCancel>{m['common.cancel']()}</AlertDialogCancel>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={sending}
+              onClick={() => {
+                if (!confirmation) return;
+                const request = confirmed(confirmation);
+                setConfirmation(null);
+                void send(request);
+              }}
+            >
+              {m['edit.page_access.confirm_apply']()}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+/** C-4: who repairs a Page nobody can manage — the operator, through the recovery listing. No repair action is promised. */
+function RecoveryGuidance({ admin }: { admin: boolean }) {
+  return (
+    <div className="space-y-1">
+      <p className="text-muted-foreground text-sm">{m['edit.page_access.confirm_contact_admin']()}</p>
+      {admin && (
+        <Link href="/admin/access" className="text-sm underline">
+          {m['edit.page_access.confirm_admin_link']()}
+        </Link>
+      )}
+    </div>
+  );
+}
+
+function NoticeLine({ notice, onReview }: { notice: Notice; onReview: () => void }) {
+  const text = (() => {
+    switch (notice.kind) {
+      case 'saved':
+        return m['edit.page_access.saved']();
+      case 'stale':
+        return m['edit.page_access.stale']();
+      case 'forbidden':
+        return m['edit.page_access.forbidden']();
+      case 'not-found':
+        return m['edit.page_access.not_found']();
+      case 'model-required':
+        return m['edit.page_access.model_required']();
+      case 'held':
+        return m['edit.page_access.held_pending']();
+      case 'blocked':
+        return m['edit.page_access.held_blocked']();
+      case 'failed':
+        return m['edit.page_access.failed']({ code: notice.code });
+    }
+  })();
+  return (
+    <div className="space-y-2 text-sm" role={notice.kind === 'saved' ? 'status' : 'alert'}>
+      <p>{text}</p>
+      {notice.kind === 'stale' && (
+        <Button type="button" size="sm" variant="outline" onClick={onReview}>
+          {m['edit.page_access.reload']()}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+interface PolicyEditorProps {
+  policy: PageAccessPolicy;
+  draft: Draft | null;
+  removal: Removal | null;
+  bindingErrors: { index: number; code: string }[];
+  locked: boolean;
+  onDraft: (draft: Draft | null) => void;
+  onRemoval: (removal: Removal | null) => void;
+  onSave: () => void;
+  onRemove: () => void;
+}
+
+function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, onRemoval, onSave, onRemove }: PolicyEditorProps) {
+  const everyoneRoleId = policy.everyoneRoleId;
+
+  if (removal) {
+    return (
+      <section className="space-y-3" aria-label={m['edit.page_access.revert_preview_title']()} data-testid="page-access-removal-preview">
+        <p className="text-sm font-medium">{m['edit.page_access.revert_preview_title']()}</p>
+        <p className="text-sm">{inheritedFromText(removal.preview.inheritedFrom)}</p>
+        <BindingList bindings={removal.preview.bindings} everyoneRoleId={everyoneRoleId} />
+        <div className="flex gap-2">
+          <Button type="button" size="sm" variant="destructive" disabled={locked} onClick={onRemove}>
+            {m['edit.page_access.revert_confirm']()}
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => onRemoval(null)}>
+            {m['common.cancel']()}
+          </Button>
+        </div>
+      </section>
+    );
+  }
+
+  if (!draft) {
+    return (
+      <section className="space-y-3">
+        <BindingList bindings={policy.bindings} everyoneRoleId={everyoneRoleId} />
+        <div className="flex flex-wrap gap-2">
+          {policy.policyState === 'inherited' ? (
+            <Button
+              type="button"
+              size="sm"
+              disabled={locked}
+              onClick={() =>
+                onDraft({ kind: 'install', rows: copyRows(policy.bindings), source: { policyId: policy.policyId, headRevision: policy.headRevision } })
+              }
+            >
+              {m['edit.page_access.create_own']()}
+            </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                disabled={locked || policy.expectedRevision === null}
+                onClick={() =>
+                  policy.expectedRevision && onDraft({ kind: 'replace', rows: copyRows(policy.bindings), expectedRevision: policy.expectedRevision })
+                }
+              >
+                {m['edit.page_access.edit_own']()}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={locked || policy.expectedRevision === null || policy.inheritedPolicy === null}
+                onClick={() =>
+                  policy.expectedRevision &&
+                  policy.inheritedPolicy &&
+                  onRemoval({ expectedRevision: policy.expectedRevision, preview: structuredClone(policy.inheritedPolicy) })
+                }
+              >
+                {m['edit.page_access.revert']()}
+              </Button>
+            </>
+          )}
+        </div>
+        {policy.policyState === 'explicit' && policy.inheritedPolicy === null && (
+          <p className="text-muted-foreground text-sm">{m['edit.page_access.revert_preview_unavailable']()}</p>
+        )}
+      </section>
+    );
+  }
+
+  const rows = draft.rows;
+  const setRows = (next: Row[]) => onDraft({ ...draft, rows: next });
+  const update = (index: number, patch: Partial<Row>) => setRows(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+  const linkIndex = rows.findIndex((row) => row.principalType === 'linkClaimant');
+  const errorFor = (index: number) => bindingErrors.find((error) => error.index === index);
+  const linkError = errorFor(linkIndex);
+
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSave();
+      }}
+    >
+      {rows.map((row, index) => {
+        if (row.principalType === 'linkClaimant') return null;
+        const isEveryone = row.principalType === 'role' && row.principalId === everyoneRoleId;
+        const levels = row.principalType === 'user' ? USER_LEVELS : ROLE_LEVELS;
+        const error = errorFor(index);
+        return (
+          <div key={`${index}-${row.principalType}`} className="space-y-1" data-testid="page-access-row">
+            <div className="grid gap-2 sm:grid-cols-[7rem_1fr_7rem_auto]">
+              <select
+                aria-label={m['edit.page_access.principal_type']()}
+                className="rounded-md border px-2 py-1 text-sm"
+                value={row.principalType}
+                disabled={isEveryone}
+                onChange={(e) =>
+                  update(index, { principalType: e.target.value, level: e.target.value === 'role' && row.level === 'none' ? 'read' : row.level })
+                }
+              >
+                <option value="role">{m['edit.page_access.principal_role']()}</option>
+                <option value="user">{m['edit.page_access.principal_user']()}</option>
+              </select>
+              {isEveryone ? (
+                <span className="self-center text-sm">{m['edit.page_access.principal_everyone']()}</span>
+              ) : (
+                <Input
+                  aria-label={m['edit.page_access.principal_id']()}
+                  value={row.principalId}
+                  onChange={(e) => update(index, { principalId: e.target.value })}
+                />
+              )}
+              <select
+                aria-label={m['edit.page_access.level']()}
+                className="rounded-md border px-2 py-1 text-sm"
+                value={row.level}
+                onChange={(e) => update(index, { level: e.target.value })}
+              >
+                {levels.map((level) => (
+                  <option key={level} value={level}>
+                    {levelLabel(level)}
+                  </option>
+                ))}
+              </select>
+              <Button type="button" variant="outline" size="sm" onClick={() => setRows(rows.filter((_, i) => i !== index))}>
+                {m['edit.page_access.remove_row']()}
+              </Button>
+            </div>
+            {error && <p className="text-destructive text-xs">{m['edit.page_access.binding_error']({ code: error.code })}</p>}
+          </div>
+        );
+      })}
+
+      <div className="space-y-1">
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={linkIndex >= 0}
+            onChange={(e) =>
+              setRows(
+                e.target.checked
+                  ? [...rows, { principalType: 'linkClaimant', principalId: '*', level: 'read' }]
+                  : rows.filter((row) => row.principalType !== 'linkClaimant'),
+              )
+            }
+          />
+          {m['edit.page_access.link_holder_toggle']()}
+        </label>
+        {linkIndex >= 0 && (
+          <>
+            <select
+              aria-label={m['edit.page_access.principal_link_holder']()}
+              className="rounded-md border px-2 py-1 text-sm"
+              value={rows[linkIndex].level}
+              onChange={(e) => update(linkIndex, { level: e.target.value })}
+            >
+              {LINK_HOLDER_LEVELS.map((level) => (
+                <option key={level} value={level}>
+                  {levelLabel(level)}
+                </option>
+              ))}
+            </select>
+            {linkError && <p className="text-destructive text-xs">{m['edit.page_access.binding_error']({ code: linkError.code })}</p>}
+          </>
+        )}
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={() => setRows([...rows, { principalType: 'role', principalId: '', level: 'read' }])}>
+          {m['edit.page_access.add_role']()}
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => setRows([...rows, { principalType: 'user', principalId: '', level: 'read' }])}>
+          {m['edit.page_access.add_user']()}
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => onDraft(null)}>
+          {m['edit.page_access.discard']()}
+        </Button>
+        <Button type="submit" size="sm" disabled={locked}>
+          {m['edit.page_access.save']()}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function BindingList({ bindings, everyoneRoleId }: { bindings: readonly PageAccessBinding[]; everyoneRoleId: string | null }) {
+  return (
+    <ul className="divide-y rounded-md border text-sm" data-testid="page-access-bindings">
+      {bindings.map((binding) => (
+        <li key={`${binding.principalType}:${binding.principalId}`} className="flex justify-between gap-2 px-3 py-1.5">
+          <span className="truncate">{principalText(binding, everyoneRoleId)}</span>
+          <span>{levelLabel(binding.level)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}

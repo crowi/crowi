@@ -84,7 +84,7 @@ beforeEach(() => {
   useWatchStatus.mockReturnValue({ isLoading: false });
   useToggleWatch.mockReturnValue({ watching: false, toggle: vi.fn(), isPending: false, isError: false, error: null });
   useToggleBookmark.mockReturnValue({ isBookmarked: false, toggle: vi.fn(), isPending: false, isError: false, error: null });
-  useAppInfo.mockReturnValue({ data: { title: 'Crowi' } });
+  useAppInfo.mockReturnValue({ data: { title: 'Crowi', authorityMode: 'legacy' } });
   usePresence.mockReturnValue({ viewers: [], selfUserId: 'u1', status: 'connected', hasViewersForConnection: false });
   useBacklinks.mockReturnValue({ data: { backlinks: [], hasNext: false } });
   useLikers.mockReturnValue({ data: { users: [], totalCount: 0 }, isLoading: false });
@@ -135,6 +135,42 @@ describe('GrantChip', () => {
     renderHeader(<PageHeader page={makePage({ grant: PageGrantEnum.PUBLIC })} />);
 
     expect(screen.queryByText('公開')).toBeNull();
+  });
+});
+
+describe('U-4: legacy の private/link-only indicator を維持、model/未確定では非表示、permission sheet の入口を維持', () => {
+  const chips = (container: HTMLElement) => container.querySelectorAll('[data-page-grant]');
+
+  it.each([PageGrantEnum.RESTRICTED, PageGrantEnum.SPECIFIED, PageGrantEnum.OWNER])('legacy keeps the grant %s indicator', (grant) => {
+    const { container } = renderHeader(<PageHeader page={makePage({ grant })} sticky showActions />);
+    expect(chips(container).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: m['edit.page_access.open']() })).toBeTruthy();
+  });
+
+  it.each([
+    ['model', { data: { title: 'Crowi', authorityMode: 'model' } }],
+    ['loading', { data: undefined, isLoading: true }],
+    ['failed', { data: undefined, isError: true }],
+  ] as const)('%s hides the legacy indicator and keeps the access entry', (_label, appInfo) => {
+    useAppInfo.mockReturnValue(appInfo);
+    for (const grant of [PageGrantEnum.RESTRICTED, PageGrantEnum.SPECIFIED, PageGrantEnum.OWNER]) {
+      const { container, unmount } = renderHeader(<PageHeader page={makePage({ grant })} sticky showActions />);
+      expect(chips(container)).toHaveLength(0);
+      expect(screen.getByRole('button', { name: m['edit.page_access.open']() })).toBeTruthy();
+      unmount();
+    }
+    // Without a title row the legacy row is not drawn for a link-only page either.
+    const { container } = renderHeader(<PageHeader page={makePage({ grant: PageGrantEnum.RESTRICTED })} showTitle={false} />);
+    expect(chips(container)).toHaveLength(0);
+  });
+
+  it('offers the access entry without an edit button, and not to a signed-out reader', () => {
+    renderHeader(<PageHeader page={makePage()} />);
+    expect(screen.getByRole('button', { name: m['edit.page_access.open']() })).toBeTruthy();
+    cleanup();
+    useAuth.mockReturnValue({ user: null, isAuthenticated: false });
+    renderHeader(<PageHeader page={makePage()} />);
+    expect(screen.queryByRole('button', { name: m['edit.page_access.open']() })).toBeNull();
   });
 });
 

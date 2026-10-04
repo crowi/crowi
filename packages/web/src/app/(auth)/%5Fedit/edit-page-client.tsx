@@ -28,7 +28,7 @@ import { type CollabToastState, reduceCollabStatusToast } from '@/lib/collab-sta
 import { observeYTextUntil } from '@/lib/observe-ytext-until';
 import { defaultDraftBody, pageDisplayName, pagePathToHref } from '@/lib/page-path';
 import { SessionReauthProvider } from '@/lib/session-reauth-context';
-import { useLinkCardEnabled } from '@/lib/use-app-info';
+import { useAppInfo, useLinkCardEnabled } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import type { CollabStatus } from '@/lib/use-collab-document';
 import { captureRecoveryBeforeDispose, useCollabRecoveryBuffer } from '@/lib/use-collab-recovery-buffer';
@@ -113,6 +113,8 @@ interface EditorShellProps {
    * that case, with a tooltip prompting the user to save first.
    */
   pageId: string | null;
+  /** The Page's path, carried with a sent access change so a not-found view can find it again. */
+  pagePath?: string;
   /** Called by the attach button to surface upload errors as Feedback. */
   onAttachError: (message: string) => void;
   /**
@@ -149,10 +151,9 @@ interface EditorShellProps {
    */
   useRealtimeSave?: boolean;
   /**
-   * RFC-0005 Phase 2 — page visibility (grant) controls. When `grant`
-   * is supplied the header renders the `GrantSelect`; `onChangeGrant`
-   * persists the new value. Omitted by the create flow before a draft
-   * page id exists (the draft is always GRANT_PUBLIC then).
+   * RFC-0005 Phase 2 — page visibility (grant) controls. The settings
+   * drawer shows the `GrantSelect` and wires `onChangeGrant` only while
+   * the server reports legacy authority for the drawer's current open.
    */
   grant?: number;
   onChangeGrant?: (grant: number) => void;
@@ -187,6 +188,7 @@ function EditorShell({
   isSaving,
   feedback,
   pageId,
+  pagePath = '',
   onAttachError,
   realtimePageId,
   onReadonlyChange,
@@ -808,7 +810,7 @@ function EditorShell({
         <div className="flex items-center gap-2">
           {/* Page settings drawer (visibility + future per-page settings),
               sits immediately left of Save. */}
-          {grant !== undefined && onChangeGrant && <PageSettingsDrawer grant={grant} onChangeGrant={onChangeGrant} isGrantSaving={isGrantSaving || readonly} />}
+          <EditorSettingsDrawer pageId={pageId} pagePath={pagePath} grant={grant} onChangeGrant={onChangeGrant} isGrantSaving={isGrantSaving || readonly} />
           {useRealtimeSave ? (
             <Button
               variant="default"
@@ -845,6 +847,48 @@ function EditorShell({
           give them a chance to copy any local unsaved text out. */}
       <CollabForceReloadDialog open={forceReload.open} reason={forceReload.reason} recovery={recovery.pending} onResolveRecovery={recovery.resolve} />
     </div>
+  );
+}
+
+interface EditorSettingsDrawerProps {
+  pageId: string | null;
+  pagePath: string;
+  grant?: number;
+  onChangeGrant?: (grant: number) => void;
+  isGrantSaving?: boolean;
+}
+
+/**
+ * U-4: the editor's settings drawer. Every open reads the authority again and waits for that read; until it
+ * succeeds — and whenever it fails or says model — the drawer gets neither the legacy visibility selector nor
+ * its callback. Saving access never rides on the body save or on the grant callback.
+ */
+export function EditorSettingsDrawer({ pageId, pagePath, grant, onChangeGrant, isGrantSaving = false }: EditorSettingsDrawerProps) {
+  const appInfo = useAppInfo();
+  const [open, setOpen] = useState(false);
+  const [authorityMode, setAuthorityMode] = useState<'legacy' | 'model' | null>(null);
+  const cycle = useRef(0);
+  const changeOpen = (next: boolean) => {
+    setOpen(next);
+    const current = ++cycle.current;
+    setAuthorityMode(null);
+    if (!next) return;
+    void appInfo.refetch().then((result) => {
+      if (current !== cycle.current) return;
+      setAuthorityMode(result.isSuccess && result.data ? result.data.authorityMode : null);
+    });
+  };
+  return (
+    <PageSettingsDrawer
+      pageId={pageId}
+      pagePath={pagePath}
+      authorityMode={authorityMode}
+      open={open}
+      onOpenChange={changeOpen}
+      grant={grant}
+      onChangeGrant={authorityMode === 'legacy' ? onChangeGrant : undefined}
+      isGrantSaving={isGrantSaving}
+    />
   );
 }
 
@@ -1129,6 +1173,7 @@ function UpdatePageEditor({ pageId, autoFocusOnReady = false }: UpdatePageEditor
         isSaving={updateMutation.isPending}
         feedback={feedback}
         pageId={page._id}
+        pagePath={page.path}
         onAttachError={(message) => setFeedback({ kind: 'error', message })}
         realtimePageId={page._id}
         onReadonlyChange={handleReadonlyChange}
