@@ -845,6 +845,7 @@
   "errors.policy_snapshot_conflict": "ポリシーの書き込みが競合しました。",
   "errors.policy_snapshot_invalid": "ポリシーの内容を公開できませんでした。",
   "errors.policy_model_required": "ページごとの権限設定は、新しい権限モデルが有効になってから利用できます。",
+  "errors.authorization_frozen": "従来の公開範囲の変更は現在受け付けていません。新しい権限モデルへの切り替え後は、ページの権限設定から変更してください。",
   "errors.pointer_operation_busy": "別の権限の変更が進行中です。少し待ってからもう一度お試しください。",
   "errors.preview_stale": "確認した内容から状況が変わりました。もう一度確認してください。",
   "errors.creation_scope_changed": "このページを作成しようとした場所の権限が変わりました。取り消すか、作り直してください。",

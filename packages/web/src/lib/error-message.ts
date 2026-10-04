@@ -150,6 +150,8 @@ export const ERROR_MESSAGE_KEYS = {
   CREATION_NOT_CANCELLABLE: m['errors.creation_not_cancellable'],
   PATH_CONFLICT: m['errors.path_conflict'],
   HOME_PATH_OCCUPIED: m['errors.home_path_occupied'],
+  // authority cutover (RFC-0026 §14)
+  AUTHORIZATION_FROZEN: m['errors.authorization_frozen'],
   // artifact (RFC-0020) — the primary UI path (`use-admin-artifact.ts`'s
   // `mapValidationError`) already localizes the single known `reason` via
   // its own message key; this is the fallback for any other caller.

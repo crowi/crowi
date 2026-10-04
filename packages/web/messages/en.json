@@ -845,6 +845,7 @@
   "errors.policy_snapshot_conflict": "The policy write conflicted with another.",
   "errors.policy_snapshot_invalid": "The policy contents could not be published.",
   "errors.policy_model_required": "Page-level access settings are available once the new permission model is enabled.",
+  "errors.authorization_frozen": "Legacy access changes are not accepted now. Once the new permission model is in use, change access from the page permission settings.",
   "errors.pointer_operation_busy": "Another permission change is in progress. Wait a moment and try again.",
   "errors.preview_stale": "Things changed since you reviewed them. Review again.",
   "errors.creation_scope_changed": "The permissions of the place this page was being created in have changed. Cancel it or create it again.",
