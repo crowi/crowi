@@ -11,8 +11,8 @@ import {
   principalKeyOf,
   type ValidatedPageAccessBindings,
 } from 'src/models/page-access-canonical';
-import { readCurrentPolicyGrants, readSnapshotGrants, SnapshotIntegrityError, upsertSnapshotGrants } from 'src/models/page-access-grant';
-import { type PolicyScopeInput, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
+import { countGrantsForHead, readCurrentPolicyGrants, readSnapshotGrants, SnapshotIntegrityError, upsertSnapshotGrants } from 'src/models/page-access-grant';
+import { type PolicyScopeInput, type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { claimSnapshotManifest, completeSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import { compareLevel, isPagePermissionLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
 import { readActiveRoles, readEveryoneRole } from 'src/models/role';
@@ -298,4 +298,97 @@ export async function createSnapshot(crowi: Crowi, input: CreateSnapshotInput): 
   const completed = await completeSnapshotManifest(crowi, { claim: claimed.claim });
   if (completed.kind === 'conflict') return { kind: 'conflict', reason: completed.reason };
   return { kind: 'complete', ref: completed.ref };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Recovery repair: adding a manager to an existing policy (D-6)
+// ---------------------------------------------------------------------------------------------
+
+export type RecoveryManagerAdditionResult =
+  | {
+      kind: 'ok';
+      head: PolicySnapshotHead;
+      scope: PolicyScopeInput;
+      bindings: ValidatedPageAccessBindings;
+      digest: CanonicalBindingDigest;
+      principalKeys: PrincipalKey[];
+      /** The destructive confirmation `createSnapshot` will ask of these bindings, or null. */
+      confirmation: { digest: CanonicalBindingDigest; reason: DestructiveReason } | null;
+    }
+  | { kind: 'policy-missing' }
+  | { kind: 'stale' }
+  /** A non-empty head whose snapshot does not verify, or a broken scope or epoch: never overwritten from here. */
+  | { kind: 'snapshot-repair-required' }
+  | { kind: 'inactive-principal' }
+  | { kind: 'no-witness' }
+  | { kind: 'limit-exceeded' }
+  | { kind: 'everyone-invalid' };
+
+/**
+ * The one producer allowed to keep bindings of a principal that is no longer active: a recovery repair that gives one
+ * active principal MANAGE on an existing policy. It reads the head and its complete snapshot from the primary itself;
+ * every binding other than the selected principal's is copied exactly as the verified predecessor stored it (a Role
+ * deactivated since, a User suspended since, an exact-user override, a link-claimant grant), and only the selected
+ * principal goes through the active-principal check and becomes `manage`. The merged set must give that principal an
+ * actionable MANAGE witness. A head with no revision, or a revision with no grant rows, starts from empty; a non-empty
+ * snapshot that does not verify is never rebuilt here. Ordinary producers keep `validatePageAccessBindings`.
+ */
+export async function validateRecoveryManagerAddition(
+  crowi: Crowi,
+  input: {
+    policyId: Types.ObjectId;
+    /** What the preview read; omitted by the preview itself. */
+    expectedRevision?: LowercaseObjectIdHex | null;
+    expectedEpoch?: number;
+    principalType: 'role' | 'user';
+    principalId: Types.ObjectId;
+  },
+): Promise<RecoveryManagerAdditionResult> {
+  let head: PolicySnapshotHead | null;
+  try {
+    head = await readCurrentPolicy(crowi, input.policyId);
+  } catch (err) {
+    if (err instanceof SnapshotIntegrityError) return { kind: 'snapshot-repair-required' };
+    throw err;
+  }
+  if (!head) return { kind: 'policy-missing' };
+  if (!Number.isSafeInteger(head.authorizationEpoch) || head.authorizationEpoch < 1) return { kind: 'snapshot-repair-required' };
+  if (input.expectedRevision !== undefined && head.headRevision !== input.expectedRevision) return { kind: 'stale' };
+  if (input.expectedEpoch !== undefined && head.authorizationEpoch !== input.expectedEpoch) return { kind: 'stale' };
+
+  let predecessor: readonly CanonicalPageAccessBinding[] = [];
+  if (head.headRevision !== null && (await countGrantsForHead(crowi, head)) > 0) {
+    try {
+      predecessor = await readCurrentPolicyGrants(crowi, head);
+    } catch (err) {
+      if (err instanceof SnapshotIntegrityError) return { kind: 'snapshot-repair-required' };
+      throw err;
+    }
+  }
+
+  const everyone = await readEveryoneRole(crowi);
+  if (!everyone || everyone.membership !== 'implicit-all' || !everyone.protected || everyone.normalizedName !== 'everyone') return { kind: 'everyone-invalid' };
+
+  const selectedHex = hex(input.principalId);
+  if (input.principalType === 'role') {
+    const active = await readActiveRoles(crowi, { ids: [input.principalId] });
+    if (!active.items.some((role) => hex(role._id) === selectedHex)) return { kind: 'inactive-principal' };
+  } else {
+    const active = await findActiveUserIdsPrimary(crowi, { ids: [input.principalId], limit: 1 });
+    if (!active.some((id) => hex(id) === selectedHex)) return { kind: 'inactive-principal' };
+  }
+
+  const selected = { principalType: input.principalType, principalId: selectedHex, level: 'manage' } as CanonicalPageAccessBinding;
+  const selectedKey = principalKeyOf(selected);
+  const merged = [...predecessor.filter((binding) => principalKeyOf(binding) !== selectedKey), selected];
+  if (merged.length > MAX_BINDINGS_PER_POLICY) return { kind: 'limit-exceeded' };
+
+  const canonical = canonicalizeBindings(merged);
+  const managers = await computeActionableManagers(crowi, canonical.sorted);
+  if (!managers.includes(selectedKey)) return { kind: 'no-witness' };
+
+  const scope: PolicyScopeInput = head.anchorPageId ? { kind: 'page', anchorPageId: head.anchorPageId } : { kind: 'root' };
+  const bindings = Object.freeze([...canonical.sorted]) as unknown as ValidatedPageAccessBindings;
+  const confirmation = await destructiveConfirmationFor(crowi, { policyId: head._id, scope, bindings });
+  return { kind: 'ok', head, scope, bindings, digest: canonical.digest, principalKeys: [...canonical.principalKeys], confirmation };
 }

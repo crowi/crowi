@@ -1581,30 +1581,103 @@ describe('authorization operations', () => {
       expect((await pages().findOne({ _id: pageIds[0] }))?.accessPolicyTransition).not.toBeNull();
     });
 
-    it('clears source-state late markers as never applied and registered fake resolver pointer finals as applied', async () => {
-      const recording = createRecordingPorts();
-      // A finished operation whose markers landed late: one Page never touched, one already at the resolver's final.
-      const { pageIds } = await markedOperation({ count: 2, state: 'succeeded' });
-      const [atSource, atFinal] = pageIds;
-      const finalPolicy = newId();
-      await pages().updateOne({ _id: atFinal }, { $set: { effectiveAccessPolicyId: finalPolicy, authorizationPath: '/final' } });
-      recording.setPointerFinal(atFinal, { effectiveAccessPolicyId: finalPolicy, authorizationPath: '/final' });
+    describe('terminal succeeded lifecycle/sourceとfailedだがapplied resultはnever-applied clearしない、failed/証明済みnever-appliedはonline clear/completed加算、source=finalのappliedは残務検証後clear、closed-unprovenは保持、相関X/採用Yのdomain隔離', () => {
+      it('clears only what the finished operation proves, online, and leaves the rest for the maintenance repair', async () => {
+        const recording = createRecordingPorts();
+        // A succeeded operation proves its domain applied: a Page still at its source is not "never applied".
+        const succeeded = await markedOperation({ count: 2, state: 'succeeded' });
+        const [atSource, atFinal] = succeeded.pageIds;
+        const finalPolicy = newId();
+        await pages().updateOne({ _id: atFinal }, { $set: { effectiveAccessPolicyId: finalPolicy, authorizationPath: '/final' } });
+        recording.setPointerFinal(atFinal, { effectiveAccessPolicyId: finalPolicy, authorizationPath: '/final' });
+        // A failed operation that never applied: its source markers are released online and counted.
+        const failed = await markedOperation({ count: 1, state: 'failed' });
+        // A failed operation whose progress shows the domain applied is not never-applied.
+        const failedApplied = await markedOperation({ count: 1 });
+        await advanceOperationProgress(createOperationHandle(crowi, failedApplied.begun.operation, failedApplied.begun.token), {
+          firstDurableStep: true,
+          domainApplied: true,
+        });
+        await terminalize(crowi, {
+          id: failedApplied.begun.operation._id,
+          token: failedApplied.begun.token,
+          result: { kind: 'failed', failure: { kind: 'conflict', code: 'marker-contention' } },
+        });
+        // A succeeded lifecycle operation whose Page is still at its source.
+        const lifecycle = await markedOperation({ count: 1, state: 'succeeded', kind: 'lifecycle' });
+        // An operation closed as unproven keeps its marker whatever the Page holds.
+        const closed = await markedOperation({ count: 1 });
+        await terminalize(crowi, {
+          id: closed.begun.operation._id,
+          token: closed.begun.token,
+          result: { kind: 'failed', failure: { kind: 'conflict', code: 'repair-closed-unproven' }, repairOperationId: hexOf(newId()) },
+        });
 
-      // With the default (unavailable) resolver only the never-applied Page can be released.
-      const unavailable = await sweepAuthorizationOperations(crowi, dispatcherWith(crowi), { cursor: cursorWith({}) });
-      expect(unavailable.issues.map((issue) => issue.code)).toEqual(['marker-of-terminal-operation']);
-      expect(await pages().findOne({ _id: atSource })).toMatchObject({ accessPolicyTransition: null, accessGeneration: 3 });
-      expect((await pages().findOne({ _id: atFinal }))?.accessPolicyTransition).not.toBeNull();
+        const unavailable = await sweepAuthorizationOperations(crowi, dispatcherWith(crowi), { cursor: cursorWith({}) });
+        expect(await pages().findOne({ _id: failed.pageIds[0] })).toMatchObject({ accessPolicyTransition: null, accessGeneration: 3 });
+        expect(unavailable.counts.completed).toBe(1);
+        for (const kept of [atSource, atFinal, failedApplied.pageIds[0], lifecycle.pageIds[0], closed.pageIds[0]]) {
+          expect((await pages().findOne({ _id: kept }))?.accessPolicyTransition).not.toBeNull();
+        }
+        expect(
+          unavailable.issues
+            .filter((issue) => issue.code === 'marker-of-terminal-operation')
+            .map((issue) => (issue as { pageId: string }).pageId)
+            .sort(),
+        ).toEqual([atSource, atFinal, failedApplied.pageIds[0], lifecycle.pageIds[0], closed.pageIds[0]].map(hexOf).sort());
 
-      // With the resolver registered, the applied Page is released at its final values too.
-      const resolved = await sweepAuthorizationOperations(crowi, dispatcherWith(crowi, {}, recording.ports), { cursor: cursorWith({}) });
-      expect(resolved.issues).toEqual([]);
-      expect(await pages().findOne({ _id: atFinal })).toMatchObject({
-        accessPolicyTransition: null,
-        accessGeneration: 3,
-        effectiveAccessPolicyId: finalPolicy,
+        // With a resolver that can say the final, the applied Page at its final is released; the source one still is not.
+        const resolved = await sweepAuthorizationOperations(crowi, dispatcherWith(crowi, {}, recording.ports), { cursor: cursorWith({}) });
+        expect(await pages().findOne({ _id: atFinal })).toMatchObject({
+          accessPolicyTransition: null,
+          accessGeneration: 3,
+          effectiveAccessPolicyId: finalPolicy,
+        });
+        expect(resolved.counts.completed).toBe(1);
+        expect((await pages().findOne({ _id: atSource }))?.accessPolicyTransition).not.toBeNull();
+        expect((await pages().findOne({ _id: closed.pageIds[0] }))?.accessPolicyTransition).not.toBeNull();
       });
-      expect(recording.resolverCalls).toContain(hexOf(atFinal));
+
+      it('isolates the markers of an operation a repair holds and of a repair itself from the online sweep', async () => {
+        const repairId = newId();
+        // A pending operation correlated with a repair, its lease long expired.
+        const correlated = await markedOperation({ count: 1, expired: true });
+        await operations().updateOne(
+          { _id: correlated.begun.operation._id },
+          { $set: { 'progress.repairOperationId': repairId, 'progress.repairMode': 'maintenance' } },
+        );
+        // A finished operation a repair held: its never-applied source marker still waits for the maintenance run.
+        const finished = await markedOperation({ count: 1, state: 'failed' });
+        await operations().updateOne(
+          { _id: finished.begun.operation._id },
+          { $set: { 'progress.repairOperationId': repairId, 'progress.repairMode': 'maintenance' } },
+        );
+        const before = await pages()
+          .find({ _id: { $in: [...correlated.pageIds, ...finished.pageIds] } })
+          .toArray();
+
+        const result = await sweepAuthorizationOperations(
+          crowi,
+          dispatcherWith(crowi, { 'page-transition': createPageTransitionResumer({ ports: createRecordingPorts().ports }) }),
+          { cursor: cursorWith({ operations: { done: false, after: null } }) },
+        );
+        expect(
+          await pages()
+            .find({ _id: { $in: [...correlated.pageIds, ...finished.pageIds] } })
+            .toArray(),
+        ).toEqual(before);
+        expect(await operations().findOne({ _id: correlated.begun.operation._id })).toMatchObject({
+          state: 'pending',
+          progress: { repairOperationId: repairId },
+        });
+        expect(result.counts.resumed).toBe(0);
+        expect(result.issues).toEqual(
+          expect.arrayContaining([
+            { code: 'marker-of-recovery-required-operation', operationId: hexOf(correlated.begun.operation._id), pageId: hexOf(correlated.pageIds[0]) },
+            { code: 'marker-of-terminal-operation', operationId: hexOf(finished.begun.operation._id), pageId: hexOf(finished.pageIds[0]) },
+          ]),
+        );
+      });
     });
 
     it('reports marker-value-diverged for a pending marker holding neither source nor registered fake resolver final', async () => {
@@ -1625,6 +1698,26 @@ describe('authorization operations', () => {
         progress: { recovery: 'required', recoveryCode: 'marker-value-diverged' },
       });
       expect((await pages().findOne({ _id: pageId }))?.accessPolicyTransition).not.toBeNull();
+    });
+
+    describe('依存接続後のsweep cursor/count/相関/Revision段と全workspace gate', () => {
+      it('keeps the cursor, the counts and the Revision stage of the sweep while a repair-correlated operation sits among ordinary ones', async () => {
+        const ordinary = await insertExpiredOperations(3, 'role-write');
+        const [correlated] = await insertExpiredOperations(1, 'role-write');
+        await operations().updateOne({ _id: correlated._id }, { $set: { 'progress.repairOperationId': newId(), 'progress.repairMode': 'maintenance' } });
+        const calls: string[] = [];
+        const dispatcher = dispatcherWith(crowi, { 'role-write': finishingResumer(calls) });
+        // Small batches: the operations stage walks every batch, the cursor survives, and the other stages keep theirs.
+        const result = await sweepAuthorizationOperations(crowi, dispatcher, { batchSize: 2 });
+        expect(calls.sort()).toEqual(ordinary.map((op) => String(op._id)).sort());
+        expect(result.counts).toMatchObject({ resumed: 3, completed: 3, pending: 1, publishedRevisions: 0 });
+        expect(await operations().findOne({ _id: correlated._id })).toMatchObject({ state: 'pending', lease: { token: correlated.lease.token } });
+        // The dispatcher refuses the correlated row on every ordinary path, whoever reached it.
+        const row = await operations().findOne({ _id: correlated._id });
+        expect(await dispatcher.dispatch(row as never, 'any')).toEqual({ kind: 'repair-correlated', operationId: correlated._id });
+        // With the Revision stage off it reports done, and the next cursor is the sweep's own versioned shape or null.
+        expect(result.nextCursor === null || result.nextCursor.version === 1).toBe(true);
+      });
     });
 
     it('stops before any write when the primary server time cannot be read', async () => {

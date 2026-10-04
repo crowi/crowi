@@ -2,7 +2,7 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { PageAccessTransition } from 'src/models/access-components';
 import { guarded } from 'src/models/authorization-model-support';
-import { type AuthorizationOperationDocument, readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
+import { type AuthorizationOperationDocument, readAuthorizationOperationPrimary, readRepairCorrelation } from 'src/models/authorization-operation';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { loadRawPageVersionEvidence, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
 import { segmentRegex } from './anchor-resolver';
@@ -11,11 +11,15 @@ import {
   type AuthorizationOperationResumer,
   advanceOperationProgress,
   completeAuthorizationOperation,
+  completeRepairedOperation,
   createDefaultAuthorizationPorts,
   createOperationHandle,
   type DispatchContext,
   type FreshStartPermit,
   failAuthorizationOperationAfterConflict,
+  isRepairContext,
+  prepareRepairObligations,
+  type RepairDispatch,
   failAuthorizationOperationBeforeStart,
   failAuthorizationOperationInvalidIntent,
   type OperationHandle,
@@ -339,6 +343,11 @@ async function stopIfMarkerStillHeld(
 
 async function execute(exec: Execution): Promise<ResumeOutcome> {
   const { handle, context, inspect } = exec;
+  const repairing = isRepairContext(context, handle.operation);
+  // An operation a repair holds is driven only by that repair's maintenance run, and a region a repair adopted away is
+  // never applied, confirmed or completed by its own owner again.
+  if (readRepairCorrelation(handle.operation) !== null && !repairing) return 'pending';
+  if (handle.progress.repairRegionAdoptedAway === true) return 'pending';
 
   const evidence = await inspect(handle.crowi, handle.operation);
   if (evidence.kind === 'indeterminate') {
@@ -371,9 +380,19 @@ async function execute(exec: Execution): Promise<ResumeOutcome> {
   const releasing = await releaseMarkers(exec);
   if (releasing.kind === 'stop') return releasing.outcome;
 
+  if (repairing) {
+    // Every marker is released: fix the result before the audit and the invalidation decide whether this is pending.
+    const prepared = await prepareRepairObligations(handle, context, { kind: 'applied' });
+    if (prepared !== 'prepared') return prepared === 'lease-lost' ? 'lease-lost' : 'pending';
+  }
   const audit = await runAuditObligation(handle, context);
   if (audit === 'lease-lost') return 'lease-lost';
   if (audit !== 'done' || invalidation !== 'done') return 'pending';
+  if (repairing) {
+    const repaired = await completeRepairedOperation(handle, context.repair as RepairDispatch);
+    if (repaired === 'lease-lost') return 'lease-lost';
+    return repaired === 'succeeded' ? 'completed' : 'pending';
+  }
   const done = await completeAuthorizationOperation(handle.crowi, handle.id, handle.token, { kind: 'applied' });
   if (done === 'lease-lost') return 'lease-lost';
   return done === 'succeeded' ? 'completed' : 'pending';

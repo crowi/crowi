@@ -94,6 +94,8 @@ const auditRowsFor = (operationId: string | Types.ObjectId) =>
     .find({ operationId: String(operationId) })
     .toArray();
 const operationRow = (id: Types.ObjectId) => operations().findOne({ _id: id });
+const readOperationProgressOf = (row: unknown): Record<string, unknown> =>
+  ((row as { progress?: Record<string, unknown> } | null)?.progress ?? {}) as Record<string, unknown>;
 const latestOperation = async (kind: string) => (await operations().find({ kind }).sort({ _id: -1 }).limit(1).toArray())[0];
 
 /** A Role whose only manager path runs through one member: removing that member loses the manager of a policy. */
@@ -1382,6 +1384,51 @@ describe('admin operations', () => {
         }),
       );
       expect((await readCurrentPolicyGrants(crowi, await rootHead())).some((g) => g.principalId === hexOf(roleId))).toBe(false);
+    });
+  });
+
+  describe('unspent permitでexpected+2/behindをpreflight拒否、spent/CAS ACK不明は判別不能を保持', () => {
+    it('ends a fresh membership whose actor moved as never started, and keeps one whose compare-and-set may have landed pending and flagged', async () => {
+      const { roleId } = await createRoleOp();
+      const user = await makeUser(crowi);
+      await states().insertOne({ userId: user._id, generation: 5, roleIds: [], claims: [], roleIdsReceipt: null });
+      const real = actorModel.readUserAuthorizationState;
+      for (const seen of [3, 9]) {
+        // The request read the actor at `seen`; the preflight finds it at 5 (two ahead, or behind).
+        jest.spyOn(actorModel, 'readUserAuthorizationState').mockImplementationOnce(async (c, id) => ({ ...(await real(c, id)), generation: seen }));
+        const refused = failed(await runMembershipChange(crowi, contextOf(), { action: 'add', roleId, userId: user._id }));
+        expect(refused).toMatchObject({ code: 'actor-generation-stale', replay: false });
+        const row = await latestOperation('membership-change');
+        expect(row).toMatchObject({ state: 'failed', result: { failure: { kind: 'before-start' } } });
+        expect(readOperationProgressOf(row).recovery).toBeUndefined();
+      }
+
+      // The permit is spent and the compare-and-set answer says two generations moved without this operation's receipt:
+      // whether it applied cannot be told, so it stays pending and flagged — never a failure.
+      jest.spyOn(actorModel, 'compareAndSetRoleIds').mockResolvedValueOnce({ kind: 'stale', generation: 7 } as never);
+      const outcome = await runMembershipChange(crowi, contextOf(), { action: 'add', roleId, userId: user._id });
+      expect(outcome.kind).not.toBe('failed');
+      const flagged = await latestOperation('membership-change');
+      expect(flagged).toMatchObject({ state: 'pending', progress: { recovery: 'required', recoveryCode: 'actor-generation-advanced' } });
+    });
+  });
+
+  describe('claim後flag無し/expired Xへの元Idempotency-Key再送はbusy、executeHeldを実行しない', () => {
+    it('answers the original key busy once a repair holds the operation, even with its flag cleared and its lease expired', async () => {
+      const { roleId } = await createRoleOp();
+      const user = await makeUser(crowi);
+      const idempotencyKey = key();
+      const pendingOutcome = await runMembershipChange(crowi, contextOf({}, idempotencyKey), { action: 'add', roleId, userId: user._id });
+      const operationId = pending(pendingOutcome);
+      // A maintenance repair claimed it (clearing any flag) and stopped; its lease has lapsed since.
+      await operations().updateOne({ _id: operationId }, { $set: { 'progress.repairOperationId': newId(), 'progress.repairMode': 'maintenance' } });
+      await expireLease(operations(), operationId);
+      const before = await operationRow(operationId);
+      const cas = jest.spyOn(actorModel, 'compareAndSetRoleIds');
+      const resend = await runMembershipChange(crowi, contextOf(workingPorts().ports, idempotencyKey), { action: 'add', roleId, userId: user._id });
+      expect(resend).toMatchObject({ kind: 'busy', operationId: hexOf(operationId) });
+      expect(cas).not.toHaveBeenCalled();
+      expect(await operationRow(operationId)).toEqual(before);
     });
   });
 });

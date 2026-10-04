@@ -593,3 +593,214 @@ describe('the coordinator in extension mode (J-7) — AC-5', () => {
     expect(await collectionOf('pages').findOne({ path: `${prefix}/x` })).toMatchObject({ accessPolicyTransition: null });
   });
 });
+
+describe('D-5: the maintenance finalizer of a finished coordinator operation', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const pointer = require('./pointer-operation') as typeof import('./pointer-operation');
+  const model = require('src/models/authorization-operation') as typeof import('src/models/authorization-operation');
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { clearCollections, collectionOf, hexOf, makeUser, newId, pageUnder, resetNonRootPolicies } = fixtures;
+  const pagesOf = () => collectionOf('pages');
+  const operationsOf = () => collectionOf('authorizationoperations');
+  let alice: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections('pages', 'authorizationoperations');
+    await gates().deleteMany({});
+    await resetNonRootPolicies();
+  });
+
+  /** An install whose strict barrier failed, then finished anyway: markers left at their finals on every member. */
+  async function finishedWithMarkers(state: 'succeeded' | 'failed-applied', options: { strictDone?: boolean; holdGate?: boolean } = {}) {
+    const root = await readPolicyByScope(crowi, { kind: 'root' });
+    if (!root) throw new Error('no root');
+    const anchor = await pageUnder(root, { path: `/fin-${hexOf(newId()).slice(-8)}`, creator: alice._id });
+    const anchorPath = (await pagesOf().findOne({ _id: anchor }))?.path as string;
+    const members = [await pageUnder(root, { path: `${anchorPath}/a` }), await pageUnder(root, { path: `${anchorPath}/b` })];
+    const strict = jest.spyOn(searchIndexModule, 'indexPageInSearchByIdStrict').mockResolvedValue({ ok: false, reason: 'SEARCH_INDEX_WRITE_FAILED' });
+    const key = nextKey();
+    const state0 = await readPageAccessPolicyState(crowi, anchor);
+    if (!state0 || state0.kind !== 'inherited') throw new Error('not inherited');
+    await writePageAccessPolicyCommand(crowi, {
+      pageId: anchor,
+      actorId: alice._id,
+      idempotencyKey: key,
+      dispatcher: dispatcher(),
+      source: 'web',
+      action: {
+        kind: 'put',
+        bindings: [binding('user', alice._id, 'manage')],
+        expectedRevision: null,
+        expectedInheritedSource: { policyId: hexOf(state0.effective._id), headRevision: state0.effective.headRevision as string },
+      },
+    });
+    strict.mockRestore();
+    const row = await operationsOf().findOne({ idempotencyKey: key });
+    if (!row?.lease) throw new Error('setup: the install must be pending');
+    if (options.strictDone) await operationsOf().updateOne({ _id: row._id }, { $set: { 'progress.strictDone': true } });
+    const result = state === 'succeeded' ? { kind: 'applied' } : { kind: 'failed', failure: { kind: 'conflict', code: 'marker-contention' } };
+    expect(await model.terminalize(crowi, { id: row._id, token: row.lease.token, result })).toBe('terminalized');
+    let epoch: number | null = null;
+    if (options.holdGate !== false) {
+      const held = await acquirePointerOperationGate(crowi, { operationId: row._id });
+      if (held.kind !== 'acquired') throw new Error('setup: gate');
+      epoch = held.epoch;
+    }
+    const operation = await model.readAuthorizationOperationPrimary(crowi, row._id);
+    return { operation: operation as NonNullable<typeof operation>, anchor, members, epoch };
+  }
+
+  /** A recovery repair operation the finalizer renews and records its steps on. */
+  async function repairHandle() {
+    const begun = await operationsModule.beginAuthorizationOperation(crowi, {
+      kind: 'recovery-repair',
+      actorKey: hexOf(alice._id),
+      command: 'recovery.repair-marker',
+      idempotencyKey: `fin-${hexOf(newId())}`,
+      requestFingerprint: 'b'.repeat(64),
+      intent: { repair: {}, audit: null, invalidation: { kind: 'page', pageId: hexOf(newId()) } },
+      owner: 'fin-test',
+    });
+    if (begun.kind !== 'created') throw new Error('setup: repair');
+    return operationsModule.createOperationHandle(crowi, begun.operation, begun.token);
+  }
+
+  const capability = () => model.mintRecoveryMaintenanceCapability();
+  const markersOf = (operationId: Types.ObjectId) => pagesOf().countDocuments({ 'accessPolicyTransition.operationId': operationId });
+
+  describe('succeeded/failed-appliedのterminal Xに残るmarkerを `finalizePointerOperationRepair` で収束、strict未完は再実行してYへ記録、最後のmarker前後/gate ACK喪失、X自身に `strictDone` があるsucceededはO-6で解放、O-6が `kept` を返すsucceeded（strict証拠がYのみ）とfailed-appliedは捕捉epochで解放、別epoch holder保護、後続command成功', () => {
+    it("keeps every marker while the strict reindex fails, records the repair's own acknowledgement, then releases the markers and the gate at the captured epoch", async () => {
+      const { operation, epoch } = await finishedWithMarkers('succeeded');
+      const repair = await repairHandle();
+      const before = await operationsOf().findOne({ _id: operation._id });
+      const failing = jest.spyOn(searchIndexModule, 'indexPageInSearchByIdStrict').mockResolvedValue({ ok: false, reason: 'SEARCH_INDEX_WRITE_FAILED' });
+      expect(await pointer.finalizePointerOperationRepair(crowi, { operation, repair, capability: capability() })).toEqual({
+        kind: 'pending',
+        code: 'strict-pending',
+      });
+      expect(await markersOf(operation._id)).toBe(3);
+      failing.mockRestore();
+      const ok = jest.spyOn(searchIndexModule, 'indexPageInSearchByIdStrict').mockResolvedValue({ ok: true });
+      // O-6 keeps the gate (the strict evidence is the repair's, not the holder's): released at the captured epoch.
+      expect(await pointer.finalizePointerOperationRepair(crowi, { operation, repair, capability: capability() })).toEqual({
+        kind: 'finalized',
+        gate: 'released',
+      });
+      expect(ok).toHaveBeenCalledTimes(3);
+      expect(await markersOf(operation._id)).toBe(0);
+      expect(repair.progress).toMatchObject({ repairFinalize: { operationId: hexOf(operation._id), strictDone: true } });
+      expect(await readPointerOperationGate(crowi)).toMatchObject({ operationId: null, epoch: (epoch as number) + 1 });
+      // The finished operation itself is never claimed or written.
+      expect(await operationsOf().findOne({ _id: operation._id })).toEqual(before);
+
+      // The next topology proceeds.
+      const next = await pageUnder((await readPolicyByScope(crowi, { kind: 'root' })) as PolicySnapshotHead, {
+        path: `/fin-next-${hexOf(newId()).slice(-6)}`,
+        creator: alice._id,
+      });
+      expect(await install(alice._id, next)).toMatchObject({ outcome: 'applied' });
+    });
+
+    it('lets O-6 release the gate of a holder that has its own strict acknowledgement', async () => {
+      const { operation } = await finishedWithMarkers('succeeded', { strictDone: true });
+      const release = jest.spyOn(gateModule, 'releasePointerOperationGate');
+      expect(await pointer.finalizePointerOperationRepair(crowi, { operation, repair: await repairHandle(), capability: capability() })).toEqual({
+        kind: 'finalized',
+        gate: 'released',
+      });
+      // O-6 released it; the finalizer's own epoch release was never needed.
+      expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    it('releases a failed holder that applied at its captured epoch, never another holder, and survives a lost release answer', async () => {
+      const { operation, epoch } = await finishedWithMarkers('failed-applied');
+      await operationsOf().updateOne({ _id: operation._id }, { $set: { 'progress.domainApplied': true } });
+      const fresh = (await model.readAuthorizationOperationPrimary(crowi, operation._id)) as typeof operation;
+      // The release lands and its answer is lost: the finalizer reads the gate again.
+      const realRelease = gateModule.releasePointerOperationGate;
+      jest.spyOn(gateModule, 'releasePointerOperationGate').mockImplementation(async (c, input) => {
+        await realRelease(c, input);
+        return { kind: 'not-held' };
+      });
+      expect(await pointer.finalizePointerOperationRepair(crowi, { operation: fresh, repair: await repairHandle(), capability: capability() })).toEqual({
+        kind: 'finalized',
+        gate: 'released',
+      });
+      expect(await readPointerOperationGate(crowi)).toMatchObject({ operationId: null, epoch: (epoch as number) + 1 });
+      jest.restoreAllMocks();
+
+      // Another operation holding the gate is never released by a finalizer of a different one.
+      const other = await finishedWithMarkers('succeeded', { holdGate: false });
+      const holder = newId();
+      const held = await acquirePointerOperationGate(crowi, { operationId: holder });
+      expect(
+        await pointer.finalizePointerOperationRepair(crowi, { operation: other.operation, repair: await repairHandle(), capability: capability() }),
+      ).toEqual({
+        kind: 'finalized',
+        gate: 'none',
+      });
+      expect(await readPointerOperationGate(crowi)).toMatchObject({ operationId: holder, epoch: held.kind === 'acquired' ? held.epoch : -1 });
+    });
+
+    it('converges when it stops around the last marker, and refuses without the maintenance capability', async () => {
+      const { operation, members } = await finishedWithMarkers('succeeded');
+      const repair = await repairHandle();
+      expect(await pointer.finalizePointerOperationRepair(crowi, { operation, repair, capability: {} as never })).toEqual({
+        kind: 'not-repairable',
+        code: 'intent-invalid',
+      });
+      const realClear = transitionModule.clearPageAccessTransition;
+      const last = members[members.length - 1];
+      jest.spyOn(transitionModule, 'clearPageAccessTransition').mockImplementation(async (c, input) => {
+        if (input.pageId.equals(last)) throw new Error('stopped');
+        return realClear(c, input);
+      });
+      await expect(pointer.finalizePointerOperationRepair(crowi, { operation, repair, capability: capability() })).rejects.toThrow('stopped');
+      expect(await markersOf(operation._id)).toBe(1);
+      jest.restoreAllMocks();
+      expect(await pointer.finalizePointerOperationRepair(crowi, { operation, repair, capability: capability() })).toEqual({
+        kind: 'finalized',
+        gate: 'released',
+      });
+      expect(await markersOf(operation._id)).toBe(0);
+    });
+  });
+
+  describe('D-6: the recovery pointer variant leaves the MANAGE variant as it was', () => {
+    it('reads a recovery pointer intent only for a repoint-one with its repair and observed pointer, and keeps every other intent on MANAGE', () => {
+      const intent = pointer.buildRecoveryPointerIntent({
+        pageId: newId(),
+        path: '/variant',
+        observedPointer: null,
+        expectedGeneration: 3,
+        target: { policyId: newId(), headRevision: hexOf(newId()) },
+        actorId: alice._id,
+        repairOperationId: newId(),
+      });
+      const read = pointer.readPointerOperationIntent({ intent, command: 'recovery.repoint-page.child' });
+      expect(read).toMatchObject({
+        mode: 'repoint-one',
+        authorization: pointer.RECOVERY_POINTER_AUTHORIZATION,
+        recovery: { observedPointer: null, expectedGeneration: 3 },
+      });
+      // The variant on another mode is not a recovery pointer at all.
+      expect(pointer.readPointerOperationIntent({ intent: { ...intent, mode: 'install' }, command: 'x' })).toBeNull();
+      // An ordinary intent stays on MANAGE.
+      const ordinary = { ...intent, pointer: { ...(intent.pointer as Record<string, unknown>), authorization: undefined, recovery: undefined } };
+      expect(pointer.readPointerOperationIntent({ intent: ordinary, command: 'pages.access.policy.put' })).toMatchObject({
+        authorization: 'manage',
+        recovery: null,
+      });
+    });
+  });
+});

@@ -233,6 +233,69 @@ export function createAdminAuditAppender(): AuditAppender {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Recovery repair adapters (D-3 / D-9)
+// ---------------------------------------------------------------------------------------------
+
+const ADMIN_KINDS: readonly string[] = ['role-write', 'role-delete', 'membership-change'];
+
+/** The admin kind a stored operation is, when it is one: the root policy replacement is the only admin `policy-edit`. */
+function adminKindOf(operation: Pick<AuthorizationOperationDocument, 'kind' | 'command'>): AdminOperationKind | null {
+  if (ADMIN_KINDS.includes(String(operation.kind))) return operation.kind as AdminOperationKind;
+  if (operation.kind === 'policy-edit' && operation.command === ROOT_REPLACE_COMMAND) return 'policy-edit';
+  return null;
+}
+
+export type RepairAuditDescriptor = { kind: 'descriptor'; descriptor: AdminAuditDescriptor } | { kind: 'none' } | { kind: 'invalid' };
+
+/**
+ * D-3: the audit a known operation a repair drives must leave, checked against the operation's own fixed intent the
+ * way its owner checks it. An admin kind must carry its full descriptor; every other known kind's contract is no audit
+ * row at all, so a stored descriptor there is as invalid as a missing one on an admin kind.
+ */
+export function readRepairAuditDescriptor(operation: Pick<AuthorizationOperationDocument, 'kind' | 'command' | 'intent'>): RepairAuditDescriptor {
+  const kind = adminKindOf(operation);
+  if (kind) {
+    const descriptor = validateAdminAuditDescriptor(kind, operation.intent);
+    return descriptor ? { kind: 'descriptor', descriptor } : { kind: 'invalid' };
+  }
+  return isRecord(operation.intent) && operation.intent.audit === null ? { kind: 'none' } : { kind: 'invalid' };
+}
+
+/**
+ * D-9: what closing an admin operation as unproven converges, without guessing its outcome. A membership change brings
+ * the actor's relation rows to the current canonical state; a Role write or deletion gives back only the reservations
+ * it still holds in the `reserved` phase (an issuing or applied receipt stays as evidence). A policy edit keeps the
+ * current head. Nothing here re-applies the stored intent.
+ */
+export async function convergeClosedAdminOperation(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<'done' | 'not-admin'> {
+  const kind = adminKindOf(operation);
+  if (!kind) return 'not-admin';
+  switch (kind) {
+    case 'membership-change': {
+      const membership = readMembershipIntent(operation.intent);
+      if (membership) await reconcileActorRelations(crowi, membership.userId);
+      return 'done';
+    }
+    case 'role-write': {
+      const write = readRoleWriteIntent(operation.intent);
+      if (!write) return 'done';
+      await releaseRoleAdminReservation(crowi, { roleId: write.roleId, operationId: operation._id });
+      if (write.action === 'external-key.set' || write.action === 'external-key.unset')
+        await releaseRoleExternalKeyReservation(crowi, { operationId: operation._id, pair: write.pair });
+      return 'done';
+    }
+    case 'role-delete': {
+      const intent = operation.intent;
+      if (isRecord(intent) && isLowercaseObjectIdHex(intent.roleId))
+        await releaseRoleAdminReservation(crowi, { roleId: new Types.ObjectId(intent.roleId), operationId: operation._id });
+      return 'done';
+    }
+    case 'policy-edit':
+      return 'done';
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Intents
 // ---------------------------------------------------------------------------------------------
 

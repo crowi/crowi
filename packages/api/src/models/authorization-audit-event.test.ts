@@ -37,6 +37,7 @@ describe('AuthorizationAuditEvent', () => {
       'decodeAuthorizationAuditCursor',
       'encodeAuthorizationAuditCursor',
       'ensureAuthorizationAuditEventIndexes',
+      'readAuthorizationAuditEventByOperationId',
       'readAuthorizationAuditEvents',
     ]);
     expect(Object.keys(crowi.models)).not.toContain('AuthorizationAuditEvent');

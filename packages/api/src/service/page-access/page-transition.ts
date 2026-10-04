@@ -1,5 +1,6 @@
 import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
+import type { AuthorizationOperationDocument } from 'src/models/authorization-operation';
 import { nullOrValue, type PageAccessTransition, type PageTransitionSourceDigestInputs, type RawFieldEvidence } from 'src/models/access-components';
 import {
   AuthorizationModelError,
@@ -156,6 +157,9 @@ export function markerFenceMatches(marker: PageAccessTransition, input: { kind: 
 export function markerOwnedBy(marker: PageAccessTransition | null | undefined, operationId: Types.ObjectId): marker is PageAccessTransition {
   return !!marker && sameObjectId(marker.operationId, operationId);
 }
+
+/** A Page's current Page-local state as marker source inputs: what a marker placed on it now would seal. */
+export const sourceDigestInputsOf = (evidence: PageVersionEvidence): PageTransitionSourceDigestInputs => sourceFromEvidence(evidence);
 
 function sourceFromEvidence(evidence: PageVersionEvidence): PageTransitionSourceDigestInputs {
   const generation = evidence.raw.accessGeneration;
@@ -315,6 +319,41 @@ function assertFinalWithinKind(kind: PageTransitionKind, final: PageTransitionFi
     if (!allowed.has(key)) throw new PageTransitionInputError();
   }
   if (final.status !== undefined && !isSettledFinalStatus(final.status)) throw new PageTransitionInputError();
+}
+
+/**
+ * The filter a repair write under a marker is pinned to: the marker's identity (operation id, fence, kind) and its
+ * generation N + 1, the real-Page condition, every field the kind does not overwrite at its sealed source, and every
+ * field it does overwrite at exactly the raw presence and value the repair observed. A Page that moved after the read
+ * matches nothing; nothing here pins a field by an object fingerprint of its own.
+ */
+export function buildRepairTransitionPredicate(input: {
+  pageId: Types.ObjectId;
+  marker: PageAccessTransition;
+  kind: PageTransitionKind;
+  observed: PageVersionEvidence;
+}): Record<string, unknown> {
+  const overwritten = new Set<string>(PAGE_TRANSITION_OVERWRITES[input.kind]);
+  const clauses: Record<string, unknown>[] = [];
+  for (const field of SOURCE_FIELDS) {
+    if (overwritten.has(field)) continue;
+    clauses.push(sourceFieldPredicate(input.marker.sourceDigestInputs, field));
+  }
+  const raw = input.observed.raw as Record<string, RawFieldEvidence<unknown>>;
+  for (const field of PAGE_TRANSITION_OVERWRITES[input.kind]) {
+    const evidence = raw[field];
+    if (!evidence) continue;
+    clauses.push(evidence.present ? { [field]: Array.isArray(evidence.value) ? [...evidence.value] : evidence.value } : { [field]: { $exists: false } });
+  }
+  return {
+    _id: input.pageId,
+    'accessPolicyTransition.operationId': input.marker.operationId,
+    'accessPolicyTransition.fence': input.marker.fence,
+    'accessPolicyTransition.kind': input.kind,
+    accessGeneration: input.marker.sourceDigestInputs.sourceGeneration + 1,
+    redirectTo: null,
+    $and: clauses,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -649,6 +688,30 @@ export async function resolveFinalForPage(
 
 export type PageTransitionState = 'source' | 'final' | 'diverged';
 
+/** Whether every field the kind does not overwrite still holds the marker's sealed source value. */
+export function preservedFieldsAtSource(evidence: PageVersionEvidence, marker: PageAccessTransition, kind: PageTransitionKind): boolean {
+  const overwritten = new Set<string>(PAGE_TRANSITION_OVERWRITES[kind]);
+  const current = fieldValuesOf(sourceFromEvidence(evidence));
+  const source = fieldValuesOf(marker.sourceDigestInputs);
+  for (const field of SOURCE_FIELDS) {
+    if (overwritten.has(field)) continue;
+    const a = current[field];
+    const b = source[field];
+    if (Array.isArray(a) || Array.isArray(b)) {
+      if (
+        !Array.isArray(a) ||
+        !Array.isArray(b) ||
+        a.length !== b.length ||
+        !a.every((item, i) => sameObjectId(item as Types.ObjectId, b[i] as Types.ObjectId))
+      )
+        return false;
+    } else if (!sameIdOrValue(a, b)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Whether a marked Page holds the final values (and the preserved source ones), still holds only its source values, or neither. */
 export function classifyMarkedPage(
   evidence: PageVersionEvidence,
@@ -702,7 +765,10 @@ export type RepairTerminalPageTransitionResult =
   | { kind: 'cleared'; mode: 'never-applied' | 'applied' }
   /** The marker is not the one the operation's rule and the Page's stored source produce. */
   | { kind: 'marker-conflict' }
-  /** The Page holds neither its source nor the final values. */
+  /**
+   * The Page holds neither its source nor the final values, or the finished operation's stored result and progress do
+   * not prove which it is: left for the maintenance repair.
+   */
   | { kind: 'marker-of-terminal-operation' }
   | { kind: 'recovery-required'; code: 'pointer-final-unavailable' }
   | { kind: 'zero-match' }
@@ -712,31 +778,57 @@ export type RepairTerminalPageTransitionResult =
 const repairResultOfClear = (cleared: ClearPageAccessTransitionResult, mode: 'never-applied' | 'applied'): RepairTerminalPageTransitionResult =>
   cleared.kind === 'cleared' ? { kind: 'cleared', mode } : cleared.kind === 'marker-conflict' ? { kind: 'marker-conflict' } : { kind: 'zero-match' };
 
+export type TerminalOutcomeEvidence = 'never-applied' | 'applied' | 'unproven';
+
+const record = (value: unknown): Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+
 /**
- * Release the marker a finished operation left behind. From the intent and the marker's own stored source
- * it recomputes the fence; then a Page still at its source was never touched and is cleared as such, a Page
- * at the operation's final values is cleared as applied, and anything else is reported and left. The final
- * values are re-resolved now (a lifecycle status is fixed; a pointer comes from the resolver), and an
- * unavailable resolver stops the repair.
+ * What a finished operation's own stored result and progress prove about its domain. A failure counts as never
+ * applied only when nothing it latched says otherwise; a success, a failure whose progress shows the domain applied,
+ * and an operation closed as unproven (or whose region a repair adopted away) prove nothing about a Page still at
+ * its source.
+ */
+export function readTerminalOutcomeEvidence(operation: Pick<AuthorizationOperationDocument, 'state' | 'result' | 'progress'>): TerminalOutcomeEvidence {
+  const progress = record(operation.progress);
+  const result = record(operation.result);
+  if (operation.state === 'pending') return 'unproven';
+  if (progress.repairRegionAdoptedAway === true) return 'unproven';
+  const applied = progress.domainApplied === true || progress.headPublished === true || progress.visibilityWritten === true;
+  if (operation.state === 'succeeded') return 'applied';
+  const failure = record(result.failure);
+  if (result.kind !== 'failed' || typeof failure.code !== 'string' || failure.code === 'repair-closed-unproven') return 'unproven';
+  return applied ? 'applied' : 'never-applied';
+}
+
+/**
+ * Release the marker a finished operation left behind, from the operation read on the primary and what its stored
+ * result and progress prove. A Page still at its source is cleared as never applied only when the operation failed
+ * and nothing of it was applied; a Page at the final values is cleared as applied only when the operation's progress
+ * shows its domain applied (a pointer or hierarchy final comes from the resolver, which production does not register,
+ * so those stay for the maintenance repair). Anything else is reported and left.
  */
 export async function repairTerminalPageTransition(
   crowi: Crowi,
   input: {
-    /** The finished operation whose leftovers are being released: a marker of any other operation is not this repair's to touch. */
-    operationId: Types.ObjectId;
+    /** The finished operation whose leftovers are being released, as read from the primary: a marker of any other operation is not this repair's to touch. */
+    operation: Pick<AuthorizationOperationDocument, '_id' | 'state' | 'result' | 'progress'>;
     intent: PageTransitionIntent;
     evidence: PageVersionEvidence;
     ports: { pointerFinalResolver: PointerFinalResolver; hierarchyFinalResolver: HierarchyFinalResolver };
   },
 ): Promise<RepairTerminalPageTransitionResult> {
   const marker = input.evidence.accessPolicyTransition;
-  if (!markerOwnedBy(marker, input.operationId)) return { kind: 'not-marked' };
+  if (!markerOwnedBy(marker, input.operation._id)) return { kind: 'not-marked' };
   const pageId = input.evidence.pageId;
   if (!markerFenceMatches(marker, { kind: input.intent.kind, targetDigest: input.intent.targetDigest, pageId })) return { kind: 'marker-conflict' };
   if (input.evidence.accessGeneration !== marker.sourceDigestInputs.sourceGeneration + 1) return { kind: 'marker-of-terminal-operation' };
+  const proven = readTerminalOutcomeEvidence(input.operation);
+  if (proven === 'unproven') return { kind: 'marker-of-terminal-operation' };
 
-  // At the source first: a never-applied operation must not depend on a resolver that may be unavailable.
-  if (classifyMarkedPage(input.evidence, marker, input.intent.kind, null) === 'source') {
+  // At the source and proven never applied: no resolver is needed, and none is asked.
+  if (proven === 'never-applied') {
+    if (classifyMarkedPage(input.evidence, marker, input.intent.kind, null) !== 'source') return { kind: 'marker-of-terminal-operation' };
     const cleared = await clearPageAccessTransition(crowi, {
       pageId,
       marker,

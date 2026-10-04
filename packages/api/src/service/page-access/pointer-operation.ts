@@ -4,9 +4,12 @@ import type { PageAccessTransition } from 'src/models/access-components';
 import { guarded, isRecord, sha256Hex } from 'src/models/authorization-model-support';
 import {
   type AuthorizationOperationDocument,
+  isRecoveryMaintenanceCapability,
   listPendingPathPrefixOperations,
+  type RecoveryMaintenanceCapability,
   readAuthorizationOperationPrimary,
   readPrimaryServerTime,
+  readRepairCorrelation,
 } from 'src/models/authorization-operation';
 import { canonicalizeBindings, isLowercaseObjectIdHex, type LowercaseObjectIdHex, objectIdHex, type PrincipalKey } from 'src/models/page-access-canonical';
 import { readSnapshotGrants } from 'src/models/page-access-grant';
@@ -31,16 +34,20 @@ import {
   type AuthorizationOperationResumer,
   advanceOperationProgress,
   completeAuthorizationOperation,
+  completeRepairedOperation,
   consumeFreshStartPermit,
   createDefaultAuthorizationPorts,
   createOperationHandle,
   type DispatchContext,
+  isRepairContext,
   type FreshStartPermit,
   failAuthorizationOperationAfterConflict,
   failAuthorizationOperationBeforeStart,
   failAuthorizationOperationInvalidIntent,
   type OperationHandle,
   parseCommonIntent,
+  prepareRepairObligations,
+  type RepairDispatch,
   type ResumeOutcome,
   readOperationProgress,
   reclaimAuthorizationOperation,
@@ -88,6 +95,8 @@ import {
  */
 
 const REGION_PASSES = 3;
+/** How long one maintenance repair step may keep starting new Page work before it hands back a cursor. */
+const REPAIR_STEP_BUDGET_MS = 5_000;
 const PAGE_BATCH = 100;
 const HOLDER_RESUME_BUDGET_MS = 5_000;
 const PENDING_TOPOLOGY_SCAN = 1_000;
@@ -133,7 +142,17 @@ export interface PointerOperationIntent {
   actorId: Types.ObjectId;
   source: string;
   historyAction: 'install' | 'remove' | null;
+  /**
+   * `recovery-pointer`: a `repoint-one` the stopped-maintenance repair began for one Page whose pointer is broken. It is
+   * authorized by RFC §9's metadata repair (an active administrator, the maintenance capability and the repair's own
+   * fixed request), never by MANAGE over the broken pointer, and marks with the pointer it observed.
+   */
+  authorization: 'manage' | typeof RECOVERY_POINTER_AUTHORIZATION;
+  /** `recovery-pointer` only: the pointer the repair observed, as the marker's source, and the repair that owns it. */
+  recovery: { observedPointer: Types.ObjectId | null; repairOperationId: Types.ObjectId; expectedGeneration: number } | null;
 }
+
+export const RECOVERY_POINTER_AUTHORIZATION = 'recovery-pointer' as const;
 
 const hexOrNull = (value: unknown): LowercaseObjectIdHex | null => (isLowercaseObjectIdHex(value) ? (value as LowercaseObjectIdHex) : null);
 const idOf = (value: unknown): Types.ObjectId | null => (isLowercaseObjectIdHex(value) ? new Types.ObjectId(value as string) : null);
@@ -195,6 +214,21 @@ export function readPointerOperationIntent(operation: Pick<AuthorizationOperatio
     };
   }
   const historyAction = pointer.historyAction === 'install' || pointer.historyAction === 'remove' ? pointer.historyAction : null;
+  let authorization: PointerOperationIntent['authorization'] = 'manage';
+  let recovery: PointerOperationIntent['recovery'] = null;
+  if (pointer.authorization === RECOVERY_POINTER_AUTHORIZATION) {
+    // The variant exists only for one Page re-pointed by a repair; any other shape is not a recovery pointer at all.
+    const raw = isRecord(pointer.recovery) ? pointer.recovery : null;
+    const repairOperationId = idOf(raw?.repairOperationId);
+    const observed = raw?.observedPointer === null ? null : idOf(raw?.observedPointer);
+    const generation = raw?.expectedGeneration;
+    if (intent.mode !== 'repoint-one' || !raw || !repairOperationId || (raw.observedPointer !== null && !observed)) return null;
+    if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0) return null;
+    authorization = RECOVERY_POINTER_AUTHORIZATION;
+    recovery = { observedPointer: observed, repairOperationId, expectedGeneration: generation };
+  } else if (pointer.authorization !== undefined && pointer.authorization !== 'manage') {
+    return null;
+  }
   return {
     command: operation.command,
     mode: intent.mode,
@@ -215,6 +249,8 @@ export function readPointerOperationIntent(operation: Pick<AuthorizationOperatio
     actorId,
     source: typeof pointer.source === 'string' ? pointer.source : 'system',
     historyAction,
+    authorization,
+    recovery,
   };
 }
 
@@ -460,7 +496,12 @@ const stop = (outcome: ResumeOutcome): Step => ({ kind: 'stop', outcome });
 /** The intent an execution runs: a core pointer mode, or a registered extension with its own rule. */
 type CoordinatorIntent =
   | ({ extension: null } & PointerOperationIntent)
-  | ({ extension: HierarchyOperationExtension } & ExtensionOperationIntent & { anchorPath: null; historyAction: null });
+  | ({ extension: HierarchyOperationExtension } & ExtensionOperationIntent & {
+        anchorPath: null;
+        historyAction: null;
+        authorization: 'manage';
+        recovery: null;
+      });
 
 interface Execution {
   handle: OperationHandle;
@@ -557,6 +598,7 @@ async function recheckExpected(exec: Execution): Promise<Step> {
     // The extension sealed what it was accepted on under the gate; a resume never seals again.
     return (await advanceOperationProgress(handle, { extensionSealed: true })) === 'recorded' ? CONTINUE : stop('lease-lost');
   }
+  if (intent.authorization === RECOVERY_POINTER_AUTHORIZATION) return recheckRecoveryPointer(exec, 'before-mark');
   let page: PageVersionEvidence | null;
   try {
     page = await loadRawPageVersionEvidence(crowi, intent.anchorPageId);
@@ -650,8 +692,10 @@ async function scanMembers(exec: Execution, after: Types.ObjectId | null): Promi
   if (intent.extension) return intent.extension.scan(handle.crowi, handle.operation, after);
   if (intent.mode === 'repoint-one') {
     if (after) return { members: [], next: null };
+    // A recovery pointer marks with the pointer the repair observed; nothing else gives `repoint-one` a member source.
+    const observed = intent.recovery ? intent.recovery.observedPointer : null;
     return {
-      members: [{ _id: intent.anchorPageId, kind: 'page', path: intent.anchorPath, governingPath: intent.anchorPath, effectiveAccessPolicyId: null }],
+      members: [{ _id: intent.anchorPageId, kind: 'page', path: intent.anchorPath, governingPath: intent.anchorPath, effectiveAccessPolicyId: observed }],
       next: null,
     };
   }
@@ -669,7 +713,8 @@ async function markRegion(exec: Execution): Promise<Step> {
       const batch = await scanMembers(exec, after);
       for (const member of batch.members) {
         if ((await renewOperation(handle)) === 'lease-lost') return stop('lease-lost');
-        if (member.kind === 'page' && !member.effectiveAccessPolicyId && !intent.extension) {
+        // A recovery pointer exists to repair exactly such a Page: its observed (possibly missing) pointer is its source.
+        if (member.kind === 'page' && !member.effectiveAccessPolicyId && !intent.extension && intent.authorization !== RECOVERY_POINTER_AUTHORIZATION) {
           // A member without a pointer under model authority cannot be re-pointed safely: the region needs repair.
           return stopForRecovery(exec, 'region-pointer-missing', member._id);
         }
@@ -722,6 +767,7 @@ async function recheckStructure(exec: Execution): Promise<Step> {
     if (checked.ok === 'wait') return stop('pending');
     return checked.ok ? CONTINUE : abandonMarkers(exec, checked.code, checked.details);
   }
+  if (intent.authorization === RECOVERY_POINTER_AUTHORIZATION) return recheckRecoveryPointer(exec, 'after-mark');
   const marked = await loadMarkedPages(handle.crowi, handle.id);
   const targets: StructuralTarget[] = [];
   const heads = new Map<string, PolicySnapshotHead>();
@@ -969,6 +1015,7 @@ async function execute(exec: Execution): Promise<ResumeOutcome> {
   }
   if (handle.progress.domainApplied !== true)
     steps.push(
+      () => (exec.intent.authorization === RECOVERY_POINTER_AUTHORIZATION ? recheckRecoveryPointer(exec, 'before-write') : Promise.resolve(CONTINUE)),
       () => publishHead(exec),
       () => applyFinals(exec),
     );
@@ -978,17 +1025,327 @@ async function execute(exec: Execution): Promise<ResumeOutcome> {
     async () => ((await runInvalidationObligation(handle, context)) === 'lease-lost' ? stop('lease-lost') : CONTINUE),
     () => releaseMarkers(exec),
   );
+  // A region a repair adopted away is never this operation's own to finish: only the maintenance repair settles it.
+  if (handle.progress.repairRegionAdoptedAway === true) return 'pending';
+  // An operation a repair holds is driven only by that repair's maintenance run.
+  if (readRepairCorrelation(handle.operation) !== null && !isRepairContext(context, handle.operation)) return 'pending';
   for (const step of steps) {
     const result = await step();
     if (result.kind === 'stop') return result.outcome;
+  }
+  if (isRepairContext(context, handle.operation)) {
+    // The whole domain is done (markers released, strict reindex, history): fix the result before any notification.
+    const prepared = await prepareRepairObligations(handle, context, successResult(exec));
+    if (prepared !== 'prepared') return prepared === 'lease-lost' ? 'lease-lost' : 'pending';
   }
   const audit = await runAuditObligation(handle, context);
   if (audit === 'lease-lost') return 'lease-lost';
   const fresh = await readAuthorizationOperationPrimary(handle.crowi, handle.id);
   if (!fresh || readOperationProgress(fresh).invalidation?.accepted !== true || audit !== 'done') return 'pending';
+  if (isRepairContext(context, handle.operation)) {
+    handle.progress = readOperationProgress(fresh);
+    const repaired = await completeRepairedOperation(handle, context.repair as RepairDispatch);
+    if (repaired === 'lease-lost') return 'lease-lost';
+    return repaired === 'succeeded' ? 'completed' : 'pending';
+  }
   const done = await completeAuthorizationOperation(handle.crowi, handle.id, handle.token, successResult(exec));
   if (done === 'lease-lost') return 'lease-lost';
   return done === 'succeeded' ? 'completed' : 'pending';
+}
+
+// ---------------------------------------------------------------------------------------------
+// The recovery pointer (RFC §9 metadata repair of one broken pointer)
+// ---------------------------------------------------------------------------------------------
+
+/** Whether `userId` is an active administrator, read from the primary. */
+export async function isActiveAdminPrimary(crowi: Crowi, userId: Types.ObjectId): Promise<boolean> {
+  return guarded('user', async () => {
+    const User = crowi.model('User');
+    const row = await User.findOne({ _id: userId, status: User.STATUS_ACTIVE, admin: true }).select('_id').read('primary').lean().exec();
+    return row != null;
+  });
+}
+
+/**
+ * The fixed request a recovery pointer was begun for: a pending recovery repair of kind `repoint-page` over exactly this
+ * Page and target, read from the primary. The child's correlation names the same repair.
+ */
+async function recoveryRequestHolds(exec: Execution): Promise<boolean> {
+  const { handle, intent } = exec;
+  const recovery = intent.recovery;
+  if (!recovery || intent.extension) return false;
+  const correlation = readRepairCorrelation(handle.operation);
+  if (!correlation || !correlation.repairOperationId.equals(recovery.repairOperationId)) return false;
+  if (!isRepairContext(exec.context, handle.operation)) return false;
+  const repair = await readAuthorizationOperationPrimary(handle.crowi, recovery.repairOperationId);
+  if (!repair || repair.kind !== 'recovery-repair' || repair.state !== 'pending' || !isRecord(repair.intent)) return false;
+  const fixed = isRecord(repair.intent.repair) ? repair.intent.repair : null;
+  return (
+    !!fixed &&
+    fixed.kind === 'repoint-page' &&
+    fixed.pageId === objectIdHex(intent.anchorPageId) &&
+    fixed.targetPolicyId === objectIdHex(intent.targetPolicyId) &&
+    repair.actorKey === objectIdHex(intent.actorId)
+  );
+}
+
+/**
+ * The target a recovery pointer re-points to is still the canonical one: the nearest anchor above the Page (the
+ * Page's own broken pointer ignored) is exactly the fixed target at the fixed head, and the head verifies.
+ */
+async function recoveryTargetHolds(exec: Execution): Promise<'ok' | 'moved' | 'unavailable'> {
+  const { handle } = exec;
+  const intent = exec.intent;
+  if (intent.extension) return 'unavailable';
+  const resolved = await resolveNearestAnchor(handle.crowi, intent.anchorPath, { ignoreAnchorPageIds: [objectIdHex(intent.anchorPageId)] });
+  if (resolved.kind !== 'ok') return 'unavailable';
+  if (!resolved.anchor.policy._id.equals(intent.targetPolicyId) || resolved.anchor.policy.headRevision !== intent.targetHeadRevision) return 'moved';
+  return 'ok';
+}
+
+/**
+ * The limited authorization of a recovery pointer, checked under the gate before the marker, again once it is placed,
+ * and before every domain write: the maintenance capability, an active administrator, the repair's fixed request and
+ * the canonical target. A Page whose generation moved since the preview (and that this operation has not marked) is
+ * refused; one it already marked is pinned by its own marker and fence instead. Before the marker a refusal ends the
+ * operation unapplied; after it the markers stay and the operation waits for the same target to hold again.
+ */
+async function recheckRecoveryPointer(exec: Execution, phase: 'before-mark' | 'after-mark' | 'before-write'): Promise<Step> {
+  const { handle } = exec;
+  const intent = exec.intent;
+  if (intent.extension) return stop('pending');
+  const recovery = intent.recovery;
+  const marked = await loadMarkedPages(handle.crowi, handle.id);
+  const refuse = (code: string): Promise<Step> =>
+    phase === 'before-mark' && marked.length === 0 ? failBeforeMarkers(exec, code) : stopForRecovery(exec, code, intent.anchorPageId);
+  if (!recovery) return refuse('pointer-intent-invalid');
+  if (!(await recoveryRequestHolds(exec))) return refuse('repair-request-mismatch');
+  if (!(await isActiveAdminPrimary(handle.crowi, intent.actorId))) return refuse('repair-actor-not-admin');
+  const target = await recoveryTargetHolds(exec);
+  if (target !== 'ok') return refuse(target === 'unavailable' ? 'repair-target-unavailable' : 'policy-revision-stale');
+  if (phase === 'before-mark' && marked.length === 0) {
+    let page: PageVersionEvidence | null;
+    try {
+      page = await loadRawPageVersionEvidence(handle.crowi, intent.anchorPageId);
+    } catch (err) {
+      if (err instanceof PageEvidenceMalformedError) return failBeforeMarkers(exec, 'malformed-page-evidence');
+      throw err;
+    }
+    if (!page || page.redirectTo !== null || page.path !== intent.anchorPath || page.accessGeneration !== recovery.expectedGeneration)
+      return failBeforeMarkers(exec, 'policy-revision-stale');
+    const observed = page.effectiveAccessPolicyId;
+    if (!(observed === null ? recovery.observedPointer === null : recovery.observedPointer?.equals(observed)))
+      return failBeforeMarkers(exec, 'policy-revision-stale');
+  }
+  return CONTINUE;
+}
+
+/** The repair-owned fields of a recovery pointer child's intent. A `repoint-one` under the coordinator, authorized by RFC §9. */
+export function buildRecoveryPointerIntent(input: {
+  pageId: Types.ObjectId;
+  path: string;
+  observedPointer: Types.ObjectId | null;
+  expectedGeneration: number;
+  target: { policyId: Types.ObjectId; headRevision: string };
+  actorId: Types.ObjectId;
+  repairOperationId: Types.ObjectId;
+}): Record<string, unknown> {
+  const mode = 'repoint-one';
+  const pageHex = objectIdHex(input.pageId);
+  const targetHex = objectIdHex(input.target.policyId);
+  return {
+    version: 1,
+    mode,
+    transition: {
+      kind: 'pointer',
+      targetDigest: pointerTargetDigest({ mode, anchorPageId: input.pageId, anchorPath: input.path, targetPolicyId: input.target.policyId }),
+      region: { kind: 'path-prefix', prefix: input.path },
+    },
+    pointer: {
+      anchorPageId: pageHex,
+      anchorPath: input.path,
+      targetPolicyId: targetHex,
+      targetHeadRevision: input.target.headRevision,
+      newPolicy: false,
+      expected: { anchorPolicyId: null, anchorHeadRevision: null, inheritedPolicyId: targetHex, inheritedHeadRevision: input.target.headRevision },
+      removalDigest: null,
+      actorId: objectIdHex(input.actorId),
+      source: 'system',
+      historyAction: null,
+      authorization: RECOVERY_POINTER_AUTHORIZATION,
+      recovery: {
+        observedPointer: input.observedPointer ? objectIdHex(input.observedPointer) : null,
+        repairOperationId: objectIdHex(input.repairOperationId),
+        expectedGeneration: input.expectedGeneration,
+      },
+    },
+    confirmation: { destructive: false },
+    audit: null,
+    invalidation: { kind: 'page', pageId: pageHex },
+  };
+}
+
+/**
+ * The fixed final of one Page a coordinator operation marked: the core rule (the operation's target pointer and the
+ * Page's own path) or the extension's `finalOf` from its sealed rule. Never resolved from the Page's current path.
+ */
+export async function readPointerOperationFinal(
+  crowi: Crowi,
+  operation: AuthorizationOperationDocument,
+  page: { pageId: Types.ObjectId; evidence: PageVersionEvidence; marker: PageAccessTransition },
+): Promise<PageTransitionFinal | null> {
+  const intent = readCoordinatorIntent(operation);
+  if (intent === 'unknown-mode' || 'invalid' in intent) return null;
+  if (intent.extension) return intent.extension.finalOf(crowi, operation, page);
+  return coreFinal(intent, page.evidence.path);
+}
+
+export type PointerRepairFinalization =
+  | { kind: 'finalized'; gate: 'released' | 'none' }
+  | { kind: 'pending'; code: 'strict-pending' | 'history-pending' | 'extension-pending' | 'gate-pending' | 'budget' }
+  | { kind: 'lease-lost' }
+  /** The finished operation's result and progress do not prove the domain applied, or a marked Page is not at its fixed final. */
+  | { kind: 'not-repairable'; code: 'unproven' | 'final-unknown' | 'diverged' | 'intent-invalid' };
+
+/**
+ * D-5: release what a finished coordinator operation left marked, in the stopped maintenance run. Every remaining Page
+ * must be at the fixed final (the core rule or the extension's `finalOf`), the strict reindex must have acknowledged
+ * (the operation's own `strictDone`, or this repair's, recorded in the repair's progress), the anchor history goes in
+ * the anchor's release, and an extension releases and cleans up its own Pages. The finished operation itself is never
+ * claimed or written: renewals and step latches are the repair's. The gate is handed back by O-6 first; when O-6 keeps
+ * it (the strict evidence is the repair's, or the holder failed after applying), it is released by the holder and the
+ * epoch read here, only once every marker of the holder is gone.
+ */
+export async function finalizePointerOperationRepair(
+  crowi: Crowi,
+  input: { operation: AuthorizationOperationDocument; repair: OperationHandle; capability: RecoveryMaintenanceCapability; budgetMs?: number },
+): Promise<PointerRepairFinalization> {
+  const started = Date.now();
+  const budget = input.budgetMs ?? REPAIR_STEP_BUDGET_MS;
+  const overBudget = () => Date.now() - started > budget;
+  if (!isRecoveryMaintenanceCapability(input.capability)) return { kind: 'not-repairable', code: 'intent-invalid' };
+  const operation = input.operation;
+  const intent = readCoordinatorIntent(operation);
+  if (intent === 'unknown-mode' || 'invalid' in intent) return { kind: 'not-repairable', code: 'intent-invalid' };
+  const progress = readOperationProgress(operation);
+  const applied =
+    progress.repairRegionAdoptedAway !== true &&
+    (operation.state === 'succeeded' || (operation.state === 'failed' && (progress.domainApplied === true || progress.headPublished === true)));
+  if (!applied) return { kind: 'not-repairable', code: 'unproven' };
+  const repair = input.repair;
+  const renew = () => renewOperation(repair);
+  const kind: PageTransitionKind = intent.extension ? intent.extension.markerKind : 'pointer';
+  const xHex = objectIdHex(operation._id);
+  // The repair's own step latches for this finished operation, read fresh at every write so none is dropped.
+  const latch = (): Record<string, unknown> => {
+    const stored = isRecord(repair.progress.repairFinalize) ? (repair.progress.repairFinalize as Record<string, unknown>) : {};
+    return stored.operationId === xHex ? stored : {};
+  };
+  const latched = (key: string) => latch()[key] === true;
+  const record = async (key: string): Promise<boolean> =>
+    (await advanceOperationProgress(repair, { repairFinalize: { ...latch(), operationId: xHex, [key]: true } })) === 'recorded';
+
+  // Every Page still marked must be at its fixed final before anything is released.
+  let marked = await loadMarkedPages(crowi, operation._id);
+  for (const page of marked) {
+    if (!markerFenceMatches(page.marker, { kind, targetDigest: intent.transition.targetDigest, pageId: page.pageId }))
+      return { kind: 'not-repairable', code: 'diverged' };
+    const final = await readPointerOperationFinal(crowi, operation, page);
+    if (!final) return { kind: 'not-repairable', code: 'final-unknown' };
+    if (classifyMarkedPage(page.evidence, page.marker, kind, final) !== 'final') return { kind: 'not-repairable', code: 'diverged' };
+  }
+
+  // The strict reindex: the operation's own acknowledgement, or this repair's.
+  if (progress.strictDone !== true && !latched('strictDone')) {
+    for (const page of marked) {
+      if ((await renew()) === 'lease-lost') return { kind: 'lease-lost' };
+      const indexed = await indexPageInSearchByIdStrict(crowi, objectIdHex(page.pageId));
+      if (!indexed.ok) return { kind: 'pending', code: 'strict-pending' };
+    }
+    if (!(await record('strictDone'))) return { kind: 'lease-lost' };
+  }
+  // An extension's children (a joint history move, a stub cleanup) settle before any of its markers is released.
+  if (intent.extension && !(await intent.extension.settled(crowi, operation))) return { kind: 'pending', code: 'extension-pending' };
+
+  // A step that ran out of budget recorded where it stopped: the next one starts there and comes round to the rest.
+  const cursor = typeof repair.progress.afterPageId === 'string' && latch().operationId === xHex ? repair.progress.afterPageId : null;
+  const ordered = cursor
+    ? [...marked.filter((page) => objectIdHex(page.pageId) >= cursor), ...marked.filter((page) => objectIdHex(page.pageId) < cursor)]
+    : marked;
+  for (const page of ordered) {
+    // A step starts no new Page once its budget is spent: the repair continues from here on its next run.
+    if (overBudget()) {
+      const recorded = await advanceOperationProgress(repair, {
+        afterPageId: objectIdHex(page.pageId),
+        repairFinalize: { ...latch(), operationId: xHex },
+      });
+      return recorded === 'recorded' ? { kind: 'pending', code: 'budget' } : { kind: 'lease-lost' };
+    }
+    const final = (await readPointerOperationFinal(crowi, operation, page)) as PageTransitionFinal;
+    if ((await renew()) === 'lease-lost') return { kind: 'lease-lost' };
+    if (intent.extension) {
+      const released = await intent.extension.release(crowi, operation, { ...page, final, renew });
+      if (released === 'lease-lost') return { kind: 'lease-lost' };
+      if (released === 'pending') return { kind: 'pending', code: 'extension-pending' };
+      if (released === 'conflict') return { kind: 'not-repairable', code: 'diverged' };
+      continue;
+    }
+    if (page.pageId.equals(intent.anchorPageId) && intent.historyAction) {
+      const recorded = await runPageEventCommand(crowi, {
+        pageId: page.pageId,
+        actor: intent.actorId,
+        source: toPageHistoryEventSource(intent.source),
+        operationId: xHex,
+        marker: {
+          'accessPolicyTransition.operationId': operation._id,
+          'accessPolicyTransition.fence': page.marker.fence,
+          'accessPolicyTransition.kind': 'pointer',
+          accessGeneration: page.marker.sourceDigestInputs.sourceGeneration + 1,
+        },
+        clearMarker: true,
+        plan: () => ({
+          decision: 'write',
+          expected: { redirectTo: null, effectiveAccessPolicyId: final.effectiveAccessPolicyId ?? null, authorizationPath: final.authorizationPath ?? null },
+          set: {},
+          event: { kind: 'access_policy_changed', payload: { action: intent.historyAction as 'install' | 'remove', operationId: xHex } },
+        }),
+      });
+      if (recorded.status === 'committed') continue;
+      return { kind: 'pending', code: 'history-pending' };
+    }
+    const cleared = await clearPageAccessTransition(crowi, {
+      pageId: page.pageId,
+      marker: page.marker,
+      targetDigest: intent.transition.targetDigest,
+      kind: 'pointer',
+      mode: 'applied',
+      final,
+      renew,
+    });
+    if (cleared.kind === 'lease-lost') return { kind: 'lease-lost' };
+    if (cleared.kind !== 'cleared') {
+      // A clear whose answer was lost, or that another holder already did, counts once the marker is gone on the primary.
+      const current = await loadRawPageVersionEvidence(crowi, page.pageId).catch(() => null);
+      if (current && markerOwnedBy(current.accessPolicyTransition, operation._id)) return { kind: 'not-repairable', code: 'diverged' };
+    }
+  }
+  if (intent.extension) {
+    if ((await renew()) === 'lease-lost') return { kind: 'lease-lost' };
+    if ((await intent.extension.cleanup(crowi, operation)) === 'pending') return { kind: 'pending', code: 'extension-pending' };
+  }
+  marked = await loadMarkedPages(crowi, operation._id);
+  if (marked.length > 0) return { kind: 'pending', code: 'gate-pending' };
+
+  // The gate: O-6 first, then this holder's own epoch when O-6 keeps it for want of the repair's evidence.
+  const gate = await readPointerOperationGate(crowi);
+  if (!gate.operationId || !gate.operationId.equals(operation._id)) return { kind: 'finalized', gate: 'none' };
+  const o6 = await finalizeTerminalGateHolder(crowi);
+  if (o6 === 'released') return { kind: 'finalized', gate: 'released' };
+  if ((await renew()) === 'lease-lost') return { kind: 'lease-lost' };
+  const released = await releasePointerOperationGate(crowi, { operationId: operation._id, epoch: gate.epoch });
+  if (released.kind === 'released') return { kind: 'finalized', gate: 'released' };
+  const after = await readPointerOperationGate(crowi);
+  return after.operationId?.equals(operation._id) ? { kind: 'pending', code: 'gate-pending' } : { kind: 'finalized', gate: 'released' };
 }
 
 export type PointerExecution = { outcome: ResumeOutcome; details: { digest?: string; reason?: string } | null };
@@ -1001,7 +1358,9 @@ function readCoordinatorIntent(operation: AuthorizationOperationDocument): Coord
   const extension = extensionOf(operation);
   if (extension) {
     const read = readExtensionOperationIntent(operation, extension);
-    return read ? { ...read, extension, anchorPath: null, historyAction: null } : { invalid: 'pointer-intent-invalid' };
+    return read
+      ? { ...read, extension, anchorPath: null, historyAction: null, authorization: 'manage' as const, recovery: null }
+      : { invalid: 'pointer-intent-invalid' };
   }
   const core = readPointerOperationIntent(operation);
   return core ? { ...core, extension: null } : { invalid: 'pointer-intent-invalid' };
@@ -1117,6 +1476,8 @@ export async function finalizeTerminalGateHolder(crowi: Crowi): Promise<Terminal
   if (!gate.operationId) return 'none';
   const holder = await readAuthorizationOperationPrimary(crowi, gate.operationId);
   if (!holder || holder.state === 'pending') return 'kept';
+  // A holder a recovery repair held, or a repair itself, is the maintenance run's to release.
+  if (holder.kind === 'recovery-repair' || readRepairCorrelation(holder) !== null) return 'kept';
   const intent = readCoordinatorIntent(holder);
   if (intent === 'unknown-mode' || 'invalid' in intent) return 'kept';
   const progress = readOperationProgress(holder);

@@ -1,7 +1,17 @@
 import mongoose from 'mongoose';
 import { clearCollections, collectionOf, newId } from 'src/test/authorization-fixtures';
 import { crowi } from '../test/setup';
-import { scanRecoveryRequiredOperations } from './authorization-operation';
+import {
+  beginAuthorizationOperationRow,
+  claimOperationForRepair,
+  mintRecoveryMaintenanceCapability,
+  readAuthorizationOperationPrimary,
+  reclaimExpiredLease,
+  recordProgress,
+  renewLease,
+  scanRecoveryRequiredOperations,
+  terminalize,
+} from './authorization-operation';
 
 const operations = () => collectionOf('authorizationoperations');
 
@@ -76,5 +86,155 @@ describe('AuthorizationOperation', () => {
     expect(rest.items).toHaveLength(1);
     expect(rest.next).toBeNull();
     await expect(scanRecoveryRequiredOperations(crowi, { limit: 201 })).rejects.toThrow();
+  });
+
+  describe('recovery repair claims (D-3 / D-4)', () => {
+    const begin = (over: Record<string, unknown> = {}) =>
+      beginAuthorizationOperationRow(crowi, {
+        kind: 'page-transition',
+        actorKey: 'repair-actor',
+        command: 'recovery.repoint-page.child',
+        idempotencyKey: `child-${newId().toHexString()}`,
+        requestFingerprint: 'c'.repeat(64),
+        intent: { audit: null, invalidation: { kind: 'page', pageId: newId().toHexString() } },
+        owner: 'child-owner',
+        ...over,
+      } as never);
+    const expire = (id: mongoose.Types.ObjectId) => operations().updateOne({ _id: id }, { $set: { 'lease.until': new Date(Date.now() - 1000) } });
+
+    describe('相関とflag解除の同CAS、同Yでflag無しexpired再取得、DB時計境界', () => {
+      it('stores the correlation and clears the recovery flag in the one claim, takes an expired row back for the same repair, and decides expiry on the database clock', async () => {
+        const id = newId();
+        const repair = newId();
+        await operations().insertOne({
+          ...envelope(),
+          _id: id,
+          state: 'pending',
+          progress: { firstDurableStep: true, recovery: 'required', recoveryCode: 'corrupt-evidence' },
+          lease: { owner: 'w', until: new Date(Date.now() - 1000), token: 'old' },
+        });
+        const claimed = await claimOperationForRepair(crowi, { id, repairOperationId: repair, owner: 'y1', capability: mintRecoveryMaintenanceCapability() });
+        expect(claimed.kind).toBe('claimed');
+        const row = await operations().findOne({ _id: id });
+        expect(row?.progress).toEqual({ firstDurableStep: true, repairOperationId: repair, repairMode: 'maintenance' });
+        expect(row?.lease?.token).toBe((claimed as { token: string }).token);
+        // Flag-less and expired: the same repair takes it again; the correlation stays.
+        await expire(id);
+        const again = await claimOperationForRepair(crowi, { id, repairOperationId: repair, owner: 'y1', capability: mintRecoveryMaintenanceCapability() });
+        expect(again.kind).toBe('claimed');
+        // A lease a second in the future by the database clock is live, whatever the application clock says.
+        await operations().updateOne({ _id: id }, [{ $set: { 'lease.until': { $add: ['$$NOW', 1000] } } }]);
+        expect(
+          await claimOperationForRepair(crowi, { id, repairOperationId: repair, owner: 'y1', capability: mintRecoveryMaintenanceCapability() }),
+        ).toMatchObject({ kind: 'busy' });
+        // Without the maintenance capability nothing is claimed at all.
+        await expire(id);
+        await expect(claimOperationForRepair(crowi, { id, repairOperationId: repair, owner: 'y1', capability: {} as never })).rejects.toThrow();
+      });
+    });
+
+    describe('通常reclaimの相関CAS拒否、live/旧token拒否、park済みpending Yから交代、相関更新ACK喪失、progress保持', () => {
+      it('keeps a correlated row away from the ordinary reclaim and the old token, hands it to the next repair, and never loses the correlation or a latch', async () => {
+        const id = newId();
+        const first = newId();
+        await operations().insertOne({
+          ...envelope(),
+          _id: id,
+          state: 'pending',
+          progress: { firstDurableStep: true },
+          lease: { owner: 'w', until: new Date(Date.now() - 1000), token: 'old' },
+        });
+        const claimed = await claimOperationForRepair(crowi, { id, repairOperationId: first, owner: 'y1', capability: mintRecoveryMaintenanceCapability() });
+        if (claimed.kind !== 'claimed') throw new Error('claim');
+        // The old token can neither renew nor finish; the ordinary reclaim never takes a correlated row.
+        expect(await renewLease(crowi, { id, token: 'old' })).toBe('lease-lost');
+        expect(await terminalize(crowi, { id, token: 'old', result: { kind: 'applied' } })).toBe('lease-lost');
+        await expire(id);
+        expect(await reclaimExpiredLease(crowi, { id, owner: 'sweep' })).toEqual({ kind: 'busy' });
+        // A progress write keeps the correlation and the adopted latch whatever the writer passed.
+        expect(await renewLease(crowi, { id, token: claimed.token })).toBe('lease-lost');
+        const again = await claimOperationForRepair(crowi, { id, repairOperationId: first, owner: 'y1', capability: mintRecoveryMaintenanceCapability() });
+        if (again.kind !== 'claimed') throw new Error('reclaim');
+        await operations().updateOne({ _id: id }, { $set: { 'progress.repairRegionAdoptedAway': true } });
+        expect(await recordProgress(crowi, { id, token: again.token, progress: { firstDurableStep: true, step: 2 } })).toBe('recorded');
+        expect((await operations().findOne({ _id: id }))?.progress).toMatchObject({ step: 2, repairOperationId: first, repairRegionAdoptedAway: true });
+        // A success can never end it once a region was adopted away.
+        expect(await terminalize(crowi, { id, token: again.token, result: { kind: 'applied' } })).toBe('adopted-away');
+
+        // Another repair is refused while the first holds it, and takes it over from the parked one only by naming it.
+        await expire(id);
+        const second = newId();
+        expect(await claimOperationForRepair(crowi, { id, repairOperationId: second, owner: 'y2', capability: mintRecoveryMaintenanceCapability() })).toEqual({
+          kind: 'conflict',
+        });
+        const handed = await claimOperationForRepair(crowi, {
+          id,
+          repairOperationId: second,
+          owner: 'y2',
+          capability: mintRecoveryMaintenanceCapability(),
+          replaceRepairOperationId: first,
+        });
+        expect(handed.kind).toBe('claimed');
+        // The handover's answer was lost: the same claim again finds the row already this repair's and takes it.
+        await expire(id);
+        const replayed = await claimOperationForRepair(crowi, {
+          id,
+          repairOperationId: second,
+          owner: 'y2',
+          capability: mintRecoveryMaintenanceCapability(),
+          replaceRepairOperationId: first,
+        });
+        expect(replayed.kind).toBe('claimed');
+        expect((await readAuthorizationOperationPrimary(crowi, id))?.progress).toMatchObject({
+          repairOperationId: second,
+          repairRegionAdoptedAway: true,
+          step: 2,
+        });
+      });
+    });
+
+    describe('child setOnInsert直後/lease stamp前とYのchild ID保存前の停止、相関同時保存、expired通常reclaim・同key再送隔離、異Y/相関欠落replay拒否', () => {
+      it('stores the correlation with the insert, isolates the row from the ordinary paths, and refuses a resend that names another repair or none', async () => {
+        const repair = newId();
+        const key = `child-${newId().toHexString()}`;
+        // The insert lands but the lease stamp does not: the row already carries the correlation.
+        const collection = mongoose.model('AuthorizationOperation').collection;
+        const realUpdate = collection.updateOne.bind(collection);
+        let calls = 0;
+        const spy = jest.spyOn(collection, 'updateOne').mockImplementation((async (...args: unknown[]) => {
+          calls += 1;
+          if (calls === 2) throw new Error('crash before the stamp');
+          return (realUpdate as (...a: unknown[]) => unknown)(...args);
+        }) as never);
+        await expect(begin({ idempotencyKey: key, repairCorrelation: { repairOperationId: repair, repairMode: 'maintenance' } })).rejects.toThrow();
+        spy.mockRestore();
+        const row = await operations().findOne({ idempotencyKey: key });
+        expect(row?.progress).toEqual({ firstDurableStep: false, repairOperationId: repair, repairMode: 'maintenance' });
+        // The ordinary reclaim never takes it, and an ordinary resend of the key is only told busy.
+        expect(await reclaimExpiredLease(crowi, { id: row?._id, owner: 'sweep' })).toEqual({ kind: 'busy' });
+        expect(await begin({ idempotencyKey: key })).toEqual({ kind: 'busy', id: row?._id });
+        // A resend under another repair, or a correlated resend of an uncorrelated row, is refused.
+        expect(await begin({ idempotencyKey: key, repairCorrelation: { repairOperationId: newId(), repairMode: 'maintenance' } })).toEqual({
+          kind: 'correlation-conflict',
+        });
+        const plainKey = `plain-${newId().toHexString()}`;
+        await begin({ idempotencyKey: plainKey });
+        expect(await begin({ idempotencyKey: plainKey, repairCorrelation: { repairOperationId: repair, repairMode: 'maintenance' } })).toEqual({
+          kind: 'correlation-conflict',
+        });
+        // The same repair finds its own child and takes it with its maintenance claim.
+        expect(await begin({ idempotencyKey: key, repairCorrelation: { repairOperationId: repair, repairMode: 'maintenance' } })).toEqual({
+          kind: 'busy',
+          id: row?._id,
+        });
+        const claimed = await claimOperationForRepair(crowi, {
+          id: row?._id,
+          repairOperationId: repair,
+          owner: 'y',
+          capability: mintRecoveryMaintenanceCapability(),
+        });
+        expect(claimed.kind).toBe('claimed');
+      });
+    });
   });
 });

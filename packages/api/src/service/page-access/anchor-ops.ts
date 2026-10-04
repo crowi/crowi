@@ -600,6 +600,41 @@ async function recordReplacement(handle: OperationHandle, edit: PagePolicyEditIn
   return 'pending';
 }
 
+/**
+ * D-6: the anchor history a recovery repair's manager addition leaves, the same `access_policy_changed` / `replace`
+ * entry a page policy replacement writes, keyed by the repair's own operation id, at most once (the repair's
+ * `repairHistoryDone` latch). A policy that is the root, or whose anchor Page no longer points at it, gets no Page
+ * history: nothing on a Page changed. The entry names no principal.
+ */
+export async function recordRecoveryPolicyHistory(
+  handle: OperationHandle,
+  input: { policyId: Types.ObjectId; anchorPageId: Types.ObjectId | null; actorId: Types.ObjectId },
+): Promise<'done' | 'pending' | 'lease-lost'> {
+  if (handle.progress.repairHistoryDone === true) return 'done';
+  const latch = async () => ((await advanceOperationProgress(handle, { repairHistoryDone: true })) === 'recorded' ? 'done' : 'lease-lost');
+  if (!input.anchorPageId) return latch();
+  const current = await loadRawPageVersionEvidence(handle.crowi, input.anchorPageId).catch(() => null);
+  if (!current || !current.effectiveAccessPolicyId?.equals(input.policyId) || current.redirectTo !== null) return latch();
+  if ((await renewOperation(handle)) === 'lease-lost') return 'lease-lost';
+  const outcome = await runPageEventCommand(handle.crowi, {
+    pageId: input.anchorPageId,
+    actor: input.actorId,
+    source: toPageHistoryEventSource('system'),
+    operationId: objectIdHex(handle.id),
+    plan: (snapshot) =>
+      snapshot
+        ? {
+            decision: 'write',
+            expected: { redirectTo: null, effectiveAccessPolicyId: input.policyId },
+            set: {},
+            event: { kind: 'access_policy_changed', payload: { action: 'replace', operationId: objectIdHex(handle.id) } },
+          }
+        : { decision: 'noop', reason: 'gone' },
+  });
+  if (outcome.status === 'committed' || outcome.status === 'not-found' || outcome.status === 'noop') return latch();
+  return 'pending';
+}
+
 function pagePolicyResults(handle: OperationHandle, edit: PagePolicyEditIntent): { applied: SettleResult; appliedSuperseded: SettleResult } {
   const base = { operationId: objectIdHex(handle.id), action: 'put', policyId: objectIdHex(edit.policyId), policyRevision: edit.policyRevision };
   return { applied: { kind: 'applied', ...base }, appliedSuperseded: { kind: 'applied-then-superseded', ...base } };

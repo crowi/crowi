@@ -11,10 +11,13 @@ import {
   beginAuthorizationOperationRow,
   failAuthorizationOperationInvalidIntent as failInvalidIntentRow,
   findExpiredPendingOperations,
+  isRecoveryMaintenanceCapability,
   type LeaseOwnerIdentity,
   markRecoveryRequired,
   readAuthorizationOperationPrimary,
   readPrimaryServerTime,
+  type RecoveryMaintenanceCapability,
+  readRepairCorrelation,
   reclaimExpiredLease,
   recordProgress,
   renewLease,
@@ -133,6 +136,8 @@ function validateBeginInput(input: BeginAuthorizationOperationInput): string | n
   if (!boundedText(input.idempotencyKey, 256)) return 'idempotency-key';
   if (typeof input.requestFingerprint !== 'string' || !FINGERPRINT.test(input.requestFingerprint)) return 'request-fingerprint';
   if (!boundedText(input.owner, 200)) return 'owner';
+  if (input.repairCorrelation && (!isObjectId(input.repairCorrelation.repairOperationId) || input.repairCorrelation.repairMode !== 'maintenance'))
+    return 'repair-correlation';
   return validateEnvelopeField(input.intent);
 }
 
@@ -150,6 +155,7 @@ export async function beginAuthorizationOperation(crowi: Crowi, input: BeginAuth
   const row = await beginAuthorizationOperationRow(crowi, input);
   switch (row.kind) {
     case 'idempotency-conflict':
+    case 'correlation-conflict':
       return { kind: 'idempotency-conflict' };
     case 'replay':
       return { kind: 'replay', state: row.state, result: row.result };
@@ -163,7 +169,8 @@ export async function beginAuthorizationOperation(crowi: Crowi, input: BeginAuth
       // stay exactly as they are, and the only ways on are the recovery listing and the explicit reclaim.
       const before = await readAuthorizationOperationPrimary(crowi, row.id);
       if (before && before.state !== 'pending') return { kind: 'replay', state: before.state, result: before.result };
-      if (before && readOperationProgress(before).recovery === 'required')
+      // An operation a recovery repair holds is the same: only that repair's maintenance claim takes it on.
+      if (before && (readOperationProgress(before).recovery === 'required' || readRepairCorrelation(before) !== null))
         return { kind: 'busy', operationId: row.id, retryAt: await busyRetryAt(crowi, before) };
       const reclaimed = await reclaimAuthorizationOperation(crowi, row.id, input.owner);
       if (reclaimed.kind === 'ok') return { kind: 'resume', operation: reclaimed.operation, token: reclaimed.token };
@@ -236,10 +243,40 @@ export interface OperationProgress {
   /** Link claim: the actor's claim and its relation reached their target (or were superseded, with `claimSuperseded`). */
   claimActorDone?: boolean;
   claimSuperseded?: boolean;
+  /** Recovery repair (on the repaired operation): the repair that holds it, set only by that repair's claim. */
+  repairOperationId?: Types.ObjectId;
+  repairMode?: 'maintenance';
+  /** Recovery repair (on the repaired operation): a repair began adopting part of its region; it can never succeed afterwards. */
+  repairRegionAdoptedAway?: boolean;
+  /** Recovery repair (on the repaired operation): its whole domain is done; the result it ends with and the obligations it owes, fixed. */
+  repairObligationCandidate?: RepairObligationCandidate;
   [key: string]: unknown;
 }
 
-const MONOTONIC_FLAGS = ['firstDurableStep', 'applyStarted', 'domainApplied', 'visibilityWritten', 'reservationAccepted', 'claimActorDone'] as const;
+const MONOTONIC_FLAGS = [
+  'firstDurableStep',
+  'applyStarted',
+  'domainApplied',
+  'visibilityWritten',
+  'reservationAccepted',
+  'claimActorDone',
+  'repairRegionAdoptedAway',
+  'repairDomainComplete',
+  'repairDomainStopped',
+] as const;
+
+/**
+ * D-3: what a repaired operation ends with once its domain is done, stored before any notification is tried and never
+ * changed afterwards. The HTTP obligation retry finishes the audit and invalidation from it; only the next maintenance
+ * run ends the operation, with exactly this result.
+ */
+export type RepairObligationCandidate = {
+  version: 1;
+  repairOperationId: string;
+  result: Record<string, unknown>;
+  audit: Record<string, unknown> | null;
+  invalidation: InvalidationTarget;
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -416,10 +453,67 @@ export async function completeAuthorizationOperation(
   const common = parseCommonIntent(operation.intent);
   const progress = readOperationProgress(operation);
   if (!common.ok) return 'obligations-pending';
+  // A repaired operation ends only with the candidate its repair fixed, and only from the maintenance run.
+  if (readRepairCorrelation(operation) !== null && !repairCompletionAllowed(operation, result)) return 'obligations-pending';
   if (common.value.audit !== null && progress.audit?.appended !== true) return 'obligations-pending';
   if (progress.invalidation?.accepted !== true) return 'obligations-pending';
   const outcome = await terminalize(crowi, { id: operationId, token, result });
-  return outcome === 'terminalized' ? 'succeeded' : 'lease-lost';
+  return outcome === 'terminalized' ? 'succeeded' : outcome === 'adopted-away' ? 'obligations-pending' : 'lease-lost';
+}
+
+/** Results a maintenance run may end a repaired operation with: exactly its stored candidate. */
+const repairCompletionTokens = new WeakSet<object>();
+
+/**
+ * Mark `result` as the stored candidate the maintenance run is allowed to complete a repaired operation with. Only
+ * `completeRepairedOperation` below creates such a marking, after it checked the capability and the candidate.
+ */
+function repairCompletionAllowed(operation: AuthorizationOperationDocument, result: unknown): boolean {
+  if (typeof result !== 'object' || result === null || !repairCompletionTokens.has(result)) return false;
+  return readOperationProgress(operation).repairRegionAdoptedAway !== true;
+}
+
+/**
+ * D-3: end a repaired operation with the candidate its repair fixed. Only the maintenance capability, a candidate
+ * naming that repair, its audit and invalidation done, and no adopted-away region allow it.
+ */
+export async function completeRepairedOperation(
+  handle: OperationHandle,
+  repair: Pick<RepairDispatch, 'repairOperationId' | 'capability'>,
+): Promise<'succeeded' | 'obligations-pending' | 'lease-lost'> {
+  if (!isRecoveryMaintenanceCapability(repair.capability)) return 'obligations-pending';
+  const candidate = handle.progress.repairObligationCandidate;
+  if (!isRecord(candidate) || candidate.repairOperationId !== repair.repairOperationId.toHexString() || !isRecord(candidate.result))
+    return 'obligations-pending';
+  if (handle.progress.repairRegionAdoptedAway === true) return 'obligations-pending';
+  const result = { ...(candidate.result as Record<string, unknown>) };
+  repairCompletionTokens.add(result);
+  return completeAuthorizationOperation(handle.crowi, handle.id, handle.token, result);
+}
+
+/**
+ * D-3: fix what a repaired operation ends with before any of its notifications is tried. An operation whose region a
+ * repair adopted away never gets a candidate (it can only be closed as unproven); one already fixed is kept as it is.
+ */
+export async function prepareRepairObligations(
+  handle: OperationHandle,
+  context: DispatchContext,
+  result: Record<string, unknown>,
+): Promise<'prepared' | 'refused' | 'lease-lost'> {
+  if (!isRepairContext(context, handle.operation)) return 'refused';
+  if (handle.progress.repairRegionAdoptedAway === true) return 'refused';
+  if (isRecord(handle.progress.repairObligationCandidate)) return 'prepared';
+  const common = parseCommonIntent(handle.operation.intent);
+  if (!common.ok) return 'refused';
+  const candidate: RepairObligationCandidate = {
+    version: 1,
+    repairOperationId: (context.repair as RepairDispatch).repairOperationId.toHexString(),
+    result,
+    audit: common.value.audit,
+    invalidation: common.value.invalidation,
+  };
+  const recorded = await advanceOperationProgress(handle, { firstDurableStep: true, repairObligationCandidate: candidate });
+  return recorded === 'recorded' ? 'prepared' : 'lease-lost';
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -464,7 +558,26 @@ export type ResumeOutcome = 'completed' | 'failed' | 'pending' | 'lease-lost';
 export interface DispatchContext {
   readonly ports: AuthorizationOperationPorts;
   portNotRegistered(port: 'audit' | 'invalidation'): void;
+  /** Present only when the stopped-maintenance repair drives an operation correlated with it. */
+  readonly repair?: RepairDispatch;
 }
+
+/**
+ * How a recovery repair drives the owner of an operation it holds: the repair's id, the maintenance capability, and the
+ * checked audit the repair requires (the stored row is compared with the descriptor, never assumed from a latch).
+ */
+export interface RepairDispatch {
+  readonly repairOperationId: Types.ObjectId;
+  readonly capability: RecoveryMaintenanceCapability;
+  ensureAudit(handle: OperationHandle, descriptor: Record<string, unknown>): Promise<ObligationOutcome>;
+}
+
+/** Whether a context carries a genuine maintenance repair for this operation. */
+export const isRepairContext = (context: DispatchContext | undefined, operation: Pick<AuthorizationOperationDocument, 'progress'>): boolean => {
+  const repair = context?.repair;
+  const correlation = readRepairCorrelation(operation);
+  return !!repair && isRecoveryMaintenanceCapability(repair.capability) && !!correlation && correlation.repairOperationId.equals(repair.repairOperationId);
+};
 
 export interface AuthorizationOperationResumer {
   inspectDurableIntentEvidence: DurableIntentEvidenceInspector;
@@ -501,6 +614,8 @@ export function createDefaultResumerMap(): AuthorizationOperationResumerMap {
 
 export type DispatchResult =
   | { kind: 'resumed'; operationId: Types.ObjectId; outcome: ResumeOutcome }
+  /** A recovery repair holds the operation: no ordinary resumer drives it. */
+  | { kind: 'repair-correlated'; operationId: Types.ObjectId }
   | { kind: 'unknown-operation-kind'; operationId: Types.ObjectId; storedKind: string }
   | { kind: 'resumer-not-registered'; operationId: Types.ObjectId }
   | { kind: 'port-not-registered'; operationId: Types.ObjectId; port: 'audit' | 'invalidation' };
@@ -512,6 +627,8 @@ export interface AuthorizationOperationDispatcher {
   isRegistered(kind: string): boolean;
   /** Run the resumer of an operation whose lease this caller holds. A kind this code does not know is reported and left untouched. */
   dispatch(operation: AuthorizationOperationDocument, token: string): Promise<DispatchResult>;
+  /** The stopped-maintenance repair drives an operation correlated with it through that operation's own resumer. */
+  dispatchForRepair(operation: AuthorizationOperationDocument, token: string, repair: RepairDispatch): Promise<DispatchResult>;
 }
 
 /**
@@ -526,23 +643,36 @@ export function createAuthorizationOperationDispatcher(
   const ports: AuthorizationOperationPorts = { ...createDefaultAuthorizationPorts(), ...input.ports };
   const isRegistered = (kind: string): boolean => isKnownKind(kind) && !defaultResumers.has(resumers[kind]);
 
+  const run = async (operation: AuthorizationOperationDocument, token: string, repair: RepairDispatch | undefined): Promise<DispatchResult> => {
+    if (!isKnownKind(String(operation.kind))) return { kind: 'unknown-operation-kind', operationId: operation._id, storedKind: String(operation.kind) };
+    if (!isRegistered(operation.kind)) return { kind: 'resumer-not-registered', operationId: operation._id };
+    let unregistered: 'audit' | 'invalidation' | null = null;
+    const context: DispatchContext = {
+      ports,
+      portNotRegistered: (port) => {
+        unregistered = unregistered ?? port;
+      },
+      ...(repair ? { repair } : {}),
+    };
+    const outcome = await resumers[operation.kind as AuthorizationOperationKind].resume(crowi, operation, token, context);
+    if (unregistered !== null) return { kind: 'port-not-registered', operationId: operation._id, port: unregistered };
+    return { kind: 'resumed', operationId: operation._id, outcome };
+  };
+
   return {
     resumers,
     ports,
     isRegistered,
     async dispatch(operation, token) {
-      if (!isKnownKind(String(operation.kind))) return { kind: 'unknown-operation-kind', operationId: operation._id, storedKind: String(operation.kind) };
-      if (!isRegistered(operation.kind)) return { kind: 'resumer-not-registered', operationId: operation._id };
-      let unregistered: 'audit' | 'invalidation' | null = null;
-      const context: DispatchContext = {
-        ports,
-        portNotRegistered: (port) => {
-          unregistered = unregistered ?? port;
-        },
-      };
-      const outcome = await resumers[operation.kind as AuthorizationOperationKind].resume(crowi, operation, token, context);
-      if (unregistered !== null) return { kind: 'port-not-registered', operationId: operation._id, port: unregistered };
-      return { kind: 'resumed', operationId: operation._id, outcome };
+      // An operation a recovery repair holds is isolated from every ordinary resume path, whoever reached it.
+      if (operation.kind !== 'recovery-repair' && readRepairCorrelation(operation) !== null) return { kind: 'repair-correlated', operationId: operation._id };
+      return run(operation, token, undefined);
+    },
+    async dispatchForRepair(operation, token, repair) {
+      const correlation = readRepairCorrelation(operation);
+      if (!isRecoveryMaintenanceCapability(repair.capability) || !correlation || !correlation.repairOperationId.equals(repair.repairOperationId))
+        return { kind: 'repair-correlated', operationId: operation._id };
+      return run(operation, token, repair);
     },
   };
 }
@@ -561,7 +691,10 @@ export type ObligationOutcome = 'done' | 'pending' | 'port-not-registered' | 'le
 export async function runAuditObligation(handle: OperationHandle, context: DispatchContext): Promise<ObligationOutcome> {
   const common = parseCommonIntent(handle.operation.intent);
   if (!common.ok) return 'pending';
-  if (common.value.audit === null || handle.progress.audit?.appended === true) return 'done';
+  if (common.value.audit === null) return 'done';
+  // Under a repair the stored row itself is the evidence: compared before the latch can short-circuit anything.
+  if (isRepairContext(context, handle.operation)) return (context.repair as RepairDispatch).ensureAudit(handle, common.value.audit);
+  if (handle.progress.audit?.appended === true) return 'done';
   try {
     await context.ports.auditAppender(handle.crowi, { operationId: handle.id.toHexString(), audit: common.value.audit });
   } catch (err) {
@@ -639,6 +772,8 @@ export async function settleOperationFromEvidence(
   inspect: DurableIntentEvidenceInspector,
   options: SettleOptions,
 ): Promise<SettleOutcome> {
+  // A region a repair adopted away was never this operation's own application: nothing here may settle it a success.
+  if (handle.progress.repairRegionAdoptedAway === true) return { kind: 'recovery-required', code: 'region-adopted-away' };
   const evidence: DurableIntentEvidence = await inspect(handle.crowi, handle.operation);
   switch (evidence.kind) {
     case 'applied-current':
@@ -646,6 +781,7 @@ export async function settleOperationFromEvidence(
       const superseded = evidence.kind === 'applied-superseded';
       const recorded = await advanceOperationProgress(handle, { firstDurableStep: true });
       if (recorded === 'lease-lost') return { kind: 'lease-lost' };
+      if (isRepairContext(context, handle.operation)) return settleRepairedFromEvidence(handle, context, options, superseded);
       const audit = await runAuditObligation(handle, context);
       if (audit === 'lease-lost') return { kind: 'lease-lost' };
       if (audit === 'port-not-registered') return { kind: 'pending', reason: 'port-not-registered' };
@@ -673,6 +809,40 @@ export async function settleOperationFromEvidence(
       return marked === 'marked' ? { kind: 'recovery-required', code: evidence.code } : { kind: 'lease-lost' };
     }
   }
+}
+
+/**
+ * The repaired counterpart of the applied branch: the owner's result is resolved first and fixed as the candidate,
+ * then the audit (checked against the stored row) and the invalidation are tried, and only the maintenance run ends
+ * the operation with the candidate.
+ */
+async function settleRepairedFromEvidence(
+  handle: OperationHandle,
+  context: DispatchContext,
+  options: SettleOptions,
+  superseded: boolean,
+): Promise<SettleOutcome> {
+  const fixed = handle.progress.repairObligationCandidate;
+  const result =
+    isRecord(fixed) && isRecord(fixed.result)
+      ? (fixed.result as Record<string, unknown>)
+      : superseded
+        ? await resolveSettleResult(options.results?.appliedSuperseded, { kind: 'applied-then-superseded' })
+        : await resolveSettleResult(options.results?.applied, { kind: 'applied' });
+  const prepared = await prepareRepairObligations(handle, context, result);
+  if (prepared === 'lease-lost') return { kind: 'lease-lost' };
+  if (prepared === 'refused') return { kind: 'recovery-required', code: 'repair-candidate-refused' };
+  const audit = await runAuditObligation(handle, context);
+  if (audit === 'lease-lost') return { kind: 'lease-lost' };
+  if (audit === 'port-not-registered') return { kind: 'pending', reason: 'port-not-registered' };
+  if (audit !== 'done') return { kind: 'pending', reason: 'obligations' };
+  const invalidation = await runInvalidationObligation(handle, context);
+  if (invalidation === 'lease-lost') return { kind: 'lease-lost' };
+  if (invalidation === 'port-not-registered') return { kind: 'pending', reason: 'port-not-registered' };
+  if (invalidation !== 'done') return { kind: 'pending', reason: 'obligations' };
+  const done = await completeRepairedOperation(handle, context.repair as RepairDispatch);
+  if (done === 'lease-lost') return { kind: 'lease-lost' };
+  return done === 'succeeded' ? { kind: 'succeeded', superseded } : { kind: 'pending', reason: 'obligations' };
 }
 
 /** What a policy-edit operation's intent must name for its evidence to be judged. */
@@ -703,15 +873,30 @@ const POLICY_CHAIN_LIMIT = 10_000;
 export const inspectPolicyIntentEvidence: DurableIntentEvidenceInspector = async (crowi, operation) => {
   const policy = readPolicyEditIntent(operation);
   if (!policy) return { kind: 'indeterminate', code: 'corrupt-evidence' };
+  return inspectPolicySnapshotEvidence(crowi, {
+    operationId: operation._id,
+    policyId: policy.policyId,
+    policyRevision: policy.policyRevision,
+    expectedHeadRevision: policy.expectedHeadRevision,
+  });
+};
 
+/**
+ * Where one owned policy snapshot stands on its policy's chain, from explicit identifiers: the snapshot revision an
+ * operation owns, the policy it belongs to and the operation that must own its manifest.
+ */
+export async function inspectPolicySnapshotEvidence(
+  crowi: Crowi,
+  input: { operationId: Types.ObjectId; policyId: Types.ObjectId; policyRevision: string; expectedHeadRevision: string | null },
+): Promise<DurableIntentEvidence> {
   // No manifest of its own means the operation never reached the chain, whatever the chain looks like:
   // a broken predecessor elsewhere must not turn a never-started edit into one nobody can settle.
-  const targetManifest = await readSnapshotManifest(crowi, { policyId: policy.policyId, policyRevision: policy.policyRevision as never });
+  const targetManifest = await readSnapshotManifest(crowi, { policyId: input.policyId, policyRevision: input.policyRevision as never });
   if (!targetManifest) return { kind: 'absent' };
-  if (!targetManifest.ownerOperationId?.equals(operation._id)) return { kind: 'indeterminate', code: 'corrupt-evidence' };
+  if (!targetManifest.ownerOperationId?.equals(input.operationId)) return { kind: 'indeterminate', code: 'corrupt-evidence' };
 
-  const head = await readCurrentPolicy(crowi, policy.policyId);
-  if (head?.headRevision === policy.policyRevision) return { kind: 'applied-current' };
+  const head = await readCurrentPolicy(crowi, input.policyId);
+  if (head?.headRevision === input.policyRevision) return { kind: 'applied-current' };
 
   const seen = new Set<string>();
   let cursor: string | null = head?.headRevision ?? null;
@@ -719,13 +904,13 @@ export const inspectPolicyIntentEvidence: DurableIntentEvidenceInspector = async
     if (seen.has(cursor)) return { kind: 'indeterminate', code: 'cyclic-predecessor' };
     if (seen.size >= POLICY_CHAIN_LIMIT) return { kind: 'indeterminate', code: 'corrupt-evidence' };
     seen.add(cursor);
-    const manifest = await readSnapshotManifest(crowi, { policyId: policy.policyId, policyRevision: cursor as never });
+    const manifest = await readSnapshotManifest(crowi, { policyId: input.policyId, policyRevision: cursor as never });
     if (!manifest) return { kind: 'indeterminate', code: 'missing-predecessor' };
     cursor = manifest.expectedPredecessorRevision;
-    if (cursor === policy.policyRevision) return { kind: 'applied-superseded' };
+    if (cursor === input.policyRevision) return { kind: 'applied-superseded' };
   }
   return { kind: 'prepared-only' };
-};
+}
 
 export type PolicyHeadStepOutcome =
   | { kind: 'published' }
@@ -744,6 +929,7 @@ export type PolicyHeadStepOutcome =
 export async function runPolicyHeadStep(
   handle: OperationHandle,
   step: { policyId: Types.ObjectId; expectedHeadRevision: string | null; ref: CompletePolicySnapshotRef },
+  options: { inspect?: DurableIntentEvidenceInspector } = {},
 ): Promise<PolicyHeadStepOutcome> {
   const swapped = await swapHead(handle.crowi, step.policyId, step.expectedHeadRevision as never, step.ref);
   if (swapped === 'ok') {
@@ -756,7 +942,7 @@ export async function runPolicyHeadStep(
     return marked === 'marked' ? { kind: 'recovery-required', code: 'policy-missing' } : { kind: 'lease-lost' };
   }
 
-  const evidence = await inspectPolicyIntentEvidence(handle.crowi, handle.operation);
+  const evidence = await (options.inspect ?? inspectPolicyIntentEvidence)(handle.crowi, handle.operation);
   switch (evidence.kind) {
     case 'applied-current': {
       const recorded = await advanceOperationProgress(handle, { firstDurableStep: true });
@@ -955,7 +1141,8 @@ async function sweepOperationsStage(
           reported.add(id);
           continue;
         }
-        if (readOperationProgress(operation).recovery === 'required') {
+        // Flagged for a person, or held by a recovery repair: never reclaimed here.
+        if (readOperationProgress(operation).recovery === 'required' || (operation.kind !== 'recovery-repair' && readRepairCorrelation(operation) !== null)) {
           if (!reported.has(id)) state.counts.pending += 1;
           reported.add(id);
           continue;
@@ -1029,7 +1216,9 @@ async function sweepMarkerGroup(state: SweepState, group: { operationId: Types.O
     pushIssue(state, { code: 'unknown-operation-kind', operationId: operationHex });
     return;
   }
-  const intent = operation.kind === 'page-transition' ? readPageTransitionIntent(operation) : null;
+  // A recovery repair's own markers carry the transition its intent fixed (D-8), read exactly like a Page transition's.
+  const intent = operation.kind === 'page-transition' || operation.kind === 'recovery-repair' ? readPageTransitionIntent(operation) : null;
+  const repairDomain = operation.kind === 'recovery-repair' || readRepairCorrelation(operation) !== null;
 
   // Load every marked Page of this operation once; a marker whose fence or kind is not the one the
   // operation's intent produces is never touched.
@@ -1057,7 +1246,8 @@ async function sweepMarkerGroup(state: SweepState, group: { operationId: Types.O
   if (loaded.length === 0 || !intent) return;
 
   if (operation.state === 'pending') {
-    if (readOperationProgress(operation).recovery === 'required') {
+    // A flagged operation, or one a recovery repair holds, is left to the person or the maintenance run.
+    if (readOperationProgress(operation).recovery === 'required' || (operation.kind !== 'recovery-repair' && readRepairCorrelation(operation) !== null)) {
       for (const { pageId } of loaded) issueFor('marker-of-recovery-required-operation', pageId);
       return;
     }
@@ -1079,9 +1269,14 @@ async function sweepMarkerGroup(state: SweepState, group: { operationId: Types.O
     return;
   }
 
-  // A finished operation: release what it left behind, or say why it cannot.
+  // A finished repair, or a finished operation a repair held: what is left is the maintenance run's, never released online.
+  if (repairDomain) {
+    for (const { pageId } of loaded) issueFor('marker-of-terminal-operation', pageId);
+    return;
+  }
+  // A finished operation: release what its stored result and progress prove, or say why it cannot.
   for (const { pageId, evidence } of loaded) {
-    const repaired = await repairTerminalPageTransition(state.crowi, { operationId: group.operationId, intent, evidence, ports: state.dispatcher.ports });
+    const repaired = await repairTerminalPageTransition(state.crowi, { operation, intent, evidence, ports: state.dispatcher.ports });
     switch (repaired.kind) {
       case 'cleared':
         state.counts.completed += 1;

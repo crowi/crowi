@@ -4,7 +4,7 @@ import type Crowi from 'src/crowi';
 import type { PageTransitionSourceDigestInputs, RawFieldEvidence } from 'src/models/access-components';
 import { guarded, isObjectId, isRecord, sameObjectIdList, sha256Hex } from 'src/models/authorization-model-support';
 import type { AuthorizationOperationDocument } from 'src/models/authorization-operation';
-import { findPendingMutationOperationPrimary, readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
+import { findPendingMutationOperationPrimary, readAuthorizationOperationPrimary, readRepairCorrelation } from 'src/models/authorization-operation';
 import type { PageDocument } from 'src/models/page';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { GRANT_PUBLIC } from 'src/models/page-grants';
@@ -39,6 +39,7 @@ import {
   advanceOperationProgress,
   beginAuthorizationOperation,
   completeAuthorizationOperation,
+  completeRepairedOperation,
   consumeFreshStartPermit,
   createDefaultAuthorizationPorts,
   createOperationHandle,
@@ -48,8 +49,11 @@ import {
   failAuthorizationOperationAfterConflict,
   failAuthorizationOperationBeforeStart,
   failAuthorizationOperationInvalidIntent,
+  isRepairContext,
   type OperationHandle,
   parseCommonIntent,
+  prepareRepairObligations,
+  type RepairDispatch,
   type ResumeOutcome,
   readOperationProgress,
   renewOperation,
@@ -684,13 +688,43 @@ async function finishVisibility(handle: OperationHandle, intent: VisibilityInten
       return flagged === 'lease-lost' ? 'lease-lost' : 'pending';
     }
   }
+  return finishWithObligations(handle, context, invalidation);
+}
+
+/**
+ * The end every mutation operation shares once its domain (Page, claimants, marker, reservation) is done: the audit,
+ * then completion once the invalidation is accepted too. Under a maintenance repair the result is fixed as the
+ * candidate first, and only that repair's maintenance run ends the operation with it.
+ */
+async function finishWithObligations(
+  handle: OperationHandle,
+  context: DispatchContext,
+  invalidation: Awaited<ReturnType<typeof runInvalidationObligation>>,
+): Promise<ResumeOutcome> {
+  const repairing = isRepairContext(context, handle.operation);
+  if (repairing) {
+    const prepared = await prepareRepairObligations(handle, context, { kind: 'applied' });
+    if (prepared !== 'prepared') return prepared === 'lease-lost' ? 'lease-lost' : 'pending';
+  }
   const audit = await runAuditObligation(handle, context);
   if (audit === 'lease-lost') return 'lease-lost';
   if (audit !== 'done' || invalidation !== 'done') return 'pending';
-  const done = await completeAuthorizationOperation(crowi, handle.id, handle.token, { kind: 'applied' });
+  if (repairing) {
+    const repaired = await completeRepairedOperation(handle, context.repair as RepairDispatch);
+    if (repaired === 'lease-lost') return 'lease-lost';
+    return repaired === 'succeeded' ? 'completed' : 'pending';
+  }
+  const done = await completeAuthorizationOperation(handle.crowi, handle.id, handle.token, { kind: 'applied' });
   if (done === 'lease-lost') return 'lease-lost';
   return done === 'succeeded' ? 'completed' : 'pending';
 }
+
+/** An operation a repair holds is driven only by its maintenance run; one whose region a repair adopted away, by nothing. */
+const ownerMayRun = (operation: AuthorizationOperationDocument, context: DispatchContext | undefined): boolean => {
+  const progress = readOperationProgress(operation);
+  if (progress.repairRegionAdoptedAway === true) return false;
+  return readRepairCorrelation(operation) === null || isRepairContext(context, operation);
+};
 
 type BarrierStep = 'applied' | 'pending' | 'lease-lost';
 
@@ -739,6 +773,7 @@ export function createVisibilityResumer(options: { ports?: AuthorizationOperatio
     },
     async resume(crowi, operation, token, context) {
       if (operation.command !== VISIBILITY) return shared.resume(crowi, operation, token, context);
+      if (!ownerMayRun(operation, context)) return 'pending';
       const outcome = await executeVisibility(crowi, operation, token, context ?? dispatchContextOf(options.ports ?? createDefaultAuthorizationPorts()), null);
       return outcome === 'before-start-busy' ? 'failed' : outcome;
     },
@@ -1198,12 +1233,7 @@ async function retireSupersededClaim(
 async function finishClaimObligations(handle: OperationHandle, context: DispatchContext): Promise<ResumeOutcome> {
   const invalidation = await runInvalidationObligation(handle, context);
   if (invalidation === 'lease-lost') return 'lease-lost';
-  const audit = await runAuditObligation(handle, context);
-  if (audit === 'lease-lost') return 'lease-lost';
-  if (audit !== 'done' || invalidation !== 'done') return 'pending';
-  const done = await completeAuthorizationOperation(handle.crowi, handle.id, handle.token, { kind: 'applied' });
-  if (done === 'lease-lost') return 'lease-lost';
-  return done === 'succeeded' ? 'completed' : 'pending';
+  return finishWithObligations(handle, context, invalidation);
 }
 
 async function runClaimRemove(
@@ -1234,11 +1264,33 @@ async function runClaimRemove(
   return snapshot ? { kind: 'applied', page: await responsePageOf(crowi, snapshot), granted: false } : { kind: 'not-found' };
 }
 
+/**
+ * D-9: what closing a link claim as unproven converges, without deciding whether its Page write landed. A reservation
+ * it still holds on the actor is discarded (never promoted), and the actor's relation rows follow the current
+ * canonical state. Nothing on the Page is written.
+ */
+export async function convergeClosedClaimOperation(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<'done' | 'not-claim'> {
+  const intent = readClaimIntent(operation);
+  if (!intent) return 'not-claim';
+  const held = readOperationProgress(operation).reservation;
+  const reservationId = held && isObjectId(held.reservationId) ? held.reservationId : held ? new Types.ObjectId(held.reservationId) : intent.reservationId;
+  const slot = { userId: intent.actorId, pageId: intent.pageId, reservationId, sourceGeneration: intent.sourceGeneration };
+  for (let attempt = 1; attempt <= STEP_ATTEMPTS; attempt++) {
+    const standing = await readPageLinkClaimSlotPrimary(crowi, { userId: intent.actorId, pageId: intent.pageId });
+    if (!standing.reservation || !standing.reservation.reservationId.equals(reservationId)) break;
+    const discarded = await discardPageLinkClaimSlot(crowi, { ...slot, expectedGeneration: standing.generation });
+    if (discarded.kind !== 'stale') break;
+  }
+  await reconcileActorRelations(crowi, intent.actorId);
+  return 'done';
+}
+
 /** The `claim-change` resumer the dispatcher and the sweep share: it continues an accepted claim from its progress. */
 export function createClaimChangeResumer(options: { ports?: AuthorizationOperationPorts } = {}): AuthorizationOperationResumer {
   return {
     inspectDurableIntentEvidence: claimEvidenceInspector,
     async resume(crowi, operation, token, context) {
+      if (!ownerMayRun(operation, context)) return 'pending';
       return executeClaim(crowi, operation, token, context ?? dispatchContextOf(options.ports ?? createDefaultAuthorizationPorts()), null);
     },
   };

@@ -19,7 +19,7 @@ import {
 } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
 import * as bootstrapModule from './access-policy-bootstrap';
-import { createSnapshot, MAX_BINDINGS_PER_POLICY, validatePageAccessBindings } from './policy-bindings';
+import { createSnapshot, MAX_BINDINGS_PER_POLICY, validatePageAccessBindings, validateRecoveryManagerAddition } from './policy-bindings';
 
 const everyoneId = async (): Promise<Types.ObjectId> => (await collectionOf('roles').findOne({ normalizedName: 'everyone' }))?._id as Types.ObjectId;
 
@@ -544,6 +544,50 @@ describe('policy bindings', () => {
       expect(await createSnapshot(crowi, { ...input, bindings: differentBindings.bindings, confirmation: { destructive: false } })).toEqual({
         kind: 'conflict',
         reason: 'different-digest',
+      });
+    });
+  });
+
+  describe('repair限定producerは履歴bindingを保持、新規inactiveを拒否、通常validatorは全inactiveを従来どおり拒否、leaf 8 P-4のlinkClaimant制限維持', () => {
+    it('keeps the verified predecessor bindings of inactive principals while only the selected principal must be active', async () => {
+      const manager = await makeUser(crowi);
+      const reader = await makeUser(crowi);
+      const fresh = await makeUser(crowi);
+      const head = await publishPolicy(crowi, [
+        binding('user', manager._id, 'manage'),
+        binding('user', reader._id, 'read'),
+        binding('linkClaimant', '*', 'read'),
+      ]);
+      // The manager and the reader are suspended since the snapshot was published.
+      await collectionOf('users').updateMany({ _id: { $in: [manager._id, reader._id] } }, { $set: { status: 4 } });
+
+      // The ordinary producer refuses every inactive principal, as before.
+      const ordinary = await validatePageAccessBindings(crowi, [binding('user', manager._id, 'manage'), binding('user', fresh._id, 'manage')]);
+      expect(ordinary).toMatchObject({ kind: 'invalid', errors: [{ index: 0, code: 'inactive-principal' }] });
+
+      // The repair producer keeps them as verified history and adds the active one.
+      const repaired = await validateRecoveryManagerAddition(crowi, { policyId: head._id, principalType: 'user', principalId: fresh._id });
+      if (repaired.kind !== 'ok') throw new Error(`expected ok, got ${repaired.kind}`);
+      expect(repaired.bindings.map((b) => `${b.principalType}:${b.principalId}:${b.level}`).sort()).toEqual(
+        [`user:${hexOf(manager._id)}:manage`, `user:${hexOf(reader._id)}:read`, 'linkClaimant:*:read', `user:${hexOf(fresh._id)}:manage`].sort(),
+      );
+      // A suspended principal is never the one it adds.
+      expect(await validateRecoveryManagerAddition(crowi, { policyId: head._id, principalType: 'user', principalId: manager._id })).toEqual({
+        kind: 'inactive-principal',
+      });
+      // The expected head is pinned when given.
+      expect(
+        await validateRecoveryManagerAddition(crowi, {
+          policyId: head._id,
+          expectedRevision: hexOf(newId()) as LowercaseObjectIdHex,
+          principalType: 'user',
+          principalId: fresh._id,
+        }),
+      ).toEqual({ kind: 'stale' });
+      // The link-claimant cap still holds for every ordinary producer.
+      expect(await validatePageAccessBindings(crowi, [binding('linkClaimant', '*', 'manage'), binding('user', fresh._id, 'manage')])).toMatchObject({
+        kind: 'invalid',
+        errors: [{ index: 0, code: 'link-claimant-manage-not-allowed' }],
       });
     });
   });

@@ -28,6 +28,7 @@ const AUTHORIZATION_AUDIT_KINDS = [
   'external-key.set',
   'external-key.unset',
   'root-policy.replace',
+  'recovery.repair',
 ] as const;
 
 export type AuthorizationAuditKind = (typeof AUTHORIZATION_AUDIT_KINDS)[number];
@@ -37,8 +38,14 @@ interface AuditTarget {
   roleId?: Types.ObjectId;
   userId?: Types.ObjectId;
   policyId?: Types.ObjectId;
+  pageId?: Types.ObjectId;
+  operationId?: Types.ObjectId;
   provider?: string;
 }
+
+type TargetIdKey = 'roleId' | 'userId' | 'policyId' | 'pageId' | 'operationId';
+const TARGET_ID_KEYS: readonly TargetIdKey[] = ['roleId', 'userId', 'policyId', 'pageId', 'operationId'];
+type AuditTargetInput = Partial<Record<TargetIdKey, Types.ObjectId>> & { provider?: string };
 
 interface AuditFields {
   at: Date;
@@ -61,6 +68,8 @@ const auditSchema = new Schema<AuditFields>(
       roleId: { type: Schema.Types.ObjectId },
       userId: { type: Schema.Types.ObjectId },
       policyId: { type: Schema.Types.ObjectId },
+      pageId: { type: Schema.Types.ObjectId },
+      operationId: { type: Schema.Types.ObjectId },
       provider: { type: String },
     },
     operationId: { type: String, required: true },
@@ -94,7 +103,7 @@ export type AuthorizationAuditEventEntry = Readonly<{
   at: Date;
   actorId: Types.ObjectId;
   kind: AuthorizationAuditKind;
-  target: Readonly<{ roleId?: Types.ObjectId; userId?: Types.ObjectId; policyId?: Types.ObjectId; provider?: string }>;
+  target: Readonly<AuditTargetInput>;
   operationId: string;
   outcome: AuthorizationAuditOutcome;
   detail: string | null;
@@ -105,7 +114,7 @@ export interface AppendAuthorizationAuditEventInput {
   at: Date;
   actorId: Types.ObjectId;
   kind: AuthorizationAuditKind;
-  target: { roleId?: Types.ObjectId; userId?: Types.ObjectId; policyId?: Types.ObjectId; provider?: string };
+  target: AuditTargetInput;
   outcome: AuthorizationAuditOutcome;
   detail?: string;
 }
@@ -129,7 +138,7 @@ function validateAppend(entry: AppendAuthorizationAuditEventInput): void {
     if (value === undefined) continue;
     if (key === 'provider') {
       if (typeof value !== 'string') reject('target');
-    } else if (!['roleId', 'userId', 'policyId'].includes(key) || !isObjectId(value)) {
+    } else if (!(TARGET_ID_KEYS as readonly string[]).includes(key) || !isObjectId(value)) {
       reject('target');
     }
   }
@@ -142,7 +151,7 @@ function validateAppend(entry: AppendAuthorizationAuditEventInput): void {
 export async function appendAuthorizationAuditEvent(crowi: Crowi, entry: AppendAuthorizationAuditEventInput): Promise<'appended' | 'existing'> {
   validateAppend(entry);
   const target: Record<string, unknown> = {};
-  for (const key of ['roleId', 'userId', 'policyId', 'provider'] as const) {
+  for (const key of [...TARGET_ID_KEYS, 'provider'] as const) {
     if (entry.target[key] !== undefined) target[key] = entry.target[key];
   }
   return guarded(MODULE, async () => {
@@ -212,10 +221,11 @@ export function decodeAuthorizationAuditCursor(raw: string, roleId: string | nul
 }
 
 const toEntry = (row: AuditRow): AuthorizationAuditEventEntry => {
-  const target: { roleId?: Types.ObjectId; userId?: Types.ObjectId; policyId?: Types.ObjectId; provider?: string } = {};
-  if (isObjectId(row.target?.roleId)) target.roleId = row.target.roleId;
-  if (isObjectId(row.target?.userId)) target.userId = row.target.userId;
-  if (isObjectId(row.target?.policyId)) target.policyId = row.target.policyId;
+  const target: AuditTargetInput = {};
+  for (const key of TARGET_ID_KEYS) {
+    const value = row.target?.[key];
+    if (isObjectId(value)) target[key] = value;
+  }
   if (typeof row.target?.provider === 'string') target.provider = row.target.provider;
   return Object.freeze({
     id: row._id,
@@ -262,5 +272,17 @@ export async function readAuthorizationAuditEvents(
     const last = page[page.length - 1];
     const next = rows.length > limit && last ? { v: 1 as const, roleId: roleHex, after: { at: last.at.toISOString(), id: last._id.toHexString() } } : null;
     return Object.freeze({ items: Object.freeze(page.map(toEntry)), next });
+  });
+}
+
+/**
+ * The audit row an operation id names, from the primary, or `null`. The operation id is the row's unique identity,
+ * so a repair compares what it would append with what is already there before it reports an obligation done.
+ */
+export async function readAuthorizationAuditEventByOperationId(crowi: Crowi, operationId: string): Promise<AuthorizationAuditEventEntry | null> {
+  if (typeof operationId !== 'string' || !OPERATION_ID.test(operationId)) throw new AuthorizationModelValidationError(MODULE, 'operationId');
+  return guarded(MODULE, async () => {
+    const row = await compileAuthorizationAuditEvent(crowi).findOne({ operationId }).read('primary').lean<AuditRow | null>().exec();
+    return row ? toEntry(row) : null;
   });
 }

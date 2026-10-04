@@ -78,6 +78,21 @@ const intentOf = (kind: PageTransitionKind, pageIds: readonly Types.ObjectId[]):
 
 const contextOf = (ports: AuthorizationOperationPorts): DispatchContext => ({ ports, portNotRegistered: () => undefined });
 
+/** A finished operation as the primary would return it: a success, or a failure that applied nothing. */
+const finishedAs = (id: Types.ObjectId, state: 'succeeded' | 'failed') => ({
+  _id: id,
+  state,
+  result: state === 'succeeded' ? { kind: 'applied' } : { kind: 'failed', failure: { kind: 'conflict', code: 'marker-contention' } },
+  progress: { firstDurableStep: state === 'succeeded' },
+});
+
+/** The finished operation a terminal repair is judged on, read back from the primary. */
+const finishedOperation = async (id: Types.ObjectId) => {
+  const row = await readAuthorizationOperationPrimary(crowi, id);
+  if (!row) throw new Error('setup: the operation must exist');
+  return row;
+};
+
 /** Expire the holder's lease and take the operation over as a new holder. */
 async function reclaim(id: Types.ObjectId) {
   await expireLease(operations(), id);
@@ -239,7 +254,7 @@ describe('page transition', () => {
           const evidence = await evaluator.loadRawPageVersionEvidence(crowi, repaired);
           if (!evidence) throw new Error('setup: the Page must be readable');
           const result = await repairTerminalPageTransition(crowi, {
-            operationId: finishedId,
+            operation: finishedAs(finishedId, applied ? 'succeeded' : 'failed'),
             intent: { ...intent, region: { kind: 'pages', pageIds: [hexOf(repaired)] } },
             evidence,
             ports: createRecordingPorts().ports,
@@ -653,7 +668,7 @@ describe('page transition', () => {
       if (!evidence) throw new Error('missing');
       expect(
         await repairTerminalPageTransition(crowi, {
-          operationId: lateOp.begun.operation._id,
+          operation: await finishedOperation(lateOp.begun.operation._id),
           intent: intentOf('pointer', [leftover]),
           evidence,
           ports: fake.ports,
@@ -697,7 +712,12 @@ describe('page transition', () => {
       if (!evidence) throw new Error('missing');
       const before = await pages().findOne({ _id: pageId });
       expect(
-        await repairTerminalPageTransition(crowi, { operationId: begun.operation._id, intent: intentOf('pointer', [pageId]), evidence, ports: unavailable }),
+        await repairTerminalPageTransition(crowi, {
+          operation: finishedAs(begun.operation._id, 'succeeded'),
+          intent: intentOf('pointer', [pageId]),
+          evidence,
+          ports: unavailable,
+        }),
       ).toEqual({
         kind: 'recovery-required',
         code: 'pointer-final-unavailable',
@@ -763,8 +783,12 @@ describe('page transition', () => {
         accessGeneration: 1,
         accessPolicyTransition: { operationId: begun.operation._id, kind: 'pointer', fence: built.fence, sourceDigestInputs: built.sourceDigestInputs },
       });
-      // The producer that created the Page died, and the operation finished without ever applying to it.
-      await terminalize(crowi, { id: begun.operation._id, token: begun.token, result: { kind: 'applied' } });
+      // The producer that created the Page died, and the operation failed without ever applying to it.
+      await terminalize(crowi, {
+        id: begun.operation._id,
+        token: begun.token,
+        result: { kind: 'failed', failure: { kind: 'conflict', code: 'marker-contention' } },
+      });
 
       const dispatcher = createAuthorizationOperationDispatcher(crowi, { resumers: { 'page-transition': createPageTransitionResumer() } });
       const report = await sweepAuthorizationOperations(crowi, dispatcher);
@@ -1082,20 +1106,28 @@ describe('page transition', () => {
     it('clears a late marker as never applied or as applied at the registered fake resolver final while the default unavailable resolver leaves recovery required and visibility verification stays in phase two', async () => {
       const fake = fakePointer();
       const unavailable: AuthorizationOperationPorts = { ...fake.ports, pointerFinalResolver: createDefaultAuthorizationPorts().pointerFinalResolver };
-      const [untouched, applied] = await seedSorted(2);
+      const [untouched, applied, failedUntouched] = await seedSorted(3);
       const lateOp = await transitionOp('pointer', [untouched, applied]);
       for (const id of [untouched, applied]) await setMarker(lateOp.begun.operation._id, id);
       const path = (await pages().findOne({ _id: applied }))?.path as string;
       await pages().updateOne({ _id: applied }, { $set: fake.finalFor(path) });
       // The operation finished; these markers landed after it (late).
       await terminalize(crowi, { id: lateOp.begun.operation._id, token: lateOp.begun.token, result: { kind: 'applied' } });
+      // Another operation failed before applying anything; its marker landed late too.
+      const failedOp = await transitionOp('pointer', [failedUntouched]);
+      await setMarker(failedOp.begun.operation._id, failedUntouched);
+      await terminalize(crowi, {
+        id: failedOp.begun.operation._id,
+        token: failedOp.begun.token,
+        result: { kind: 'failed', failure: { kind: 'conflict', code: 'marker-contention' } },
+      });
 
-      const repair = async (id: Types.ObjectId, ports: AuthorizationOperationPorts) => {
+      const repair = async (id: Types.ObjectId, ports: AuthorizationOperationPorts, operationId = lateOp.begun.operation._id) => {
         const evidence = await evaluator.loadRawPageVersionEvidence(crowi, id);
         if (!evidence) throw new Error('missing');
         return repairTerminalPageTransition(crowi, {
-          operationId: lateOp.begun.operation._id,
-          intent: intentOf('pointer', [untouched, applied]),
+          operation: await finishedOperation(operationId),
+          intent: intentOf('pointer', operationId === lateOp.begun.operation._id ? [untouched, applied] : [failedUntouched]),
           evidence,
           ports,
         });
@@ -1104,9 +1136,14 @@ describe('page transition', () => {
       // The default resolver cannot say what the applied Page should hold, so it stays recovery-required...
       expect(await repair(applied, unavailable)).toEqual({ kind: 'recovery-required', code: 'pointer-final-unavailable' });
       expect((await pages().findOne({ _id: applied }))?.accessPolicyTransition).toBeTruthy();
-      // ...while the untouched Page needs no resolver at all: it never applied.
-      expect(await repair(untouched, unavailable)).toEqual({ kind: 'cleared', mode: 'never-applied' });
-      expect(await pages().findOne({ _id: untouched })).toMatchObject({ accessPolicyTransition: null, accessGeneration: 3 });
+      // ...a succeeded operation's Page still at its source proves nothing about never applying: without a final it
+      // cannot be judged, and with one it is neither, so it stays either way...
+      expect(await repair(untouched, unavailable)).toEqual({ kind: 'recovery-required', code: 'pointer-final-unavailable' });
+      expect(await repair(untouched, fake.ports)).toEqual({ kind: 'marker-of-terminal-operation' });
+      expect((await pages().findOne({ _id: untouched }))?.accessPolicyTransition).toBeTruthy();
+      // ...while a failed operation's untouched Page needs no resolver at all: it never applied.
+      expect(await repair(failedUntouched, unavailable, failedOp.begun.operation._id)).toEqual({ kind: 'cleared', mode: 'never-applied' });
+      expect(await pages().findOne({ _id: failedUntouched })).toMatchObject({ accessPolicyTransition: null, accessGeneration: 3 });
       // With the registered resolver the applied Page is released at its final.
       expect(await repair(applied, fake.ports)).toEqual({ kind: 'cleared', mode: 'applied' });
       expect(await pages().findOne({ _id: applied })).toMatchObject({ accessPolicyTransition: null, accessGeneration: 3 });
@@ -1520,7 +1557,12 @@ describe('page transition', () => {
 
       const fake = fakePointer();
       expect(
-        await repairTerminalPageTransition(crowi, { operationId: a.begun.operation._id, intent: intentOf('pointer', [pageId]), evidence, ports: fake.ports }),
+        await repairTerminalPageTransition(crowi, {
+          operation: await finishedOperation(a.begun.operation._id),
+          intent: intentOf('pointer', [pageId]),
+          evidence,
+          ports: fake.ports,
+        }),
       ).toEqual({
         kind: 'not-marked',
       });

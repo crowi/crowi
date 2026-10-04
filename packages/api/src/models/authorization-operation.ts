@@ -176,18 +176,41 @@ export type AuthorizationOperationResult = { kind: string; failure?: { kind: 'in
   unknown
 >;
 
+/**
+ * The recovery repair a child operation is begun under. It is stored in the inserted row's progress together with
+ * `firstDurableStep`, so the row is isolated from every ordinary resumer before its first lease is ever stamped.
+ */
+export type RepairCorrelation = { repairOperationId: Types.ObjectId; repairMode: 'maintenance' };
+
 export type BeginAuthorizationOperationInput = Pick<
   AuthorizationOperationDocument,
   'kind' | 'actorKey' | 'command' | 'idempotencyKey' | 'requestFingerprint' | 'intent'
 > & {
   owner: LeaseOwnerIdentity;
+  repairCorrelation?: RepairCorrelation;
 };
 
 export type BeginAuthorizationOperationRowResult =
   | { kind: 'created'; id: Types.ObjectId; token: string }
   | { kind: 'replay'; id: Types.ObjectId; state: 'succeeded' | 'failed'; result: AuthorizationOperationResult }
   | { kind: 'busy'; id: Types.ObjectId }
-  | { kind: 'idempotency-conflict' };
+  | { kind: 'idempotency-conflict' }
+  /** The row exists under this identity but names no repair, or another one: a correlation is never added afterwards. */
+  | { kind: 'correlation-conflict' };
+
+const progressRecord = (progress: unknown): Record<string, unknown> =>
+  typeof progress === 'object' && progress !== null && !Array.isArray(progress) ? (progress as Record<string, unknown>) : {};
+
+/** The repair a stored operation is correlated with, when its progress names a well-formed one. */
+export function readRepairCorrelation(operation: Pick<AuthorizationOperationDocument, 'progress'>): RepairCorrelation | null {
+  const progress = progressRecord(operation.progress);
+  return isObjectId(progress.repairOperationId) && progress.repairMode === 'maintenance'
+    ? { repairOperationId: progress.repairOperationId as Types.ObjectId, repairMode: 'maintenance' }
+    : null;
+}
+
+const sameCorrelation = (stored: RepairCorrelation | null, wanted: RepairCorrelation): boolean =>
+  stored !== null && stored.repairOperationId.equals(wanted.repairOperationId);
 
 const newLeaseToken = (): string => randomBytes(16).toString('hex');
 
@@ -229,7 +252,9 @@ export async function beginAuthorizationOperationRow(crowi: Crowi, input: BeginA
               ...identity,
               requestFingerprint: input.requestFingerprint,
               intent: input.intent,
-              progress: { firstDurableStep: false },
+              progress: input.repairCorrelation
+                ? { firstDurableStep: false, repairOperationId: input.repairCorrelation.repairOperationId, repairMode: 'maintenance' }
+                : { firstDurableStep: false },
               result: null,
               // Expired sentinel: the real expiry is stamped from the database clock right below, so the
               // application clock never decides when this lease lapses.
@@ -256,6 +281,10 @@ export async function beginAuthorizationOperationRow(crowi: Crowi, input: BeginA
       const winner = await collection.findOne(identity, { readPreference: 'primary' });
       if (winner) {
         if (winner.requestFingerprint !== input.requestFingerprint) return { kind: 'idempotency-conflict' as const };
+        // A repair's child must find its own correlation on the row it names; an ordinary resend of a row a repair
+        // claimed since is answered by the state below (busy), never refused here.
+        if (input.repairCorrelation && !sameCorrelation(readRepairCorrelation(winner as AuthorizationOperationDocument), input.repairCorrelation))
+          return { kind: 'correlation-conflict' as const };
         if (winner.state === 'pending') return { kind: 'busy' as const, id: winner._id as Types.ObjectId };
         return {
           kind: 'replay' as const,
@@ -290,8 +319,9 @@ export async function reclaimExpiredLease(
 ): Promise<{ kind: 'reclaimed'; token: string; owner: LeaseOwnerIdentity } | { kind: 'busy' }> {
   return guarded(MODULE, async () => {
     const token = newLeaseToken();
+    // An operation a recovery repair holds is never reclaimed here: only that repair's maintenance claim takes it.
     const result = await compileAuthorizationOperation(crowi).collection.updateOne(
-      { _id: input.id, state: 'pending', $expr: { $lte: ['$lease.until', '$$NOW'] } },
+      { _id: input.id, state: 'pending', 'progress.repairOperationId': null, $expr: { $lte: ['$lease.until', '$$NOW'] } },
       [{ $set: { lease: { owner: { $literal: input.owner }, token: { $literal: token }, until: leaseUntilFromNow }, updatedAt: '$$NOW' } }],
     );
     return result.matchedCount === 1 ? { kind: 'reclaimed' as const, token, owner: input.owner } : { kind: 'busy' as const };
@@ -302,19 +332,42 @@ export async function recordProgress(crowi: Crowi, input: { id: Types.ObjectId; 
   const violation = validateEnvelopeField(input.progress);
   if (violation) throw new AuthorizationModelValidationError(MODULE, violation);
   return guarded(MODULE, async () => {
-    const result = await compileAuthorizationOperation(crowi).collection.updateOne(tokenFence(input.id, input.token), {
-      $set: { progress: input.progress, updatedAt: new Date() },
-    });
+    const result = await compileAuthorizationOperation(crowi).collection.updateOne(tokenFence(input.id, input.token), [
+      { $set: { progress: { $mergeObjects: [{ $literal: input.progress }, PRESERVED_PROGRESS] }, updatedAt: '$$NOW' } },
+    ]);
     return result.matchedCount === 1 ? 'recorded' : 'lease-lost';
   });
 }
+
+/**
+ * What a progress write can never drop, whatever the writer read before: the repair correlation (moved only by a
+ * repair claim), the region-adopted latch, and an obligation candidate once it was stored.
+ */
+const PRESERVED_PROGRESS = {
+  $mergeObjects: [
+    {
+      $cond: [
+        { $eq: [{ $type: '$progress.repairOperationId' }, 'objectId'] },
+        { repairOperationId: '$progress.repairOperationId', repairMode: '$progress.repairMode' },
+        {},
+      ],
+    },
+    { $cond: [{ $eq: ['$progress.repairRegionAdoptedAway', true] }, { repairRegionAdoptedAway: true }, {}] },
+    {
+      $cond: [{ $eq: [{ $type: '$progress.repairObligationCandidate' }, 'object'] }, { repairObligationCandidate: '$progress.repairObligationCandidate' }, {}],
+    },
+  ],
+};
 
 /**
  * Finish an operation. The result's discriminant picks the state: `kind: 'failed'` is `failed` and must
  * carry `failure`; anything else is `succeeded` and must not. State, result, `finishedAt` and the cleared
  * lease are written together, and only by the current, unexpired token holder.
  */
-export async function terminalize(crowi: Crowi, input: { id: Types.ObjectId; token: string; result: unknown }): Promise<'terminalized' | 'lease-lost'> {
+export async function terminalize(
+  crowi: Crowi,
+  input: { id: Types.ObjectId; token: string; result: unknown },
+): Promise<'terminalized' | 'lease-lost' | 'adopted-away'> {
   const violation = validateEnvelopeField(input.result);
   if (violation) throw new AuthorizationModelValidationError(MODULE, violation);
   const result = input.result as Record<string, unknown>;
@@ -331,10 +384,15 @@ export async function terminalize(crowi: Crowi, input: { id: Types.ObjectId; tok
 
   return guarded(MODULE, async () => {
     const now = new Date();
-    const write = await compileAuthorizationOperation(crowi).collection.updateOne(tokenFence(input.id, input.token), {
+    // A region a repair adopted away was never this operation's own application: it can only end failed.
+    const filter = failed ? tokenFence(input.id, input.token) : { ...tokenFence(input.id, input.token), 'progress.repairRegionAdoptedAway': { $ne: true } };
+    const write = await compileAuthorizationOperation(crowi).collection.updateOne(filter, {
       $set: { state: failed ? 'failed' : 'succeeded', result, finishedAt: now, lease: null, updatedAt: now },
     });
-    return write.matchedCount === 1 ? 'terminalized' : 'lease-lost';
+    if (write.matchedCount === 1) return 'terminalized';
+    if (failed) return 'lease-lost';
+    const row = await compileAuthorizationOperation(crowi).collection.findOne({ _id: input.id }, { readPreference: 'primary', projection: { progress: 1 } });
+    return progressRecord(row?.progress).repairRegionAdoptedAway === true ? 'adopted-away' : 'lease-lost';
   });
 }
 
@@ -492,5 +550,170 @@ export async function scanRecoveryRequiredOperations(
     const items = rows.slice(0, limit);
     const next = rows.length > limit ? items[items.length - 1]._id : null;
     return { items: Object.freeze(items), next };
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Recovery repair claims (RFC-0026 §9)
+// ---------------------------------------------------------------------------------------------
+
+declare const recoveryMaintenanceBrand: unique symbol;
+/**
+ * Proof that the caller is the stopped-maintenance CLI entry: every API replica, worker and other writer was stopped
+ * and the operator confirmed it on this invocation. Only `recovery-repair-maintenance.ts` mints one (the boundary
+ * test pins that), and nothing built from an HTTP request or a stored operation can.
+ */
+export type RecoveryMaintenanceCapability = { readonly [recoveryMaintenanceBrand]: true };
+
+const capabilities = new WeakSet<object>();
+
+export function mintRecoveryMaintenanceCapability(): RecoveryMaintenanceCapability {
+  const capability = Object.freeze({}) as RecoveryMaintenanceCapability;
+  capabilities.add(capability);
+  return capability;
+}
+
+export const isRecoveryMaintenanceCapability = (value: unknown): value is RecoveryMaintenanceCapability =>
+  typeof value === 'object' && value !== null && capabilities.has(value);
+
+export type RepairClaimResult =
+  | { kind: 'claimed'; token: string; operation: AuthorizationOperationDocument }
+  | { kind: 'terminal'; operation: AuthorizationOperationDocument }
+  | { kind: 'missing' }
+  /** A live lease: wait for it to expire. */
+  | { kind: 'busy'; until: Date | null }
+  /** Another repair holds it. */
+  | { kind: 'conflict' };
+
+const isUsableLease = (lease: unknown): boolean => {
+  const record = progressRecord(lease);
+  return record.until instanceof Date && !Number.isNaN(record.until.getTime()) && typeof record.token === 'string';
+};
+
+/**
+ * D-4: take a pending operation for a recovery repair. One update stamps a fresh token and a database-clock lease,
+ * stores the repair correlation and clears the recovery flag, and only over an expired lease whose correlation is
+ * absent or already this repair (or, for a handover, exactly the parked repair named in `replaceRepairOperationId`).
+ * A row whose stored lease is missing or unreadable is claimed by its own branch, pinned to the correlation observed.
+ */
+export async function claimOperationForRepair(
+  crowi: Crowi,
+  input: {
+    id: Types.ObjectId;
+    repairOperationId: Types.ObjectId;
+    owner: LeaseOwnerIdentity;
+    capability: RecoveryMaintenanceCapability;
+    replaceRepairOperationId?: Types.ObjectId;
+  },
+): Promise<RepairClaimResult> {
+  if (!isRecoveryMaintenanceCapability(input.capability)) throw new AuthorizationModelValidationError(MODULE, 'capability');
+  return guarded(MODULE, async () => {
+    const collection = compileAuthorizationOperation(crowi).collection;
+    const token = newLeaseToken();
+    // A handover names the parked repair it takes over; a resend of a handover whose answer was lost finds itself.
+    const correlated = input.replaceRepairOperationId
+      ? { $or: [{ 'progress.repairOperationId': input.replaceRepairOperationId }, { 'progress.repairOperationId': input.repairOperationId }] }
+      : { $or: [{ 'progress.repairOperationId': null }, { 'progress.repairOperationId': input.repairOperationId }] };
+    const update = [
+      {
+        $set: {
+          lease: { owner: { $literal: input.owner }, token: { $literal: token }, until: leaseUntilFromNow },
+          progress: {
+            $mergeObjects: [{ $ifNull: ['$progress', {}] }, { repairOperationId: { $literal: input.repairOperationId }, repairMode: 'maintenance' }],
+          },
+          updatedAt: '$$NOW',
+        },
+      },
+      { $unset: ['progress.recovery', 'progress.recoveryCode'] },
+    ];
+    const claimed = await collection.updateOne(
+      { _id: input.id, state: 'pending', ...correlated, 'lease.until': { $type: 'date' }, $expr: { $lte: ['$lease.until', '$$NOW'] } },
+      update,
+    );
+    let row = (await collection.findOne({ _id: input.id }, { readPreference: 'primary' })) as AuthorizationOperationDocument | null;
+    if (claimed.matchedCount === 1 && row && row.lease?.token === token) return { kind: 'claimed', token, operation: row };
+    if (!row) return { kind: 'missing' };
+    if (row.state !== 'pending') return { kind: 'terminal', operation: row };
+    const stored = readRepairCorrelation(row);
+    const expectedHolder = input.replaceRepairOperationId ?? input.repairOperationId;
+    if (stored && !stored.repairOperationId.equals(expectedHolder) && !stored.repairOperationId.equals(input.repairOperationId)) return { kind: 'conflict' };
+    if (!stored && input.replaceRepairOperationId) return { kind: 'conflict' };
+    if (isUsableLease(row.lease)) return { kind: 'busy', until: row.lease?.until ?? null };
+
+    // Native corruption: no usable lease at all. Pinned to the correlation just observed, so nothing that moved in
+    // between is taken over.
+    const observed = progressRecord(row.progress).repairOperationId;
+    const corrupt = await collection.updateOne(
+      {
+        _id: input.id,
+        state: 'pending',
+        'progress.repairOperationId': isObjectId(observed) ? observed : null,
+        $or: [{ lease: null }, { 'lease.until': { $not: { $type: 'date' } } }, { 'lease.token': { $not: { $type: 'string' } } }],
+      },
+      update,
+    );
+    row = (await collection.findOne({ _id: input.id }, { readPreference: 'primary' })) as AuthorizationOperationDocument | null;
+    if (corrupt.matchedCount === 1 && row && row.lease?.token === token) return { kind: 'claimed', token, operation: row };
+    return { kind: 'busy', until: row?.lease?.until ?? null };
+  });
+}
+
+/**
+ * D-3 / D-4: take an operation that a recovery repair drove through its whole domain and left with a fixed obligation
+ * candidate, only to finish its audit and invalidation. Pinned to the repair, to the candidate naming the same repair
+ * and to an expired lease; the correlation and the recovery flag are left as they are.
+ */
+export async function claimRepairObligations(
+  crowi: Crowi,
+  input: { id: Types.ObjectId; repairOperationId: Types.ObjectId; owner: LeaseOwnerIdentity },
+): Promise<{ kind: 'claimed'; token: string; operation: AuthorizationOperationDocument } | { kind: 'busy' } | { kind: 'not-claimable' }> {
+  return guarded(MODULE, async () => {
+    const collection = compileAuthorizationOperation(crowi).collection;
+    const token = newLeaseToken();
+    const claimed = await collection.updateOne(
+      {
+        _id: input.id,
+        state: 'pending',
+        'progress.repairOperationId': input.repairOperationId,
+        'progress.repairObligationCandidate.repairOperationId': input.repairOperationId.toHexString(),
+        $expr: { $lte: ['$lease.until', '$$NOW'] },
+      },
+      [{ $set: { lease: { owner: { $literal: input.owner }, token: { $literal: token }, until: leaseUntilFromNow }, updatedAt: '$$NOW' } }],
+    );
+    const row = (await collection.findOne({ _id: input.id }, { readPreference: 'primary' })) as AuthorizationOperationDocument | null;
+    if (claimed.matchedCount === 1 && row?.lease?.token === token) return { kind: 'claimed', token, operation: row };
+    if (row && row.state === 'pending' && isUsableLease(row.lease)) return { kind: 'busy' };
+    return { kind: 'not-claimable' };
+  });
+}
+
+/**
+ * D-8: the latch an adopting repair stores on the operation whose region it takes over, before any Page changes. Only
+ * the current token holder correlated with that repair can set it; it is never cleared afterwards.
+ */
+export async function latchRepairRegionAdoptedAway(
+  crowi: Crowi,
+  input: { id: Types.ObjectId; token: string; repairOperationId: Types.ObjectId },
+): Promise<'latched' | 'lease-lost'> {
+  return guarded(MODULE, async () => {
+    const write = await compileAuthorizationOperation(crowi).collection.updateOne(
+      { ...tokenFence(input.id, input.token), 'progress.repairOperationId': input.repairOperationId },
+      [{ $set: { 'progress.repairRegionAdoptedAway': true, 'progress.firstDurableStep': true, updatedAt: '$$NOW' } }],
+    );
+    return write.matchedCount === 1 ? 'latched' : 'lease-lost';
+  });
+}
+
+/** The pending operations a recovery repair is correlated with, from the primary in `_id` order (bounded). */
+export async function findRepairCorrelatedOperations(
+  crowi: Crowi,
+  input: { repairOperationId: Types.ObjectId; limit?: number },
+): Promise<readonly AuthorizationOperationDocument[]> {
+  const limit = resolveLimit(MODULE, input.limit, { fallback: RECOVERY_SCAN_LIMIT, max: RECOVERY_SCAN_MAX });
+  return guarded(MODULE, async () => {
+    const rows = await compileAuthorizationOperation(crowi)
+      .collection.find({ 'progress.repairOperationId': input.repairOperationId }, { readPreference: 'primary', sort: { _id: 1 }, limit })
+      .toArray();
+    return Object.freeze(rows as unknown as AuthorizationOperationDocument[]);
   });
 }
