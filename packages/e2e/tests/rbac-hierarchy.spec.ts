@@ -125,7 +125,7 @@ test.describe('page moves, trash and restore (RFC-0026 row 8b)', () => {
     const execute = userAPage.waitForResponse((response) => response.url().endsWith('/api/pages/rename'));
     await dialog.getByRole('button', { name: RENAME_SUBMIT }).click();
     const reviewed = await review;
-    expect(reviewed.status()).toBe(200);
+    expect(reviewed.status(), await reviewed.text()).toBe(200);
     const preview = (await reviewed.json()) as { mode: string; previewToken: string | null; canExecute: boolean };
     expect(preview).toMatchObject({ mode: 'legacy', previewToken: null, canExecute: true });
     expect((await execute).status()).toBe(200);
@@ -137,7 +137,7 @@ test.describe('page moves, trash and restore (RFC-0026 row 8b)', () => {
 
     const stub = await postJson(userAPage.context(), '/pages/move-preview', { page_id: pageId, new_path: from });
     // Moving back onto its own redirect is allowed: the redirect is replaceable by the person who left it.
-    expect(stub.status).toBe(200);
+    expect(stub.status, JSON.stringify(stub.body)).toBe(200);
   });
 
   test('a move to the trash and a restore are each reviewed and executed once', async ({ userAPage }) => {
