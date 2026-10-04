@@ -144,13 +144,13 @@ describe('page-visibility', () => {
           const readFilter = { $and: [{ marker: 'read-filter' }] };
           // The creator's own listing sees drafts and any grant; a foreign viewer is limited to PUBLIC rows. Both keep
           // the viewer's read filter on top.
-          expect(creatorPageListMatch(creator, { id: creator, readFilter })).toEqual({
+          expect(creatorPageListMatch(creator, { id: creator, readFilter, authority: 'legacy' })).toEqual({
             creator,
             redirectTo: null,
             $or: [{ status: null }, { status: 'published' }, { status: 'draft' }],
             $and: [readFilter],
           });
-          expect(creatorPageListMatch(creator, { id: viewer, readFilter })).toEqual({
+          expect(creatorPageListMatch(creator, { id: viewer, readFilter, authority: 'legacy' })).toEqual({
             creator,
             redirectTo: null,
             $or: [{ status: null }, { status: 'published' }],
@@ -249,5 +249,37 @@ describe('page-visibility', () => {
         });
       });
     });
+  });
+});
+
+// Case: AC-12 — the creator listing's legacy-only PUBLIC condition follows the viewer's authority.
+describe('legacy/compareの他人一覧だけPUBLIC追加、modelはgrant条件なし、本人draftを含み他人draft・trash/stubは除外', () => {
+  const creator = new Types.ObjectId();
+  const other = new Types.ObjectId();
+  const readFilter = { $and: [{ marker: 'read-filter' }] };
+
+  it('adds the PUBLIC condition only for a legacy viewer (legacy and compare alike) listing someone else', () => {
+    const legacyOther = visibility.creatorPageListMatch(creator, { id: other, readFilter, authority: 'legacy' });
+    expect(legacyOther.grant).toBe(1);
+    const legacyOwn = visibility.creatorPageListMatch(creator, { id: creator, readFilter, authority: 'legacy' });
+    expect(legacyOwn).not.toHaveProperty('grant');
+  });
+
+  it('leaves the model viewer to its read filter alone', () => {
+    for (const id of [creator, other]) {
+      const match = visibility.creatorPageListMatch(creator, { id, readFilter, authority: 'model' });
+      expect(match).not.toHaveProperty('grant');
+      expect(match.$and).toEqual([readFilter]);
+    }
+  });
+
+  it('keeps the creator, real-Page and status conditions in every authority: own drafts only, never the trash or a stub', () => {
+    for (const authority of ['legacy', 'model'] as const) {
+      const own = visibility.creatorPageListMatch(creator, { id: creator, readFilter, authority });
+      expect(own).toMatchObject({ creator, redirectTo: null, $or: [{ status: null }, { status: 'published' }, { status: 'draft' }] });
+      const foreign = visibility.creatorPageListMatch(creator, { id: other, readFilter, authority });
+      expect(foreign).toMatchObject({ creator, redirectTo: null, $or: [{ status: null }, { status: 'published' }] });
+      expect(JSON.stringify(foreign.$or)).not.toContain('deleted');
+    }
   });
 });

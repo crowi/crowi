@@ -152,7 +152,8 @@ describe('page authorization read adapter', () => {
 
     it('readViewer returns only id and one exact list-count filter', async () => {
       const viewer = await readViewer(crowi, actor._id);
-      expect(Object.keys(viewer).sort()).toEqual(['id', 'readFilter']);
+      expect(Object.keys(viewer).sort()).toEqual(['authority', 'id', 'readFilter']);
+      expect(viewer.authority).toBe('legacy');
       expect(viewer.id).toEqual(actor._id);
       const filter = viewer.readFilter as unknown as { $and: unknown[] };
       expect(Object.keys(filter)).toEqual(['$and']);
@@ -271,7 +272,8 @@ describe('page authorization read adapter', () => {
       const scans = queries.records.filter((r) => r.model === 'PageAccessPolicy' && JSON.stringify(r.filter).includes('headPrincipals'));
       expect(scans.length).toBeGreaterThanOrEqual(1);
       // The viewer is the exact legacy one under legacy authority.
-      expect(Object.keys(search.viewer).sort()).toEqual(['id', 'readFilter']);
+      expect(Object.keys(search.viewer).sort()).toEqual(['authority', 'id', 'readFilter']);
+      expect(search.authority).toBe('legacy');
       expect((search.viewer.readFilter as unknown as { $and: unknown[] }).$and).toHaveLength(4);
     });
 
@@ -876,5 +878,69 @@ describe('page authorization read adapter', () => {
       const read = fs.readFileSync(path.join(SRC, 'service/page-authorization-read.ts'), 'utf8');
       expect(read).not.toContain('readPolicyHeadsByPrincipals');
     });
+  });
+});
+
+describe('readViewer/readSearchViewerのlegacy/model/compareとmodel deniedの全branchでauthorityとfilter一致、shadow viewerと応答viewerを混同しない', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const compareModule = require('./page-access/cutover-compare') as typeof import('./page-access/cutover-compare');
+  const evaluatorModule = require('./page-authorization-evaluator') as typeof import('./page-authorization-evaluator');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const pages = () => collectionOf('pages');
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    setRequestAuthorityForTests(crowi, null);
+    await cutover.resetCutover(crowi);
+    await pages().deleteMany({ path: { $regex: '^/ac12-viewer' } });
+  });
+
+  it('issues every viewer with the authority of the filter it carries, in legacy, compare, model and a denied model', async () => {
+    const actor = await makeUser(crowi);
+    const legacyIds = await Promise.all([1, 4].map((grant) => insertRawPage({ path: `/ac12-viewer-${grant}-${hexOf(newId())}`, grant, creator: actor._id })));
+    const count = (filter: object) => pages().countDocuments({ $and: [filter, { _id: { $in: legacyIds } }] });
+
+    const legacyViewer = await cutover.withCutoverSnapshot(crowi, { mode: 'legacy' }, () => readViewer(crowi, actor._id));
+    expect(legacyViewer.authority).toBe('legacy');
+    const legacySearch = await cutover.withCutoverSnapshot(crowi, { mode: 'legacy' }, () => readSearchViewer(crowi, actor._id));
+    expect({ viewer: legacySearch.viewer.authority, request: legacySearch.authority, shadow: legacySearch.shadow }).toEqual({
+      viewer: 'legacy',
+      request: 'legacy',
+      shadow: undefined,
+    });
+
+    // Compare: the request keeps the legacy viewer and filter; the shadow carries the model one, never swapped in.
+    const reports = jest.spyOn(compareModule.COMPARE_REPORTER, 'report').mockImplementation(() => undefined);
+    const compared = await cutover.withCutoverSnapshot(crowi, { mode: 'compare' }, () => readViewer(crowi, actor._id));
+    expect(compared).toEqual(legacyViewer);
+    const comparedSearch = await cutover.withCutoverSnapshot(crowi, { mode: 'compare' }, () => readSearchViewer(crowi, actor._id));
+    expect(comparedSearch.authority).toBe('legacy');
+    expect(comparedSearch.viewer).toEqual(legacySearch.viewer);
+    expect(comparedSearch.shadow?.viewer.authority).toBe('model');
+    expect(comparedSearch.shadow?.viewer.readFilter).not.toEqual(comparedSearch.viewer.readFilter);
+    expect(await count(comparedSearch.viewer.readFilter)).toBe(await count(legacyViewer.readFilter));
+    reports.mockRestore();
+
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    const model = await readViewer(crowi, actor._id);
+    const modelSearch = await readSearchViewer(crowi, actor._id);
+    expect({ viewer: model.authority, search: modelSearch.viewer.authority, request: modelSearch.authority }).toEqual({
+      viewer: 'model',
+      search: 'model',
+      request: 'model',
+    });
+
+    // A denied model context still issues a model viewer, matching nothing.
+    jest.spyOn(evaluatorModule, 'resolveModelAccessContext').mockResolvedValue({ kind: 'denied' } as never);
+    const denied = await readViewer(crowi, actor._id);
+    const deniedSearch = await readSearchViewer(crowi, actor._id);
+    expect({ viewer: denied.authority, search: deniedSearch.viewer.authority, request: deniedSearch.authority }).toEqual({
+      viewer: 'model',
+      search: 'model',
+      request: 'model',
+    });
+    expect(await count(denied.readFilter)).toBe(0);
+    expect(await count(deniedSearch.viewer.readFilter)).toBe(0);
   });
 });

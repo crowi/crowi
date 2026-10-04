@@ -711,3 +711,105 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
     });
   });
 });
+
+describe('modelではgrant409、linkClaimant資格はpolicy、creator/admin単独非許可、READ/COMMENT/EDIT/MANAGE各面', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const helpers = require('src/test/page-write-helpers') as typeof import('src/test/page-write-helpers');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const PREFIX = '/ac14-model-surfaces/';
+  type Seeded = Awaited<ReturnType<typeof createTestUser>>;
+  let creator: Seeded;
+  let reader: Seeded;
+  let commenter: Seeded;
+  let editor: Seeded;
+  let manager: Seeded;
+  let admin: Seeded;
+  let stranger: Seeded;
+
+  beforeAll(async () => {
+    const seed = (name: string, extra: { admin?: boolean } = {}) =>
+      createTestUser({ name: `Ac14 ${name}`, username: `ac14Model${name}`, email: `ac14-model-${name.toLowerCase()}@example.com`, ...extra });
+    creator = await seed('Creator');
+    reader = await seed('Reader');
+    commenter = await seed('Commenter');
+    editor = await seed('Editor');
+    manager = await seed('Manager');
+    admin = await seed('Admin', { admin: true });
+    stranger = await seed('Stranger');
+  });
+
+  afterEach(async () => {
+    setRequestAuthorityForTests(crowi, null);
+    await cutover.resetCutover(crowi);
+    await helpers.resetArmsForTest();
+    await collectionOf('pages').deleteMany({ path: { $regex: `^${PREFIX}` } });
+    await collectionOf('userauthorizationstates').deleteMany({});
+    await resetNonRootPolicies();
+  });
+
+  /** A Page the creator made, under its own policy: the creator is in none of the bindings unless listed. */
+  const anchored = async (label: string, grant: number, bindings: Parameters<typeof publishPolicy>[1]) => {
+    const page = await hierarchy.readyPage(`${PREFIX}${label}`, creator.user, { grant });
+    const head = await publishPolicy(crowi, bindings, { kind: 'page', anchorPageId: page._id });
+    await collectionOf('pages').updateOne({ _id: page._id }, { $set: { effectiveAccessPolicyId: head._id, authorizationPath: page.path } });
+    return { id: String(page._id), revision: String(page.revision) };
+  };
+
+  // Every arm is on under the model authority, as the cutover requires.
+  const asModel = async <T>(fn: () => Promise<T>) => {
+    await helpers.enableArmsForTest('model-authority');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    return cutover.withCutoverSnapshot(crowi, { mode: 'model' }, fn);
+  };
+
+  it('answers each surface by the level the policy grants, never by being the creator or an administrator, and refuses the legacy grant API', async () => {
+    const page = await anchored('levels', 2, [
+      binding('user', reader.user._id, 'read'),
+      binding('user', commenter.user._id, 'comment'),
+      binding('user', editor.user._id, 'edit'),
+      binding('user', manager.user._id, 'manage'),
+    ]);
+    await asModel(async () => {
+      const readPage = (token: string) => request(app).get('/api/pages').query({ page_id: page.id }).set(authHeaders(token));
+      const comment = (token: string) =>
+        request(app).post('/api/comments').set(authHeaders(token)).send({ page_id: page.id, revision_id: page.revision, comment: 'c' });
+      const update = (token: string) =>
+        request(app)
+          .put('/api/pages')
+          .set(authHeaders(token))
+          .send({ page_id: page.id, revision_id: page.revision, body: `edited ${token.slice(-6)}` });
+      const policy = (token: string) => request(app).get(`/api/pages/${page.id}/access/policy`).set(authHeaders(token));
+
+      for (const user of [creator, admin, stranger]) {
+        expect([403, 404]).toContain((await readPage(user.accessToken)).status);
+      }
+      expect((await readPage(reader.accessToken)).status).toBe(200);
+      expect([403, 404]).toContain((await comment(reader.accessToken)).status);
+      expect([200, 201]).toContain((await comment(commenter.accessToken)).status);
+      expect([403, 404]).toContain((await update(commenter.accessToken)).status);
+      expect([403, 404]).toContain((await policy(editor.accessToken)).status);
+      expect((await policy(manager.accessToken)).status).toBe(200);
+      expect((await update(editor.accessToken)).status).toBe(200);
+
+      // The legacy grant API answers 409 to everyone, a manager included.
+      const grant = await request(app).put('/api/pages/grant').set(authHeaders(manager.accessToken)).send({ page_id: page.id, grant: 4 });
+      expect({ status: grant.status, code: grant.body.error?.code }).toEqual({ status: 409, code: 'AUTHORIZATION_FROZEN' });
+    });
+  });
+
+  it('lets a link holder claim only where the policy names link claimants, whatever the legacy grant says', async () => {
+    const open = await anchored('claim-open', 4, [binding('user', creator.user._id, 'manage'), binding('linkClaimant', '*', 'edit')]);
+    const closed = await anchored('claim-closed', 2, [binding('user', creator.user._id, 'manage')]);
+    await asModel(async () => {
+      const claim = (pageId: string) => request(app).post('/api/pages/link-access').set(authHeaders(stranger.accessToken)).send({ page_id: pageId });
+      const granted = await claim(open.id);
+      expect({ status: granted.status, granted: granted.body.granted }).toEqual({ status: 200, granted: true });
+      expect((await request(app).get('/api/pages').query({ page_id: open.id }).set(authHeaders(stranger.accessToken))).status).toBe(200);
+      const refused = await claim(closed.id);
+      expect(refused.status).not.toBe(200);
+      expect((await request(app).get('/api/pages').query({ page_id: closed.id }).set(authHeaders(stranger.accessToken))).status).not.toBe(200);
+    });
+  });
+});

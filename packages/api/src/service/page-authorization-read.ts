@@ -8,6 +8,7 @@ import type { PagePermissionLevel } from 'src/models/page-permission-level';
 import { buildReadEvidenceClause, type DecisionPageEvidence } from 'src/models/page-read-evidence';
 import { visiblePageGrantOr } from 'src/models/page-visibility';
 import { createLogger, type LogData } from 'src/util/logger';
+import { compareQueryAuthorization, isComparing } from './page-access/cutover-compare';
 import {
   AuthorizationUnavailableError,
   buildModelReadPredicate,
@@ -60,7 +61,12 @@ export function assertAuthorizationFragmentWithinBudget(fragment: object): void 
   if (measureAuthorizationFragmentBytes(fragment) > MAX_AUTHORIZATION_QUERY_BSON_BYTES) throw new AuthorizationQueryTooLargeError();
 }
 
-export type PageViewer = { id: Types.ObjectId; readFilter: QueryFilter<PageDocument> };
+/**
+ * The viewer a list, count or search runs under: whose filter it is, and which authority built it. `authority` is set
+ * by the producers below from the same resolution as `readFilter` and never from a request; a consumer that needs a
+ * legacy-only rule (the creator listing's PUBLIC condition) reads it here instead of guessing from a grant.
+ */
+export type PageViewer = { id: Types.ObjectId; readFilter: QueryFilter<PageDocument>; authority: 'legacy' | 'model' };
 
 export type PageSearchAuthorization = {
   allowedPolicyIds: string[];
@@ -68,7 +74,17 @@ export type PageSearchAuthorization = {
   modelState: 'ready' | 'unavailable';
 };
 
-export type PageSearchViewer = { viewer: PageViewer; authorization: PageSearchAuthorization };
+/**
+ * The viewer and the authorization sets a search request filters with, plus the authority they were resolved under.
+ * While the cutover compares, `shadow` carries the model viewer and sets of the same request for the report-only
+ * comparison; it never decides what the request returns.
+ */
+export type PageSearchViewer = {
+  viewer: PageViewer;
+  authorization: PageSearchAuthorization;
+  authority: 'legacy' | 'model';
+  shadow?: { viewer: PageViewer; authorization: PageSearchAuthorization };
+};
 
 const MATCH_NOTHING = { _id: { $in: [] } } as unknown as QueryFilter<PageDocument>;
 
@@ -184,19 +200,36 @@ async function modelViewer(
   const resolved = await resolveModelAccessContext(crowi, actorId, { kind: 'query' });
   if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
   if (resolved.kind === 'denied') {
-    return { viewer: { id: actorId, readFilter: MATCH_NOTHING }, authorization: { allowedPolicyIds: [], allowedClaims: [], modelState: 'ready' } };
+    return {
+      viewer: { id: actorId, readFilter: MATCH_NOTHING, authority: 'model' },
+      authorization: { allowedPolicyIds: [], allowedClaims: [], modelState: 'ready' },
+      authority: 'model',
+    };
   }
   const readFilter = buildModelReadPredicate(resolved.handle, level, { lifecycle, ...opts });
   assertAuthorizationFragmentWithinBudget(readFilter);
   const sets = collectModelAuthorizationSets(resolved.handle, level);
-  return { viewer: { id: actorId, readFilter }, authorization: { ...sets, modelState: 'ready' } };
+  return { viewer: { id: actorId, readFilter, authority: 'model' }, authorization: { ...sets, modelState: 'ready' }, authority: 'model' };
 }
 
 /** The viewer a list or count query runs under. Legacy builds it from the legacy grant rule without touching the database. */
 export async function readViewer(crowi: Crowi, actorId: Types.ObjectId, level: PagePermissionLevel = 'read', opts?: ReadViewerOptions): Promise<PageViewer> {
   const lifecycle = opts?.lifecycle ?? 'live';
   const entry = readEntryFor(level);
-  if (readRequestAuthority(crowi).mode === 'legacy') return { id: actorId, readFilter: legacyReadFilter(actorId, level, lifecycle, entry) };
+  if (readRequestAuthority(crowi).mode === 'legacy') {
+    const viewer: PageViewer = { id: actorId, readFilter: legacyReadFilter(actorId, level, lifecycle, entry), authority: 'legacy' };
+    // While the cutover compares, the same request's model filter is measured against this one and only reported.
+    if (isComparing(crowi)) {
+      await compareQueryAuthorization(crowi, {
+        actorId,
+        level,
+        lifecycle,
+        legacy: viewer,
+        model: () => modelViewer(crowi, actorId, level, lifecycle, entry).then((resolved) => resolved.viewer),
+      });
+    }
+    return viewer;
+  }
   return (await modelViewer(crowi, actorId, level, lifecycle, entry)).viewer;
 }
 
@@ -215,19 +248,24 @@ export async function readSearchViewer(
   const lifecycle = opts?.lifecycle ?? 'live';
   if (readRequestAuthority(crowi).mode === 'model') return modelViewer(crowi, actorId, level, lifecycle);
 
-  const viewer: PageViewer = { id: actorId, readFilter: legacyReadFilter(actorId, level, lifecycle) };
+  const viewer: PageViewer = { id: actorId, readFilter: legacyReadFilter(actorId, level, lifecycle), authority: 'legacy' };
   const unavailable = { allowedPolicyIds: [], allowedClaims: [], modelState: 'unavailable' } as PageSearchAuthorization;
   try {
     const resolved = await resolveModelAccessContext(crowi, actorId, { kind: 'query' });
-    if (resolved.kind !== 'ok') return { viewer, authorization: unavailable };
-    return { viewer, authorization: { ...collectModelAuthorizationSets(resolved.handle, level), modelState: 'ready' } };
+    if (resolved.kind !== 'ok') return { viewer, authorization: unavailable, authority: 'legacy' };
+    const authorization: PageSearchAuthorization = { ...collectModelAuthorizationSets(resolved.handle, level), modelState: 'ready' };
+    if (!isComparing(crowi)) return { viewer, authorization, authority: 'legacy' };
+    // The model sets of this same request, for the report-only search comparison.
+    const readFilter = buildModelReadPredicate(resolved.handle, level, { lifecycle });
+    assertAuthorizationFragmentWithinBudget(readFilter);
+    return { viewer, authorization, authority: 'legacy', shadow: { viewer: { id: actorId, readFilter, authority: 'model' }, authorization } };
   } catch (err) {
     if (!(err instanceof AuthorizationModelError)) throw err;
     log.warn('model authorization unavailable; serving the legacy viewer', {
       code: err.code,
       ...(err instanceof AuthorizationUnavailableError ? { policyIds: err.policyIds, codes: err.codes } : {}),
     });
-    return { viewer, authorization: unavailable };
+    return { viewer, authorization: unavailable, authority: 'legacy' };
   }
 }
 

@@ -32,8 +32,8 @@
  *
  * Authorization:
  *   - The driver receives the viewer and the authorization the request runs
- *     under (`SearchQuery.authorization`: the authority read once for the
- *     request plus the policy / claim sets from `readSearchViewer`), and
+ *     under (`SearchQuery.authorization`: the authority and the policy /
+ *     claim sets `readSearchViewer` resolved together for the request), and
  *     applies it to both its hits and its `total`. There is no
  *     administrator exception.
  *   - SEC-SEARCH-DELEGATED defense-in-depth: the driver is a pluggable
@@ -62,8 +62,8 @@ import Debug from 'debug';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
+import { compareSearchAuthorization } from 'src/service/page-access/cutover-compare';
 import { readSearchViewer, readViewer } from 'src/service/page-authorization-read';
-import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { pageToResponse, populatePageRelationData } from 'src/util/page-response';
 import { isDraftHiddenFrom } from 'src/util/ts-rest-helpers';
 
@@ -129,10 +129,10 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
     }
 
     try {
-      // Read once and carried with the request: the driver filters under the
+      // Resolved once and carried with the request: the driver filters under the
       // authority the sets were resolved for, never one re-read afterwards.
-      const authority = readRequestAuthority(crowi).mode;
-      const { authorization } = await readSearchViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+      const searchViewer = await readSearchViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+      const { authorization, authority } = searchViewer;
       const searchQuery: SearchQuery = {
         q,
         page,
@@ -148,6 +148,18 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
 
       const driverResult: SearchHits = await search.query(searchQuery);
       const { total, hits, took } = driverResult;
+      // While the cutover compares: the same query once more under this request's model sets, reported only.
+      if (searchViewer.shadow) {
+        await compareSearchAuthorization(crowi, {
+          driver: search,
+          query: searchQuery,
+          legacyResult: driverResult,
+          actorId: user._id,
+          legacyFilter: searchViewer.viewer.readFilter,
+          shadowViewer: searchViewer.shadow.viewer,
+          shadowAuthorization: searchViewer.shadow.authorization,
+        });
+      }
 
       // Fast path: nothing to populate. Skipping the Mongo round-trip
       // matters for "no hits" queries which are the common case for
@@ -181,6 +193,8 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
       // reader can reach; the status filter below narrows that to what a
       // search result may show.
       const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+      // The re-check runs under the authority the driver filtered with; a process authority never moves mid-request.
+      if (viewer.authority !== authority) return c.json(INTERNAL_ERROR_BODY, 500);
       const [pages, bookmarkCounts] = await Promise.all([
         Page.findListByPageIds(objectIds, { limit: hits.length }, viewer) as Promise<PageDocument[]>,
         Bookmark.getCountsByPageIds(objectIds),

@@ -105,10 +105,11 @@ export function visiblePageGrantOr(userId: Types.ObjectId | string): Array<Recor
  *
  * On top of the viewer's own read filter, the creator listing keeps its
  * product rule: the creator's own drafts are visible only to themself
- * (`visiblePageStatusOr`), and any other viewer is further restricted to
- * `GRANT_PUBLIC` rows — the creator listing never exposes
- * restricted/specified/owner pages to someone other than the creator, even
- * if the viewer is in `grantedUsers`.
+ * (`visiblePageStatusOr`). Under the legacy authority any other viewer is
+ * further restricted to `GRANT_PUBLIC` rows — the creator listing never
+ * exposes restricted/specified/owner pages to someone other than the creator,
+ * even if the viewer is in `grantedUsers`. Under the model authority the
+ * viewer's read filter is the only condition.
  */
 export function creatorPageListMatch(creatorId: Types.ObjectId | string, viewer: PageViewer): Record<string, unknown> {
   const match: Record<string, unknown> = {
@@ -117,7 +118,9 @@ export function creatorPageListMatch(creatorId: Types.ObjectId | string, viewer:
     $or: visiblePageStatusOr(viewer.id, creatorId),
     $and: [viewer.readFilter],
   };
-  if (String(creatorId) !== String(viewer.id)) {
+  // A legacy rule only: under the model authority the read filter alone says what another user may see, and a Page
+  // whose policy grants READ while its legacy grant still says OWNER is listed like any other readable Page.
+  if (viewer.authority === 'legacy' && String(creatorId) !== String(viewer.id)) {
     match.grant = GRANT_PUBLIC;
   }
   return match;

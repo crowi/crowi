@@ -376,8 +376,9 @@ describe('Routes /api/search (Hono)', () => {
         const allowedPolicyIds = Array.from({ length: 2049 }, () => new Types.ObjectId().toString());
         const allowedClaims = Array.from({ length: 513 }, () => ({ pageId: new Types.ObjectId().toString(), policyId: new Types.ObjectId().toString() }));
         resolve.mockResolvedValueOnce({
-          viewer: { id: new Types.ObjectId(userId), readFilter: {} },
+          viewer: { id: new Types.ObjectId(userId), readFilter: {}, authority: 'model' },
           authorization: { allowedPolicyIds, allowedClaims, modelState: 'ready' },
+          authority: 'model',
         });
         setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
         const modelDriver = buildMockDriver();
@@ -462,8 +463,9 @@ describe('Routes /api/search (Hono)', () => {
 
         // legacy + unavailable model sets: a normal degraded search.
         resolve.mockResolvedValueOnce({
-          viewer: { id: new Types.ObjectId(userId), readFilter: {} },
+          viewer: { id: new Types.ObjectId(userId), readFilter: {}, authority: 'legacy' },
           authorization: { allowedPolicyIds: [], allowedClaims: [], modelState: 'unavailable' },
+          authority: 'legacy',
         });
         const degraded = buildMockDriver();
         expect((await res503(degraded)).status).toBe(200);

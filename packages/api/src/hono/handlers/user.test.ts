@@ -980,3 +980,73 @@ describe('Routes /api/user (Hono)', () => {
     });
   });
 });
+
+describe('OWNERのままpolicyをeveryone READに変えたPageが第三者のprofile recentPages/createdPagesCountとuser pages data/totalに含まれる、PUBLICのままmodel READ拒否なら除外、本人/第三者・draft/stubとlegacy/compareの回帰', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const reconcile = require('src/service/page-access/cutover-reconcile') as typeof import('src/service/page-access/cutover-reconcile');
+  const evaluator = require('src/service/page-authorization-evaluator') as typeof import('src/service/page-authorization-evaluator');
+  const policies = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const OWNER_NAME = 'ac12-list-owner';
+  const THIRD_NAME = 'ac12-list-third';
+  let owner: { user: UserDocument; accessToken: string };
+  let third: { user: UserDocument; accessToken: string };
+  const ids: Record<'ownerShared' | 'publicHidden' | 'draft' | 'stub', Types.ObjectId> = {} as never;
+
+  beforeAll(async () => {
+    owner = await seedActiveUser({ name: 'Ac12 Owner', username: OWNER_NAME, email: 'ac12-owner@example.com', password: 'Password!1' });
+    third = await seedActiveUser({ name: 'Ac12 Third', username: THIRD_NAME, email: 'ac12-third@example.com', password: 'Password!1' });
+    const everyone = new Types.ObjectId(await reconcile.readEveryoneHex(crowi));
+    const root = await policies.readPolicyByScope(crowi, { kind: 'root' });
+    const base = `/user/${OWNER_NAME}/ac12-${hierarchy.randomTag()}`;
+    const anchored = async (path: string, grant: number, bindings: ReturnType<typeof fixtures.binding>[]) => {
+      const page = await hierarchy.readyPage(path, owner.user, { grant });
+      const head = await fixtures.publishPolicy(crowi, bindings, { kind: 'page', anchorPageId: page._id });
+      await fixtures.collectionOf('pages').updateOne({ _id: page._id }, { $set: { effectiveAccessPolicyId: head._id, authorizationPath: path } });
+      return page._id;
+    };
+    // Owner-only in legacy, readable by everyone under its policy.
+    ids.ownerShared = await anchored(`${base}/shared`, 4, [fixtures.binding('role', everyone, 'read'), fixtures.binding('user', owner.user._id, 'manage')]);
+    // Public in legacy, readable by its owner only under its policy.
+    ids.publicHidden = await anchored(`${base}/public-hidden`, 1, [fixtures.binding('user', owner.user._id, 'manage')]);
+    ids.draft = (await hierarchy.readyPage(`${base}/draft`, owner.user, { head: root, grant: 1, status: 'draft' }))._id;
+    ids.stub = await hierarchy.rawStub(`${base}/stub`, `${base}/shared`, { head: root, creator: owner.user._id });
+  });
+
+  afterAll(async () => {
+    evaluator.setRequestAuthorityForTests(crowi, null);
+    await fixtures.collectionOf('pages').deleteMany({ creator: { $in: [owner.user._id, third.user._id] } });
+    await fixtures.resetNonRootPolicies();
+    await crowi.model('User').deleteMany({ username: { $in: [OWNER_NAME, THIRD_NAME] } });
+  });
+
+  const listed = async (token: string) => {
+    const profile = await request(app).get(`/api/user/${OWNER_NAME}`).set('Authorization', `Bearer ${token}`);
+    const pages = await request(app).get(`/api/user/${OWNER_NAME}/pages`).query({ limit: 50, offset: 0 }).set('Authorization', `Bearer ${token}`);
+    expect([profile.status, pages.status, profile.body.error ?? pages.body.error ?? null]).toEqual([200, 200, null]);
+    const recent = new Set((profile.body.recentPages as { _id: string }[]).map((p) => p._id));
+    const data = new Set((pages.body.pages as { _id: string }[]).map((p) => p._id));
+    expect(profile.body.createdPagesCount).toBe(pages.body.total);
+    expect(pages.body.total).toBe(data.size);
+    const pick = (set: Set<string>) => Object.fromEntries(Object.entries(ids).map(([name, id]) => [name, set.has(String(id))]));
+    return { recent: pick(recent), data: pick(data) };
+  };
+
+  it('follows the model READ of each Page for a third party and the owner, and keeps the legacy grant rule in legacy and compare', async () => {
+    evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    const modelThird = await listed(third.accessToken);
+    expect(modelThird.data).toEqual({ ownerShared: true, publicHidden: false, draft: false, stub: false });
+    expect(modelThird.recent).toEqual(modelThird.data);
+    const modelOwner = await listed(owner.accessToken);
+    expect(modelOwner.data).toEqual({ ownerShared: true, publicHidden: true, draft: true, stub: false });
+    evaluator.setRequestAuthorityForTests(crowi, null);
+
+    for (const mode of ['legacy', 'compare'] as const) {
+      const legacyThird = await cutover.withCutoverSnapshot(crowi, { mode }, () => listed(third.accessToken));
+      expect({ mode, data: legacyThird.data }).toEqual({ mode, data: { ownerShared: false, publicHidden: true, draft: false, stub: false } });
+    }
+  });
+});
