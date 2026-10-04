@@ -155,8 +155,8 @@ async function unfurlSharedLinks(args: UnfurlSharedLinksArgs): Promise<void> {
  * we narrow at this single call site.
  */
 interface PageLeanDoc {
+  _id: { toString(): string };
   path: string;
-  grant: number;
   updatedAt?: Date | string | null;
   revision?: { body?: string | null } | null;
 }
@@ -169,10 +169,11 @@ interface PageModelLike {
 
 /**
  * Look up a page by path (or by `_id` for a bare-hex permalink) and shape
- * it into `ResolvedPage`. The revision is populated so the public-page
- * branch can build an excerpt. Returns null when the page does not exist.
+ * it into `ResolvedPage`. The revision is populated so the branch for a Page
+ * everyone may read can build an excerpt; no body leaves for any other Page.
+ * Returns null when the page does not exist.
  */
-async function resolvePage(ctx: PluginContext, path: string): Promise<ResolvedPage | null> {
+export async function resolvePage(ctx: PluginContext, path: string): Promise<ResolvedPage | null> {
   const Page = ctx.model('Page') as PageModelLike;
   const filter = isPageIdPath(path) ? { _id: pageIdFromPath(path) } : { path };
   const doc = await Page.findOne(filter).populate('revision').lean();
@@ -180,10 +181,13 @@ async function resolvePage(ctx: PluginContext, path: string): Promise<ResolvedPa
     return null;
   }
   const updatedAt = doc.updatedAt ? new Date(doc.updatedAt) : null;
+  // Who may read the Page is the server's question, answered under the authority it runs under: a legacy `grant` alone
+  // says nothing once the page access policies decide.
+  const readableByEveryone = await ctx.pageAccess.isReadableByEveryone(doc._id.toString());
   return {
     path: doc.path,
-    grant: doc.grant,
-    body: doc.revision?.body ?? null,
+    readableByEveryone,
+    body: readableByEveryone ? (doc.revision?.body ?? null) : null,
     updatedAtMs: updatedAt ? updatedAt.getTime() : null,
   };
 }

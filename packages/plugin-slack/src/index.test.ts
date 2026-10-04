@@ -6,7 +6,7 @@ import { verifySlackSignature } from './signature';
 import { buildManifest, eventsRequestUrl, unfurlDomain } from './manifest';
 import { EXCERPT_MAX_CHARS, buildUnfurlAttachment, type ResolvedPage } from './unfurl';
 import { extractPagePaths, isPageIdPath, pageIdFromPath } from './link-parse';
-import { handleSlackEvent, type SlackPluginConfig } from './events';
+import { handleSlackEvent, resolvePage, type SlackPluginConfig } from './events';
 
 const SIGNING_SECRET = 'test-signing-secret';
 const BASE_URL = 'https://wiki.example.com';
@@ -34,6 +34,7 @@ function stubCtx(config: SlackPluginConfig): PluginContext {
       set: async () => undefined,
       remove: async () => undefined,
     },
+    pageAccess: { isReadableByEveryone: async () => false },
     model: () => ({}),
     // `state` (hot-reload StateCell primitive) is never consulted by the
     // dispatcher paths under test — a cast no-op stub keeps the mock minimal.
@@ -182,10 +183,10 @@ describe('buildManifest', () => {
 describe('buildUnfurlAttachment — public vs restricted branch', () => {
   const url = 'https://wiki.example.com/team/handbook/onboarding';
 
-  it('builds a rich card for a public (GRANT_PUBLIC) page', () => {
+  it('builds a rich card for a page everyone may read', () => {
     const page: ResolvedPage = {
       path: '/team/handbook/onboarding',
-      grant: 1,
+      readableByEveryone: true,
       body: 'Welcome to the team. This page covers onboarding.',
       updatedAtMs: 1_700_000_000_000,
     };
@@ -198,7 +199,7 @@ describe('buildUnfurlAttachment — public vs restricted branch', () => {
   });
 
   it('truncates a long body to an excerpt with an ellipsis', () => {
-    const page: ResolvedPage = { path: '/long', grant: 1, body: 'x'.repeat(EXCERPT_MAX_CHARS + 500), updatedAtMs: null };
+    const page: ResolvedPage = { path: '/long', readableByEveryone: true, body: 'x'.repeat(EXCERPT_MAX_CHARS + 500), updatedAtMs: null };
     const att = buildUnfurlAttachment(url, page);
     expect(att.text?.endsWith('…')).toBe(true);
     expect((att.text ?? '').length).toBeLessThanOrEqual(EXCERPT_MAX_CHARS + 1);
@@ -209,7 +210,7 @@ describe('buildUnfurlAttachment — public vs restricted branch', () => {
     // <https://…|docs> token straddles EXCERPT_MAX_CHARS so truncation
     // lands inside the token.
     const body = `${'a'.repeat(EXCERPT_MAX_CHARS - 15)} [docs](https://example.com/very/long/path/here)`;
-    const att = buildUnfurlAttachment(url, { path: '/long', grant: 1, body, updatedAtMs: null });
+    const att = buildUnfurlAttachment(url, { path: '/long', readableByEveryone: true, body, updatedAtMs: null });
     expect(att.text?.endsWith('…')).toBe(true);
     // No dangling, never-closed `<` left at the tail of the excerpt.
     expect(att.text).not.toMatch(/<[^>]*$/);
@@ -218,7 +219,7 @@ describe('buildUnfurlAttachment — public vs restricted branch', () => {
   it('routes the excerpt through markdownToMrkdwn with baseUrl (relative links resolved)', () => {
     const page: ResolvedPage = {
       path: '/team/handbook/onboarding',
-      grant: 1,
+      readableByEveryone: true,
       body: '# Onboarding\n\nSee the [handbook](/team/handbook).',
       updatedAtMs: null,
     };
@@ -230,12 +231,12 @@ describe('buildUnfurlAttachment — public vs restricted branch', () => {
   });
 
   it('omits the text field when the body converts to only whitespace', () => {
-    const att = buildUnfurlAttachment(url, { path: '/blank', grant: 1, body: '   \n\n   ', updatedAtMs: null });
+    const att = buildUnfurlAttachment(url, { path: '/blank', readableByEveryone: true, body: '   \n\n   ', updatedAtMs: null });
     expect(att.text).toBeUndefined();
   });
 
-  it('emits a minimal 🔒 restricted card for a non-public page (no body)', () => {
-    const page: ResolvedPage = { path: '/secret/notes', grant: 2, body: 'top secret contents', updatedAtMs: 1_700_000_000_000 };
+  it('emits a minimal 🔒 restricted card for a page not everyone may read (no body)', () => {
+    const page: ResolvedPage = { path: '/secret/notes', readableByEveryone: false, body: 'top secret contents', updatedAtMs: 1_700_000_000_000 };
     const att = buildUnfurlAttachment(url, page);
     expect(att.title).toContain('Restricted');
     expect(att.text).not.toContain('top secret contents');
@@ -245,12 +246,57 @@ describe('buildUnfurlAttachment — public vs restricted branch', () => {
     expect(att.footer).toBeUndefined();
     expect(JSON.stringify(att)).not.toContain('/secret/notes');
   });
+});
 
-  it('treats GRANT_OWNER / GRANT_SPECIFIED as non-public too', () => {
-    for (const grant of [3, 4]) {
-      const att = buildUnfurlAttachment(url, { path: '/p', grant, body: 'private', updatedAtMs: null });
-      expect(att.title).toContain('Restricted');
-    }
+describe('everyone READのPageだけexcerpt、読めないPageはtitleのみ、grant値に依存しない', () => {
+  const url = 'https://wiki.example.com/team/handbook';
+
+  /** A ctx whose Page lookup returns `doc` and whose server decision is `readable`, recording what it was asked. */
+  function resolvingCtx(doc: Record<string, unknown>, readable: boolean) {
+    const asked: string[] = [];
+    const ctx = {
+      ...stubCtx({ botToken: '', signingSecret: SIGNING_SECRET }),
+      pageAccess: {
+        isReadableByEveryone: async (pageId: string) => {
+          asked.push(pageId);
+          return readable;
+        },
+      },
+      model: () => ({ findOne: () => ({ populate: () => ({ lean: async () => doc }) }) }),
+    } as PluginContext;
+    return { ctx, asked };
+  }
+
+  const docWith = (grant: number) => ({
+    _id: { toString: () => '6a1f2c3d4e5f60718293a4b5' },
+    path: '/team/handbook',
+    grant,
+    updatedAt: null,
+    revision: { body: 'handbook contents' },
+  });
+
+  it('builds the excerpt only for a Page the server says everyone may read, whatever its legacy grant', async () => {
+    // A legacy OWNER Page whose policy gives everyone READ is shown in full.
+    const owner = resolvingCtx(docWith(4), true);
+    const shown = await resolvePage(owner.ctx, '/team/handbook');
+    expect(owner.asked).toEqual(['6a1f2c3d4e5f60718293a4b5']);
+    expect(shown?.readableByEveryone).toBe(true);
+    expect(buildUnfurlAttachment(url, shown as ResolvedPage).text).toContain('handbook contents');
+
+    // A legacy PUBLIC Page whose policy denies READ gets the title-only card, and its body never leaves the resolver.
+    const publicDenied = resolvingCtx(docWith(1), false);
+    const hidden = await resolvePage(publicDenied.ctx, '/team/handbook');
+    expect(hidden?.readableByEveryone).toBe(false);
+    expect(hidden?.body).toBeNull();
+    const card = buildUnfurlAttachment(url, hidden as ResolvedPage);
+    expect(card.title).toContain('Restricted');
+    expect(JSON.stringify(card)).not.toContain('handbook contents');
+  });
+
+  it('carries no grant into the unfurl builder', () => {
+    const page: ResolvedPage = { path: '/p', readableByEveryone: false, body: 'private', updatedAtMs: null };
+    expect(Object.keys(page)).not.toContain('grant');
+    expect(buildUnfurlAttachment(url, page).title).toContain('Restricted');
   });
 });
 
