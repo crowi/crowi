@@ -3049,11 +3049,10 @@ components:
           type: string
         revision_id:
           type: string
-        grant:
-          type: number
       required:
         - page_id
         - body
+      additionalProperties: false
     PageNotFoundError:
       type: object
       properties:
@@ -17267,6 +17266,7 @@ paths:
               required:
                 - path
                 - body
+              additionalProperties: false
       responses:
         '200':
           description: The created page with populated revision
@@ -17860,11 +17860,10 @@ paths:
                   type: string
                 revision_id:
                   type: string
-                grant:
-                  type: number
               required:
                 - page_id
                 - body
+              additionalProperties: false
       responses:
         '200':
           description: The updated page with new revision

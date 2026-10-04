@@ -6679,7 +6679,6 @@ export interface paths {
                         page_id: string;
                         body: string;
                         revision_id?: string;
-                        grant?: number;
                     };
                 };
             };
@@ -21551,7 +21550,6 @@ export interface components {
             page_id: string;
             body: string;
             revision_id?: string;
-            grant?: number;
         };
         PageNotFoundError: {
             error: {

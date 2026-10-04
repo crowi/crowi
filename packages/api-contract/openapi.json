@@ -4507,15 +4507,13 @@
           },
           "revision_id": {
             "type": "string"
-          },
-          "grant": {
-            "type": "number"
           }
         },
         "required": [
           "page_id",
           "body"
-        ]
+        ],
+        "additionalProperties": false
       },
       "PageNotFoundError": {
         "type": "object",
@@ -25890,7 +25888,8 @@
                 "required": [
                   "path",
                   "body"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -26751,15 +26750,13 @@
                   },
                   "revision_id": {
                     "type": "string"
-                  },
-                  "grant": {
-                    "type": "number"
                   }
                 },
                 "required": [
                   "page_id",
                   "body"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }

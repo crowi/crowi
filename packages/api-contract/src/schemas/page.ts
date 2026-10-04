@@ -363,21 +363,26 @@ export const ListPageChildrenResponseSchema = z.object({
 });
 export type ListPageChildrenResponse = z.infer<typeof ListPageChildrenResponseSchema>;
 
-// Create page request schema
-export const CreatePageRequestSchema = z.object({
-  path: z.string(),
-  body: z.string(),
-  grant: z.number().optional(),
-});
+// Create page request schema. `grant` is the new Page's initial visibility, written together with the
+// first insert; an unknown key is refused rather than dropped.
+export const CreatePageRequestSchema = z
+  .object({
+    path: z.string(),
+    body: z.string(),
+    grant: z.number().optional(),
+  })
+  .strict();
 export type CreatePageRequest = z.infer<typeof CreatePageRequestSchema>;
 
-// Update page request schema
-export const UpdatePageRequestSchema = z.object({
-  page_id: z.string(),
-  body: z.string(),
-  revision_id: z.string().optional(),
-  grant: z.number().optional(),
-});
+// Update page request schema. A body update never changes visibility: an existing Page's grant changes
+// only through `PUT /pages/grant`, so `grant` (or any other unknown key) here is refused.
+export const UpdatePageRequestSchema = z
+  .object({
+    page_id: z.string(),
+    body: z.string(),
+    revision_id: z.string().optional(),
+  })
+  .strict();
 export type UpdatePageRequest = z.infer<typeof UpdatePageRequestSchema>;
 
 // Revert-to-revision request schema
@@ -397,7 +402,7 @@ export type RevertToRevisionRequest = z.infer<typeof RevertToRevisionRequestSche
 //
 // A lightweight grant-only update. Unlike `updatePage` this does NOT
 // push a new revision — it only mutates `page.grant` / `grantedUsers`
-// (see Page.updateGrant). Used by the editor's grant (visibility)
+// (the visibility command). Used by the editor's grant (visibility)
 // selector so changing a page's visibility never produces a no-op
 // revision in the history.
 export const SetPageGrantRequestSchema = z.object({
