@@ -115,7 +115,8 @@ describe('PageAuthorizationService', () => {
       // The stub is hidden from batches and judged as itself (public, readable) by a point read; its target is never loaded.
       expect([...batch.values()]).toEqual(['allow', 'deny-hidden']);
       expect(stubPoint).toBe('allow');
-      expect(Object.keys(viewer).sort()).toEqual(['id', 'readFilter']);
+      expect(Object.keys(viewer).sort()).toEqual(['authority', 'id', 'readFilter']);
+      expect(viewer.authority).toBe('legacy');
     });
 
     it('lets reentry bypass foreign transition overlays but not drafts or permissions', async () => {
@@ -964,5 +965,80 @@ describe('PageAuthorizationService', () => {
       expect(probe.facts).toMatchObject({ epoch: 2 });
       expect(calls).toBeGreaterThan(2);
     });
+  });
+});
+
+describe('全context/vectorはboot snapshot、未ロード例外、test overrideをproductionで拒否', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const cutoverState = require('./page-access/cutover-state') as typeof import('./page-access/cutover-state');
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const facade = require('./page-authorization') as typeof import('./page-authorization');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+
+  afterEach(async () => {
+    cutoverState.setCutoverSnapshotForTests(crowi, null);
+    setRequestAuthorityForTests(crowi, null);
+    await fixtures.collectionOf('pages').deleteMany({ path: { $regex: '^/ac10-snapshot' } });
+  });
+
+  it('builds every context and every collab vector from the boot snapshot of the cutover, at its mode and version', async () => {
+    const actor = await fixtures.makeUser(crowi);
+    const pageId = await fixtures.insertRawPage({
+      path: `/ac10-snapshot-${fixtures.hexOf(fixtures.newId())}`,
+      grant: 1,
+      status: 'published',
+      redirectTo: null,
+    });
+    const service = facade.getPageAuthorizationService(crowi);
+    let contexts = 0;
+    let vectors = 0;
+    for (const [mode, version, authority] of [
+      ['legacy', 0, 'legacy'],
+      ['compare', 3, 'legacy'],
+      ['frozen', 5, 'legacy'],
+      ['model', 7, 'model'],
+    ] as const) {
+      cutoverState.setCutoverSnapshotForTests(crowi, { mode, version, changedAt: null, evidence: null });
+      expect(readRequestAuthority(crowi)).toEqual({ mode: authority, version });
+      for (const scope of [{ kind: 'query' as const }, { kind: 'page' as const, pageIds: [pageId] }]) {
+        const resolved = await service.resolveAccessContext(actor._id, scope);
+        if (resolved.kind !== 'ok') continue;
+        contexts += 1;
+        expect({ mode, authority: resolved.context.authorityMode, version: resolved.context.authorityVersion }).toEqual({ mode, authority, version });
+      }
+      const probed = (await service
+        .createCollabAuthorizationProbe()({ _id: pageId } as never, actor._id)
+        .catch(() => null)) as {
+        kind: string;
+        vector?: { authorityMode: string; authorityVersion: number };
+      } | null;
+      if (probed?.vector) {
+        vectors += 1;
+        expect({ mode, vector: [probed.vector.authorityMode, probed.vector.authorityVersion] }).toEqual({ mode, vector: [authority, version] });
+      }
+    }
+    // Every mode resolved its query context, and the legacy modes minted a vector for the public Page.
+    expect(contexts).toBeGreaterThanOrEqual(4);
+    expect(vectors).toBeGreaterThanOrEqual(3);
+  });
+
+  it('refuses to answer before the snapshot is loaded instead of reading it as legacy', () => {
+    const unloaded = {} as typeof crowi;
+    expect(() => cutoverState.getCutoverSnapshot(unloaded)).toThrow(expect.objectContaining({ code: 'cutover-not-loaded' }));
+    expect(() => readRequestAuthority(unloaded)).toThrow(expect.objectContaining({ code: 'cutover-not-loaded' }));
+  });
+
+  it('refuses both test overrides outside a test process', () => {
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      expect(() => setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 })).toThrow(/only available under test/);
+      expect(() => cutoverState.setCutoverSnapshotForTests(crowi, { mode: 'model', version: 1, changedAt: null, evidence: null })).toThrow(
+        /only available under test/,
+      );
+    } finally {
+      process.env.NODE_ENV = previous;
+    }
+    expect(readRequestAuthority(crowi).mode).toBe('legacy');
   });
 });

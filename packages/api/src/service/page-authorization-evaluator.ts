@@ -20,6 +20,7 @@ import { isDraftStatusHiddenFrom, isTransitionalPageStatus } from 'src/models/pa
 import { readActiveRoles, readEveryoneRole } from 'src/models/role';
 import { readUserAuthorizationState, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
 import type { AccessScope, Decision, PageDecisionOptions, ReadLifecycle } from './page-authorization';
+import { getCutoverSnapshot } from './page-access/cutover-state';
 
 export { normalizeDecisionPageEvidence };
 
@@ -27,8 +28,8 @@ export { normalizeDecisionPageEvidence };
  * The model authority's semantics: which Pages an actor may read at a level under the RFC-0026
  * policy model. Everything here reads from the PRIMARY and never trusts a single read: an attempt
  * gathers the actor, Role, claim, policy and Page state, then re-reads every version owner and
- * discards the whole attempt if any of it moved. Nothing here is wired to a caller yet — the runtime
- * authority is still legacy.
+ * discards the whole attempt if any of it moved. The facade uses it as the authority once the cutover
+ * reached model, and as a report-only shadow while the cutover compares.
  */
 
 const PAGE_SCAN_CHUNK = 2048;
@@ -36,7 +37,7 @@ const MAX_ATTEMPTS = 3;
 const POLICY_ID_INLINE_CHUNK = 2048;
 const CLAIM_PAIR_INLINE_CHUNK = 512;
 
-/** The authority a request runs under. Until the cutover a fixed legacy value with version 0. */
+/** The authority a request runs under: model only once the cutover reached model, legacy in every earlier mode. */
 export interface RequestAuthority {
   mode: 'legacy' | 'model';
   version: number;
@@ -44,8 +45,16 @@ export interface RequestAuthority {
 
 const authorities = new WeakMap<object, RequestAuthority>();
 
+/**
+ * The authority of this process, from the boot-time cutover snapshot (the test seam overrides it). A snapshot that
+ * was never loaded throws; it never reads as legacy. Compare and frozen answer legacy: their shadow model
+ * evaluation is a separate, report-only path.
+ */
 export function readRequestAuthority(crowi: Crowi): RequestAuthority {
-  return authorities.get(crowi) ?? { mode: 'legacy', version: 0 };
+  const override = authorities.get(crowi);
+  if (override) return override;
+  const snapshot = getCutoverSnapshot(crowi);
+  return { mode: snapshot.mode === 'model' ? 'model' : 'legacy', version: snapshot.version };
 }
 
 /** Test seam: switches a Crowi instance to model authority. Refuses to run outside a test process. */

@@ -21,7 +21,9 @@ import { type AttachedPresence, attachPresenceServer } from 'src/presence/attach
 import { type AuthorizationInvalidationRuntime, createAuthorizationInvalidationRuntime } from 'src/service/page-access/realtime-invalidation';
 import { createRenderer, type Renderer } from 'src/renderer';
 import { MailService } from 'src/service/mail';
+import { installPageWriteBoundary } from 'src/models/page-write-boundary';
 import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
+import { deriveLiveCommandStatics } from 'src/service/page-access/page-write-registry';
 import { type BootLayer, type BootReporter, createBootReporter, formatFailMarker } from 'src/util/boot-reporter';
 import { resetKeyProvider } from 'src/util/crypto';
 import { type ArtifactDeliveryEnv, validateEnv } from 'src/util/env-schema';
@@ -775,6 +777,9 @@ class Crowi {
     const keys = Object.keys(models) as (keyof typeof models)[];
     keys.forEach((key) => {
       this.model(key, models[key](this));
+      // Before any other factory or plugin can take the Page model: every holder gets the one stable view, which
+      // starts in compatibility mode and is closed only by the cutover boot step.
+      if (key === 'Page') installPageWriteBoundary(this, { liveCommandStatics: deriveLiveCommandStatics() });
     });
   }
 

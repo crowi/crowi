@@ -1,0 +1,86 @@
+import type Crowi from 'src/crowi';
+import type { AuthorizationActivationState } from 'src/models/authorization-activation-state';
+import { CutoverError, type CutoverState, readActivationAndCutover } from 'src/models/authorization-activation-state';
+import { GRANT_PUBLIC } from 'src/models/page-grants';
+
+export type { CutoverEvidence, CutoverIndexReceipt, CutoverMode, CutoverState } from 'src/models/authorization-activation-state';
+export { CutoverError };
+
+/**
+ * The cutover mode a process runs under, read once at boot. Every mode change happens while every API replica and
+ * worker is stopped, so the value a process read at boot is the value for its whole life; there is no cache to
+ * expire and no per-request read. Migrations and readiness checks read the row itself instead.
+ */
+const snapshots = new WeakMap<Crowi, CutoverState>();
+const testOverrides = new WeakMap<Crowi, CutoverState>();
+
+/** Read the cutover state from the primary and keep it as this process's snapshot. A failed or corrupt read fails the boot. */
+export async function loadCutoverSnapshot(crowi: Crowi): Promise<{ cutover: CutoverState; arms: AuthorizationActivationState['arms'] }> {
+  const row = await readActivationAndCutover(crowi);
+  snapshots.set(crowi, row.cutover);
+  return row;
+}
+
+/** The boot-time cutover state. Throws when the boot step has not run: a missing snapshot never reads as legacy. */
+export function getCutoverSnapshot(crowi: Crowi): CutoverState {
+  const override = testOverrides.get(crowi);
+  if (override) return override;
+  const state = snapshots.get(crowi);
+  if (!state) throw new CutoverError('cutover-not-loaded');
+  return state;
+}
+
+/** Test seam: replace the boot snapshot of one Crowi instance. Refuses to run outside a test process. */
+export function setCutoverSnapshotForTests(crowi: Crowi, state: CutoverState | null): void {
+  if (process.env.NODE_ENV !== 'test') throw new Error('setCutoverSnapshotForTests is only available under test');
+  if (state === null) testOverrides.delete(crowi);
+  else testOverrides.set(crowi, Object.freeze({ ...state }));
+}
+
+/**
+ * The local boot check: a server starts only when the cutover and the model-authority arm agree (model with the arm
+ * on, any other mode with it off). The CLI may also start on frozen with the arm on, which is where an interrupted
+ * final maintenance resumes; a model mode without the arm is refused everywhere. Nothing here looks at other
+ * processes.
+ */
+export function assertCutoverBootConsistency(cutover: CutoverState, arms: AuthorizationActivationState['arms'], process: 'server' | 'cli'): void {
+  const armOn = arms['model-authority'];
+  const isModel = cutover.mode === 'model';
+  if (isModel === armOn) return;
+  if (process === 'cli' && cutover.mode === 'frozen' && armOn) return;
+  throw new CutoverError('cutover-maintenance-required', { reason: isModel ? 'model-without-arm' : 'arm-without-model' });
+}
+
+export type LegacyAuthorizationWrite =
+  | { kind: 'visibility' | 'claim-add' }
+  | { kind: 'initial-acl'; grant: number | undefined; grantedUsers: readonly string[]; creatorId: string };
+
+/**
+ * Refuse a legacy ACL write the boot-time cutover mode has frozen. Visibility changes stop at frozen and stay
+ * stopped under model (the policy commands replace them). A legacy link claim stops at frozen; under model the
+ * claim follows the policy and its reservation, so it is not refused here. A new Page is refused outright while
+ * frozen; under model its initial ACL may only be the default (PUBLIC or omitted, with no one but the creator
+ * granted), which means "inherit the parent's policy", never "public".
+ */
+export function assertLegacyAuthorizationWritable(crowi: Crowi, input: LegacyAuthorizationWrite): void {
+  const { mode } = getCutoverSnapshot(crowi);
+  if (mode === 'legacy' || mode === 'compare') return;
+  switch (input.kind) {
+    case 'visibility':
+      throw new CutoverError('authorization-frozen');
+    case 'claim-add':
+      if (mode === 'frozen') throw new CutoverError('authorization-frozen');
+      return;
+    case 'initial-acl': {
+      if (mode === 'frozen') throw new CutoverError('authorization-frozen');
+      // A legacy falsy grant (0) reads as PUBLIC everywhere, so it is the default here too.
+      const explicitPrivate = input.grant !== undefined && input.grant !== GRANT_PUBLIC && input.grant !== 0;
+      const othersGranted = input.grantedUsers.some((id) => id !== input.creatorId);
+      if (explicitPrivate || othersGranted) throw new CutoverError('authorization-frozen');
+      return;
+    }
+  }
+}
+
+/** Whether `err` is the frozen-write refusal, for the HTTP and tool adapters that map it to their own 409. */
+export const isAuthorizationFrozenError = (err: unknown): err is CutoverError => err instanceof CutoverError && err.code === 'authorization-frozen';

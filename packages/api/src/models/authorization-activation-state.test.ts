@@ -3,10 +3,16 @@ import { clearCollections, collectionOf } from 'src/test/authorization-fixtures'
 import { crowi } from 'src/test/setup';
 import {
   ActivationStateError,
+  advanceCutover,
+  beginCutoverEvidence,
+  type CutoverEvidence,
   enableActivationArm,
   ensureActivationRow,
   ensureAuthorizationActivationStateIndexes,
   readActivationState,
+  readCutoverState,
+  recordCutoverReconciliation,
+  rollbackCutover,
 } from './authorization-activation-state';
 import { AuthorizationIndexError, AuthorizationModelOperationalError } from './authorization-model-support';
 
@@ -214,14 +220,125 @@ describe('authorization activation state', () => {
       const module = await import('./authorization-activation-state');
       expect(Object.keys(module).sort()).toEqual([
         'ActivationStateError',
+        'CUTOVER_MODE_ORDER',
+        'CutoverError',
+        'advanceCutover',
+        'beginCutoverEvidence',
         'enableActivationArm',
         'ensureActivationRow',
         'ensureAuthorizationActivationStateIndexes',
+        'readActivationAndCutover',
         'readActivationState',
+        'readCutoverState',
+        'recordCutoverReconciliation',
+        'rollbackCutover',
+        'validateCutoverEvidence',
       ]);
       await enableActivationArm(crowi, 'revision-staging');
       await expect(enableActivationArm(crowi, 'bogus' as never)).rejects.toMatchObject({ code: 'validation-failed' });
       expect((await readActivationState(crowi)).arms['revision-staging']).toBe(true);
+    });
+  });
+
+  // Case: AC-1 — the cutover sub-document on the same singleton.
+  describe('未作成/field不在/null/不正行、初期化、隣接遷移、CAS miss/ack喪失、別arm保存、compare/frozen arm=falseのrollbackとevidence破棄、arm=true/model/版不一致rollback拒否', () => {
+    const RUN = 'a'.repeat(32);
+    const DIGEST = 'b'.repeat(64);
+    const complete = (frozenVersion: number, runId = RUN): CutoverEvidence => ({
+      runId,
+      complete: true,
+      frozenVersion,
+      source: { startedAt: new Date('2026-10-01T00:00:00Z'), maxUpdatedAt: null, pageCount: 3, aclDigest: DIGEST },
+      target: { policyDigest: DIGEST, claimDigest: DIGEST },
+      index: { kind: 'mongo-live', driverName: 'mongo', pluginName: '@crowi/plugin-search-mongo', generation: 'c'.repeat(32) },
+      afterIndexZero: true,
+    });
+    const ARMS_ON = { 'revision-staging': true, 'page-marker-producers': true, 'model-authority': true };
+
+    it('reads no row, a row without the field, and the field itself; refuses null, an unknown mode, a bad version and bad evidence', async () => {
+      expect(await readCutoverState(crowi)).toEqual({ mode: 'legacy', version: 0, changedAt: null, evidence: null });
+      await rows().insertOne({ _id: 'global', arms: ALL_OFF } as never);
+      expect(await readCutoverState(crowi)).toEqual({ mode: 'legacy', version: 0, changedAt: null, evidence: null });
+      for (const cutover of [
+        null,
+        { mode: 'shadow', version: 1, changedAt: null, evidence: null },
+        { mode: 'compare', version: -1, changedAt: null, evidence: null },
+        { mode: 'compare', version: 1.5, changedAt: null, evidence: null },
+        { mode: 'frozen', version: 2, changedAt: null, evidence: { runId: 'short' } },
+        { mode: 'frozen', version: 2, changedAt: null, evidence: { ...complete(2), afterIndexZero: false } },
+        { mode: 'compare', version: 1, changedAt: null, evidence: null, extra: true },
+      ]) {
+        await rows().deleteMany({});
+        await rows().insertOne({ _id: 'global', arms: ALL_OFF, cutover } as never);
+        await expect(readCutoverState(crowi)).rejects.toMatchObject({ code: 'cutover-state-corrupt' });
+      }
+    });
+
+    it('initializes the field once, moves only to the adjacent mode, and keeps the arms and the evidence', async () => {
+      await enableActivationArm(crowi, 'revision-staging');
+      const compare = await advanceCutover(crowi, { expectedMode: 'legacy', expectedVersion: 0, to: 'compare' });
+      expect(compare).toMatchObject({ mode: 'compare', version: 1, evidence: null });
+      expect(compare.changedAt).toBeInstanceOf(Date);
+      expect((await readActivationState(crowi)).arms['revision-staging']).toBe(true);
+      await expect(advanceCutover(crowi, { expectedMode: 'compare', expectedVersion: 1, to: 'model' })).rejects.toMatchObject({
+        code: 'cutover-order-invalid',
+      });
+      await expect(advanceCutover(crowi, { expectedMode: 'compare', expectedVersion: 1, to: 'legacy' })).rejects.toMatchObject({
+        code: 'cutover-order-invalid',
+      });
+      const frozen = await advanceCutover(crowi, { expectedMode: 'compare', expectedVersion: 1, to: 'frozen' });
+      expect(frozen).toMatchObject({ mode: 'frozen', version: 2 });
+      await beginCutoverEvidence(crowi, { expectedVersion: 2, runId: RUN, startedAt: new Date() });
+      await recordCutoverReconciliation(crowi, { expectedVersion: 2, runId: RUN, evidence: complete(2) });
+      // Into model only with the arm on and the complete evidence of the named run.
+      await expect(advanceCutover(crowi, { expectedMode: 'frozen', expectedVersion: 2, to: 'model', evidenceRunId: RUN })).rejects.toMatchObject({
+        code: 'cutover-conflict',
+      });
+      await rows().updateOne({ _id: 'global' } as never, { $set: { arms: ARMS_ON } });
+      await expect(advanceCutover(crowi, { expectedMode: 'frozen', expectedVersion: 2, to: 'model', evidenceRunId: 'd'.repeat(32) })).rejects.toMatchObject({
+        code: 'cutover-conflict',
+      });
+      const model = await advanceCutover(crowi, { expectedMode: 'frozen', expectedVersion: 2, to: 'model', evidenceRunId: RUN });
+      expect(model).toMatchObject({ mode: 'model', version: 3, evidence: complete(2) });
+      expect((await readActivationState(crowi)).arms).toEqual(ARMS_ON);
+    });
+
+    it('treats a lost answer as success only when the row already holds that very transition, and anything else as a conflict', async () => {
+      await advanceCutover(crowi, { expectedMode: 'legacy', expectedVersion: 0, to: 'compare' });
+      // The same transition again (its answer was lost): the row is already at version 1 in compare.
+      expect(await advanceCutover(crowi, { expectedMode: 'legacy', expectedVersion: 0, to: 'compare' })).toMatchObject({ mode: 'compare', version: 1 });
+      // A stale version that is not this transition's result.
+      await advanceCutover(crowi, { expectedMode: 'compare', expectedVersion: 1, to: 'frozen' });
+      await expect(advanceCutover(crowi, { expectedMode: 'legacy', expectedVersion: 0, to: 'compare' })).rejects.toMatchObject({ code: 'cutover-conflict' });
+      // An older run's evidence write cannot land over a newer run.
+      await beginCutoverEvidence(crowi, { expectedVersion: 2, runId: RUN, startedAt: new Date() });
+      await beginCutoverEvidence(crowi, { expectedVersion: 2, runId: 'e'.repeat(32), startedAt: new Date() });
+      await expect(recordCutoverReconciliation(crowi, { expectedVersion: 2, runId: RUN, evidence: complete(2) })).rejects.toMatchObject({
+        code: 'cutover-conflict',
+      });
+    });
+
+    it('rolls compare or frozen back to legacy with the arm off, discarding the evidence and keeping the arms; refuses the arm on, model and a stale version', async () => {
+      await enableActivationArm(crowi, 'revision-staging');
+      await advanceCutover(crowi, { expectedMode: 'legacy', expectedVersion: 0, to: 'compare' });
+      await advanceCutover(crowi, { expectedMode: 'compare', expectedVersion: 1, to: 'frozen' });
+      await beginCutoverEvidence(crowi, { expectedVersion: 2, runId: RUN, startedAt: new Date() });
+      await expect(rollbackCutover(crowi, { expectedMode: 'frozen', expectedVersion: 1 })).rejects.toMatchObject({ code: 'cutover-conflict' });
+      const back = await rollbackCutover(crowi, { expectedMode: 'frozen', expectedVersion: 2 });
+      expect(back).toMatchObject({ mode: 'legacy', version: 3, evidence: null });
+      expect((await readActivationState(crowi)).arms['revision-staging']).toBe(true);
+      // A lost answer of the same rollback reads back as done.
+      expect(await rollbackCutover(crowi, { expectedMode: 'frozen', expectedVersion: 2 })).toMatchObject({ mode: 'legacy', version: 3 });
+
+      await advanceCutover(crowi, { expectedMode: 'legacy', expectedVersion: 3, to: 'compare' });
+      expect(await rollbackCutover(crowi, { expectedMode: 'compare', expectedVersion: 4 })).toMatchObject({ mode: 'legacy', version: 5 });
+
+      await advanceCutover(crowi, { expectedMode: 'legacy', expectedVersion: 5, to: 'compare' });
+      await advanceCutover(crowi, { expectedMode: 'compare', expectedVersion: 6, to: 'frozen' });
+      await rows().updateOne({ _id: 'global' } as never, { $set: { arms: ARMS_ON } });
+      await expect(rollbackCutover(crowi, { expectedMode: 'frozen', expectedVersion: 7 })).rejects.toMatchObject({ code: 'cutover-order-invalid' });
+      await expect(rollbackCutover(crowi, { expectedMode: 'model', expectedVersion: 7 })).rejects.toMatchObject({ code: 'cutover-order-invalid' });
+      expect((await readCutoverState(crowi)).mode).toBe('frozen');
     });
   });
 });

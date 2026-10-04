@@ -33,6 +33,36 @@ import {
 export type { RawFieldEvidence } from 'src/models/access-components';
 export { buildLifecycleClause };
 
+// Loaded on first use: the comparison reads the migration state, whose modules read this facade back.
+const loadCompare = () => import('./page-access/cutover-compare');
+
+/**
+ * While the cutover compares, decide the same question under the model authority on its own and report a difference.
+ * Awaited so a comparison finishes with its request, but nothing it does reaches the caller.
+ */
+async function compareInShadow(crowi: Crowi, run: (compare: Awaited<ReturnType<typeof loadCompare>>) => Promise<void>): Promise<void> {
+  try {
+    const compare = await loadCompare();
+    if (!compare.isComparing(crowi)) return;
+    await compare.shadow(() => run(compare));
+  } catch {
+    // The comparison is a report only.
+  }
+}
+
+/** The model decision of one point question, resolved on its own snapshot for the shadow. */
+async function shadowModelDecision(
+  crowi: Crowi,
+  actorId: Types.ObjectId,
+  pageId: Types.ObjectId,
+  decide: (handle: ModelAccessHandle) => Decision,
+): Promise<Decision> {
+  const resolved = await resolveModelAccessContext(crowi, actorId, { kind: 'page', pageIds: [pageId] });
+  if (resolved.kind === 'denied') return 'deny-hidden';
+  if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
+  return decide(resolved.handle);
+}
+
 /** A user reference as it turns up on a Page: a bare id, or a populated document. */
 export type AuthorizationUserRef = Types.ObjectId | { _id: Types.ObjectId };
 
@@ -397,7 +427,21 @@ class Service implements PageAuthorizationService {
     // Only a page-scoped context can decide a Page, and only the Pages it was resolved for; anything else is
     // hidden without loading a thing.
     if (record.pageHexes === null || !record.pageHexes.has(hex(page._id))) return 'deny-hidden';
-    if (record.mode === 'legacy') return decideLegacyPoint(page, record.actorId, level, opts);
+    if (record.mode === 'legacy') {
+      const legacy = decideLegacyPoint(page, record.actorId, level, opts);
+      await compareInShadow(this.crowi, (compare) =>
+        compare.comparePageDecisions(this.crowi, {
+          surface: 'point',
+          level,
+          pageId: page._id,
+          actorId: record.actorId,
+          legacy,
+          model: () =>
+            shadowModelDecision(this.crowi, record.actorId, page._id, (handle) => decideByModel(page._id, handle, level, { ...opts, redirect: 'pair' })),
+        }),
+      );
+      return legacy;
+    }
     if (!record.handle) return 'deny-hidden';
     return decideByModel(page._id, record.handle, level, { ...opts, redirect: 'pair' });
   }
@@ -414,7 +458,24 @@ class Service implements PageAuthorizationService {
       !(page.creator !== null && page.creator.equals(record.actorId)) &&
       isReadEvidenceValid(page);
     if (!common) return 'ineligible';
-    if (record.mode === 'legacy') return page.grant === 2 ? 'claim-eligible' : 'ineligible';
+    if (record.mode === 'legacy') {
+      const legacy = page.grant === 2 ? 'claim-eligible' : 'ineligible';
+      await compareInShadow(this.crowi, (compare) =>
+        compare.comparePageDecisions(this.crowi, {
+          surface: 'link-claim',
+          level: 'read',
+          pageId: page.pageId,
+          actorId: record.actorId,
+          legacy,
+          model: async () => {
+            const resolved = await resolveModelAccessContext(this.crowi, record.actorId, { kind: 'page', pageIds: [page.pageId] });
+            if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
+            return resolved.kind === 'ok' ? decideModelPageLinkClaim(page, resolved.handle) : 'ineligible';
+          },
+        }),
+      );
+      return legacy;
+    }
     if (!record.handle) return 'ineligible';
     return decideModelPageLinkClaim(page, record.handle);
   }
@@ -444,7 +505,23 @@ class Service implements PageAuthorizationService {
     if (record.pageHexes === null || !record.pageHexes.has(hex(evidence.pageId))) return 'deny-hidden';
     // A stub has no Revisions of its own to read; its target is never followed from here.
     if (evidence.redirectTo !== null) return 'deny-hidden';
-    if (record.mode === 'legacy') return decideLegacyPoint(snapshotOfEvidence(evidence), record.actorId, level, opts);
+    if (record.mode === 'legacy') {
+      const legacy = decideLegacyPoint(snapshotOfEvidence(evidence), record.actorId, level, opts);
+      await compareInShadow(this.crowi, (compare) =>
+        compare.comparePageDecisions(this.crowi, {
+          surface: 'revision',
+          level,
+          pageId: evidence.pageId,
+          actorId: record.actorId,
+          legacy,
+          model: () =>
+            shadowModelDecision(this.crowi, record.actorId, evidence.pageId, (handle) =>
+              decideModelRevisionPage(evidence, handle, level, { ...opts, redirect: 'pair' }),
+            ),
+        }),
+      );
+      return legacy;
+    }
     if (!record.handle) return 'deny-hidden';
     return decideModelRevisionPage(evidence, record.handle, level, { ...opts, redirect: 'pair' });
   }
@@ -463,6 +540,27 @@ class Service implements PageAuthorizationService {
       if (record.pageHexes === null || !record.pageHexes.has(key)) decisions.set(key, 'deny-hidden');
       else if (record.mode === 'legacy') decisions.set(key, decideLegacyBatchItem(page, record.actorId, level, opts));
       else decisions.set(key, record.handle ? decideByModel(page._id, record.handle, level, opts) : 'deny-hidden');
+    }
+    if (record.mode === 'legacy' && record.pageHexes !== null && pages.length > 0) {
+      const scoped = uniqueIds(pages.map((page) => page._id)).filter((id) => record.pageHexes?.has(hex(id)));
+      await compareInShadow(this.crowi, async (compare) => {
+        const resolved = await resolveModelAccessContext(this.crowi, record.actorId, { kind: 'page', pageIds: scoped });
+        const attempt = new compare.CompareAttempt();
+        for (const pageId of scoped) {
+          await compare.comparePageDecisions(this.crowi, {
+            surface: 'batch',
+            level,
+            pageId,
+            actorId: record.actorId,
+            legacy: decisions.get(hex(pageId)) ?? 'deny-hidden',
+            model: async () => {
+              if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
+              return resolved.kind === 'ok' ? decideByModel(pageId, resolved.handle, level, opts) : 'deny-hidden';
+            },
+            attempt,
+          });
+        }
+      });
     }
     return decisions;
   }
@@ -497,6 +595,27 @@ class Service implements PageAuthorizationService {
       const decisions = await mapWithConcurrency(chunk, RECIPIENT_CONCURRENCY, decideOne);
       chunk.forEach((actorId, i) => (decisions[i] === 'allow' ? allowed : dropped).push(actorId));
     }
+    if (authority.mode === 'legacy') {
+      // The selection above is what is delivered; the shadow only decides the same recipients again and reports.
+      await compareInShadow(this.crowi, async (compare) => {
+        const attempt = new compare.CompareAttempt();
+        const allowedHexes = new Set(allowed.map(hex));
+        for (const actorId of unique) {
+          await compare.comparePageDecisions(this.crowi, {
+            surface: 'recipient',
+            level: 'read',
+            pageId: evidence.pageId,
+            actorId,
+            legacy: allowedHexes.has(hex(actorId)) ? 'allow' : 'deny-forbidden',
+            model: () =>
+              shadowModelDecision(this.crowi, actorId, evidence.pageId, (handle) =>
+                decideByModel(evidence.pageId, handle, 'read', { lifecycle: 'notification' }),
+              ),
+            attempt,
+          });
+        }
+      });
+    }
     return { allowed, dropped };
   }
 
@@ -504,10 +623,34 @@ class Service implements PageAuthorizationService {
     return async (page, actorId) => {
       for (let attempt = 1; attempt <= PROBE_ATTEMPTS; attempt++) {
         const outcome = await this.probeOnce(page, actorId);
-        if (outcome !== 'changed') return outcome;
+        if (outcome !== 'changed') {
+          if (outcome.kind === 'versioned' && outcome.vector.authorityMode === 'legacy') await this.compareProbe(page, actorId, outcome.decisions);
+          return outcome;
+        }
       }
       throw new AuthorizationUnstableError();
     };
+  }
+
+  /** The shadow of a legacy collaboration probe: the read and edit decisions under the model authority, reported only. */
+  private async compareProbe(page: AuthorizationPageSnapshot, actorId: Types.ObjectId, decisions: { read: Decision; edit: Decision }): Promise<void> {
+    await compareInShadow(this.crowi, async (compare) => {
+      const attempt = new compare.CompareAttempt();
+      for (const level of ['read', 'edit'] as const) {
+        await compare.comparePageDecisions(this.crowi, {
+          surface: 'collab',
+          level,
+          pageId: page._id,
+          actorId,
+          legacy: decisions[level],
+          model: () =>
+            shadowModelDecision(this.crowi, actorId, page._id, (handle) =>
+              decideByModel(page._id, handle, level, level === 'read' ? { lifecycle: 'any', readEntry: true } : { lifecycle: 'any' }),
+            ),
+          attempt,
+        });
+      }
+    });
   }
 
   /** One probe attempt; `'changed'` means something it rests on moved before it was final, so nothing may be minted from it. */

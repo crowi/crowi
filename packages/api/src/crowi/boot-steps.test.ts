@@ -10,7 +10,11 @@ import * as grantModule from 'src/models/page-access-grant';
 import { readPolicyByScope } from 'src/models/page-access-policy';
 import { RoleHealthError } from 'src/models/role';
 import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
+import { getPageWriteBoundaryMode, installPageWriteBoundary, setPageWriteBoundaryMode } from 'src/models/page-write-boundary';
 import { getActivationSnapshot } from 'src/service/page-access/activation-arm';
+import { setActivationSnapshot } from 'src/service/page-access/activation-snapshot';
+import { getCutoverSnapshot } from 'src/service/page-access/cutover-state';
+import { deriveLiveCommandStatics } from 'src/service/page-access/page-write-registry';
 import { captureNativeCalls, clearCollections, collectionOf, hexOf } from 'src/test/authorization-fixtures';
 import { crowi, MONGO_URI } from 'src/test/setup';
 
@@ -77,13 +81,14 @@ describe('resolveBootOrder', () => {
 });
 
 describe('ALL_BOOT_STEPS', () => {
-  it('declares each of the 15 runInitLayers steps exactly once', () => {
+  it('declares each of the 16 runInitLayers steps exactly once', () => {
     const names = ALL_BOOT_STEPS.map((s) => s.name);
     expect(names).toEqual([
       'encryption',
       'database',
       'models',
       'activationState',
+      'cutoverState',
       'redis',
       'config',
       'artifactPolicy',
@@ -105,7 +110,7 @@ describe('ALL_BOOT_STEPS', () => {
 
   it("resolveBootOrder(ALL_BOOT_STEPS, { skip: CLI_SKIP_STEPS }) matches initForCli()'s current execution order (AC-4/AC-6)", () => {
     const order = resolveBootOrder(ALL_BOOT_STEPS, { skip: CLI_SKIP_STEPS }).map((s) => s.name);
-    expect(order).toEqual(['encryption', 'database', 'models', 'activationState', 'config', 'renderer', 'plugins']);
+    expect(order).toEqual(['encryption', 'database', 'models', 'activationState', 'cutoverState', 'config', 'renderer', 'plugins']);
   });
 
   it("CLI_SKIP_STEPS names are all declared in ALL_BOOT_STEPS (no stale/typo'd entries)", () => {
@@ -129,6 +134,7 @@ describe('ALL_BOOT_STEPS', () => {
       database: 'setupDatabase',
       models: 'setupModels',
       activationState: 'loadActivationSnapshot',
+      cutoverState: 'loadCutoverSnapshot',
       redis: 'setupRedisClient',
       config: 'setupConfig',
       artifactPolicy: 'checkArtifactPolicy',
@@ -209,6 +215,110 @@ describe('ALL_BOOT_STEPS', () => {
     expect(getActivationSnapshot(crowi).arms).toEqual({ 'revision-staging': false, 'page-marker-producers': false, 'model-authority': false });
     await step?.run(crowi, { mode: 'cli' });
     expect(getActivationSnapshot(crowi).arms['revision-staging']).toBe(false);
+  });
+});
+
+// Case: AC-10 — the cutover snapshot is read once at boot, right after the arms, on the server and in the CLI alike.
+describe('server/CLIの順序、modelのclosed後accessPolicyBootstrap成功、missing/破損/DB障害、model/armfalse拒否、frozen/armtrueはCLIだけ許可', () => {
+  const ACTIVATION = 'authorizationactivationstates';
+  const step = () => ALL_BOOT_STEPS.find((s) => s.name === 'cutoverState') as BootStep;
+  const ALL_ON = { 'revision-staging': true, 'page-marker-producers': true, 'model-authority': true };
+  const ARMS_OFF = { 'revision-staging': true, 'page-marker-producers': true, 'model-authority': false };
+  const cutover = (mode: string, version = 3) => ({ mode, version, changedAt: new Date(), evidence: null });
+
+  /** A Crowi with its own installed boundary view and boot-time arms, so closing it touches nothing shared. */
+  const fakeCrowi = (arms: Record<string, boolean>) => {
+    const models: Record<string, unknown> = { Page: mongoose.model('Page') };
+    const fake = {
+      model(name: string, value?: unknown) {
+        if (value) models[name] = value;
+        return models[name];
+      },
+    } as unknown as Crowi;
+    installPageWriteBoundary(fake, { liveCommandStatics: deriveLiveCommandStatics() });
+    setActivationSnapshot(fake, Object.freeze({ arms: Object.freeze({ ...arms }) }) as never);
+    return fake;
+  };
+
+  beforeEach(async () => {
+    await mongoose.connection.db?.dropCollection(ACTIVATION).catch(() => undefined);
+  });
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await mongoose.connection.db?.dropCollection(ACTIVATION).catch(() => undefined);
+  });
+
+  it('runs right after the arms and before any migration or plugin, on the server and in the CLI', () => {
+    expect(step().after).toEqual(['models', 'activationState']);
+    expect(CLI_SKIP_STEPS.has('cutoverState')).toBe(false);
+    for (const order of [resolveBootOrder(ALL_BOOT_STEPS), resolveBootOrder(ALL_BOOT_STEPS, { skip: CLI_SKIP_STEPS })]) {
+      const names = order.map((s) => s.name);
+      expect(names.indexOf('cutoverState')).toBe(names.indexOf('activationState') + 1);
+      expect(names.indexOf('cutoverState')).toBeLessThan(names.indexOf('plugins'));
+    }
+    // The booted test Crowi went through it.
+    expect(getCutoverSnapshot(crowi).mode).toBe('legacy');
+  });
+
+  it('reads a missing row as legacy at version 0 and keeps the view in compatibility', async () => {
+    for (const mode of ['server', 'cli'] as const) {
+      const fake = fakeCrowi(ARMS_OFF);
+      await step().run(fake, { mode });
+      expect(getCutoverSnapshot(fake)).toEqual({ mode: 'legacy', version: 0, changedAt: null, evidence: null });
+      expect(getPageWriteBoundaryMode(fake)).toBe('compatibility');
+    }
+  });
+
+  it('fails the boot on a corrupt cutover or a database failure instead of reading legacy', async () => {
+    await collectionOf(ACTIVATION).insertOne({
+      _id: 'global',
+      arms: ARMS_OFF,
+      cutover: { mode: 'shadow', version: 1, changedAt: null, evidence: null },
+    } as never);
+    const corrupt = fakeCrowi(ARMS_OFF);
+    await expect(step().run(corrupt, { mode: 'server' })).rejects.toMatchObject({ code: 'cutover-state-corrupt' });
+    expect(() => getCutoverSnapshot(corrupt)).toThrow(expect.objectContaining({ code: 'cutover-not-loaded' }));
+
+    await collectionOf(ACTIVATION).deleteMany({});
+    jest.spyOn(mongoose.model('AuthorizationActivationState'), 'find').mockImplementation(() => {
+      throw new Error('mongo down: secret');
+    });
+    const failing = fakeCrowi(ARMS_OFF);
+    const error = await Promise.resolve(step().run(failing, { mode: 'cli' })).catch((err: unknown) => err);
+    expect(error).toMatchObject({ code: 'operation-failed' });
+    expect(String((error as Error).message)).not.toContain('secret');
+    expect(() => getCutoverSnapshot(failing)).toThrow(expect.objectContaining({ code: 'cutover-not-loaded' }));
+  });
+
+  it('refuses model with the arm off on the server and in the CLI', async () => {
+    await collectionOf(ACTIVATION).insertOne({ _id: 'global', arms: ARMS_OFF, cutover: cutover('model') } as never);
+    for (const mode of ['server', 'cli'] as const) {
+      await expect(step().run(fakeCrowi(ARMS_OFF), { mode })).rejects.toMatchObject({ code: 'cutover-maintenance-required' });
+    }
+  });
+
+  it('lets only the CLI start on frozen with the arm on, and closes its Page view', async () => {
+    await collectionOf(ACTIVATION).insertOne({ _id: 'global', arms: ALL_ON, cutover: cutover('frozen') } as never);
+    await expect(step().run(fakeCrowi(ALL_ON), { mode: 'server' })).rejects.toMatchObject({ code: 'cutover-maintenance-required' });
+    const cli = fakeCrowi(ALL_ON);
+    await step().run(cli, { mode: 'cli' });
+    expect(getCutoverSnapshot(cli).mode).toBe('frozen');
+    expect(getPageWriteBoundaryMode(cli)).toBe('closed');
+  });
+
+  it('starts a model server with its view closed, and the access-policy bootstrap still builds the Page indexes behind the closed view', async () => {
+    await collectionOf(ACTIVATION).insertOne({ _id: 'global', arms: ALL_ON, cutover: cutover('model') } as never);
+    const server = fakeCrowi(ALL_ON);
+    await step().run(server, { mode: 'server' });
+    expect(getCutoverSnapshot(server)).toMatchObject({ mode: 'model', version: 3 });
+    expect(getPageWriteBoundaryMode(server)).toBe('closed');
+
+    setPageWriteBoundaryMode(crowi, 'closed');
+    try {
+      await expect(crowi.ensureAccessPolicyBootstrap()).resolves.toBeUndefined();
+    } finally {
+      setPageWriteBoundaryMode(crowi, 'compatibility');
+    }
   });
 });
 

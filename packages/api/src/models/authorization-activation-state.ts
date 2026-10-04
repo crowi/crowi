@@ -12,8 +12,9 @@ const MODULE = 'authorization-activation-state';
  * the activation migrations an operator applies while every API replica is stopped, so a replica may read the row
  * once at boot and keep that value for its whole lifetime.
  *
- * The same row carries a `cutover` sub-document whose meaning belongs to the migration-and-cutover leaf: this
- * module never initializes, reads out or rewrites it, and every arm write is a field-level `$set` that leaves it be.
+ * The same row carries the `cutover` sub-document: which authority the deployment runs under and the evidence the
+ * final reconciliation recorded. Its writers below are compare-and-sets on the mode and version only; every arm
+ * write is a field-level `$set` that leaves it be, and no cutover write touches the arms.
  */
 
 const ROW_ID = 'global';
@@ -154,4 +155,304 @@ export async function enableActivationArm(crowi: Crowi, arm: ActivationArm): Pro
   const current = await readActivationState(crowi);
   if (current.arms[arm]) return;
   throw new ActivationStateError('activation-conflict');
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cutover state
+// ---------------------------------------------------------------------------------------------
+
+export type CutoverMode = 'legacy' | 'compare' | 'frozen' | 'model';
+
+export const CUTOVER_MODE_ORDER: readonly CutoverMode[] = ['legacy', 'compare', 'frozen', 'model'];
+
+export type CutoverIndexReceipt = Readonly<{
+  kind: 'none' | 'mongo-live' | 'rebuilt';
+  driverName: string | null;
+  pluginName: string | null;
+  generation: string;
+}>;
+
+export type CutoverEvidence = Readonly<{
+  runId: string;
+  complete: boolean;
+  frozenVersion: number;
+  source: Readonly<{ startedAt: Date; maxUpdatedAt: Date | null; pageCount: number; aclDigest: string }>;
+  target: Readonly<{ policyDigest: string; claimDigest: string }>;
+  index: CutoverIndexReceipt | null;
+  afterIndexZero: boolean;
+}>;
+
+export type CutoverState = Readonly<{
+  mode: CutoverMode;
+  version: number;
+  changedAt: Date | null;
+  evidence: CutoverEvidence | null;
+}>;
+
+export type CutoverErrorCode =
+  | 'cutover-state-corrupt'
+  | 'cutover-not-loaded'
+  | 'cutover-order-invalid'
+  | 'cutover-conflict'
+  | 'cutover-not-ready'
+  | 'cutover-maintenance-required'
+  | 'backfill-arm-enabled'
+  | 'authorization-frozen'
+  | 'rbac-user-merge-unsupported'
+  | 'search-barrier-failed';
+
+/**
+ * The closed error family of the cutover. `detail` is a closed reason plus identifiers and counts only; a driver
+ * message, a raw filter or a stored value never reaches it.
+ */
+export class CutoverError extends AuthorizationModelError {
+  readonly detail: Readonly<{ reason?: string; ids?: readonly string[]; counts?: Readonly<Record<string, number>> }>;
+
+  constructor(code: CutoverErrorCode, detail: { reason?: string; ids?: readonly string[]; counts?: Readonly<Record<string, number>> } = {}) {
+    const parts: string[] = [];
+    if (detail.reason) parts.push(`reason=${detail.reason}`);
+    if (detail.counts) {
+      const counted = Object.entries(detail.counts).filter(([, n]) => n > 0);
+      if (counted.length > 0) parts.push(`counts=${counted.map(([k, n]) => `${k}:${n}`).join(',')}`);
+    }
+    if (detail.ids && detail.ids.length > 0) parts.push(`ids=${detail.ids.slice(0, 20).join(',')}`);
+    super(code, `authorization cutover: ${code}${parts.length > 0 ? ` (${parts.join('; ')})` : ''}`);
+    this.detail = Object.freeze({ ...detail, ...(detail.ids ? { ids: Object.freeze(detail.ids.slice(0, 20)) } : {}) });
+  }
+}
+
+const LEGACY_CUTOVER: CutoverState = Object.freeze({ mode: 'legacy', version: 0, changedAt: null, evidence: null });
+
+const isCutoverMode = (value: unknown): value is CutoverMode => typeof value === 'string' && (CUTOVER_MODE_ORDER as readonly string[]).includes(value);
+const isVersion = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const isDate = (value: unknown): value is Date => value instanceof Date && !Number.isNaN(value.getTime());
+const OPAQUE_ID = /^[0-9a-f]{32,128}$/;
+const DIGEST = /^[0-9a-f]{64}$/;
+const isOpaqueId = (value: unknown): value is string => typeof value === 'string' && OPAQUE_ID.test(value);
+
+function corrupt(): never {
+  throw new CutoverError('cutover-state-corrupt');
+}
+
+function validateIndexReceipt(raw: unknown): CutoverIndexReceipt | null {
+  if (raw === null) return null;
+  if (!isRecord(raw)) corrupt();
+  const { kind, driverName, pluginName, generation } = raw;
+  if (kind !== 'none' && kind !== 'mongo-live' && kind !== 'rebuilt') corrupt();
+  if (driverName !== null && typeof driverName !== 'string') corrupt();
+  if (pluginName !== null && typeof pluginName !== 'string') corrupt();
+  if (!isOpaqueId(generation)) corrupt();
+  if (kind === 'none' && (driverName !== null || pluginName !== null)) corrupt();
+  if (kind !== 'none' && driverName === null) corrupt();
+  return Object.freeze({ kind, driverName, pluginName, generation });
+}
+
+/** An evidence value this module could have written: an incomplete run carries empty digests, a complete one every part. */
+export function validateCutoverEvidence(raw: unknown): CutoverEvidence | null {
+  if (raw === null) return null;
+  if (!isRecord(raw)) corrupt();
+  const { runId, complete, frozenVersion, source, target, index, afterIndexZero } = raw;
+  if (!isOpaqueId(runId) || typeof complete !== 'boolean' || !isVersion(frozenVersion) || typeof afterIndexZero !== 'boolean') corrupt();
+  if (!isRecord(source) || !isRecord(target)) corrupt();
+  const { startedAt, maxUpdatedAt, pageCount, aclDigest } = source;
+  if (!isDate(startedAt) || (maxUpdatedAt !== null && !isDate(maxUpdatedAt)) || !isVersion(pageCount) || typeof aclDigest !== 'string') corrupt();
+  const { policyDigest, claimDigest } = target;
+  if (typeof policyDigest !== 'string' || typeof claimDigest !== 'string') corrupt();
+  const receipt = validateIndexReceipt(index === undefined ? corrupt() : index);
+  if (complete) {
+    if (!DIGEST.test(aclDigest) || !DIGEST.test(policyDigest) || !DIGEST.test(claimDigest) || receipt === null || !afterIndexZero) corrupt();
+  } else if (afterIndexZero) {
+    corrupt();
+  }
+  return Object.freeze({
+    runId,
+    complete,
+    frozenVersion,
+    source: Object.freeze({ startedAt, maxUpdatedAt: maxUpdatedAt as Date | null, pageCount, aclDigest }),
+    target: Object.freeze({ policyDigest, claimDigest }),
+    index: receipt,
+    afterIndexZero,
+  });
+}
+
+function validateCutover(raw: unknown): CutoverState {
+  if (raw === undefined) return LEGACY_CUTOVER;
+  if (!isRecord(raw)) corrupt();
+  const keys = Object.keys(raw).sort();
+  if (keys.join(',') !== 'changedAt,evidence,mode,version') corrupt();
+  const { mode, version, changedAt, evidence } = raw;
+  if (!isCutoverMode(mode) || !isVersion(version)) corrupt();
+  if (changedAt !== null && !isDate(changedAt)) corrupt();
+  return Object.freeze({ mode, version, changedAt: changedAt as Date | null, evidence: validateCutoverEvidence(evidence) });
+}
+
+/** The arms and the cutover of the one row, both validated, read from the primary in one query. */
+async function readActivationRow(crowi: Crowi): Promise<{ state: AuthorizationActivationState; cutover: CutoverState; cutoverPresent: boolean }> {
+  const rows = await guarded(MODULE, () =>
+    compileAuthorizationActivationState(crowi)
+      .find({}, { arms: 1, cutover: 1 })
+      .limit(2)
+      .read('primary')
+      .lean<{ _id: unknown; arms?: unknown; cutover?: unknown }[]>()
+      .exec(),
+  );
+  if (rows.length === 0) return { state: toState(ALL_DISABLED), cutover: LEGACY_CUTOVER, cutoverPresent: false };
+  if (rows.length > 1 || rows[0]._id !== ROW_ID) throw new ActivationStateError('activation-state-corrupt');
+  const state = toState(validateArms(rows[0].arms));
+  const present = Object.hasOwn(rows[0], 'cutover');
+  return { state, cutover: validateCutover(present ? rows[0].cutover : undefined), cutoverPresent: present };
+}
+
+/**
+ * The cutover state, read from the primary together with the arms it shares the row with. A missing row or a row
+ * without the field reads as legacy at version 0; anything else this module could not have written is corruption.
+ * A driver failure throws; it never reads as legacy.
+ */
+export async function readCutoverState(crowi: Crowi): Promise<CutoverState> {
+  return (await readActivationRow(crowi)).cutover;
+}
+
+/** Arms and cutover together, for the boot step's consistency check. */
+export async function readActivationAndCutover(crowi: Crowi): Promise<{ arms: AuthorizationActivationState['arms']; cutover: CutoverState }> {
+  const row = await readActivationRow(crowi);
+  return { arms: row.state.arms, cutover: row.cutover };
+}
+
+const nextMode = (mode: CutoverMode): CutoverMode | null => CUTOVER_MODE_ORDER[CUTOVER_MODE_ORDER.indexOf(mode) + 1] ?? null;
+
+/** Write the legacy/0 sub-document into a row that has none yet. Matches only a row without the field, so it never resets one. */
+async function initializeCutoverField(crowi: Crowi): Promise<void> {
+  await ensureActivationRow(crowi);
+  await guarded(MODULE, () =>
+    compileAuthorizationActivationState(crowi)
+      .updateOne({ _id: ROW_ID, cutover: { $exists: false } }, { $set: { cutover: { mode: 'legacy', version: 0, changedAt: null, evidence: null } } }, MAJORITY)
+      .exec(),
+  );
+}
+
+/**
+ * Move the cutover one step forward: legacy → compare → frozen → model, nothing else. The write matches the expected
+ * mode and version (and, into model, the enabled model-authority arm and the complete evidence of the named run),
+ * sets the next mode, the next version and the time, and leaves the arms and the evidence as they are. A write that
+ * matched nothing is re-read once: the same transition already at its target version is success, anything else a
+ * conflict.
+ */
+export async function advanceCutover(
+  crowi: Crowi,
+  input: { expectedMode: CutoverMode; expectedVersion: number; to: CutoverMode; evidenceRunId?: string },
+): Promise<CutoverState> {
+  if (!isCutoverMode(input.expectedMode) || !isCutoverMode(input.to) || !isVersion(input.expectedVersion)) {
+    throw new CutoverError('cutover-order-invalid');
+  }
+  if (nextMode(input.expectedMode) !== input.to) throw new CutoverError('cutover-order-invalid');
+  if (input.to === 'model' && !isOpaqueId(input.evidenceRunId)) throw new CutoverError('cutover-order-invalid', { reason: 'evidence-run-required' });
+
+  const before = await readActivationRow(crowi);
+  if (!before.cutoverPresent && input.expectedMode === 'legacy' && input.expectedVersion === 0) await initializeCutoverField(crowi);
+
+  const filter: Record<string, unknown> = { _id: ROW_ID, 'cutover.mode': input.expectedMode, 'cutover.version': input.expectedVersion };
+  if (input.to === 'model') {
+    filter['arms.model-authority'] = true;
+    filter['cutover.evidence.runId'] = input.evidenceRunId;
+    filter['cutover.evidence.complete'] = true;
+  }
+  const target = input.expectedVersion + 1;
+  const matched = await guarded(MODULE, async () => {
+    const result = await compileAuthorizationActivationState(crowi)
+      .updateOne(filter, { $set: { 'cutover.mode': input.to, 'cutover.version': target, 'cutover.changedAt': new Date() } }, MAJORITY)
+      .exec();
+    return result.matchedCount;
+  });
+  const after = await readCutoverState(crowi);
+  if (matched === 1) return after;
+  if (after.mode === input.to && after.version === target) return after;
+  throw new CutoverError('cutover-conflict');
+}
+
+/**
+ * The one way back: from compare or frozen to legacy, while the model-authority arm is still off. Clears the
+ * evidence; leaves the arms, the policies, the Pages and the claims as they are. Refuses the model mode and an
+ * enabled arm before anything is written.
+ */
+export async function rollbackCutover(crowi: Crowi, input: { expectedMode: CutoverMode; expectedVersion: number }): Promise<CutoverState> {
+  if ((input.expectedMode !== 'compare' && input.expectedMode !== 'frozen') || !isVersion(input.expectedVersion)) {
+    throw new CutoverError('cutover-order-invalid');
+  }
+  const before = await readActivationRow(crowi);
+  if (before.state.arms['model-authority']) throw new CutoverError('cutover-order-invalid', { reason: 'model-authority-arm-enabled' });
+  const target = input.expectedVersion + 1;
+  if (before.cutover.mode !== input.expectedMode || before.cutover.version !== input.expectedVersion) {
+    if (before.cutover.mode === 'legacy' && before.cutover.version === target) return before.cutover;
+    throw new CutoverError('cutover-conflict');
+  }
+  const matched = await guarded(MODULE, async () => {
+    const result = await compileAuthorizationActivationState(crowi)
+      .updateOne(
+        { _id: ROW_ID, 'cutover.mode': input.expectedMode, 'cutover.version': input.expectedVersion, 'arms.model-authority': false },
+        { $set: { 'cutover.mode': 'legacy', 'cutover.version': target, 'cutover.changedAt': new Date(), 'cutover.evidence': null } },
+        MAJORITY,
+      )
+      .exec();
+    return result.matchedCount;
+  });
+  const after = await readCutoverState(crowi);
+  if (matched === 1) return after;
+  if (after.mode === 'legacy' && after.version === target) return after;
+  throw new CutoverError('cutover-conflict');
+}
+
+/**
+ * Start a new evidence run: replace whatever evidence the frozen row holds with an incomplete one for `runId`.
+ * Matches the frozen mode at the expected version only.
+ */
+export async function beginCutoverEvidence(crowi: Crowi, input: { expectedVersion: number; runId: string; startedAt: Date }): Promise<CutoverEvidence> {
+  if (!isOpaqueId(input.runId) || !isVersion(input.expectedVersion) || !isDate(input.startedAt)) throw new CutoverError('cutover-order-invalid');
+  const evidence = {
+    runId: input.runId,
+    complete: false,
+    frozenVersion: input.expectedVersion,
+    source: { startedAt: input.startedAt, maxUpdatedAt: null, pageCount: 0, aclDigest: '' },
+    target: { policyDigest: '', claimDigest: '' },
+    index: null,
+    afterIndexZero: false,
+  };
+  await readActivationRow(crowi);
+  const matched = await guarded(MODULE, async () => {
+    const result = await compileAuthorizationActivationState(crowi)
+      .updateOne({ _id: ROW_ID, 'cutover.mode': 'frozen', 'cutover.version': input.expectedVersion }, { $set: { 'cutover.evidence': evidence } }, MAJORITY)
+      .exec();
+    return result.matchedCount;
+  });
+  if (matched !== 1) throw new CutoverError('cutover-conflict');
+  return validateCutoverEvidence(evidence) as CutoverEvidence;
+}
+
+/**
+ * Record the complete evidence of `runId`. The identity is the frozen mode, the version and the run id; a newer run
+ * that replaced it, or a mode or version that moved, leaves this write unmatched and it is a conflict.
+ */
+export async function recordCutoverReconciliation(
+  crowi: Crowi,
+  input: { expectedVersion: number; runId: string; evidence: CutoverEvidence },
+): Promise<CutoverState> {
+  const evidence = validateCutoverEvidence(input.evidence);
+  if (!evidence || !evidence.complete || evidence.runId !== input.runId || evidence.frozenVersion !== input.expectedVersion) {
+    throw new CutoverError('cutover-not-ready', { reason: 'evidence-incomplete' });
+  }
+  const matched = await guarded(MODULE, async () => {
+    const result = await compileAuthorizationActivationState(crowi)
+      .updateOne(
+        { _id: ROW_ID, 'cutover.mode': 'frozen', 'cutover.version': input.expectedVersion, 'cutover.evidence.runId': input.runId },
+        {
+          $set: {
+            'cutover.evidence': { ...evidence, source: { ...evidence.source }, target: { ...evidence.target }, index: evidence.index && { ...evidence.index } },
+          },
+        },
+        MAJORITY,
+      )
+      .exec();
+    return result.matchedCount;
+  });
+  if (matched !== 1) throw new CutoverError('cutover-conflict');
+  return readCutoverState(crowi);
 }
