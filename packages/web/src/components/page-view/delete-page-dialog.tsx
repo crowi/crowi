@@ -1,13 +1,22 @@
 'use client';
 
+import type { MovePreview } from '@crowi/api-contract';
 import { useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { useDeletePage } from '@/lib/use-page-mutations';
+import {
+  confirmationFieldsOf,
+  HierarchyPendingError,
+  HierarchyReviewRequiredError,
+  reviewNeedsConfirmation,
+  useDeletePage,
+  useTrashPreview,
+} from '@/lib/use-page-mutations';
 import { pagePathToHref } from '@/lib/page-path';
 import { m } from '@paraglide/messages.js';
+import { canConfirmReview, HierarchyReviewPanel } from './hierarchy-review-panel';
 
 interface DeletePageDialogProps {
   pageId: string;
@@ -33,24 +42,58 @@ function parentPathOf(path: string): string {
 
 export function DeletePageDialog({ pageId, pagePath, revisionId, open, onOpenChange }: DeletePageDialogProps) {
   const router = useRouter();
-  const [completely, setCompletely] = useState(false);
+  const [completely, setCompletelyState] = useState(false);
   const completelyId = useId();
-  const { mutate, isPending, isError, error, reset } = useDeletePage();
+  const deleteMutation = useDeletePage();
+  const previewMutation = useTrashPreview();
+  // RFC-0026 M: a move to the trash under page-level permissions is reviewed first; a hard delete has no review.
+  const [review, setReview] = useState<MovePreview | null>(null);
+  const [destructiveAcknowledged, setDestructiveAcknowledged] = useState(false);
+  const [message, setMessage] = useState<{ kind: 'error' | 'pending'; text: string } | null>(null);
+  const isPending = deleteMutation.isPending || previewMutation.isPending;
 
-  const handleConfirm = () => {
-    mutate(
-      // One key per confirmation — a repeat click is a fresh attempt, not a
-      // replay of the one that failed.
-      { page_id: pageId, revision_id: revisionId, completely: completely || undefined, idempotencyKey: crypto.randomUUID().replaceAll('-', '') },
-      {
-        onSuccess: () => {
-          onOpenChange(false);
-          // Soft delete: navigate to parent path (legacy behavior).
-          // Hard delete: same — the page no longer exists, so parent is the safest target.
-          router.replace(pagePathToHref(parentPathOf(pagePath)));
-        },
-      },
-    );
+  const setCompletely = (value: boolean) => {
+    setCompletelyState(value);
+    setReview(null);
+    setDestructiveAcknowledged(false);
+  };
+
+  const handleConfirm = async () => {
+    setMessage(null);
+    try {
+      let confirmation = {};
+      if (!completely) {
+        let reviewed = review;
+        if (!reviewed) {
+          reviewed = await previewMutation.mutateAsync({ page_id: pageId });
+          if (reviewNeedsConfirmation(reviewed)) {
+            setReview(reviewed);
+            return;
+          }
+        } else if (!canConfirmReview(reviewed, { destructiveAcknowledged })) {
+          return;
+        }
+        confirmation = confirmationFieldsOf(reviewed, { destructiveAcknowledged });
+      }
+      await deleteMutation.mutateAsync({ page_id: pageId, revision_id: revisionId, completely: completely || undefined, ...confirmation });
+      onOpenChange(false);
+      // Soft delete: navigate to parent path (legacy behavior).
+      // Hard delete: same — the page no longer exists, so parent is the safest target.
+      router.replace(pagePathToHref(parentPathOf(pagePath)));
+    } catch (err) {
+      if (err instanceof HierarchyPendingError) {
+        // Accepted but not finished: the page may still be where it was. Deleting again continues the same operation.
+        setMessage({ kind: 'pending', text: err.message });
+        return;
+      }
+      if (err instanceof HierarchyReviewRequiredError) {
+        setReview(null);
+        setDestructiveAcknowledged(false);
+        setMessage({ kind: 'error', text: m['page.hierarchy.stale']() });
+        return;
+      }
+      setMessage({ kind: 'error', text: err instanceof Error ? err.message : m['errors.delete_failed']() });
+    }
   };
 
   const handleOpenChange = (next: boolean) => {
@@ -58,7 +101,9 @@ export function DeletePageDialog({ pageId, pagePath, revisionId, open, onOpenCha
     if (!next) {
       // Reset transient state when the dialog closes so reopening starts clean.
       setCompletely(false);
-      reset();
+      setMessage(null);
+      deleteMutation.reset();
+      previewMutation.reset();
     }
   };
 
@@ -86,9 +131,23 @@ export function DeletePageDialog({ pageId, pagePath, revisionId, open, onOpenCha
           </label>
         </div>
 
-        {isError && error instanceof Error && (
-          <p className="text-sm text-destructive" role="alert">
-            {error.message}
+        {review && !completely && (
+          <HierarchyReviewPanel
+            preview={review}
+            strategy={null}
+            onStrategyChange={() => undefined}
+            destructiveAcknowledged={destructiveAcknowledged}
+            onDestructiveAcknowledgedChange={setDestructiveAcknowledged}
+            disabled={isPending}
+          />
+        )}
+
+        {message && (
+          <p
+            className={message.kind === 'error' ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}
+            role={message.kind === 'error' ? 'alert' : 'status'}
+          >
+            {message.text}
           </p>
         )}
 
@@ -96,7 +155,11 @@ export function DeletePageDialog({ pageId, pagePath, revisionId, open, onOpenCha
           <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={isPending}>
             {m['page.delete.cancel']()}
           </Button>
-          <Button variant="destructive" onClick={handleConfirm} disabled={isPending}>
+          <Button
+            variant="destructive"
+            onClick={handleConfirm}
+            disabled={isPending || (review !== null && !completely && !canConfirmReview(review, { destructiveAcknowledged }))}
+          >
             {isPending ? (
               <>
                 <Loader2 className="h-4 w-4 mr-1 animate-spin" />
@@ -104,6 +167,8 @@ export function DeletePageDialog({ pageId, pagePath, revisionId, open, onOpenCha
               </>
             ) : completely ? (
               m['page.delete.submit_hard']()
+            ) : review ? (
+              m['page.hierarchy.confirm']()
             ) : (
               m['page.delete.submit_soft']()
             )}

@@ -53,7 +53,15 @@ vi.mock('@/lib/api-client', () => ({
 vi.mock('@/lib/use-auth', () => ({ useAuth }));
 vi.mock('@/lib/use-page-children', () => ({ usePageChildren }));
 vi.mock('@/lib/use-seen', () => ({ useMarkSeenOnView }));
-vi.mock('@/lib/use-page-mutations', () => ({ useRevertDeletedPage, useRevertToRevision: () => ({ mutate: vi.fn(), isPending: false }) }));
+vi.mock('@/lib/use-page-mutations', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
+  return {
+    ...actual,
+    useRevertDeletedPage,
+    useRestorePreview: () => ({ mutateAsync: vi.fn(), isPending: false }),
+    useRevertToRevision: () => ({ mutate: vi.fn(), isPending: false }),
+  };
+});
 vi.mock('@/lib/use-page-grant-accent', () => ({ usePageGrantAccent }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: routerPush, replace: routerReplace, back: routerBack }) }));
 

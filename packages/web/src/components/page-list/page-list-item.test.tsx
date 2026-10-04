@@ -13,6 +13,12 @@ vi.mock('next/link', () => ({
   ),
 }));
 
+const { remove, revert, restorePreview } = vi.hoisted(() => ({ remove: vi.fn(), revert: vi.fn(), restorePreview: vi.fn() }));
+vi.mock('@/lib/api-client', () => ({
+  apiClient: { pages: { $delete: remove, revert: { $post: revert }, 'restore-preview': { $post: restorePreview } } },
+}));
+
+import { m } from '@paraglide/messages.js';
 import { PageListItem } from './page-list-item';
 
 function makePage(overrides: Partial<Page> = {}): Page {
@@ -31,6 +37,7 @@ function makePage(overrides: Partial<Page> = {}): Page {
 
 afterEach(() => {
   cleanup();
+  vi.clearAllMocks();
 });
 
 describe('PageListItem', () => {
@@ -70,5 +77,66 @@ describe('PageListItem', () => {
   it('does not show the artifact icon for a page without the hint', () => {
     render(<PageListItem page={makePage()} />);
     expect(screen.queryByLabelText('HTML artifact page')).toBeNull();
+  });
+});
+
+describe('PageListItem — trash row actions under page-level permissions (RFC-0026 M) — AC-12', () => {
+  /* The real hooks over a mocked client: a 202 must not run the success path that drops the row from the list. */
+  const respond = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+
+  async function renderTrashRow() {
+    const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    render(
+      <QueryClientProvider client={client}>
+        <PageListItem page={makePage({ _id: 'trashed-1', path: '/trash/docs/example', status: 'deleted' } as Partial<Page>)} variant="trash" />
+      </QueryClientProvider>,
+    );
+    return invalidate;
+  }
+
+  async function choose(item: string) {
+    const { fireEvent } = await import('@testing-library/react');
+    const trigger = screen.getByRole('button', { name: m['page_list.actions_aria']() });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+  }
+
+  it('a restore answered 202 keeps the row and its dialog, and says it has not finished', async () => {
+    const { fireEvent, waitFor } = await import('@testing-library/react');
+    restorePreview.mockResolvedValue(
+      respond(200, {
+        mode: 'legacy',
+        sameScope: true,
+        visiblePageCount: 1,
+        visibleAnchorCount: 0,
+        canExecute: true,
+        allowedStrategies: [],
+        previewToken: null,
+        effects: [],
+        confirmation: {},
+      }),
+    );
+    revert.mockResolvedValue(respond(202, { outcome: 'pending', operationId: 'op-5' }));
+    const invalidate = await renderTrashRow();
+    await choose(m['page_list.action_restore']());
+    fireEvent.click(screen.getByRole('button', { name: m['page_list.confirm_restore_button']() }));
+    await waitFor(() => expect(screen.getByText(m['page.hierarchy.pending']())).toBeTruthy());
+    expect(revert).toHaveBeenCalledTimes(1);
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('a delete-forever answered 202 keeps the row and its dialog, and says it has not finished', async () => {
+    const { fireEvent, waitFor } = await import('@testing-library/react');
+    remove.mockResolvedValue(respond(202, { outcome: 'pending', operationId: 'op-6' }));
+    const invalidate = await renderTrashRow();
+    await choose(m['page_list.action_delete_forever']());
+    fireEvent.click(screen.getByRole('button', { name: m['page_list.confirm_delete_forever_button']() }));
+    await waitFor(() => expect(screen.getByText(m['page.hierarchy.pending']())).toBeTruthy());
+    expect(remove.mock.calls[0][0]).toMatchObject({ json: { page_id: 'trashed-1', completely: true } });
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeTruthy();
   });
 });

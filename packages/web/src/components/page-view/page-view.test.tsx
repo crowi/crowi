@@ -2,7 +2,7 @@ import type { PageWithRevision, TocEntryResponse } from '@crowi/api-contract';
 import { PageGrantEnum, PageStatusEnum } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { PropsWithChildren, ReactNode } from 'react';
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +21,7 @@ const { usePageChildren } = vi.hoisted(() => ({ usePageChildren: vi.fn() }));
 const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
 const { usePresence } = vi.hoisted(() => ({ usePresence: vi.fn() }));
 const { useMarkSeenOnView } = vi.hoisted(() => ({ useMarkSeenOnView: vi.fn() }));
-const { useRevertDeletedPage } = vi.hoisted(() => ({ useRevertDeletedPage: vi.fn() }));
+const { useRevertDeletedPage, useRestorePreview } = vi.hoisted(() => ({ useRevertDeletedPage: vi.fn(), useRestorePreview: vi.fn() }));
 const { usePageGrantAccent } = vi.hoisted(() => ({ usePageGrantAccent: vi.fn() }));
 const { routerReplace } = vi.hoisted(() => ({ routerReplace: vi.fn() }));
 const { skipRouteFocusFor } = vi.hoisted(() => ({ skipRouteFocusFor: vi.fn() }));
@@ -31,7 +31,10 @@ vi.mock('@/lib/use-page-children', () => ({ usePageChildren }));
 vi.mock('@/lib/use-auth', () => ({ useAuth }));
 vi.mock('@/lib/use-presence', () => ({ usePresence }));
 vi.mock('@/lib/use-seen', () => ({ useMarkSeenOnView }));
-vi.mock('@/lib/use-page-mutations', () => ({ useRevertDeletedPage }));
+vi.mock('@/lib/use-page-mutations', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
+  return { ...actual, useRevertDeletedPage, useRestorePreview };
+});
 vi.mock('@/lib/use-page-grant-accent', () => ({ usePageGrantAccent }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: routerReplace, back: vi.fn() }) }));
 vi.mock('@/lib/use-route-focus', () => ({ skipRouteFocusFor }));
@@ -135,7 +138,8 @@ beforeEach(() => {
   useAuth.mockReturnValue({ isAuthenticated: true });
   usePresence.mockReturnValue({ viewers: [], selfUserId: 'u1', status: 'connected' });
   useMarkSeenOnView.mockReturnValue(undefined);
-  useRevertDeletedPage.mockReturnValue({ mutate: vi.fn(), isPending: false, isError: false, error: null });
+  useRevertDeletedPage.mockReturnValue({ mutate: vi.fn(), mutateAsync: vi.fn(), reset: vi.fn(), isPending: false, isError: false, error: null });
+  useRestorePreview.mockReturnValue({ mutateAsync: vi.fn(), reset: vi.fn(), isPending: false });
   usePageGrantAccent.mockReturnValue(undefined);
   usePageChildren.mockReturnValue({ data: { children: [] } });
 });
@@ -396,5 +400,49 @@ describe('PageView — artifact chrome: layout + menu + portalize banner (RFC-00
     usePageChildren.mockReturnValue({ data: { children: [{ path: '/docs/guide/example/child', hasChildren: false }] } });
     renderPageView(makePage({ grant: PageGrantEnum.PUBLIC, status: PageStatusEnum.PUBLISHED }));
     expect(screen.getByRole('button', { name: m['page_list.portalize_banner_action']() })).toBeTruthy();
+  });
+});
+
+describe('PageView — restoring a trashed page under page-level permissions (RFC-0026 M) — AC-12', () => {
+  const modelReview = {
+    mode: 'model' as const,
+    sameScope: false,
+    visiblePageCount: 1,
+    visibleAnchorCount: 0,
+    canExecute: true,
+    allowedStrategies: [],
+    previewToken: 'v1.restore',
+    effects: [{ kind: 'restore-self' as const, visiblePageCount: 1 }],
+    confirmation: { scopeEffect: { digest: 'restore-digest' } },
+  };
+
+  it('shows the review first, restores with its token and confirmation, and navigates only after the restore succeeded', async () => {
+    const previewAsync = vi.fn().mockResolvedValue(modelReview);
+    const revertAsync = vi.fn().mockResolvedValue(makePage({ path: '/docs/guide/example' }));
+    useRestorePreview.mockReturnValue({ mutateAsync: previewAsync, reset: vi.fn(), isPending: false });
+    useRevertDeletedPage.mockReturnValue({ mutateAsync: revertAsync, reset: vi.fn(), isPending: false, isError: false, error: null });
+    renderPageView(makePage({ path: '/trash/docs/guide/example' }), { isDeleted: true });
+
+    fireEvent.click(screen.getByRole('button', { name: m['page.restore']() }));
+    await waitFor(() => expect(screen.getByTestId('hierarchy-review')).toBeTruthy());
+    expect(revertAsync).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: m['page.hierarchy.confirm']() }));
+    await waitFor(() => expect(revertAsync).toHaveBeenCalledTimes(1));
+    expect(revertAsync.mock.calls[0][0]).toEqual({ page_id: 'page-1', previewToken: 'v1.restore', scopeConfirmationDigest: 'restore-digest' });
+    await waitFor(() => expect(routerReplace).toHaveBeenCalled());
+  });
+
+  it('a 202 keeps the trashed page and says the restore has not finished', async () => {
+    const { HierarchyPendingError } = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
+    const previewAsync = vi.fn().mockResolvedValue({ ...modelReview, mode: 'legacy', previewToken: null, effects: [], confirmation: {} });
+    const revertAsync = vi.fn().mockRejectedValue(new HierarchyPendingError('op-3'));
+    useRestorePreview.mockReturnValue({ mutateAsync: previewAsync, reset: vi.fn(), isPending: false });
+    useRevertDeletedPage.mockReturnValue({ mutateAsync: revertAsync, reset: vi.fn(), isPending: false, isError: false, error: null });
+    renderPageView(makePage({ path: '/trash/docs/guide/example' }), { isDeleted: true });
+
+    fireEvent.click(screen.getByRole('button', { name: m['page.restore']() }));
+    await waitFor(() => expect(screen.getByText(m['page.hierarchy.pending']())).toBeTruthy());
+    expect(routerReplace).not.toHaveBeenCalled();
+    expect(screen.getByText(m['page.deleted_alert_title']())).toBeTruthy();
   });
 });

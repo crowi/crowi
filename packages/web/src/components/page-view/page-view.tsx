@@ -23,7 +23,7 @@ import { usePage } from '@/lib/use-page';
 import { usePageChildren } from '@/lib/use-page-children';
 import { commentKeys } from '@/lib/use-page-comments';
 import { usePageGrantAccent } from '@/lib/use-page-grant-accent';
-import { useRevertDeletedPage } from '@/lib/use-page-mutations';
+import { canConfirmReview, HierarchyReviewPanel, useReviewedRestore } from './hierarchy-review-panel';
 import { usePresence } from '@/lib/use-presence';
 import { skipRouteFocusFor } from '@/lib/use-route-focus';
 import { useMarkSeenOnView } from '@/lib/use-seen';
@@ -93,7 +93,8 @@ interface PageViewProps {
 export function PageView({ path, revisionId }: PageViewProps) {
   const router = useRouter();
   const { page, isLoading, isError, error, notFound, notGranted, redirectTo, isDeleted, refetch } = usePage({ path, revision_id: revisionId });
-  const revertMutation = useRevertDeletedPage();
+  // RFC-0026 M: restore reviews first and asks for confirmation when the review does; a 202 keeps this trashed view.
+  const restore = useReviewedRestore((restored) => router.replace(pagePathToHref(restored.path)));
 
   // Does this content page have descendants (`/path/...`)? If so it can be
   // turned into a portal that indexes them. Querying the portal-path children
@@ -700,16 +701,9 @@ export function PageView({ path, revisionId }: PageViewProps) {
 
   if (page && isDeleted) {
     const handleRestore = () => {
-      revertMutation.mutate(
-        // One key per click — a repeat is a fresh attempt, not a replay.
-        { page_id: page._id, idempotencyKey: crypto.randomUUID().replaceAll('-', '') },
-        {
-          onSuccess: (restored) => {
-            router.replace(pagePathToHref(restored.path));
-          },
-        },
-      );
+      void restore.run(page._id);
     };
+    const restoreBlocked = restore.review !== null && !canConfirmReview(restore.review, { destructiveAcknowledged: restore.destructiveAcknowledged });
 
     return (
       <div className="space-y-4">
@@ -724,20 +718,34 @@ export function PageView({ path, revisionId }: PageViewProps) {
                 size="sm"
                 className="border-red-300 text-red-700 hover:bg-red-100 dark:border-red-700 dark:text-red-400 dark:hover:bg-red-900/40"
                 onClick={handleRestore}
-                disabled={revertMutation.isPending}
+                disabled={restore.isPending || restoreBlocked}
               >
-                {revertMutation.isPending ? (
+                {restore.isPending ? (
                   <>
                     <Loader2 className="h-4 w-4 mr-1 animate-spin" />
                     {m['page.restoring']()}
                   </>
+                ) : restore.review ? (
+                  m['page.hierarchy.confirm']()
                 ) : (
                   m['page.restore']()
                 )}
               </Button>
-              {revertMutation.isError && revertMutation.error instanceof Error && (
-                <p className="mt-2 text-sm text-red-700 dark:text-red-400" role="alert">
-                  {revertMutation.error.message}
+              {restore.review && (
+                <div className="mt-3">
+                  <HierarchyReviewPanel
+                    preview={restore.review}
+                    strategy={null}
+                    onStrategyChange={() => undefined}
+                    destructiveAcknowledged={restore.destructiveAcknowledged}
+                    onDestructiveAcknowledgedChange={restore.setDestructiveAcknowledged}
+                    disabled={restore.isPending}
+                  />
+                </div>
+              )}
+              {restore.message && (
+                <p className="mt-2 text-sm text-red-700 dark:text-red-400" role={restore.message.kind === 'error' ? 'alert' : 'status'}>
+                  {restore.message.text}
                 </p>
               )}
             </div>

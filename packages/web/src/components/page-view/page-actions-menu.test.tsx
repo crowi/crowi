@@ -40,7 +40,7 @@ vi.mock('@/lib/api-client', async () => {
 // invoked once the (never-opened, in this test) rename dialog form mounts).
 vi.mock('@/lib/use-page-mutations', async () => {
   const actual = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
-  return { ...actual, useDeletePage };
+  return { ...actual, useDeletePage, useTrashPreview: () => ({ mutateAsync: vi.fn(), isPending: false }) };
 });
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }) }));
 

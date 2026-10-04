@@ -1,13 +1,15 @@
-import type { PageWithRevision } from '@crowi/api-contract';
+import type { MovePagePreviewRequest, MovePreview, PageWithRevision } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RenamePageResult, RenamePageVariables } from '@/lib/use-page-mutations';
 
-const { mutateAsync, replace, usePageList, useRenamePage, useRenameSubtree } = vi.hoisted(() => ({
+const { mutateAsync, previewAsync, replace, usePageList, useMovePreview, useRenamePage, useRenameSubtree } = vi.hoisted(() => ({
   mutateAsync: vi.fn<(variables: RenamePageVariables) => Promise<RenamePageResult>>(),
+  previewAsync: vi.fn<(variables: MovePagePreviewRequest) => Promise<MovePreview>>(),
   replace: vi.fn(),
   usePageList: vi.fn(),
+  useMovePreview: vi.fn(),
   useRenamePage: vi.fn(),
   useRenameSubtree: vi.fn(),
 }));
@@ -17,7 +19,7 @@ vi.mock('@/lib/notify', () => ({ notify: { info: vi.fn() } }));
 vi.mock('@/lib/use-page-list', () => ({ usePageList }));
 vi.mock('@/lib/use-page-mutations', async () => {
   const actual = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
-  return { ...actual, useRenamePage, useRenameSubtree };
+  return { ...actual, useMovePreview, useRenamePage, useRenameSubtree };
 });
 
 import { renderMdastToReactNode } from '@/components/editor/render-mdast';
@@ -36,27 +38,87 @@ const page = {
   seenUsersCount: 0,
 } as PageWithRevision;
 
+const legacyPreview: MovePreview = {
+  mode: 'legacy',
+  sameScope: true,
+  visiblePageCount: 1,
+  visibleAnchorCount: 0,
+  canExecute: true,
+  allowedStrategies: [],
+  previewToken: null,
+  effects: [],
+  confirmation: {},
+};
+
 beforeEach(() => {
+  mutateAsync.mockReset();
+  previewAsync.mockReset();
   mutateAsync.mockResolvedValue({ page: { ...page, path: '/docs/renamed' }, renamedCount: 1 });
+  previewAsync.mockResolvedValue(legacyPreview);
+  useMovePreview.mockReturnValue({ mutateAsync: previewAsync, isPending: false });
   useRenamePage.mockReturnValue({ mutateAsync, isPending: false });
   useRenameSubtree.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
   usePageList.mockReturnValue({ data: { pages: [] } });
 });
 
 describe('RenameDialog', () => {
-  it('AC-17: sends a fresh idempotency key for each rename action', async () => {
+  it('reviews each rename first and, for a legacy review, executes it with the same move and no confirmation fields', async () => {
+    render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(m['page.rename.new_path']()), { target: { value: '/docs/renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: m['page.rename.submit']() }));
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+
+    expect(previewAsync).toHaveBeenCalledWith({ page_id: 'page-1', new_path: '/docs/renamed', include_descendants: false, create_redirect: true });
+    const sent = mutateAsync.mock.calls[0][0];
+    expect(sent).toMatchObject({ page_id: 'page-1', new_path: '/docs/renamed', create_redirect: true, include_descendants: false });
+    expect(Object.keys(sent).filter((key) => /preview|confirm|strategy|idempotency/i.test(key))).toEqual([]);
+    expect(screen.queryByTestId('hierarchy-review')).toBeNull();
+    await waitFor(() => expect(replace).toHaveBeenCalled());
+  });
+
+  it('a model review into another scope stops for the strategy, reviews again with it, and executes with the token and confirmation', async () => {
+    const unchosen: MovePreview = {
+      ...legacyPreview,
+      mode: 'model',
+      sameScope: false,
+      canExecute: false,
+      allowedStrategies: [
+        { strategy: 'adopt-destination', allowed: true, reason: null },
+        { strategy: 'keep-original', allowed: true, reason: null },
+      ],
+      previewToken: null,
+      effects: [{ kind: 'destination-absorption', visiblePageCount: 2 }],
+    };
+    const chosen: MovePreview = { ...unchosen, canExecute: true, previewToken: 'v1.token', confirmation: { scopeEffect: { digest: 'scope-digest' } } };
+    previewAsync.mockResolvedValueOnce(unchosen).mockResolvedValueOnce(chosen);
     render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
     fireEvent.change(screen.getByLabelText(m['page.rename.new_path']()), { target: { value: '/docs/renamed' } });
     const submit = screen.getByRole('button', { name: m['page.rename.submit']() });
+    fireEvent.click(submit);
+    await waitFor(() => expect(screen.getByTestId('hierarchy-review')).toBeTruthy());
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(m['page.hierarchy.strategy_adopt']())).toBeTruthy();
+    expect(screen.getByLabelText(m['page.hierarchy.strategy_keep']())).toBeTruthy();
 
+    fireEvent.click(screen.getByLabelText(m['page.hierarchy.strategy_adopt']()));
+    await waitFor(() => expect(previewAsync).toHaveBeenCalledTimes(2));
+    expect(previewAsync.mock.calls[1][0]).toMatchObject({ strategy: 'adopt-destination' });
     fireEvent.click(submit);
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
-    fireEvent.click(submit);
-    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
+    expect(mutateAsync.mock.calls[0][0]).toMatchObject({ strategy: 'adopt-destination', previewToken: 'v1.token', scopeConfirmationDigest: 'scope-digest' });
+  });
 
-    const firstKey = mutateAsync.mock.calls[0][0].idempotencyKey;
-    const secondKey = mutateAsync.mock.calls[1][0].idempotencyKey;
-    expect(firstKey).not.toBe(secondKey);
+  it('a pending answer is reported without closing or navigating', async () => {
+    const { HierarchyPendingError } = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
+    mutateAsync.mockRejectedValueOnce(new HierarchyPendingError('op-1'));
+    const onOpenChange = vi.fn();
+    replace.mockReset();
+    render(<RenameDialog page={page} open onOpenChange={onOpenChange} />);
+    fireEvent.change(screen.getByLabelText(m['page.rename.new_path']()), { target: { value: '/docs/renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: m['page.rename.submit']() }));
+    await waitFor(() => expect(screen.getByText(m['page.hierarchy.pending']())).toBeTruthy());
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(replace).not.toHaveBeenCalled();
   });
 });
 

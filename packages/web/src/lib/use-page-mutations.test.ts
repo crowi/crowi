@@ -198,7 +198,7 @@ describe('useDeletePage — subpages invalidation (feature-user-page-subpages-ta
 
     const { result } = renderHook(() => useDeletePage(), { wrapper });
     await act(async () => {
-      await result.current.mutateAsync({ page_id: 'p1', idempotencyKey: 'test-idem-key-0006' });
+      await result.current.mutateAsync({ page_id: 'p1' });
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
@@ -214,7 +214,7 @@ describe('useRevertDeletedPage — subpages invalidation (feature-user-page-subp
 
     const { result } = renderHook(() => useRevertDeletedPage(), { wrapper });
     await act(async () => {
-      await result.current.mutateAsync({ page_id: 'p1', idempotencyKey: 'test-idem-key-0007' });
+      await result.current.mutateAsync({ page_id: 'p1' });
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
@@ -240,7 +240,7 @@ describe('useRenamePage — 409 handling (RFC-0021 Phase 2c-2a)', () => {
     let caught: unknown;
     await act(async () => {
       try {
-        await result.current.mutateAsync({ page_id: 'p1', new_path: '/renamed', idempotencyKey: 'test-idem-key-0003' });
+        await result.current.mutateAsync({ page_id: 'p1', new_path: '/renamed' });
       } catch (err) {
         caught = err;
       }
@@ -262,7 +262,7 @@ describe('useRenamePage — 409 handling (RFC-0021 Phase 2c-2a)', () => {
     let caught: unknown;
     await act(async () => {
       try {
-        await result.current.mutateAsync({ page_id: 'p1', new_path: '/renamed', idempotencyKey: 'test-idem-key-0004' });
+        await result.current.mutateAsync({ page_id: 'p1', new_path: '/renamed' });
       } catch (err) {
         caught = err;
       }
@@ -283,7 +283,7 @@ describe('useRenamePage — 409 handling (RFC-0021 Phase 2c-2a)', () => {
     let caught: unknown;
     await act(async () => {
       try {
-        await result.current.mutateAsync({ page_id: 'p1', new_path: '/renamed', idempotencyKey: 'test-idem-key-0005' });
+        await result.current.mutateAsync({ page_id: 'p1', new_path: '/renamed' });
       } catch (err) {
         caught = err;
       }
@@ -300,7 +300,7 @@ describe('useRenamePage — subpages invalidation via onSettled (feature-user-pa
 
     const { result } = renderHook(() => useRenamePage(), { wrapper });
     await act(async () => {
-      await result.current.mutateAsync({ page_id: 'p1', new_path: '/renamed', idempotencyKey: 'test-idem-key-0001' });
+      await result.current.mutateAsync({ page_id: 'p1', new_path: '/renamed' });
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
@@ -325,7 +325,7 @@ describe('useRenamePage — subpages invalidation via onSettled (feature-user-pa
     const { result } = renderHook(() => useRenamePage(), { wrapper });
     await act(async () => {
       try {
-        await result.current.mutateAsync({ page_id: 'p1', new_path: '/renamed', include_descendants: true, idempotencyKey: 'test-idem-key-0002' });
+        await result.current.mutateAsync({ page_id: 'p1', new_path: '/renamed', include_descendants: true });
       } catch {
         // expected — the mutation rejects with RenameTreeConflictError
       }
@@ -344,13 +344,13 @@ describe('useRenameSubtree — subpages invalidation via onSettled (feature-user
 
     const { result } = renderHook(() => useRenameSubtree(), { wrapper });
     await act(async () => {
-      await result.current.mutateAsync({ old_path: '/old', new_path: '/new', idempotencyKey: 'test-idem-key-0008' });
+      await result.current.mutateAsync({ old_path: '/old', new_path: '/new' });
     });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(renameSubtree).toHaveBeenCalledWith({
       json: { old_path: '/old', new_path: '/new' },
-      header: { 'idempotency-key': 'test-idem-key-0008' },
+      header: { 'idempotency-key': expect.stringMatching(/^[0-9a-f]{32}$/) },
     });
     expect(wasSubpagesInvalidated(invalidateSpy)).toBe(true);
     expect(wasQueryKeyInvalidated(invalidateSpy, pageHistoryKeys.all)).toBe(true);
@@ -367,7 +367,7 @@ describe('useRenameSubtree — subpages invalidation via onSettled (feature-user
     const { result } = renderHook(() => useRenameSubtree(), { wrapper });
     await act(async () => {
       try {
-        await result.current.mutateAsync({ old_path: '/old', new_path: '/new', idempotencyKey: 'test-idem-key-0009' });
+        await result.current.mutateAsync({ old_path: '/old', new_path: '/new' });
       } catch {
         // expected — the mutation rejects with RenameTreeConflictError
       }
@@ -376,5 +376,117 @@ describe('useRenameSubtree — subpages invalidation via onSettled (feature-user
 
     expect(wasSubpagesInvalidated(invalidateSpy)).toBe(true);
     expect(wasQueryKeyInvalidated(invalidateSpy, pageHistoryKeys.all)).toBe(true);
+  });
+});
+
+describe('path operations under page-level permissions (RFC-0026 E-4) — AC-12', () => {
+  const respond = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+  const keyOf = (fn: { mock: { calls: unknown[][] } }, index: number) =>
+    (fn.mock.calls[index]?.[0] as { header: Record<string, string> }).header['idempotency-key'];
+
+  it('a 202 is not a success: it throws HierarchyPendingError, drops no row, and the same body resent keeps the key', async () => {
+    const { HierarchyPendingError } = await import('./use-page-mutations');
+    deletePage.mockResolvedValueOnce(respond(202, { outcome: 'pending', operationId: 'op-1' }));
+    deletePage.mockResolvedValueOnce(respond(200, { page: { _id: 'p1', path: '/trash/a' } }));
+    const { invalidateSpy, wrapper } = makeMutationContext();
+    const { result } = renderHook(() => useDeletePage(), { wrapper });
+
+    let caught: unknown;
+    await act(async () => {
+      try {
+        await result.current.mutateAsync({ page_id: 'p1' });
+      } catch (err) {
+        caught = err;
+      }
+    });
+    expect(caught).toBeInstanceOf(HierarchyPendingError);
+    expect((caught as InstanceType<typeof HierarchyPendingError>).operationId).toBe('op-1');
+    expect(wasQueryKeyInvalidated(invalidateSpy, PAGE_LIST_FAMILY_ROOT)).toBe(false);
+
+    await act(async () => {
+      await result.current.mutateAsync({ page_id: 'p1' });
+    });
+    expect(keyOf(deletePage, 1)).toBe(keyOf(deletePage, 0));
+    expect(wasQueryKeyInvalidated(invalidateSpy, PAGE_LIST_FAMILY_ROOT)).toBe(true);
+  });
+
+  it('a changed confirmation is a new request with a new key, and a settled answer forgets the key', async () => {
+    renamePage.mockResolvedValue(respond(200, { page: { _id: 'p1', path: '/b' } }));
+    const { wrapper } = makeMutationContext();
+    const { result } = renderHook(() => useRenamePage(), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ page_id: 'p1', new_path: '/b', previewToken: 'v1.a', scopeConfirmationDigest: 'd1' });
+    });
+    await act(async () => {
+      await result.current.mutateAsync({ page_id: 'p1', new_path: '/b', previewToken: 'v1.a', scopeConfirmationDigest: 'd2' });
+    });
+    await act(async () => {
+      await result.current.mutateAsync({ page_id: 'p1', new_path: '/b', previewToken: 'v1.a', scopeConfirmationDigest: 'd2' });
+    });
+    expect(new Set([keyOf(renamePage, 0), keyOf(renamePage, 1), keyOf(renamePage, 2)]).size).toBe(3);
+    expect((renamePage.mock.calls[1][0] as { json: Record<string, unknown> }).json).toEqual({
+      page_id: 'p1',
+      new_path: '/b',
+      previewToken: 'v1.a',
+      scopeConfirmationDigest: 'd2',
+    });
+  });
+
+  it('an answer that never came back keeps the key for the same body', async () => {
+    revertPage.mockRejectedValueOnce(new TypeError('network down'));
+    revertPage.mockResolvedValueOnce(respond(200, { page: { _id: 'p1', path: '/a' } }));
+    const { wrapper } = makeMutationContext();
+    const { result } = renderHook(() => useRevertDeletedPage(), { wrapper });
+    await act(async () => {
+      await result.current.mutateAsync({ page_id: 'p1' }).catch(() => undefined);
+    });
+    await act(async () => {
+      await result.current.mutateAsync({ page_id: 'p1' });
+    });
+    expect(keyOf(revertPage, 1)).toBe(keyOf(revertPage, 0));
+  });
+
+  it.each([
+    'PREVIEW_STALE',
+    'HIERARCHY_CONFIRMATION_REQUIRED',
+    'POLICY_CHOICE_REQUIRED',
+    'DESTRUCTIVE_CONFIRMATION_REQUIRED',
+  ])('a 409 %s asks for a new review instead of reporting an edit conflict', async (code) => {
+    const { HierarchyReviewRequiredError } = await import('./use-page-mutations');
+    renamePage.mockResolvedValue(respond(409, { error: { code, message: 'x' } }));
+    const { wrapper } = makeMutationContext();
+    const { result } = renderHook(() => useRenamePage(), { wrapper });
+    let caught: unknown;
+    await act(async () => {
+      try {
+        await result.current.mutateAsync({ page_id: 'p1', new_path: '/b' });
+      } catch (err) {
+        caught = err;
+      }
+    });
+    expect(caught).toBeInstanceOf(HierarchyReviewRequiredError);
+    expect(caught).not.toBeInstanceOf(PageRevisionConflictError);
+  });
+
+  it('confirmationFieldsOf sends nothing for a legacy review, and the destructive confirmation only once acknowledged', async () => {
+    const { confirmationFieldsOf } = await import('./use-page-mutations');
+    const base = { sameScope: false, visiblePageCount: 1, visibleAnchorCount: 0, canExecute: true, allowedStrategies: [], effects: [] };
+    expect(confirmationFieldsOf({ ...base, mode: 'legacy', previewToken: null, confirmation: {} })).toEqual({});
+    const model = {
+      ...base,
+      mode: 'model' as const,
+      previewToken: 'v1.t',
+      confirmation: { scopeEffect: { digest: 's' }, destructive: { digest: 'd', reason: 'no-actionable-manager' as const } },
+    };
+    expect(confirmationFieldsOf(model, { strategy: 'adopt-destination' })).toEqual({
+      previewToken: 'v1.t',
+      scopeConfirmationDigest: 's',
+      strategy: 'adopt-destination',
+    });
+    expect(confirmationFieldsOf(model, { destructiveAcknowledged: true })).toMatchObject({
+      confirmDestructive: true,
+      confirmationDigest: 'd',
+      confirmationReason: 'no-actionable-manager',
+    });
   });
 });

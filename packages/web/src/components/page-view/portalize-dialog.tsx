@@ -1,6 +1,6 @@
 'use client';
 
-import type { PageWithRevision } from '@crowi/api-contract';
+import type { MovePreview, MoveStrategy, PageWithRevision } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { AlertCircle, ArrowDown, Compass, Loader2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -10,7 +10,16 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { pagePathToHref } from '@/lib/page-path';
-import { PageRevisionConflictError, useRenamePage } from '@/lib/use-page-mutations';
+import {
+  confirmationFieldsOf,
+  HierarchyPendingError,
+  HierarchyReviewRequiredError,
+  PageRevisionConflictError,
+  reviewNeedsConfirmation,
+  useMovePreview,
+  useRenamePage,
+} from '@/lib/use-page-mutations';
+import { canConfirmReview, HierarchyReviewPanel } from './hierarchy-review-panel';
 
 /**
  * "Portalize" confirmation dialog (feature-update-pages-list-ux §3 / §4).
@@ -74,35 +83,74 @@ export function PortalizeBanner({ page, title, description }: { page: PageWithRe
 function PortalizeDialogBody({ page, onOpenChange }: { page: PageWithRevision; onOpenChange: (open: boolean) => void }) {
   const router = useRouter();
   const renameMutation = useRenamePage();
+  const previewMutation = useMovePreview();
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // RFC-0026 M: the review under page-level permissions, and what the user chose in it.
+  const [review, setReview] = useState<MovePreview | null>(null);
+  const [strategy, setStrategy] = useState<MoveStrategy | null>(null);
+  const [destructiveAcknowledged, setDestructiveAcknowledged] = useState(false);
 
   // The source is always a content path (the menu / banner only offer this
   // for `!page.path.endsWith('/')`); the portal is the same path with a
   // trailing slash.
   const fromPath = page.path;
   const toPath = `${page.path}/`;
-  const isSubmitting = renameMutation.isPending;
+  const isSubmitting = renameMutation.isPending || previewMutation.isPending;
+  // Leave a redirect at the old content path so existing links / bookmarks to `/some-page` keep resolving to the new
+  // portal — the same as every other rename. The preview is sent the same value the execute is.
+  const previewRequest = (chosen: MoveStrategy | null) => ({
+    page_id: page._id,
+    new_path: toPath,
+    include_descendants: false,
+    create_redirect: true,
+    ...(chosen ? { strategy: chosen } : {}),
+  });
+
+  const chooseStrategy = async (chosen: MoveStrategy) => {
+    setStrategy(chosen);
+    setDestructiveAcknowledged(false);
+    try {
+      setReview(await previewMutation.mutateAsync(previewRequest(chosen)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : m['page.portalize.failed']());
+    }
+  };
 
   const handlePortalize = async () => {
     setError(null);
+    setNotice(null);
     try {
+      let reviewed = review;
+      if (!reviewed) {
+        reviewed = await previewMutation.mutateAsync(previewRequest(strategy));
+        if (reviewNeedsConfirmation(reviewed)) {
+          setReview(reviewed);
+          return;
+        }
+      } else if (!canConfirmReview(reviewed, { destructiveAcknowledged })) {
+        return;
+      }
       const result = await renameMutation.mutateAsync({
-        page_id: page._id,
-        new_path: toPath,
+        ...previewRequest(null),
         revision_id: page.revision?._id,
-        // Leave a redirect at the old content path so existing links /
-        // bookmarks to `/some-page` keep resolving to the new portal — the
-        // same as every other rename. The redirect stub (`redirectTo` set)
-        // is hidden from listings and ignored by the `/x` ↔ `/x/` twin guard.
-        create_redirect: true,
-        include_descendants: false,
-        // One key per submit — see the rename dialog for why a repeat click
-        // must not reuse it.
-        idempotencyKey: crypto.randomUUID().replaceAll('-', ''),
+        ...confirmationFieldsOf(reviewed, { strategy, destructiveAcknowledged }),
       });
       onOpenChange(false);
       router.push(pagePathToHref(result.page.path));
     } catch (err) {
+      if (err instanceof HierarchyPendingError) {
+        // Accepted but not finished: no navigation. Portalizing again continues it.
+        setNotice(err.message);
+        return;
+      }
+      if (err instanceof HierarchyReviewRequiredError) {
+        setReview(null);
+        setStrategy(null);
+        setDestructiveAcknowledged(false);
+        setError(m['page.hierarchy.stale']());
+        return;
+      }
       if (err instanceof PageRevisionConflictError) {
         setError(err.message);
         return;
@@ -140,15 +188,33 @@ function PortalizeDialogBody({ page, onOpenChange }: { page: PageWithRevision; o
 
       <p className="text-xs text-muted-foreground">{m['page.portalize.redirect_note']()}</p>
 
+      {notice && (
+        <Alert>
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>{notice}</AlertDescription>
+        </Alert>
+      )}
+
+      {review && (
+        <HierarchyReviewPanel
+          preview={review}
+          strategy={strategy}
+          onStrategyChange={chooseStrategy}
+          destructiveAcknowledged={destructiveAcknowledged}
+          onDestructiveAcknowledgedChange={setDestructiveAcknowledged}
+          disabled={isSubmitting}
+        />
+      )}
+
       <DialogFooter>
         <DialogClose asChild>
           <Button type="button" variant="outline" disabled={isSubmitting}>
             {m['page.portalize.cancel']()}
           </Button>
         </DialogClose>
-        <Button type="button" onClick={handlePortalize} disabled={isSubmitting}>
+        <Button type="button" onClick={handlePortalize} disabled={isSubmitting || (review !== null && !canConfirmReview(review, { destructiveAcknowledged }))}>
           {isSubmitting && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
-          {m['page.portalize.submit']()}
+          {review ? m['page.hierarchy.confirm']() : m['page.portalize.submit']()}
         </Button>
       </DialogFooter>
     </>

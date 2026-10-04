@@ -24,7 +24,7 @@ vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
 // `QueryClientProvider`.
 vi.mock('@/lib/use-page-mutations', async () => {
   const actual = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
-  return { ...actual, useDeletePage };
+  return { ...actual, useDeletePage, useTrashPreview: () => ({ mutateAsync: vi.fn(), isPending: false }) };
 });
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }) }));
 
