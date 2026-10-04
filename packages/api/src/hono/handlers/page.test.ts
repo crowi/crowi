@@ -8,6 +8,7 @@ import * as artifactIngest from 'src/artifact/ingest';
 import * as artifactPolicy from 'src/artifact/policy';
 import { PageContentTypeConflictError } from 'src/models/page';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import * as deletionModule from 'src/service/page-history/deletion';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
 import { deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure, withPointerGateHeld } from 'src/test/authorization-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
@@ -2116,12 +2117,12 @@ describe('Routes /api/pages/revert (Hono revertDeletedPage)', () => {
       // Only the occupant stub is removed (RFC-0026 L-2): not a full permanent delete, which would also take the
       // redirects that lead to the original path.
       const completelyDeletePageSpy = jest.spyOn(Page, 'completelyDeletePage');
-      const removePageSpy = jest.spyOn(Page, 'removePage');
+      const removePageSpy = jest.spyOn(deletionModule, 'deletePageWithMode');
       let stubDeletion: { actor?: unknown; mode?: string } | undefined;
       try {
         const res = await request(app).post('/api/pages/revert').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: pageId });
         expect(completelyDeletePageSpy).not.toHaveBeenCalled();
-        stubDeletion = removePageSpy.mock.calls[0]?.[1]?.deletion;
+        stubDeletion = removePageSpy.mock.calls[0]?.[1];
 
         expect(res.status).toBe(200);
         expect(res.body.page._id).toBe(pageId);
@@ -7855,5 +7856,176 @@ describe('Routes /api/pages — path operations (RFC-0026 row 8b)', () => {
       expect(finished.status).toBe(200);
       expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/trash/hroute-${tag}/a`, status: 'deleted' });
     });
+  });
+});
+
+describe('pages/list?user=のdata/totalはOWNERのままmodel READ追加で含みPUBLICのままREAD拒否で除外、pagination count一致とlegacy/compare回帰', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const reconcile = require('src/service/page-access/cutover-reconcile') as typeof import('src/service/page-access/cutover-reconcile');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const PATH_PREFIX = '/hono-ac12-creator-list/';
+  let owner: Awaited<ReturnType<typeof createTestUser>>;
+  let third: Awaited<ReturnType<typeof createTestUser>>;
+  let shared: Types.ObjectId;
+  let hidden: Types.ObjectId;
+
+  beforeAll(async () => {
+    owner = await createTestUser({ name: 'Ac12 List Owner', username: 'ac12ListOwner', email: 'ac12-list-owner@example.com' });
+    third = await createTestUser({ name: 'Ac12 List Third', username: 'ac12ListThird', email: 'ac12-list-third@example.com' });
+    const everyone = new Types.ObjectId(await reconcile.readEveryoneHex(crowi));
+    const anchored = async (path: string, grant: number, bindings: ReturnType<typeof fixtures.binding>[]) => {
+      const page = await hierarchy.readyPage(path, owner.user, { grant });
+      const head = await fixtures.publishPolicy(crowi, bindings, { kind: 'page', anchorPageId: page._id });
+      await fixtures.collectionOf('pages').updateOne({ _id: page._id }, { $set: { effectiveAccessPolicyId: head._id, authorizationPath: path } });
+      return page._id;
+    };
+    shared = await anchored(`${PATH_PREFIX}shared`, 4, [fixtures.binding('role', everyone, 'read'), fixtures.binding('user', owner.user._id, 'manage')]);
+    hidden = await anchored(`${PATH_PREFIX}hidden`, 1, [fixtures.binding('user', owner.user._id, 'manage')]);
+  });
+
+  afterAll(async () => {
+    setRequestAuthorityForTests(crowi, null);
+    await cleanupPathPrefix(PATH_PREFIX);
+    await fixtures.resetNonRootPolicies();
+  });
+
+  const listOf = async (limit: number, offset: number) => {
+    const res = await request(app)
+      .get('/api/pages/list')
+      .set(authHeaders(third.accessToken))
+      .query({ user: String(owner.user._id), limit, offset });
+    expect(res.status).toBe(200);
+    return { ids: (res.body.pages as { _id: string }[]).map((p) => p._id), total: res.body.total as number };
+  };
+
+  it('lists by the model READ of each Page with a total that matches the pages it can return, and keeps the legacy grant rule in legacy and compare', async () => {
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    const model = await listOf(50, 0);
+    expect(model.ids).toContain(String(shared));
+    expect(model.ids).not.toContain(String(hidden));
+    expect(model.total).toBe(model.ids.length);
+    // Paging through one at a time reaches exactly `total` Pages.
+    const paged: string[] = [];
+    for (let offset = 0; offset < model.total + 1; offset++) paged.push(...(await listOf(1, offset)).ids);
+    expect(paged.sort()).toEqual([...model.ids].sort());
+    setRequestAuthorityForTests(crowi, null);
+
+    for (const mode of ['legacy', 'compare'] as const) {
+      const legacy = await cutover.withCutoverSnapshot(crowi, { mode }, () => listOf(50, 0));
+      expect({ mode, shared: legacy.ids.includes(String(shared)), hidden: legacy.ids.includes(String(hidden)), total: legacy.total }).toEqual({
+        mode,
+        shared: false,
+        hidden: true,
+        total: legacy.ids.length,
+      });
+    }
+  });
+});
+
+describe('frozenのvisibility/claim-addがoperation・予約・Page mutation前409、認証/scope/hidden優先、書込不要allow read、token/plugin command bypass拒否、frozen新規create拒否、model非PUBLIC初期ACLはportal正規化/seed前409、public/省略は親継承、token/plugin/background/system共通', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const policies = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const PATH_PREFIX = '/hono-ac13-frozen/';
+  const FROZEN = { error: { code: 'AUTHORIZATION_FROZEN', message: 'Authorization changes are frozen' } };
+  let owner: Awaited<ReturnType<typeof createTestUser>>;
+  let claimant: Awaited<ReturnType<typeof createTestUser>>;
+  let stranger: Awaited<ReturnType<typeof createTestUser>>;
+
+  beforeAll(async () => {
+    owner = await createTestUser({ name: 'Ac13 Owner', username: 'ac13FrozenOwner', email: 'ac13-frozen-owner@example.com' });
+    claimant = await createTestUser({ name: 'Ac13 Claimant', username: 'ac13FrozenClaimant', email: 'ac13-frozen-claimant@example.com' });
+    stranger = await createTestUser({ name: 'Ac13 Stranger', username: 'ac13FrozenStranger', email: 'ac13-frozen-stranger@example.com' });
+  });
+
+  afterEach(async () => {
+    setRequestAuthorityForTests(crowi, null);
+    await cutover.resetCutover(crowi);
+    await cleanupPathPrefix(PATH_PREFIX);
+  });
+
+  const frozen = <T>(fn: () => Promise<T>) => cutover.withCutoverSnapshot(crowi, { mode: 'frozen' }, fn);
+  const operations = () => fixtures.collectionOf('authorizationoperations').countDocuments({});
+
+  it('refuses a visibility change and a new link claim with 409 before any operation, reservation or Page write, after authentication and hiding', async () => {
+    const restricted = await createPageViaApi(owner.accessToken, `${PATH_PREFIX}restricted`, '# r', 2);
+    const ownerOnly = await createPageViaApi(owner.accessToken, `${PATH_PREFIX}owner-only`, '# o', 4);
+    const before = await fixtures.collectionOf('pages').findOne({ _id: new Types.ObjectId(restricted._id) });
+    const operationsBefore = await operations();
+    await frozen(async () => {
+      const grant = await request(app).put('/api/pages/grant').set(authHeaders(owner.accessToken)).send({ page_id: restricted._id, grant: 4 });
+      expect({ status: grant.status, body: grant.body }).toEqual({ status: 409, body: FROZEN });
+      const claim = await request(app).post('/api/pages/link-access').set(authHeaders(claimant.accessToken)).send({ page_id: restricted._id });
+      expect({ status: claim.status, body: claim.body }).toEqual({ status: 409, body: FROZEN });
+
+      // Authentication and the hiding of a Page the caller cannot read come first.
+      expect((await request(app).put('/api/pages/grant').send({ page_id: restricted._id, grant: 4 })).status).toBe(401);
+      const hiddenGrant = await request(app).put('/api/pages/grant').set(authHeaders(stranger.accessToken)).send({ page_id: ownerOnly._id, grant: 1 });
+      expect(hiddenGrant.status).not.toBe(409);
+      expect(hiddenGrant.body.error?.code).not.toBe('AUTHORIZATION_FROZEN');
+      const hiddenClaim = await request(app).post('/api/pages/link-access').set(authHeaders(stranger.accessToken)).send({ page_id: ownerOnly._id });
+      expect(hiddenClaim.body.error?.code).not.toBe('AUTHORIZATION_FROZEN');
+
+      // A read that needs no write is still answered: the owner's own claim and the plain page read.
+      expect((await request(app).post('/api/pages/link-access').set(authHeaders(owner.accessToken)).send({ page_id: restricted._id })).status).toBe(200);
+      expect((await request(app).get('/api/pages').query({ page_id: restricted._id }).set(authHeaders(owner.accessToken))).status).toBe(200);
+    });
+    expect(await operations()).toBe(operationsBefore);
+    expect(await fixtures.collectionOf('userauthorizationstates').countDocuments({ userId: claimant.user._id })).toBe(0);
+    expect(await fixtures.collectionOf('pages').findOne({ _id: new Types.ObjectId(restricted._id) })).toEqual(before);
+  });
+
+  it('refuses every new Page while frozen, through HTTP and through a direct command, and writes nothing', async () => {
+    await frozen(async () => {
+      const res = await request(app)
+        .post('/api/pages')
+        .set(authHeaders(owner.accessToken))
+        .send({ path: `${PATH_PREFIX}new`, body: 'x' });
+      expect({ status: res.status, body: res.body }).toEqual({ status: 409, body: FROZEN });
+      // A plugin or a background job reaches the same command and is refused the same way.
+      await expect(
+        crowi.model('Page').createPage(`${PATH_PREFIX}plugin`, 'x', owner.user, { creation: { kind: 'user', actorId: owner.user._id } }),
+      ).rejects.toMatchObject({ code: 'authorization-frozen' });
+    });
+    expect(await fixtures.collectionOf('pages').countDocuments({ path: { $regex: `^${PATH_PREFIX}` } })).toBe(0);
+  });
+
+  it('under the model authority refuses a private initial ACL before the portal rewrite or the seed, and inherits the parent for a public or omitted one', async () => {
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    await cutover
+      .withCutoverSnapshot(crowi, { mode: 'model' }, async () => {
+        for (const [path, grant] of [
+          [`${PATH_PREFIX}owner`, 4],
+          [`${PATH_PREFIX}specified`, 3],
+          [`${PATH_PREFIX}restricted`, 2],
+          [`${PATH_PREFIX}portal/`, 4],
+        ] as const) {
+          const res = await request(app).post('/api/pages').set(authHeaders(owner.accessToken)).send({ path, body: 'x', grant });
+          expect({ path, status: res.status, body: res.body }).toEqual({ path, status: 409, body: FROZEN });
+        }
+        expect(await fixtures.collectionOf('pages').countDocuments({ path: { $regex: `^${PATH_PREFIX}` } })).toBe(0);
+        expect(await crowi.model('Revision').countDocuments({ path: { $regex: `^${PATH_PREFIX}` } })).toBe(0);
+
+        const root = await policies.readPolicyByScope(crowi, { kind: 'root' });
+        for (const [path, grant] of [
+          [`${PATH_PREFIX}public`, 1],
+          [`${PATH_PREFIX}omitted`, undefined],
+        ] as const) {
+          const res = await request(app)
+            .post('/api/pages')
+            .set(authHeaders(owner.accessToken))
+            .send(grant === undefined ? { path, body: 'x' } : { path, body: 'x', grant });
+          expect({ path, status: res.status }).toEqual({ path, status: 200 });
+          const row = await fixtures.collectionOf('pages').findOne({ path });
+          expect(String(row?.effectiveAccessPolicyId)).toBe(String(root?._id));
+        }
+      })
+      .finally(() => resetArmsForTest());
   });
 });

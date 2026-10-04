@@ -1097,3 +1097,60 @@ describe('MCP path operation tools (RFC-0026 E-5) — AC-12', () => {
     expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ status: 'deleted' });
   });
 });
+
+describe('model create grant=OWNER/SPECIFIED/RESTRICTEDはisError、Page/Revision/receipt/通知ゼロ、省略時成功', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const helpers = require('src/test/page-write-helpers') as typeof import('src/test/page-write-helpers');
+  const evaluator = require('src/service/page-authorization-evaluator') as typeof import('src/service/page-authorization-evaluator');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const PREFIX = '/mcp-model-create/';
+  let owner: UserDocument;
+  let token: string;
+  let rpcId = 2000;
+
+  beforeAll(async () => {
+    owner = await createTestUser({ name: 'MCP Model Creator', username: 'mcp-model-creator', email: 'mcp-model-creator@example.com' });
+    const PersonalAccessToken = crowi.model('PersonalAccessToken');
+    const generated = PersonalAccessToken.generateToken();
+    await PersonalAccessToken.create({ tokenHash: generated.tokenHash, userId: owner._id, name: 'mcp-model-creator', scopes: ['write'] });
+    token = generated.token;
+  });
+
+  afterEach(async () => {
+    evaluator.setRequestAuthorityForTests(crowi, null);
+    await cutover.resetCutover(crowi);
+    await helpers.resetArmsForTest();
+    await crowi.drainSideEffects();
+    const filter = { $or: [{ path: { $regex: `^${PREFIX}` } }, { 'creationReceipt.requestedPath': { $regex: `^${PREFIX}` } }] };
+    await fixtures.collectionOf('pages').deleteMany(filter);
+    await crowi.model('Revision').deleteMany({ path: { $regex: `^${PREFIX}` } });
+  });
+
+  const create = async (args: Record<string, unknown>) => {
+    const res = await callMcp(token, { jsonrpc: '2.0', id: rpcId++, method: 'tools/call', params: { name: 'crowi_create_page', arguments: args } });
+    return parseRpc(res).result as { isError?: boolean; structuredContent?: { status?: number; error?: { code?: string } } };
+  };
+
+  it('fails a private initial grant as a tool error with nothing written, and creates the Page when the grant is omitted', async () => {
+    await helpers.enableArmsForTest('model-authority');
+    evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    await cutover.withCutoverSnapshot(crowi, { mode: 'model' }, async () => {
+      const notifications = await crowi.model('Notification').countDocuments({});
+      for (const grant of [4, 3, 2]) {
+        const result = await create({ path: `${PREFIX}g${grant}`, body: '# private', grant });
+        expect({ grant, isError: result.isError, code: result.structuredContent?.error?.code }).toEqual({ grant, isError: true, code: 'AUTHORIZATION_FROZEN' });
+      }
+      const written = { $or: [{ path: { $regex: `^${PREFIX}g` } }, { 'creationReceipt.requestedPath': { $regex: `^${PREFIX}g` } }] };
+      expect(await fixtures.collectionOf('pages').countDocuments(written)).toBe(0);
+      expect(await crowi.model('Revision').countDocuments({ path: { $regex: `^${PREFIX}g` } })).toBe(0);
+      await crowi.drainSideEffects();
+      expect(await crowi.model('Notification').countDocuments({})).toBe(notifications);
+
+      const ok = await create({ path: `${PREFIX}omitted`, body: '# default' });
+      expect(ok.isError).toBeFalsy();
+      expect(await fixtures.collectionOf('pages').findOne({ path: `${PREFIX}omitted` })).toMatchObject({ creationReceipt: { state: 'published' } });
+    });
+  });
+});

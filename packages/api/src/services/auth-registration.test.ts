@@ -2162,3 +2162,64 @@ describe('drainUserActivation — the home apart from the activation under page-
     expect(await Page().collection.countDocuments({ $or: [{ path }, { 'creationReceipt.requestedPath': path }] })).toBe(0);
   });
 });
+
+describe('model user-homeの既定PUBLIC継承、shared system入口の非PUBLIC拒否、activation/homeの再試行は成功と誤表示しない', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const policies = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  const writeService = require('src/service/page-authorization-write') as typeof import('src/service/page-authorization-write');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const UserActivation = () => crowi.model('UserActivation');
+  const Page = () => crowi.model('Page');
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await crowi.drainSideEffects();
+    setRequestAuthorityForTests(crowi, null);
+    await cutover.resetCutover(crowi);
+    await resetArmsForTest();
+    await resetNonRootPolicies();
+  });
+
+  async function activeUser(): Promise<UserDocument> {
+    const { _id } = await makeUser(crowi);
+    await UserActivation().ensurePendingMarker(_id);
+    return (await crowi.model('User').findById(_id)) as UserDocument;
+  }
+
+  const asModel = async <T>(fn: () => Promise<T>) => {
+    await enableArmsForTest('model-authority');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    return cutover.withCutoverSnapshot(crowi, { mode: 'model' }, fn);
+  };
+
+  it('publishes the home with the default visibility under the parent policy, and refuses a private one through the same system entry', async () => {
+    const user = await activeUser();
+    const root = await policies.readPolicyByScope(crowi, { kind: 'root' });
+    await asModel(async () => {
+      expect(await drainUserActivation(crowi, user._id)).toEqual({ state: 'done' });
+      const home = await Page().collection.findOne({ path: Page().getUserPagePath(user) });
+      expect({ grant: home?.grant, pointer: String(home?.effectiveAccessPolicyId) }).toEqual({ grant: 1, pointer: String(root?._id) });
+
+      const other = await activeUser();
+      await expect(
+        Page().createPage(`${Page().getUserPagePath(other)}/private`, 'x', other, {
+          creation: writeService.systemPageCreation('user-home-page', { activationId: newId(), userId: other._id }),
+          grant: 4,
+        }),
+      ).rejects.toMatchObject({ code: 'authorization-frozen' });
+    });
+  });
+
+  it('never reports a refused home as done: the activation stays pending and the home is created by a later drain', async () => {
+    const user = await activeUser();
+    await enableArmsForTest('page-marker-producers');
+    const frozen = await cutover.withCutoverSnapshot(crowi, { mode: 'frozen' }, () => drainUserActivation(crowi, user._id)).catch((err: unknown) => err);
+    expect(frozen).not.toEqual({ state: 'done' });
+    expect(await Page().collection.countDocuments({ path: Page().getUserPagePath(user) })).toBe(0);
+    expect(await UserActivation().countDocuments({ userId: user._id })).toBe(1);
+
+    expect(await drainUserActivation(crowi, user._id)).toEqual({ state: 'done' });
+    expect(await Page().collection.countDocuments({ path: Page().getUserPagePath(user), revision: { $ne: null } })).toBe(1);
+  });
+});

@@ -54,6 +54,12 @@ import { authorizePageRead } from './page-authorization-read';
  * the same facade.
  */
 
+/**
+ * The legacy ACL freeze of the authority cutover, re-exported so every writer of a legacy ACL reaches it through the
+ * write module; its rules live in `cutover-state.ts` alone.
+ */
+export { assertLegacyAuthorizationWritable, isAuthorizationFrozenError } from './page-access/cutover-state';
+
 // ---------------------------------------------------------------------------------------------
 // Levels
 // ---------------------------------------------------------------------------------------------

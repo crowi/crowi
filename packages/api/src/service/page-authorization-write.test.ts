@@ -30,6 +30,7 @@ import { areUserPinnedWritersInterlocked, isMutationWriteClosureReady } from './
 import * as protectedPageWrite from './page-access/protected-page-write';
 import { getProtectedPageWriteBaseEvidence } from './page-access/protected-page-write';
 import { findReachableRevision, findReachableRevisions } from './page-access/revision-reachability';
+import * as revisionStagingModule from './page-access/revision-staging';
 import { stageProtectedRevision, sweepStagedRevisions } from './page-access/revision-staging';
 import { snapshotOfEvidence } from './page-authorization';
 import * as pageAuthorizationEvaluator from './page-authorization-evaluator';
@@ -1347,10 +1348,10 @@ describe('page-authorization-write (test plan)', () => {
       // G-1 and G-2 are the two closure entries, evaluated in-process by the same gate the API boot and the CLI migration use.
       expect(await ACTIVATION_CLOSURE_CHECKS['page-write-source-gate'](crowi)).toBe(await isMutationWriteClosureReady());
       expect(await ACTIVATION_CLOSURE_CHECKS['user-pinned-writers-interlocked'](crowi)).toBe(await areUserPinnedWritersInterlocked());
-      // Every content-pointer writer, the collab pointer included, carries its whole arm; the user-pinned interlock stays
-      // red while another leaf's writers are not interlocked.
+      // Every content-pointer writer, the collab pointer included, carries its whole arm, and every user-reachable
+      // pinned writer is interlocked.
       expect(await isMutationWriteClosureReady()).toBe(true);
-      expect(await areUserPinnedWritersInterlocked()).toBe(false);
+      expect(await areUserPinnedWritersInterlocked()).toBe(true);
       expect(activationReadinessGate.assertActivationReady).toBe(assertActivationReady);
       expect((await assertActivationReady(crowi, 'page-marker-producers')).ok).toBe(false);
     });
@@ -1426,6 +1427,114 @@ describe('creation publication pointer write (RFC-0026 C-2(e), AC-24)', () => {
       path: '/ac24w/arm-off',
       receipt: null,
       marker: null,
+    });
+  });
+});
+
+describe('runLegacyVisibilityOperation/runClaimChangeOperation/createPage/prepareHierarchyCreationに対するFのtoken/plugin/background・新規/replayのfreeze、frozen新規create拒否、model非PUBLIC初期ACLはportal正規化/seed前409、public/省略は親継承、token/plugin/background/system共通', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const policies = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  const writeService = require('./page-authorization-write') as typeof import('./page-authorization-write');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const pages = () => fixtures.collectionOf('pages');
+  const PREFIX = '/ac13-write-freeze';
+  let owner: { _id: Types.ObjectId };
+  let claimant: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    owner = await makeUser(crowi);
+    claimant = await makeUser(crowi);
+  });
+
+  afterEach(async () => {
+    setRequestAuthorityForTests(crowi, null);
+    await cutover.resetCutover(crowi);
+    await resetArmsForTest();
+    await crowi.drainSideEffects();
+    await pages().deleteMany({ $or: [{ path: { $regex: `^${PREFIX}` } }, { 'creationReceipt.requestedPath': { $regex: `^${PREFIX}` } }] });
+  });
+
+  const counts = async () => ({
+    operations: await fixtures.collectionOf('authorizationoperations').countDocuments({}),
+    states: await fixtures.collectionOf('userauthorizationstates').countDocuments({ userId: claimant._id }),
+  });
+
+  it.each([
+    ['the marker arm off', false],
+    ['the marker arm on', true],
+  ])('refuses a new and a resent visibility change and a new claim while frozen, with %s, before any operation or reservation', async (_label, armed) => {
+    const page = await hierarchy.readyPage(`${PREFIX}/v-${hierarchy.randomTag()}`, owner, { grant: 2, grantedUsers: [owner._id] });
+    if (armed) await enableArmsForTest('page-marker-producers');
+    const before = await counts();
+    const row = await pages().findOne({ _id: page._id });
+    await cutover.withCutoverSnapshot(crowi, { mode: 'frozen' }, async () => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await expect(runLegacyVisibilityOperation(crowi, { pageId: page._id, actorId: owner._id, toGrant: 4 })).rejects.toMatchObject({
+          code: 'authorization-frozen',
+        });
+      }
+      await expect(runClaimChangeOperation(crowi, { pageId: page._id, actorId: claimant._id, action: 'add' })).rejects.toMatchObject({
+        code: 'authorization-frozen',
+      });
+      // The owner's own read through the claim path needs no write and is answered.
+      expect((await runClaimChangeOperation(crowi, { pageId: page._id, actorId: owner._id, action: 'add' })).kind).toBe('applied');
+    });
+    expect(await counts()).toEqual(before);
+    expect(await pages().findOne({ _id: page._id })).toEqual(row);
+  });
+
+  it('refuses every new Page while frozen for a user, a plugin or background job, and a system creation alike', async () => {
+    const user = await crowi.model('User').findById(owner._id);
+    await enableArmsForTest('page-marker-producers');
+    await cutover.withCutoverSnapshot(crowi, { mode: 'frozen' }, async () => {
+      for (const creation of [writeService.userPageCreation(owner._id), writeService.systemPageCreation('registration')]) {
+        await expect(crowi.model('Page').createPage(`${PREFIX}/frozen-${creation.kind}`, 'x', user as never, { creation })).rejects.toMatchObject({
+          code: 'authorization-frozen',
+        });
+      }
+      await expect(crowi.model('Page').createDraftPage(`${PREFIX}/frozen-draft`, 'x', user as never)).rejects.toMatchObject({ code: 'authorization-frozen' });
+    });
+    expect(await pages().countDocuments({ $or: [{ path: { $regex: `^${PREFIX}` } }, { 'creationReceipt.requestedPath': { $regex: `^${PREFIX}` } }] })).toBe(0);
+  });
+
+  it('under the model authority refuses a private initial ACL before the portal rewrite and the seed, for every entry, and inherits for a default one', async () => {
+    const user = await crowi.model('User').findById(owner._id);
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    const root = await policies.readPolicyByScope(crowi, { kind: 'root' });
+    await cutover.withCutoverSnapshot(crowi, { mode: 'model' }, async () => {
+      const staged = jest.spyOn(revisionStagingModule, 'stageProtectedRevision');
+      for (const [path, grant] of [
+        [`${PREFIX}/owner`, 4],
+        [`${PREFIX}/specified`, 3],
+        [`${PREFIX}/portal/`, 4],
+      ] as const) {
+        for (const creation of [writeService.userPageCreation(owner._id), writeService.systemPageCreation('registration')]) {
+          await expect(crowi.model('Page').createPage(path, 'x', user as never, { creation, grant })).rejects.toMatchObject({ code: 'authorization-frozen' });
+        }
+      }
+      // An initial ACL naming anyone but the creator is the same private intent, whatever the grant says.
+      expect(() =>
+        writeService.assertLegacyAuthorizationWritable(crowi, {
+          kind: 'initial-acl',
+          grant: 1,
+          grantedUsers: [String(owner._id), String(claimant._id)],
+          creatorId: String(owner._id),
+        }),
+      ).toThrow(expect.objectContaining({ code: 'authorization-frozen' }));
+      expect(staged).not.toHaveBeenCalled();
+      expect(await pages().countDocuments({ 'creationReceipt.requestedPath': { $regex: `^${PREFIX}` } })).toBe(0);
+
+      for (const [path, grant] of [
+        [`${PREFIX}/public`, 1],
+        [`${PREFIX}/omitted`, undefined],
+      ] as const) {
+        const created = await crowi.model('Page').createPage(path, 'x', user as never, { creation: writeService.userPageCreation(owner._id), grant });
+        expect(String((await pages().findOne({ _id: created._id }))?.effectiveAccessPolicyId)).toBe(String(root?._id));
+      }
     });
   });
 });

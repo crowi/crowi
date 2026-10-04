@@ -87,6 +87,7 @@ import type { SeenDocument } from 'src/models/seen';
 import type { UserDocument } from 'src/models/user';
 import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
 import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
+import { isAuthorizationFrozenError } from 'src/service/page-access/cutover-state';
 import { CreationNotPublishedError, cancelHierarchyCreation, finishHierarchyCreation } from 'src/service/page-access/hierarchy-creation';
 import {
   executeHierarchyCommand,
@@ -143,6 +144,11 @@ const VALID_GRANTS: number[] = Object.values(PageGrantEnum);
 
 const PAGE_NOT_GRANTED_BODY = {
   error: { code: 'PAGE_NOT_GRANTED' as const, message: 'Page is not granted for the user' as const },
+};
+
+/** A legacy ACL change the authority cutover froze (the fixed contract body; clients branch on the code). */
+const AUTHORIZATION_FROZEN_BODY = {
+  error: { code: 'AUTHORIZATION_FROZEN' as const, message: 'Authorization changes are frozen' as const },
 };
 
 const INVALID_GRANT_BODY = {
@@ -1078,6 +1084,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           }
           return c.json({ page: pageToResponse(await enrichOne(crowi, created, user)) }, 200);
         } catch (err) {
+          if (isAuthorizationFrozenError(err)) return c.json(AUTHORIZATION_FROZEN_BODY, 409);
           if (err instanceof CreationNotPublishedError) {
             if (err.kind === 'pending') return c.json(creationPendingBody(err.pageId), 202);
             return c.json(creationConflictBody(err.kind, err.pageId), 409);
@@ -1247,6 +1254,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           const populated = await populateAndEnrich(outcome.page, user);
           return c.json({ page: pageToResponse(populated) }, 200);
         } catch (err) {
+          if (isAuthorizationFrozenError(err)) return c.json(AUTHORIZATION_FROZEN_BODY, 409);
           const error = err as Error;
           debug('Error updating page grant: %s', error.name);
           return c.json(pageBadRequestBody('PAGE_GRANT_UPDATE_FAILED', PAGE_GRANT_RETRY_MESSAGE), 400);
@@ -1416,6 +1424,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           const populated = await populateAndEnrich(page, user);
           return c.json({ page: pageToResponse(populated), granted }, 200);
         } catch (err) {
+          if (isAuthorizationFrozenError(err)) return c.json(AUTHORIZATION_FROZEN_BODY, 409);
           const error = err as Error;
           debug('Error claiming page link access: %s', error.name);
 

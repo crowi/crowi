@@ -33,6 +33,7 @@ import {
 import { authorizePageRead } from '../page-authorization-read';
 import { authorizePageMutation } from '../page-authorization-write';
 import { getActivationSnapshot } from './activation-snapshot';
+import { assertLegacyAuthorizationWritable, CutoverError, isAuthorizationFrozenError } from './cutover-state';
 import {
   type AuthorizationOperationPorts,
   type AuthorizationOperationResumer,
@@ -416,6 +417,11 @@ export async function runLegacyVisibilityOperation(
   input: LegacyVisibilityInput,
   options: MutationOperationOptions = {},
 ): Promise<LegacyVisibilityOutcome> {
+  // F-1: a frozen cutover (and the model authority after it) accepts no legacy visibility change. The Page is still
+  // decided first, so a caller who could not see it is answered not-found exactly as before, and the refusal comes
+  // before any operation is selected, begun or resent.
+  const frozen = await refuseFrozenVisibility(crowi, input);
+  if (frozen) return frozen;
   // E-1: with the marker arm on, the actor's own unlatched attempt is resumed (or refused for a different input)
   // under the authorization it was accepted with; every new operation is decided again, at `manage`, on the Page as
   // it stands — see `buildIntent` below.
@@ -431,6 +437,21 @@ export async function runLegacyVisibilityOperation(
   if (outcome.status === 'not-found') return { kind: 'not-found' };
   if (outcome.status !== 'committed') return { kind: 'retry' };
   return { kind: 'applied', page: outcome.page };
+}
+
+/** The not-found answer a frozen visibility change still gives to a caller who cannot manage the Page; otherwise throws the freeze. */
+async function refuseFrozenVisibility(crowi: Crowi, input: LegacyVisibilityInput): Promise<LegacyVisibilityOutcome | null> {
+  try {
+    assertLegacyAuthorizationWritable(crowi, { kind: 'visibility' });
+    return null;
+  } catch (err) {
+    if (!isAuthorizationFrozenError(err)) throw err;
+  }
+  const evidence = await loadEvidence(crowi, input.pageId);
+  if (!evidence) return { kind: 'not-found' };
+  const decision = await authorizePageMutation(crowi, snapshotOfEvidence(evidence), input.actorId, 'manage');
+  if (decision !== 'allow') return { kind: 'not-found' };
+  throw new CutoverError('authorization-frozen');
 }
 
 /** A new visibility request on the Page as read: `manage`, then the W-3b seeded condition. */
@@ -938,6 +959,8 @@ export async function runClaimChangeOperation(
     if (decisions.read === 'allow') return { kind: 'applied', page: await responsePageOf(crowi, snapshot), granted: false };
     if (decisions.read !== 'deny-forbidden') return { kind: 'not-found' };
     if (decisions.eligibility !== 'claim-eligible' || listed) return { kind: 'not-granted' };
+    // F-1: the read that needs no write is answered above even while frozen; a new legacy claim is not.
+    assertLegacyAuthorizationWritable(crowi, { kind: 'claim-add' });
     return addToPageOnly(crowi, input.pageId, input.actorId);
   }
 
@@ -950,6 +973,8 @@ export async function runClaimChangeOperation(
   // A reader who reaches the Page some other way and is not listed is left as is; a listed one missing its claim is
   // completed (an unchanged Page write and the promotion), and a refused one is a new claim.
   if (decisions.read === 'allow' && !listed) return { kind: 'applied', page: await responsePageOf(crowi, snapshot), granted: false };
+  // F-1: before a reservation or an operation is begun or resent.
+  assertLegacyAuthorizationWritable(crowi, { kind: 'claim-add' });
   return runClaimAdd(crowi, input, ports, afterLatch);
 }
 
