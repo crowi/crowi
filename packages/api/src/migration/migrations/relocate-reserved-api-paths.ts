@@ -1,6 +1,10 @@
 import type { Types } from 'mongoose';
+import { CutoverError, readCutoverState } from 'src/models/authorization-activation-state';
+import { acquirePageWriteSite } from 'src/models/page-write-site';
 import { defineMigration } from '../types';
 import type { MigrationContext } from '../types';
+
+const writer = acquirePageWriteSite('migration/migrations/relocate-reserved-api-paths.ts#relocateReservedApiPaths');
 
 /**
  * v1 → v2.0 — `relocate-reserved-api-paths` (preflight layer).
@@ -26,13 +30,18 @@ import type { MigrationContext } from '../types';
  * than auto-applying at boot. Its `severity` is `cosmetic`: a stranded
  * `/api/*` page is a display / availability issue, not an autoIndex E11000
  * hazard, so a pending probe only warns and never refuses boot (§4.2.7
- * amendment). The move is done with plain `updateOne` /
- * `updateMany` on the Page + Revision collections rather than
+ * amendment). Each Page moves through this migration's own Page write site,
+ * pinned to the path it was read at and both transition markers null, and
+ * its revisions with a plain `updateMany`, rather than through
  * `Page.rename`, deliberately bypassing the `pageEvent('update')` chain
  * (mention dispatch / render-cache / backlink) — a path-only relocation of
  * a legacy page must not re-notify mentioned users. No redirect stub is
  * left at the old path: it sits inside the reserved namespace (unreachable
  * by the web app, and `createPage` would itself reject it).
+ *
+ * The move bypasses the authorization topology, so it runs only while the
+ * cutover is still legacy or compare: once the legacy ACLs are frozen the
+ * stage refuses before its first write.
  */
 
 /**
@@ -133,12 +142,23 @@ export const relocateReservedApiPaths = defineMigration({
           return { name: 'relocate-api-pages', transformed: 0, stats: { wouldMove } };
         }
 
+        const { mode } = await readCutoverState(ctx.crowi);
+        if (mode !== 'legacy' && mode !== 'compare') throw new CutoverError('authorization-frozen', { reason: 'relocation-needs-legacy-authority' });
+
         let moved = 0;
         for (const page of pages) {
           const target = await findFreeTarget(Page, relocatedApiPath(page.path));
-          // Page + its revisions both carry `path`; update both. Plain
-          // updateOne/updateMany so no pageEvent fires (see module JSDoc).
-          await Page.updateOne({ _id: page._id }, { $set: { path: target } });
+          // Page + its revisions both carry `path`; update both. No pageEvent fires (see module JSDoc).
+          const written = await writer.updateOne(
+            ctx.crowi,
+            { _id: page._id, path: page.path, accessPolicyTransition: null, historyTransition: null },
+            { $set: { path: target } },
+          );
+          if (written.matchedCount !== 1) {
+            ctx.logger.warn(`relocate-reserved-api-paths: '${page.path}' changed or is in a transition; left for the next run`);
+            ctx.progress.increment();
+            continue;
+          }
           await Revision.updateMany({ path: page.path }, { $set: { path: target } });
           ctx.logger.info(`relocate-reserved-api-paths: moved '${page.path}' -> '${target}'`);
           moved += 1;

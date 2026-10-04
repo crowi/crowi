@@ -1,3 +1,7 @@
+import type { Types } from 'mongoose';
+import type Crowi from 'src/crowi';
+import { acquirePageWriteSite } from 'src/models/page-write-site';
+
 import { defineMigration } from '../types';
 
 /**
@@ -17,7 +21,28 @@ import { defineMigration } from '../types';
  * directly) see the field as genuinely absent rather than `0` — stamping it
  * on-disk removes that ambiguity for every future consumer, not just ones
  * that go through this model.
+ *
+ * Each row is written by itself through this migration's own Page write
+ * site, and only while it still has no epoch: an existing epoch is never
+ * reset. It runs at boot, where the Page view may already be closed.
  */
+
+const writer = acquirePageWriteSite('migration/migrations/collab-lifecycle-version.ts#collabLifecycleVersion');
+
+const BATCH = 100;
+
+const MISSING = { collabLifecycleVersion: { $exists: false } };
+
+async function nextMissing(crowi: Crowi, after: Types.ObjectId | null): Promise<{ _id: Types.ObjectId }[]> {
+  const filter = after ? { $and: [MISSING, { _id: { $gt: after } }] } : MISSING;
+  return crowi
+    .model('Page')
+    .collection.find(filter, { projection: { _id: 1 }, readPreference: 'primary' })
+    .sort({ _id: 1 })
+    .limit(BATCH)
+    .toArray() as Promise<{ _id: Types.ObjectId }[]>;
+}
+
 export const collabLifecycleVersion = defineMigration({
   id: 'collab-lifecycle-version',
   // Sequenced alongside the other post-2.0 additive migrations
@@ -38,11 +63,7 @@ export const collabLifecycleVersion = defineMigration({
    * document, no computation).
    */
   isPending: async (ctx) => {
-    const Page = ctx.crowi.model('Page');
-    const legacy = await Page.findOne({ collabLifecycleVersion: { $exists: false } })
-      .select('_id')
-      .lean()
-      .exec();
+    const legacy = await ctx.crowi.model('Page').collection.findOne(MISSING, { projection: { _id: 1 }, readPreference: 'primary' });
     return legacy != null;
   },
 
@@ -51,8 +72,7 @@ export const collabLifecycleVersion = defineMigration({
    * boot — only `isPending` runs there.
    */
   detect: async (ctx) => {
-    const Page = ctx.crowi.model('Page');
-    const remaining = await Page.countDocuments({ collabLifecycleVersion: { $exists: false } }).exec();
+    const remaining = await ctx.crowi.model('Page').collection.countDocuments(MISSING);
     return {
       summary: `${remaining} legacy page row(s) without collabLifecycleVersion`,
       counts: { remaining },
@@ -66,9 +86,17 @@ export const collabLifecycleVersion = defineMigration({
         if (ctx.dryRun) {
           return { name: 'backfill-collab-lifecycle-version', transformed: 0 };
         }
-        const Page = ctx.crowi.model('Page');
-        const result = await Page.updateMany({ collabLifecycleVersion: { $exists: false } }, { $set: { collabLifecycleVersion: 0 } });
-        const modified = (result as { modifiedCount?: number }).modifiedCount ?? 0;
+        let modified = 0;
+        let after: Types.ObjectId | null = null;
+        for (;;) {
+          const rows = await nextMissing(ctx.crowi, after);
+          if (rows.length === 0) break;
+          for (const row of rows) {
+            const result = await writer.updateOne(ctx.crowi, { _id: row._id, ...MISSING }, { $set: { collabLifecycleVersion: 0 } });
+            if (result.modifiedCount === 1) modified += 1;
+          }
+          after = rows[rows.length - 1]._id;
+        }
         if (modified > 0) {
           ctx.logger.info(`collab-lifecycle-version: backfilled collabLifecycleVersion=0 on ${modified} legacy page row(s)`);
         }
