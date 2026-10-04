@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { createPageRoute, revertToRevisionRoute, updatePageRoute } from './page';
+import { cancelPageCreationRoute, createPageRoute, resumePageCreationRoute, revertToRevisionRoute, updatePageRoute } from './page';
 
 describe('page write contracts (RFC-0020)', () => {
   it('createPageRoute declares the x-crowi-page-content-type header', () => {
@@ -47,9 +47,27 @@ describe('page write contracts (RFC-0020)', () => {
     });
   }
 
-  it('409 is registered only on updatePageRoute (stale revision_id), not create/revert', () => {
+  it('409 is registered on updatePageRoute (stale revision_id) and createPageRoute (an accepted creation that cannot publish), not revert', () => {
     assert.ok('409' in updatePageRoute.responses, 'updatePageRoute is missing its existing 409 (stale revision_id)');
-    assert.ok(!('409' in createPageRoute.responses), 'createPageRoute must not declare a 409 — 422 covers delivery-not-configured');
+    assert.ok('409' in createPageRoute.responses, 'createPageRoute is missing the creation conflict 409');
     assert.ok(!('409' in revertToRevisionRoute.responses), 'revertToRevisionRoute must not declare a 409 — 422 covers delivery-not-configured');
+  });
+});
+
+describe('page creation contracts (RFC-0026 lease-less creation)', () => {
+  it('createPageRoute answers a created page (200), an accepted pending creation (202) and a conflict (409)', () => {
+    for (const status of ['200', '202', '409']) assert.ok(status in createPageRoute.responses, `createPageRoute is missing ${status}`);
+  });
+
+  it('the author resume and cancel routes take the page id alone and answer 200/202/404/409', () => {
+    assert.equal(resumePageCreationRoute.method, 'post');
+    assert.equal(resumePageCreationRoute.path, '/pages/{pageId}/creation/resume');
+    assert.equal(cancelPageCreationRoute.method, 'delete');
+    assert.equal(cancelPageCreationRoute.path, '/pages/{pageId}/creation');
+    for (const route of [resumePageCreationRoute, cancelPageCreationRoute]) {
+      assert.ok(!('body' in route.request), `${route.path} must not take a request body`);
+      for (const status of ['200', '404', '409']) assert.ok(status in route.responses, `${route.method} ${route.path} is missing ${status}`);
+    }
+    assert.ok('202' in resumePageCreationRoute.responses, 'resume is missing its pending 202');
   });
 });

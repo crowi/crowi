@@ -106,6 +106,14 @@ components:
         - AUTHORIZATION_OPERATION_IN_PROGRESS
         - EXTERNAL_KEY_STALE
         - EXTERNAL_KEY_TAKEN
+        - POLICY_MODEL_REQUIRED
+        - POINTER_OPERATION_BUSY
+        - PREVIEW_STALE
+        - CREATION_SCOPE_CHANGED
+        - CREATION_CANCELLED
+        - CREATION_NOT_CANCELLABLE
+        - PATH_CONFLICT
+        - HOME_PATH_OCCUPIED
         - ARTIFACT_SETTINGS_REJECTED
         - ARTIFACT_WRITE_REJECTED
         - ARTIFACT_URL_UNAVAILABLE
@@ -4443,6 +4451,23 @@ components:
                 type: array
                 items:
                   type: string
+              home:
+                type: object
+                properties:
+                  state:
+                    type: string
+                    enum:
+                      - none
+                      - pending
+                      - done
+                      - blocked
+                  code:
+                    type:
+                      - string
+                      - 'null'
+                required:
+                  - state
+                  - code
             required:
               - _id
               - username
@@ -4450,6 +4475,7 @@ components:
               - email
               - createdAt
               - linkedProviders
+              - home
         pager:
           type: object
           properties:
@@ -6135,6 +6161,111 @@ components:
                 - items
                 - total
                 - truncated
+            pending-creation:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      pageId:
+                        type: string
+                        pattern: ^[0-9a-f]{24}$
+                      code:
+                        type: string
+                      repairOwner:
+                        type: string
+                        enum:
+                          - feature-rbac-phase5-recovery-repair
+                      repairAvailable:
+                        type: boolean
+                        enum:
+                          - false
+                    required:
+                      - pageId
+                      - code
+                      - repairOwner
+                      - repairAvailable
+                total:
+                  type: integer
+                truncated:
+                  type: boolean
+              required:
+                - items
+                - total
+                - truncated
+            held-search-work:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      pageId:
+                        type: string
+                        pattern: ^[0-9a-f]{24}$
+                      ticket:
+                        type: integer
+                      code:
+                        type: string
+                      repairOwner:
+                        type: string
+                        enum:
+                          - feature-rbac-phase5-recovery-repair
+                      repairAvailable:
+                        type: boolean
+                        enum:
+                          - false
+                    required:
+                      - pageId
+                      - ticket
+                      - code
+                      - repairOwner
+                      - repairAvailable
+                total:
+                  type: integer
+                truncated:
+                  type: boolean
+              required:
+                - items
+                - total
+                - truncated
+            pointer-gate:
+              type: object
+              properties:
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      operationId:
+                        type: string
+                        pattern: ^[0-9a-f]{24}$
+                      code:
+                        type: string
+                      repairOwner:
+                        type: string
+                        enum:
+                          - feature-rbac-phase5-recovery-repair
+                      repairAvailable:
+                        type: boolean
+                        enum:
+                          - false
+                    required:
+                      - operationId
+                      - code
+                      - repairOwner
+                      - repairAvailable
+                total:
+                  type: integer
+                truncated:
+                  type: boolean
+              required:
+                - items
+                - total
+                - truncated
           required:
             - dangling-pointer
             - head-without-rows
@@ -6143,6 +6274,9 @@ components:
             - expired-operation
             - marker-value-diverged
             - recovery-required-operation
+            - pending-creation
+            - held-search-work
+            - pointer-gate
         healthIssues:
           type: object
           properties:
@@ -6296,6 +6430,54 @@ components:
             - revisions
         batchSize:
           type: integer
+        creationCursor:
+          anyOf:
+            - type: object
+              properties:
+                done:
+                  type: boolean
+                  enum:
+                    - true
+              required:
+                - done
+            - type: object
+              properties:
+                done:
+                  type: boolean
+                  enum:
+                    - false
+                after:
+                  type:
+                    - string
+                    - 'null'
+                  pattern: ^[0-9a-f]{24}$
+              required:
+                - done
+                - after
+        searchWorkCursor:
+          anyOf:
+            - type: object
+              properties:
+                done:
+                  type: boolean
+                  enum:
+                    - true
+              required:
+                - done
+            - type: object
+              properties:
+                done:
+                  type: boolean
+                  enum:
+                    - false
+                after:
+                  type:
+                    - string
+                    - 'null'
+                  pattern: ^[0-9a-f]{24}$
+              required:
+                - done
+                - after
     AuthorizationSweepCursor:
       type: object
       properties:
@@ -6549,10 +6731,104 @@ components:
             - operations
             - markers
             - revisions
+        creations:
+          type: object
+          properties:
+            published:
+              type: integer
+            issues:
+              type: array
+              items:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  pageId:
+                    type: string
+                    pattern: ^[0-9a-f]{24}$
+                required:
+                  - code
+                  - pageId
+            nextCursor:
+              anyOf:
+                - type: object
+                  properties:
+                    done:
+                      type: boolean
+                      enum:
+                        - true
+                  required:
+                    - done
+                - type: object
+                  properties:
+                    done:
+                      type: boolean
+                      enum:
+                        - false
+                    after:
+                      type:
+                        - string
+                        - 'null'
+                      pattern: ^[0-9a-f]{24}$
+                  required:
+                    - done
+                    - after
+          required:
+            - published
+            - issues
+            - nextCursor
+        searchWork:
+          type: object
+          properties:
+            processed:
+              type: integer
+            failures:
+              type: array
+              items:
+                type: object
+                properties:
+                  pageId:
+                    type: string
+                    pattern: ^[0-9a-f]{24}$
+                  reason:
+                    type: string
+                required:
+                  - pageId
+                  - reason
+            nextCursor:
+              anyOf:
+                - type: object
+                  properties:
+                    done:
+                      type: boolean
+                      enum:
+                        - true
+                  required:
+                    - done
+                - type: object
+                  properties:
+                    done:
+                      type: boolean
+                      enum:
+                        - false
+                    after:
+                      type:
+                        - string
+                        - 'null'
+                      pattern: ^[0-9a-f]{24}$
+                  required:
+                    - done
+                    - after
+          required:
+            - processed
+            - failures
+            - nextCursor
       required:
         - counts
         - issues
         - nextCursor
+        - creations
+        - searchWork
     Capability:
       type: string
       enum:
@@ -6768,6 +7044,7 @@ components:
             - page_trashed
             - page_restored
             - draft_published
+            - access_policy_changed
         payload:
           type: object
           additionalProperties: {}
@@ -6810,6 +7087,69 @@ components:
                 - untracked
           required:
             - state
+    PageCreationReceipt:
+      type: object
+      properties:
+        outcome:
+          type: string
+          enum:
+            - created
+        pageId:
+          type: string
+      required:
+        - outcome
+        - pageId
+    PageCreationPending:
+      type: object
+      properties:
+        outcome:
+          type: string
+          enum:
+            - pending
+        pageId:
+          type: string
+      required:
+        - outcome
+        - pageId
+    PageCreationConflictError:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              enum:
+                - CREATION_SCOPE_CHANGED
+                - CREATION_CANCELLED
+                - PATH_CONFLICT
+                - CREATION_NOT_CANCELLABLE
+            message:
+              type: string
+            details:
+              type: object
+              properties:
+                pageId:
+                  type: string
+              required:
+                - pageId
+          required:
+            - code
+            - message
+      required:
+        - error
+    PageCreationCancelled:
+      type: object
+      properties:
+        outcome:
+          type: string
+          enum:
+            - cancelled
+        pageId:
+          type: string
+      required:
+        - outcome
+        - pageId
   parameters: {}
 paths:
   /app/info:
@@ -17269,136 +17609,41 @@ paths:
               additionalProperties: false
       responses:
         '200':
-          description: The created page with populated revision
+          description: >-
+            The created page with populated revision, or — when the published
+            Page is not readable to the caller in its current state — only the
+            created receipt (`outcome: created`, `pageId`).
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  page:
-                    type: object
+                anyOf:
+                  - type: object
                     properties:
-                      _id:
-                        type: string
-                      path:
-                        type: string
-                      revision:
-                        anyOf:
-                          - type: string
-                          - type: object
-                            properties:
-                              _id:
-                                type: string
-                              path:
-                                type: string
-                              body:
-                                type: string
-                              format:
-                                type: string
-                                default: markdown
-                              author:
-                                type:
-                                  - object
-                                  - 'null'
+                      page:
+                        type: object
+                        properties:
+                          _id:
+                            type: string
+                          path:
+                            type: string
+                          revision:
+                            anyOf:
+                              - type: string
+                              - type: object
                                 properties:
                                   _id:
                                     type: string
-                                  id:
+                                  path:
                                     type: string
-                                  username:
+                                  body:
                                     type: string
-                                  name:
+                                  format:
                                     type: string
-                                  email:
-                                    type: string
-                                    format: email
-                                  image:
+                                    default: markdown
+                                  author:
                                     type:
-                                      - string
+                                      - object
                                       - 'null'
-                                  createdAt:
-                                    type: string
-                                required:
-                                  - _id
-                                  - username
-                                  - name
-                                  - email
-                                  - createdAt
-                              createdAt:
-                                type: string
-                              meta:
-                                type: object
-                                properties:
-                                  toc:
-                                    type: array
-                                    items:
-                                      type: object
-                                      properties:
-                                        level:
-                                          type: integer
-                                          minimum: 1
-                                          maximum: 6
-                                        text:
-                                          type: string
-                                        anchorId:
-                                          type: string
-                                      required:
-                                        - level
-                                        - text
-                                        - anchorId
-                                  wikiLinks:
-                                    type: array
-                                    items:
-                                      type: object
-                                      properties:
-                                        raw:
-                                          type: string
-                                        target:
-                                          type: string
-                                        displayText:
-                                          type: string
-                                      required:
-                                        - raw
-                                        - target
-                                  mentions:
-                                    type: array
-                                    items:
-                                      type: object
-                                      properties:
-                                        username:
-                                          type: string
-                                      required:
-                                        - username
-                                  codeBlockLanguages:
-                                    type: array
-                                    items:
-                                      type: string
-                                  rawSpaceLinks:
-                                    type: array
-                                    items:
-                                      type: string
-                              renderedAst:
-                                anyOf:
-                                  - $ref: '#/components/schemas/RenderedAstEnvelope'
-                                  - $ref: '#/components/schemas/LegacyRenderedAstRoot'
-                              renderedAstArtifactKey:
-                                type: string
-                                maxLength: 64
-                              rendererVersion:
-                                type: string
-                              parentRevisionId:
-                                type:
-                                  - string
-                                  - 'null'
-                              type:
-                                type: string
-                                enum:
-                                  - snapshot
-                                  - incremental
-                              savedBy:
-                                anyOf:
-                                  - type: string
-                                  - type: object
                                     properties:
                                       _id:
                                         type: string
@@ -17423,178 +17668,287 @@ paths:
                                       - name
                                       - email
                                       - createdAt
-                                  - type: 'null'
-                              contributors:
-                                type: array
-                                items:
-                                  anyOf:
-                                    - type: string
-                                    - type: object
-                                      properties:
-                                        _id:
+                                  createdAt:
+                                    type: string
+                                  meta:
+                                    type: object
+                                    properties:
+                                      toc:
+                                        type: array
+                                        items:
+                                          type: object
+                                          properties:
+                                            level:
+                                              type: integer
+                                              minimum: 1
+                                              maximum: 6
+                                            text:
+                                              type: string
+                                            anchorId:
+                                              type: string
+                                          required:
+                                            - level
+                                            - text
+                                            - anchorId
+                                      wikiLinks:
+                                        type: array
+                                        items:
+                                          type: object
+                                          properties:
+                                            raw:
+                                              type: string
+                                            target:
+                                              type: string
+                                            displayText:
+                                              type: string
+                                          required:
+                                            - raw
+                                            - target
+                                      mentions:
+                                        type: array
+                                        items:
+                                          type: object
+                                          properties:
+                                            username:
+                                              type: string
+                                          required:
+                                            - username
+                                      codeBlockLanguages:
+                                        type: array
+                                        items:
                                           type: string
-                                        id:
+                                      rawSpaceLinks:
+                                        type: array
+                                        items:
                                           type: string
-                                        username:
-                                          type: string
-                                        name:
-                                          type: string
-                                        email:
-                                          type: string
-                                          format: email
-                                        image:
-                                          type:
-                                            - string
-                                            - 'null'
-                                        createdAt:
-                                          type: string
-                                      required:
-                                        - _id
-                                        - username
-                                        - name
-                                        - email
-                                        - createdAt
-                              message:
-                                type: string
-                              editVia:
-                                type: string
-                                enum:
-                                  - web
-                                  - oauth
-                                  - pat
-                              contentType:
-                                type: string
-                                enum:
-                                  - markdown
-                                  - artifact
-                            required:
-                              - _id
-                              - path
-                              - body
-                              - createdAt
-                              - contentType
-                      redirectTo:
-                        type:
-                          - string
-                          - 'null'
-                      status:
-                        type:
-                          - string
-                          - 'null'
-                        enum:
-                          - wip
-                          - published
-                          - deleted
-                          - deprecated
-                          - draft
-                          - null
-                      grant:
-                        type: number
-                      grantedUsers:
-                        type: array
-                        items:
-                          type: string
-                      creator:
-                        anyOf:
-                          - type: string
-                          - type: object
-                            properties:
-                              _id:
-                                type: string
-                              id:
-                                type: string
-                              username:
-                                type: string
-                              name:
-                                type: string
-                              email:
-                                type: string
-                                format: email
-                              image:
-                                type:
-                                  - string
-                                  - 'null'
-                              createdAt:
-                                type: string
-                            required:
-                              - _id
-                              - username
-                              - name
-                              - email
-                              - createdAt
-                          - type: 'null'
-                      lastUpdateUser:
-                        anyOf:
-                          - type: string
-                          - type: object
-                            properties:
-                              _id:
-                                type: string
-                              id:
-                                type: string
-                              username:
-                                type: string
-                              name:
-                                type: string
-                              email:
-                                type: string
-                                format: email
-                              image:
-                                type:
-                                  - string
-                                  - 'null'
-                              createdAt:
-                                type: string
-                            required:
-                              - _id
-                              - username
-                              - name
-                              - email
-                              - createdAt
-                          - type: 'null'
-                      commentCount:
-                        type: number
-                        default: 0
-                      extended:
-                        type: object
-                        additionalProperties: {}
-                      createdAt:
-                        type: string
-                      updatedAt:
-                        type: string
-                      currentRevision:
-                        type:
-                          - string
-                          - 'null'
-                      yjsCheckpointAt:
-                        type:
-                          - string
-                          - 'null'
-                      latestRevision:
-                        type: string
-                      likerCount:
-                        type: integer
-                        minimum: 0
-                      seenUsersCount:
-                        type: integer
-                        minimum: 0
-                      isLiked:
-                        type: boolean
-                      contentType:
-                        type: string
-                        enum:
-                          - markdown
-                          - artifact
+                                  renderedAst:
+                                    anyOf:
+                                      - $ref: '#/components/schemas/RenderedAstEnvelope'
+                                      - $ref: >-
+                                          #/components/schemas/LegacyRenderedAstRoot
+                                  renderedAstArtifactKey:
+                                    type: string
+                                    maxLength: 64
+                                  rendererVersion:
+                                    type: string
+                                  parentRevisionId:
+                                    type:
+                                      - string
+                                      - 'null'
+                                  type:
+                                    type: string
+                                    enum:
+                                      - snapshot
+                                      - incremental
+                                  savedBy:
+                                    anyOf:
+                                      - type: string
+                                      - type: object
+                                        properties:
+                                          _id:
+                                            type: string
+                                          id:
+                                            type: string
+                                          username:
+                                            type: string
+                                          name:
+                                            type: string
+                                          email:
+                                            type: string
+                                            format: email
+                                          image:
+                                            type:
+                                              - string
+                                              - 'null'
+                                          createdAt:
+                                            type: string
+                                        required:
+                                          - _id
+                                          - username
+                                          - name
+                                          - email
+                                          - createdAt
+                                      - type: 'null'
+                                  contributors:
+                                    type: array
+                                    items:
+                                      anyOf:
+                                        - type: string
+                                        - type: object
+                                          properties:
+                                            _id:
+                                              type: string
+                                            id:
+                                              type: string
+                                            username:
+                                              type: string
+                                            name:
+                                              type: string
+                                            email:
+                                              type: string
+                                              format: email
+                                            image:
+                                              type:
+                                                - string
+                                                - 'null'
+                                            createdAt:
+                                              type: string
+                                          required:
+                                            - _id
+                                            - username
+                                            - name
+                                            - email
+                                            - createdAt
+                                  message:
+                                    type: string
+                                  editVia:
+                                    type: string
+                                    enum:
+                                      - web
+                                      - oauth
+                                      - pat
+                                  contentType:
+                                    type: string
+                                    enum:
+                                      - markdown
+                                      - artifact
+                                required:
+                                  - _id
+                                  - path
+                                  - body
+                                  - createdAt
+                                  - contentType
+                          redirectTo:
+                            type:
+                              - string
+                              - 'null'
+                          status:
+                            type:
+                              - string
+                              - 'null'
+                            enum:
+                              - wip
+                              - published
+                              - deleted
+                              - deprecated
+                              - draft
+                              - null
+                          grant:
+                            type: number
+                          grantedUsers:
+                            type: array
+                            items:
+                              type: string
+                          creator:
+                            anyOf:
+                              - type: string
+                              - type: object
+                                properties:
+                                  _id:
+                                    type: string
+                                  id:
+                                    type: string
+                                  username:
+                                    type: string
+                                  name:
+                                    type: string
+                                  email:
+                                    type: string
+                                    format: email
+                                  image:
+                                    type:
+                                      - string
+                                      - 'null'
+                                  createdAt:
+                                    type: string
+                                required:
+                                  - _id
+                                  - username
+                                  - name
+                                  - email
+                                  - createdAt
+                              - type: 'null'
+                          lastUpdateUser:
+                            anyOf:
+                              - type: string
+                              - type: object
+                                properties:
+                                  _id:
+                                    type: string
+                                  id:
+                                    type: string
+                                  username:
+                                    type: string
+                                  name:
+                                    type: string
+                                  email:
+                                    type: string
+                                    format: email
+                                  image:
+                                    type:
+                                      - string
+                                      - 'null'
+                                  createdAt:
+                                    type: string
+                                required:
+                                  - _id
+                                  - username
+                                  - name
+                                  - email
+                                  - createdAt
+                              - type: 'null'
+                          commentCount:
+                            type: number
+                            default: 0
+                          extended:
+                            type: object
+                            additionalProperties: {}
+                          createdAt:
+                            type: string
+                          updatedAt:
+                            type: string
+                          currentRevision:
+                            type:
+                              - string
+                              - 'null'
+                          yjsCheckpointAt:
+                            type:
+                              - string
+                              - 'null'
+                          latestRevision:
+                            type: string
+                          likerCount:
+                            type: integer
+                            minimum: 0
+                          seenUsersCount:
+                            type: integer
+                            minimum: 0
+                          isLiked:
+                            type: boolean
+                          contentType:
+                            type: string
+                            enum:
+                              - markdown
+                              - artifact
+                        required:
+                          - _id
+                          - path
+                          - createdAt
+                          - likerCount
+                          - seenUsersCount
+                          - isLiked
+                          - contentType
                     required:
-                      - _id
-                      - path
-                      - createdAt
-                      - likerCount
-                      - seenUsersCount
-                      - isLiked
-                      - contentType
-                required:
-                  - page
+                      - page
+                  - $ref: '#/components/schemas/PageCreationReceipt'
+        '202':
+          description: >-
+            The creation was accepted and did not publish yet. Not a success:
+            resume it with POST /pages/{pageId}/creation/resume, or cancel it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageCreationPending'
         '400':
           description: >-
             Invalid request (PAGE_INVALID_NAME / PAGE_EXISTS /
@@ -17695,6 +18049,14 @@ paths:
                       - message
                 required:
                   - error
+        '409':
+          description: >-
+            The accepted creation cannot publish as requested
+            (CREATION_SCOPE_CHANGED / PATH_CONFLICT / CREATION_CANCELLED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageCreationConflictError'
         '413':
           description: >-
             The HTML artifact exceeds the configured size/complexity limit
@@ -20196,6 +20558,280 @@ paths:
                           - Authentication is required
                       redirectTo:
                         type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /pages/{pageId}/creation/resume:
+    post:
+      tags:
+        - page
+      security:
+        - bearerAuth: []
+      summary: Resume the caller's own accepted page creation
+      description: >-
+        Publishes a creation the caller accepted earlier (a 202 from POST /pages
+        or POST /pages/drafts) from its staged seed. No body: the content and
+        path are the ones accepted. Only the creating user can resume; a
+        creation made for someone else is not found.
+      parameters:
+        - schema:
+            type: string
+            pattern: ^[0-9a-f]{24}$
+            example: 66a1f2c3d4e5f60718293a4b
+          required: true
+          name: pageId
+          in: path
+      responses:
+        '200':
+          description: >-
+            The creation is published (now, or already earlier). Only the id is
+            returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageCreationReceipt'
+        '202':
+          description: Still not published; retry later.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageCreationPending'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: The token lacks the pages:write scope
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INSUFFICIENT_SCOPE
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          requiredScope:
+                            type: string
+                        required:
+                          - requiredScope
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: No creation of the caller's with this id
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_NOT_FOUND
+                      message:
+                        type: string
+                        enum:
+                          - Page not found
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: >-
+            The scope it was accepted under changed, it was cancelled, or its
+            path is taken
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageCreationConflictError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /pages/{pageId}/creation:
+    delete:
+      tags:
+        - page
+      security:
+        - bearerAuth: []
+      summary: Cancel the caller's own accepted page creation
+      description: >-
+        Cancels a creation that has not published. A published creation, or one
+        whose publication cannot be ruled out, is never cancelled.
+      parameters:
+        - schema:
+            type: string
+            pattern: ^[0-9a-f]{24}$
+            example: 66a1f2c3d4e5f60718293a4b
+          required: true
+          name: pageId
+          in: path
+      responses:
+        '200':
+          description: The creation is cancelled (now, or already earlier).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageCreationCancelled'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: The token lacks the pages:write scope
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INSUFFICIENT_SCOPE
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          requiredScope:
+                            type: string
+                        required:
+                          - requiredScope
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: No creation of the caller's with this id
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_NOT_FOUND
+                      message:
+                        type: string
+                        enum:
+                          - Page not found
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: >-
+            Already published, or its publication cannot be ruled out
+            (CREATION_NOT_CANCELLABLE)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageCreationConflictError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
                     required:
                       - code
                       - message
@@ -25034,6 +25670,15 @@ paths:
                     type: string
                 required:
                   - pageId
+        '202':
+          description: >-
+            The draft creation was accepted and did not publish yet. Not a
+            success: resume it with POST /pages/{pageId}/creation/resume, or
+            cancel it with DELETE /pages/{pageId}/creation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageCreationPending'
         '400':
           description: Uncreatable path, or path already held by a published page
           content:
@@ -25077,35 +25722,39 @@ paths:
                 required:
                   - error
         '409':
-          description: Another user's draft already occupies the path
+          description: >-
+            Another user's draft already occupies the path, or the accepted
+            creation cannot publish as requested
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: string
-                    enum:
-                      - path_taken_by_draft
-                  owner:
-                    type: object
+                anyOf:
+                  - type: object
                     properties:
-                      id:
+                      error:
                         type: string
-                      username:
-                        type: string
-                      displayName:
+                        enum:
+                          - path_taken_by_draft
+                      owner:
+                        type: object
+                        properties:
+                          id:
+                            type: string
+                          username:
+                            type: string
+                          displayName:
+                            type: string
+                        required:
+                          - id
+                          - username
+                          - displayName
+                      message:
                         type: string
                     required:
-                      - id
-                      - username
-                      - displayName
-                  message:
-                    type: string
-                required:
-                  - error
-                  - owner
-                  - message
+                      - error
+                      - owner
+                      - message
+                  - $ref: '#/components/schemas/PageCreationConflictError'
     get:
       tags:
         - draft
@@ -29699,6 +30348,23 @@ paths:
                           type: array
                           items:
                             type: string
+                        home:
+                          type: object
+                          properties:
+                            state:
+                              type: string
+                              enum:
+                                - none
+                                - pending
+                                - done
+                                - blocked
+                            code:
+                              type:
+                                - string
+                                - 'null'
+                          required:
+                            - state
+                            - code
                       required:
                         - _id
                         - username
@@ -29706,6 +30372,7 @@ paths:
                         - email
                         - createdAt
                         - linkedProviders
+                        - home
                   pager:
                     type: object
                     properties:
@@ -29787,6 +30454,212 @@ paths:
                         enum:
                           - Admin permission required
                       redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /admin/users/{id}/home/retry:
+    post:
+      tags:
+        - admin.users
+      security:
+        - bearerAuth: []
+      summary: Prepare the user's home Page again (RFC-0026 S-2)
+      description: >-
+        Runs the user's activation side effect once more: the home Page is
+        created, or confirmed, under the user's own activation. The account's
+        own status is not changed.
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: id
+          in: path
+      responses:
+        '200':
+          description: The home Page is ready
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  state:
+                    type: string
+                    enum:
+                      - done
+                      - pending
+                  code:
+                    type:
+                      - string
+                      - 'null'
+                required:
+                  - state
+                  - code
+        '202':
+          description: Still pending; retry later
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  state:
+                    type: string
+                    enum:
+                      - done
+                      - pending
+                  code:
+                    type:
+                      - string
+                      - 'null'
+                required:
+                  - state
+                  - code
+        '400':
+          description: Invalid id
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin permission required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: User not found, or not an active user
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: 'Blocked: another Page holds the home path (HOME_PATH_OCCUPIED)'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                      message:
                         type: string
                     required:
                       - code
@@ -38738,6 +39611,267 @@ paths:
                       - message
                 required:
                   - error
+  /admin/access/creations/{pageId}/resume:
+    post:
+      tags:
+        - admin.access
+      security:
+        - bearerAuth: []
+      summary: >-
+        Publish an accepted page creation under its original requester's
+        authority
+      description: >-
+        For a creation its author cannot resume (a user home, an abandoned
+        request). The publication is decided by the original requester and the
+        scope the creation was accepted under; the administrator does not stand
+        in for either.
+      parameters:
+        - schema:
+            type: string
+            pattern: ^[0-9a-f]{24}$
+            example: 66a1f2c3d4e5f60718293a4b
+          required: true
+          name: pageId
+          in: path
+      responses:
+        '200':
+          description: Published (now, or earlier)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageCreationReceipt'
+        '202':
+          description: Not published yet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageCreationPending'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin web session required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: No creation with this id, or its requester may not publish it
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_NOT_FOUND
+                      message:
+                        type: string
+                        enum:
+                          - Page not found
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: CREATION_SCOPE_CHANGED / PATH_CONFLICT / CREATION_CANCELLED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageCreationConflictError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /admin/access/creations/{pageId}:
+    delete:
+      tags:
+        - admin.access
+      security:
+        - bearerAuth: []
+      summary: Cancel an accepted page creation that has not published
+      parameters:
+        - schema:
+            type: string
+            pattern: ^[0-9a-f]{24}$
+            example: 66a1f2c3d4e5f60718293a4b
+          required: true
+          name: pageId
+          in: path
+      responses:
+        '200':
+          description: Cancelled (now, or earlier)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageCreationCancelled'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin web session required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: No creation with this id
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_NOT_FOUND
+                      message:
+                        type: string
+                        enum:
+                          - Page not found
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: CREATION_NOT_CANCELLABLE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageCreationConflictError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /admin/access/root-policy:
     get:
       tags:
@@ -40174,6 +41308,111 @@ paths:
                           - items
                           - total
                           - truncated
+                      pending-creation:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                pageId:
+                                  type: string
+                                  pattern: ^[0-9a-f]{24}$
+                                code:
+                                  type: string
+                                repairOwner:
+                                  type: string
+                                  enum:
+                                    - feature-rbac-phase5-recovery-repair
+                                repairAvailable:
+                                  type: boolean
+                                  enum:
+                                    - false
+                              required:
+                                - pageId
+                                - code
+                                - repairOwner
+                                - repairAvailable
+                          total:
+                            type: integer
+                          truncated:
+                            type: boolean
+                        required:
+                          - items
+                          - total
+                          - truncated
+                      held-search-work:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                pageId:
+                                  type: string
+                                  pattern: ^[0-9a-f]{24}$
+                                ticket:
+                                  type: integer
+                                code:
+                                  type: string
+                                repairOwner:
+                                  type: string
+                                  enum:
+                                    - feature-rbac-phase5-recovery-repair
+                                repairAvailable:
+                                  type: boolean
+                                  enum:
+                                    - false
+                              required:
+                                - pageId
+                                - ticket
+                                - code
+                                - repairOwner
+                                - repairAvailable
+                          total:
+                            type: integer
+                          truncated:
+                            type: boolean
+                        required:
+                          - items
+                          - total
+                          - truncated
+                      pointer-gate:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                operationId:
+                                  type: string
+                                  pattern: ^[0-9a-f]{24}$
+                                code:
+                                  type: string
+                                repairOwner:
+                                  type: string
+                                  enum:
+                                    - feature-rbac-phase5-recovery-repair
+                                repairAvailable:
+                                  type: boolean
+                                  enum:
+                                    - false
+                              required:
+                                - operationId
+                                - code
+                                - repairOwner
+                                - repairAvailable
+                          total:
+                            type: integer
+                          truncated:
+                            type: boolean
+                        required:
+                          - items
+                          - total
+                          - truncated
                     required:
                       - dangling-pointer
                       - head-without-rows
@@ -40182,6 +41421,9 @@ paths:
                       - expired-operation
                       - marker-value-diverged
                       - recovery-required-operation
+                      - pending-creation
+                      - held-search-work
+                      - pointer-gate
                   healthIssues:
                     type: object
                     properties:
@@ -40521,6 +41763,54 @@ paths:
                     - revisions
                 batchSize:
                   type: integer
+                creationCursor:
+                  anyOf:
+                    - type: object
+                      properties:
+                        done:
+                          type: boolean
+                          enum:
+                            - true
+                      required:
+                        - done
+                    - type: object
+                      properties:
+                        done:
+                          type: boolean
+                          enum:
+                            - false
+                        after:
+                          type:
+                            - string
+                            - 'null'
+                          pattern: ^[0-9a-f]{24}$
+                      required:
+                        - done
+                        - after
+                searchWorkCursor:
+                  anyOf:
+                    - type: object
+                      properties:
+                        done:
+                          type: boolean
+                          enum:
+                            - true
+                      required:
+                        - done
+                    - type: object
+                      properties:
+                        done:
+                          type: boolean
+                          enum:
+                            - false
+                        after:
+                          type:
+                            - string
+                            - 'null'
+                          pattern: ^[0-9a-f]{24}$
+                      required:
+                        - done
+                        - after
       responses:
         '200':
           description: The sweep report
@@ -40674,10 +41964,104 @@ paths:
                       - operations
                       - markers
                       - revisions
+                  creations:
+                    type: object
+                    properties:
+                      published:
+                        type: integer
+                      issues:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            code:
+                              type: string
+                            pageId:
+                              type: string
+                              pattern: ^[0-9a-f]{24}$
+                          required:
+                            - code
+                            - pageId
+                      nextCursor:
+                        anyOf:
+                          - type: object
+                            properties:
+                              done:
+                                type: boolean
+                                enum:
+                                  - true
+                            required:
+                              - done
+                          - type: object
+                            properties:
+                              done:
+                                type: boolean
+                                enum:
+                                  - false
+                              after:
+                                type:
+                                  - string
+                                  - 'null'
+                                pattern: ^[0-9a-f]{24}$
+                            required:
+                              - done
+                              - after
+                    required:
+                      - published
+                      - issues
+                      - nextCursor
+                  searchWork:
+                    type: object
+                    properties:
+                      processed:
+                        type: integer
+                      failures:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            pageId:
+                              type: string
+                              pattern: ^[0-9a-f]{24}$
+                            reason:
+                              type: string
+                          required:
+                            - pageId
+                            - reason
+                      nextCursor:
+                        anyOf:
+                          - type: object
+                            properties:
+                              done:
+                                type: boolean
+                                enum:
+                                  - true
+                            required:
+                              - done
+                          - type: object
+                            properties:
+                              done:
+                                type: boolean
+                                enum:
+                                  - false
+                              after:
+                                type:
+                                  - string
+                                  - 'null'
+                                pattern: ^[0-9a-f]{24}$
+                            required:
+                              - done
+                              - after
+                    required:
+                      - processed
+                      - failures
+                      - nextCursor
                 required:
                   - counts
                   - issues
                   - nextCursor
+                  - creations
+                  - searchWork
         '400':
           description: VALIDATION_ERROR (cursor / batch size)
           content:

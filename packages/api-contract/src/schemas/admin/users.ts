@@ -38,8 +38,20 @@ export type ListAdminUsersRequest = z.infer<typeof ListAdminUsersRequestSchema>;
  * leak it into responses that never populate it. Only the list route
  * computes and attaches this field.
  */
+/**
+ * Where a user's home Page stands, apart from the account itself (RFC-0026 S-2): `none` when the account has no
+ * activation record (it never became active through a recorded path), otherwise the state of the home Page and a
+ * fixed code for a pending or blocked one.
+ */
+export const AdminUserHomeStateSchema = z.object({
+  state: z.enum(['none', 'pending', 'done', 'blocked']),
+  code: z.string().nullable(),
+});
+export type AdminUserHomeState = z.infer<typeof AdminUserHomeStateSchema>;
+
 export const AdminUserListItemSchema = UserPublicSchema.extend({
   linkedProviders: z.array(z.string()),
+  home: AdminUserHomeStateSchema,
 });
 export type AdminUserListItem = z.infer<typeof AdminUserListItemSchema>;
 
@@ -282,3 +294,18 @@ export const PendingUsersCountResponseSchema = z.object({
   count: z.number().int().nonnegative(),
 });
 export type PendingUsersCountResponse = z.infer<typeof PendingUsersCountResponseSchema>;
+
+/** 200 / 202 body of a home Page retry: done, or still pending with its fixed code. */
+export const RetryUserHomeResponseSchema = z.object({
+  state: z.enum(['done', 'pending']),
+  code: z.string().nullable(),
+});
+export type RetryUserHomeResponse = z.infer<typeof RetryUserHomeResponseSchema>;
+
+/** 409 of a home Page retry: something the user cannot use holds the home path (`HOME_PATH_OCCUPIED`), or another fixed code. */
+export const RetryUserHomeBlockedErrorSchema = z.object({
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+  }),
+});

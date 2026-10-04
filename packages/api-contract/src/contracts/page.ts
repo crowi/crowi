@@ -56,6 +56,11 @@ import {
   ListPagesResponseSchema,
   IdempotencyKeyConflictErrorSchema,
   IdempotencyKeyRequiredErrorSchema,
+  PageCreationCancelledResponseSchema,
+  PageCreationConflictErrorSchema,
+  PageCreationIdParamSchema,
+  PageCreationPendingResponseSchema,
+  PageCreationReceiptResponseSchema,
   PageNotFoundErrorSchema,
   PageNotGrantedErrorSchema,
   PageRevisionErrorSchema,
@@ -205,13 +210,22 @@ export const createPageRoute = createRoute({
   },
   responses: {
     200: {
-      description: 'The created page with populated revision',
-      content: { 'application/json': { schema: PageResponseSchema } },
+      description:
+        'The created page with populated revision, or — when the published Page is not readable to the caller in its current state — only the created receipt (`outcome: created`, `pageId`).',
+      content: { 'application/json': { schema: z.union([PageResponseSchema, PageCreationReceiptResponseSchema]) } },
+    },
+    202: {
+      description: 'The creation was accepted and did not publish yet. Not a success: resume it with POST /pages/{pageId}/creation/resume, or cancel it.',
+      content: { 'application/json': { schema: PageCreationPendingResponseSchema } },
     },
     400: {
       description:
         'Invalid request (PAGE_INVALID_NAME / PAGE_EXISTS / NON_EXISTENT_USER_PAGE / PAGE_CREATE_FAILED / INVALID_GRANT / ARTIFACT_WRITE_REJECTED AI-D01)',
       content: { 'application/json': { schema: z.union([PageBadRequestErrorSchema, ArtifactWriteRejectionSchema]) } },
+    },
+    409: {
+      description: 'The accepted creation cannot publish as requested (CREATION_SCOPE_CHANGED / PATH_CONFLICT / CREATION_CANCELLED)',
+      content: { 'application/json': { schema: PageCreationConflictErrorSchema } },
     },
     401: {
       description: 'Authentication required',
@@ -224,6 +238,83 @@ export const createPageRoute = createRoute({
     422: {
       description: 'HTML artifact delivery is not configured on this server (RFC-0020 AI-D03)',
       content: { 'application/json': { schema: ArtifactWriteRejectionSchema } },
+    },
+    500: {
+      description: 'Internal server error',
+      content: { 'application/json': { schema: InternalServerErrorSchema } },
+    },
+  },
+});
+
+export const resumePageCreationRoute = createRoute({
+  method: 'post',
+  path: '/pages/{pageId}/creation/resume',
+  tags: ['page'],
+  security: [{ bearerAuth: [] }],
+  summary: "Resume the caller's own accepted page creation",
+  description:
+    'Publishes a creation the caller accepted earlier (a 202 from POST /pages or POST /pages/drafts) from its staged seed. No body: the content and path are the ones accepted. Only the creating user can resume; a creation made for someone else is not found.',
+  request: { params: PageCreationIdParamSchema },
+  responses: {
+    200: {
+      description: 'The creation is published (now, or already earlier). Only the id is returned.',
+      content: { 'application/json': { schema: PageCreationReceiptResponseSchema } },
+    },
+    202: {
+      description: 'Still not published; retry later.',
+      content: { 'application/json': { schema: PageCreationPendingResponseSchema } },
+    },
+    401: {
+      description: 'Authentication required',
+      content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+    },
+    403: {
+      description: 'The token lacks the pages:write scope',
+      content: { 'application/json': { schema: InsufficientScopeErrorSchema } },
+    },
+    404: {
+      description: "No creation of the caller's with this id",
+      content: { 'application/json': { schema: PageNotFoundErrorSchema } },
+    },
+    409: {
+      description: 'The scope it was accepted under changed, it was cancelled, or its path is taken',
+      content: { 'application/json': { schema: PageCreationConflictErrorSchema } },
+    },
+    500: {
+      description: 'Internal server error',
+      content: { 'application/json': { schema: InternalServerErrorSchema } },
+    },
+  },
+});
+
+export const cancelPageCreationRoute = createRoute({
+  method: 'delete',
+  path: '/pages/{pageId}/creation',
+  tags: ['page'],
+  security: [{ bearerAuth: [] }],
+  summary: "Cancel the caller's own accepted page creation",
+  description: 'Cancels a creation that has not published. A published creation, or one whose publication cannot be ruled out, is never cancelled.',
+  request: { params: PageCreationIdParamSchema },
+  responses: {
+    200: {
+      description: 'The creation is cancelled (now, or already earlier).',
+      content: { 'application/json': { schema: PageCreationCancelledResponseSchema } },
+    },
+    401: {
+      description: 'Authentication required',
+      content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+    },
+    403: {
+      description: 'The token lacks the pages:write scope',
+      content: { 'application/json': { schema: InsufficientScopeErrorSchema } },
+    },
+    404: {
+      description: "No creation of the caller's with this id",
+      content: { 'application/json': { schema: PageNotFoundErrorSchema } },
+    },
+    409: {
+      description: 'Already published, or its publication cannot be ruled out (CREATION_NOT_CANCELLABLE)',
+      content: { 'application/json': { schema: PageCreationConflictErrorSchema } },
     },
     500: {
       description: 'Internal server error',
@@ -797,6 +888,10 @@ export const pageRoutes = {
   listPageChildrenRoute,
   // POST /pages — createPage
   createPageRoute,
+  // POST /pages/{pageId}/creation/resume — resume an accepted creation
+  resumePageCreationRoute,
+  // DELETE /pages/{pageId}/creation — cancel an accepted creation
+  cancelPageCreationRoute,
   // PUT /pages — updatePage
   updatePageRoute,
   // PUT /pages/grant — setPageGrant

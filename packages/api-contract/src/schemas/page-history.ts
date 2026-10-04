@@ -10,6 +10,8 @@ export interface PageHistoryPayloadByKind {
   page_trashed: { fromPath: string; toPath: string };
   page_restored: { fromPath: string; toPath: string };
   draft_published: { fromStatus: 'draft'; toStatus: 'published' };
+  /** RFC-0026 S-3: the anchor's own policy was installed, replaced or removed. Never names a principal or a binding. */
+  access_policy_changed: { action: 'install' | 'replace' | 'remove'; operationId: string };
 }
 
 /**
@@ -57,7 +59,7 @@ export const PageHistoryEventRowSchema = z
   .object({
     ...rowBase,
     type: z.literal('page_event'),
-    kind: z.enum(['page_created', 'page_renamed', 'visibility_changed', 'page_trashed', 'page_restored', 'draft_published']),
+    kind: z.enum(['page_created', 'page_renamed', 'visibility_changed', 'page_trashed', 'page_restored', 'draft_published', 'access_policy_changed']),
     /** Kind-specific detail. Its shape is fixed per kind by the server's own event schema. */
     payload: z.record(z.string(), z.unknown()),
     /** Groups rows produced by one command. Only ever rows of THIS page — never a lookup across pages. */

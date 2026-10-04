@@ -20,6 +20,14 @@ import {
 } from '../../schemas/admin/access';
 import { AdminAuthorizationPendingSchema, AdminIdempotencyHeaderSchema, AdminRoleErrorSchema } from '../../schemas/admin/roles';
 import { AdminRequiredErrorSchema, AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../../schemas/common';
+import {
+  PageCreationCancelledResponseSchema,
+  PageCreationConflictErrorSchema,
+  PageCreationIdParamSchema,
+  PageCreationPendingResponseSchema,
+  PageCreationReceiptResponseSchema,
+  PageNotFoundErrorSchema,
+} from '../../schemas/page';
 
 const json = <T>(schema: T) => ({ 'application/json': { schema } });
 
@@ -101,7 +109,42 @@ export const runAuthorizationSweepRoute = createRoute({
   },
 });
 
+export const resumeAdminPageCreationRoute = createRoute({
+  method: 'post',
+  path: '/admin/access/creations/{pageId}/resume',
+  tags: ['admin.access'],
+  security: [{ bearerAuth: [] }],
+  summary: "Publish an accepted page creation under its original requester's authority",
+  description:
+    'For a creation its author cannot resume (a user home, an abandoned request). The publication is decided by the original requester and the scope the creation was accepted under; the administrator does not stand in for either.',
+  request: { params: PageCreationIdParamSchema },
+  responses: {
+    200: { description: 'Published (now, or earlier)', content: json(PageCreationReceiptResponseSchema) },
+    202: { description: 'Not published yet', content: json(PageCreationPendingResponseSchema) },
+    404: { description: 'No creation with this id, or its requester may not publish it', content: json(PageNotFoundErrorSchema) },
+    409: { description: 'CREATION_SCOPE_CHANGED / PATH_CONFLICT / CREATION_CANCELLED', content: json(PageCreationConflictErrorSchema) },
+    ...authResponses,
+  },
+});
+
+export const cancelAdminPageCreationRoute = createRoute({
+  method: 'delete',
+  path: '/admin/access/creations/{pageId}',
+  tags: ['admin.access'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Cancel an accepted page creation that has not published',
+  request: { params: PageCreationIdParamSchema },
+  responses: {
+    200: { description: 'Cancelled (now, or earlier)', content: json(PageCreationCancelledResponseSchema) },
+    404: { description: 'No creation with this id', content: json(PageNotFoundErrorSchema) },
+    409: { description: 'CREATION_NOT_CANCELLABLE', content: json(PageCreationConflictErrorSchema) },
+    ...authResponses,
+  },
+});
+
 export const adminAccessRoutes = {
+  resumeAdminPageCreationRoute,
+  cancelAdminPageCreationRoute,
   getRootPolicyRoute,
   updateRootPolicyRoute,
   listAuthorizationAuditRoute,

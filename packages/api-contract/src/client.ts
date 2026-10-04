@@ -749,6 +749,8 @@ const pageChain = new OpenAPIHono()
   .openapi(pageRoutes.listPagesRoute, (c) => c.json(stubListPages, 200))
   .openapi(pageRoutes.listPageChildrenRoute, (c) => c.json(stubListPageChildren, 200))
   .openapi(pageRoutes.createPageRoute, (c) => c.json(stubPageResponse, 200))
+  .openapi(pageRoutes.resumePageCreationRoute, (c) => c.json({ outcome: 'created' as const, pageId: '' }, 200))
+  .openapi(pageRoutes.cancelPageCreationRoute, (c) => c.json({ outcome: 'cancelled' as const, pageId: '' }, 200))
   .openapi(pageRoutes.updatePageRoute, (c) => c.json(stubPageResponse, 200))
   .openapi(pageRoutes.setPageGrantRoute, (c) => c.json(stubPageResponse, 200))
   .openapi(pageRoutes.seenPageRoute, (c) => c.json(stubSeenUsers, 200))
@@ -861,6 +863,7 @@ const adminUsersPluginsContractApp = new OpenAPIHono()
   // paths so they do not collide with the id-template routes (Hono
   // matches first-defined).
   .openapi(adminUsersRoutes.listUsersRoute, (c) => c.json(stubListAdminUsers, 200))
+  .openapi(adminUsersRoutes.retryUserHomeRoute, (c) => c.json({ state: 'done' as const, code: null }, 200))
   .openapi(adminUsersRoutes.searchUsersByEmailRoute, (c) => c.json(stubSearchAdminUsersByEmail, 200))
   .openapi(adminUsersRoutes.pendingUsersCountRoute, (c) => c.json(stubPendingUsersCount, 200))
   .openapi(adminUsersRoutes.inviteUsersRoute, (c) => c.json(stubInviteUsers, 200))
@@ -931,6 +934,9 @@ const adminAuthorizationContractApp = new OpenAPIHono()
           'expired-operation': stubRecoveryCategory,
           'marker-value-diverged': stubRecoveryCategory,
           'recovery-required-operation': stubRecoveryCategory,
+          'pending-creation': stubRecoveryCategory,
+          'held-search-work': stubRecoveryCategory,
+          'pointer-gate': stubRecoveryCategory,
         },
         healthIssues: stubRecoveryCategory,
       },
@@ -938,8 +944,19 @@ const adminAuthorizationContractApp = new OpenAPIHono()
     ),
   )
   .openapi(adminAccessRoutes.runAuthorizationSweepRoute, (c) =>
-    c.json({ counts: { resumed: 0, completed: 0, pending: 0, publishedRevisions: 0, issues: 0 }, issues: [], nextCursor: null }, 200),
-  );
+    c.json(
+      {
+        counts: { resumed: 0, completed: 0, pending: 0, publishedRevisions: 0, issues: 0 },
+        issues: [],
+        nextCursor: null,
+        creations: { published: 0, issues: [], nextCursor: { done: true as const } },
+        searchWork: { processed: 0, failures: [], nextCursor: { done: true as const } },
+      },
+      200,
+    ),
+  )
+  .openapi(adminAccessRoutes.resumeAdminPageCreationRoute, (c) => c.json({ outcome: 'created' as const, pageId: '' }, 200))
+  .openapi(adminAccessRoutes.cancelAdminPageCreationRoute, (c) => c.json({ outcome: 'cancelled' as const, pageId: '' }, 200));
 
 const adminPageDeletionContractApp = new OpenAPIHono()
   .openapi(adminPageDeletionRoutes.listPageDeletionsRoute, (c) => c.json({ records: [] }, 200))

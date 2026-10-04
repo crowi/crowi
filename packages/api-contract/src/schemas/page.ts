@@ -663,3 +663,60 @@ export const SetWatchStatusRequestSchema = z.object({
   watching: z.boolean(),
 });
 export type SetWatchStatusRequest = z.infer<typeof SetWatchStatusRequestSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 hierarchy creation (C-4): a creation is accepted, then published; the two can be separate requests.
+// ---------------------------------------------------------------------------------------------
+
+/** 202: the creation was accepted and did not publish in this request. Resume or cancel it by `pageId`. Not a success. */
+export const PageCreationPendingResponseSchema = z
+  .object({
+    outcome: z.literal('pending'),
+    pageId: z.string(),
+  })
+  .openapi('PageCreationPending');
+export type PageCreationPendingResponse = z.infer<typeof PageCreationPendingResponseSchema>;
+
+/**
+ * 200 / 201: the creation published. Only the id: a caller that needs the Page reads it through the ordinary
+ * authorized GET, which may refuse when the Page is no longer readable to it.
+ */
+export const PageCreationReceiptResponseSchema = z
+  .object({
+    outcome: z.literal('created'),
+    pageId: z.string(),
+  })
+  .openapi('PageCreationReceipt');
+export type PageCreationReceiptResponse = z.infer<typeof PageCreationReceiptResponseSchema>;
+
+export const PageCreationCancelledResponseSchema = z
+  .object({
+    outcome: z.literal('cancelled'),
+    pageId: z.string(),
+  })
+  .openapi('PageCreationCancelled');
+export type PageCreationCancelledResponse = z.infer<typeof PageCreationCancelledResponseSchema>;
+
+/**
+ * 409 of a creation that cannot publish as requested: the parent scope it was accepted under changed
+ * (`CREATION_SCOPE_CHANGED`), it was cancelled (`CREATION_CANCELLED`), its requested path is taken
+ * (`PATH_CONFLICT`), or — for a cancel — it already published or its publication cannot be ruled out
+ * (`CREATION_NOT_CANCELLABLE`). The Page id lets its author resume or cancel; nothing about the scope is returned.
+ */
+export const PageCreationConflictErrorSchema = z
+  .object({
+    error: z.object({
+      code: z.enum(['CREATION_SCOPE_CHANGED', 'CREATION_CANCELLED', 'PATH_CONFLICT', 'CREATION_NOT_CANCELLABLE']),
+      message: z.string(),
+      details: z.object({ pageId: z.string() }).optional(),
+    }),
+  })
+  .openapi('PageCreationConflictError');
+export type PageCreationConflictError = z.infer<typeof PageCreationConflictErrorSchema>;
+
+export const PageCreationIdParamSchema = z.object({
+  pageId: z
+    .string()
+    .regex(/^[0-9a-f]{24}$/)
+    .openapi({ param: { name: 'pageId', in: 'path' }, example: '66a1f2c3d4e5f60718293a4b' }),
+});

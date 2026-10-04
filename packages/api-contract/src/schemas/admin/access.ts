@@ -145,6 +145,9 @@ export const RecoveryReportSchema = z.object({
       userId: ObjectIdHexSchema.optional(),
       roleId: ObjectIdHexSchema.optional(),
     }),
+    'pending-creation': category({ pageId: ObjectIdHexSchema, code: z.string() }),
+    'held-search-work': category({ pageId: ObjectIdHexSchema, ticket: z.number().int(), code: z.string() }),
+    'pointer-gate': category({ operationId: ObjectIdHexSchema, code: z.string() }),
   }),
   healthIssues: category({ policyId: ObjectIdHexSchema, headRevision: ObjectIdHexSchema.nullable(), code: z.string() }),
 });
@@ -162,9 +165,15 @@ export const AuthorizationSweepCursorSchema = z.object({
 });
 export type AuthorizationSweepCursor = z.infer<typeof AuthorizationSweepCursorSchema>;
 
+/** The cursor of one of the sweep's own batches (prepared creations, owed search work): where to continue, or done. */
+export const SweepBatchCursorSchema = z.union([z.object({ done: z.literal(true) }), z.object({ done: z.literal(false), after: ObjectIdHexSchema.nullable() })]);
+export type SweepBatchCursor = z.infer<typeof SweepBatchCursorSchema>;
+
 export const SweepRequestSchema = z.object({
   cursor: AuthorizationSweepCursorSchema.optional(),
   batchSize: z.number().int().optional(),
+  creationCursor: SweepBatchCursorSchema.optional(),
+  searchWorkCursor: SweepBatchCursorSchema.optional(),
 });
 export type SweepRequest = z.infer<typeof SweepRequestSchema>;
 
@@ -183,5 +192,17 @@ export const AuthorizationSweepWireSchema = z.object({
   issues: z.array(z.object({ code: z.string(), operationId: z.string().optional(), pageId: z.string().optional(), revisionId: z.string().optional() })),
   issue: z.literal('sweep-not-quiescent').optional(),
   nextCursor: AuthorizationSweepCursorSchema.nullable(),
+  /** One batch of prepared creations, each published only under the scope it was accepted in; the rest are reported. */
+  creations: z.object({
+    published: z.number().int(),
+    issues: z.array(z.object({ code: z.string(), pageId: ObjectIdHexSchema })),
+    nextCursor: SweepBatchCursorSchema,
+  }),
+  /** One batch of owed search work, driven by the ordinary worker; a held owner is never touched here. */
+  searchWork: z.object({
+    processed: z.number().int(),
+    failures: z.array(z.object({ pageId: ObjectIdHexSchema, reason: z.string() })),
+    nextCursor: SweepBatchCursorSchema,
+  }),
 });
 export type AuthorizationSweepReport = z.infer<typeof AuthorizationSweepWireSchema>;

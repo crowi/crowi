@@ -20,6 +20,7 @@
 import { createRoute, z } from '@hono/zod-openapi';
 
 import { AuthenticationRequiredErrorSchema } from '../schemas/common';
+import { PageCreationConflictErrorSchema, PageCreationPendingResponseSchema } from '../schemas/page';
 import {
   CreateDraftRequestSchema,
   CreateDraftResponseSchema,
@@ -49,6 +50,11 @@ export const createDraftRoute = createRoute({
       description: 'Draft created (or the caller already holds a draft at this path — idempotent)',
       content: { 'application/json': { schema: CreateDraftResponseSchema } },
     },
+    202: {
+      description:
+        'The draft creation was accepted and did not publish yet. Not a success: resume it with POST /pages/{pageId}/creation/resume, or cancel it with DELETE /pages/{pageId}/creation.',
+      content: { 'application/json': { schema: PageCreationPendingResponseSchema } },
+    },
     400: {
       description: 'Uncreatable path, or path already held by a published page',
       content: { 'application/json': { schema: DraftBadRequestErrorSchema } },
@@ -58,8 +64,8 @@ export const createDraftRoute = createRoute({
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
     },
     409: {
-      description: "Another user's draft already occupies the path",
-      content: { 'application/json': { schema: DraftPathConflictErrorSchema } },
+      description: "Another user's draft already occupies the path, or the accepted creation cannot publish as requested",
+      content: { 'application/json': { schema: z.union([DraftPathConflictErrorSchema, PageCreationConflictErrorSchema]) } },
     },
   },
 });
