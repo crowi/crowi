@@ -9,7 +9,7 @@ import type * as Y from 'yjs';
 import { userColor } from '@/lib/collab-user-color';
 import { useLinkCardEnabled } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
-import type { CollabAwareness, StatelessListener } from '@/lib/use-collab-document';
+import type { BeforeDocumentDispose, CollabAwareness, CollabStopReason, StatelessListener } from '@/lib/use-collab-document';
 import { type CollabStatus, useCollabDocument } from '@/lib/use-collab-document';
 import { useYjsToken } from '@/lib/use-yjs-token';
 import { MarkdownEditor, type MarkdownEditorHandle } from './markdown-editor';
@@ -70,6 +70,12 @@ export interface CollabSession {
    */
   authRecoveryExhausted: boolean;
   readonly: boolean;
+  /**
+   * The server ended editing for this session (4409 epoch change, 4403 lost access, or a force-reload). Edits and
+   * saves stop; a fresh token is requested at once and the session resumes, readonly or editable as it now
+   * authenticates. The text given up was already handed to `onBeforeDispose`.
+   */
+  stopped: CollabStopReason | null;
   subscribeStateless: (listener: StatelessListener) => () => void;
   sendStateless: (payload: string) => boolean;
 }
@@ -140,7 +146,12 @@ export type CollaborativeMarkdownEditorProps = CollaborativeMarkdownEditorCommon
  * sign-in-after-page-load edge case and the (rare) profile-name
  * change during a live session.
  */
-export function useCollabSession(pageId: string | null | undefined): CollabSession {
+export interface UseCollabSessionOptions {
+  /** Receives the text of a document a forced exchange is about to drop (see `useCollabDocument`). */
+  onBeforeDispose?: BeforeDocumentDispose;
+}
+
+export function useCollabSession(pageId: string | null | undefined, options: UseCollabSessionOptions = {}): CollabSession {
   // D1a — expose the LIVE connection status to `useYjsToken` so its
   // notifier-driven refetch can skip while we're `connected` (an established
   // WebSocket doesn't care that the wsToken's TTL lapsed; refetching would
@@ -152,11 +163,13 @@ export function useCollabSession(pageId: string | null | undefined): CollabSessi
   const tokenQuery = useYjsToken(pageId, { getConnectionStatus });
   const wsToken = tokenQuery.data?.wsToken ?? null;
   const tokenReadonly = tokenQuery.data?.readonly ?? false;
-  const { yText, yUndoManager, awareness, status, synced, hasEverSynced, readonly, setLocalAwareness, subscribeStateless, sendStateless } = useCollabDocument({
-    pageId,
-    wsToken,
-    initialReadonly: tokenReadonly,
-  });
+  const { yText, yUndoManager, awareness, status, synced, hasEverSynced, readonly, stopped, setLocalAwareness, subscribeStateless, sendStateless } =
+    useCollabDocument({
+      pageId,
+      wsToken,
+      initialReadonly: tokenReadonly,
+      onBeforeDispose: options.onBeforeDispose,
+    });
   useEffect(() => {
     connectionStatusRef.current = status;
   }, [status]);
@@ -207,6 +220,11 @@ export function useCollabSession(pageId: string | null | undefined): CollabSessi
   // identity stable across renders), not the whole `tokenQuery` object
   // (new identity every render).
   const refetchToken = tokenQuery.refetch;
+  // A stopped session re-authenticates at once: the new token carries the Page's current epoch and access.
+  useEffect(() => {
+    if (!stopped) return;
+    void refetchToken();
+  }, [stopped, refetchToken]);
   useEffect(() => {
     // Only the auth-failed branch arms the backoff. We deliberately do NOT
     // call setState synchronously in the effect body (that would trip
@@ -332,6 +350,7 @@ export function useCollabSession(pageId: string | null | undefined): CollabSessi
     hasEverSynced: effectiveHasEverSynced,
     authRecoveryExhausted,
     readonly,
+    stopped,
     subscribeStateless,
     sendStateless,
   };

@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useCollabRecoveryBuffer } from './use-collab-recovery-buffer';
+import { captureRecoveryBeforeDispose, useCollabRecoveryBuffer } from './use-collab-recovery-buffer';
 
 /**
  * editor-preview-reliability §3 — local recovery buffer tests. Drives
@@ -259,5 +259,132 @@ describe('useCollabRecoveryBuffer', () => {
     });
     expect(window.localStorage.length).toBe(0);
     expect(result.current.recoverable).toBeNull();
+  });
+});
+
+describe('D-8: teardown直前の全文/空文字、旧snapshotを新seed/別saveで上書きしない、until-resolvedの本文/空文字をcapture→unmount→25時間/7日後remountでも提示、通常/marker無し旧entryはTTL削除、明示解決だけclear、storage拒否を検知', () => {
+  const HOUR = 60 * 60 * 1000;
+  const mount = (pageId: string, getText: () => string | null = () => null, enabled = false) =>
+    renderHook(() => useCollabRecoveryBuffer({ pageId, getText, enabled, snapshotIntervalMs: 1000 }));
+
+  it.each([
+    ['the full text', 'line one\nline two'],
+    ['an empty text', ''],
+  ])('keeps %s captured just before teardown, marked until-resolved', (_label, text) => {
+    const { result } = mount('p1');
+    let outcome: { stored: boolean } | undefined;
+    act(() => {
+      outcome = result.current.captureBeforeDispose('p1', text);
+    });
+    expect(outcome).toEqual({ stored: true });
+    const stored = JSON.parse(window.localStorage.getItem(KEY('p1'))!);
+    expect(stored).toMatchObject({ text, retention: 'until-resolved' });
+    expect(result.current.pending).toMatchObject({ text, retention: 'until-resolved', persisted: true });
+  });
+
+  it.each([
+    ['25 hours', 25 * HOUR],
+    ['7 days', 7 * 24 * HOUR],
+  ])('an until-resolved copy (and an empty one) survives unmount and is offered again after %s', (_label, elapsed) => {
+    for (const [pageId, text] of [
+      ['p-body', 'kept body'],
+      ['p-empty', ''],
+    ] as const) {
+      const first = mount(pageId);
+      act(() => {
+        first.result.current.captureBeforeDispose(pageId, text);
+      });
+      first.unmount();
+      vi.setSystemTime(Date.now() + elapsed);
+      const again = mount(pageId);
+      expect(again.result.current.recoverable).toMatchObject({ text, retention: 'until-resolved' });
+      expect(again.result.current.pending).toMatchObject({ text });
+      again.unmount();
+    }
+  });
+
+  it('an ordinary snapshot, and an old entry without the marker, still expire after the TTL', () => {
+    window.localStorage.setItem(KEY('old'), JSON.stringify({ text: 'legacy entry', savedAt: Date.now() }));
+    const { result, unmount } = mount('p1', () => 'periodic', true);
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    unmount();
+    vi.setSystemTime(Date.now() + 25 * HOUR);
+    expect(mount('p1').result.current.recoverable).toBeNull();
+    expect(mount('old').result.current.recoverable).toBeNull();
+    expect(window.localStorage.getItem(KEY('old'))).toBeNull();
+    expect(result.current.pending).toBeNull();
+  });
+
+  it('the periodic timer, a new seed, a pagehide flush and an ordinary clear never overwrite or remove the pending copy', () => {
+    let text = 'new session text';
+    const { result } = mount('p1', () => text, true);
+    act(() => {
+      result.current.captureBeforeDispose('p1', 'old session text');
+    });
+    act(() => {
+      vi.advanceTimersByTime(3000);
+      window.dispatchEvent(new Event('pagehide'));
+      result.current.snapshotNow();
+    });
+    text = 'saved elsewhere';
+    act(() => {
+      result.current.clear();
+    });
+    expect(JSON.parse(window.localStorage.getItem(KEY('p1'))!)).toMatchObject({ text: 'old session text', retention: 'until-resolved' });
+    expect(result.current.pending?.text).toBe('old session text');
+  });
+
+  it('a second, different capture does not replace an unresolved one', () => {
+    const { result } = mount('p1');
+    act(() => {
+      result.current.captureBeforeDispose('p1', 'first');
+    });
+    let second: { stored: boolean } | undefined;
+    act(() => {
+      second = result.current.captureBeforeDispose('p1', 'second');
+    });
+    expect(second).toEqual({ stored: false });
+    expect(result.current.pending?.text).toBe('first');
+  });
+
+  it('only an explicit resolve clears it', () => {
+    const { result } = mount('p1');
+    act(() => {
+      result.current.captureBeforeDispose('p1', 'kept');
+    });
+    act(() => {
+      result.current.resolve();
+    });
+    expect(window.localStorage.getItem(KEY('p1'))).toBeNull();
+    expect(result.current.pending).toBeNull();
+    expect(result.current.recoverable).toBeNull();
+  });
+
+  it('a storage refusal is reported and the copy is held in memory', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    });
+    try {
+      const { result } = mount('p-refused');
+      let outcome: { stored: boolean } | undefined;
+      act(() => {
+        outcome = result.current.captureBeforeDispose('p-refused', 'only in memory');
+      });
+      expect(outcome).toEqual({ stored: false });
+      expect(result.current.pending).toMatchObject({ text: 'only in memory', persisted: false });
+      act(() => {
+        result.current.resolve();
+      });
+      expect(result.current.pending).toBeNull();
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
+  it('the module-level capture works with no hook mounted (synchronous teardown)', () => {
+    expect(captureRecoveryBeforeDispose('p-direct', 'from teardown')).toEqual({ stored: true });
+    expect(mount('p-direct').result.current.pending?.text).toBe('from teardown');
   });
 });

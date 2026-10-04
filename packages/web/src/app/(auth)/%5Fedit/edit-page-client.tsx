@@ -31,7 +31,7 @@ import { SessionReauthProvider } from '@/lib/session-reauth-context';
 import { useLinkCardEnabled } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import type { CollabStatus } from '@/lib/use-collab-document';
-import { useCollabRecoveryBuffer } from '@/lib/use-collab-recovery-buffer';
+import { captureRecoveryBeforeDispose, useCollabRecoveryBuffer } from '@/lib/use-collab-recovery-buffer';
 import { useCollabSave } from '@/lib/use-collab-save';
 import {
   DraftCreationPendingError,
@@ -204,7 +204,16 @@ function EditorShell({
   // toggle); without sharing the session each pane would open its
   // own WebSocket. `useCollabSession(null)` is the no-op branch for
   // the create flow where `realtimePageId` is null.
-  const session = useCollabSession(realtimePageId);
+  // A forced exchange (token reissue, epoch change, force-reload, lost access) keeps the text of the document it drops,
+  // when this user had unsaved edits in it. Read through refs: the capture runs synchronously inside the provider
+  // teardown, before any React state from this render could be trusted.
+  const realtimeDirtyRef = useRef(false);
+  const captureRef = useRef<(pageId: string, text: string) => unknown>(captureRecoveryBeforeDispose);
+  const onBeforeDispose = useCallback((disposedPageId: string, text: string) => {
+    if (!realtimeDirtyRef.current) return;
+    captureRef.current(disposedPageId, text);
+  }, []);
+  const session = useCollabSession(realtimePageId, { onBeforeDispose });
   // Tail — keep the LIVE Y.Text in a ref so deferred callbacks (the restore
   // toast's onClick, which fires long after its effect ran) always target
   // the current doc, not a `yText` captured before a provider rebuild
@@ -273,10 +282,14 @@ function EditorShell({
   // "restore" it. Held in a ref so the deferred callbacks read the live
   // dirty state. (B3's empty-doc guard in the hook is the second line of
   // defence.)
-  const realtimeDirtyRef = useRef(false);
   useEffect(() => {
     realtimeDirtyRef.current = realtimeDirty;
   }, [realtimeDirty]);
+  useEffect(() => {
+    captureRef.current = recovery.captureBeforeDispose;
+  }, [recovery.captureBeforeDispose]);
+  // A copy restored from an unresolved capture is released only once a save of it succeeds.
+  const restoredPendingRef = useRef(false);
   const snapshotIfDirty = useCallback(() => {
     if (realtimeDirtyRef.current) recovery.snapshotNow();
   }, [recovery]);
@@ -289,6 +302,16 @@ function EditorShell({
     },
     [snapshotIfDirty],
   );
+
+  // A 4409 / 4403 stop ends the old session's editing even without a force-reload message: say so, and offer the
+  // kept text, instead of letting the editor look as if it were still saving.
+  const sessionStopped = session.stopped;
+  useEffect(() => {
+    if (sessionStopped !== 'epoch-changed' && sessionStopped !== 'revoked') return;
+    // The stop is an external event (the server closed the socket); opening the dialog is its UI.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setForceReload({ open: true, reason: sessionStopped });
+  }, [sessionStopped]);
 
   // Shared realtime-save handler. On success: clear dirty, toast, navigate.
   // On a `CONFLICT` (server-doc-lock) rejection the page diverged elsewhere
@@ -309,8 +332,14 @@ function EditorShell({
           // M2 — the just-saved text is now durable on the server, so drop
           // the local recovery buffer; otherwise the next mount would see a
           // stale snapshot and spuriously prompt "restore unsaved changes?"
-          // (and could restore over newer content).
-          recovery.clear();
+          // (and could restore over newer content). An unresolved capture
+          // survives this unless it was the text just restored and saved.
+          if (restoredPendingRef.current) {
+            restoredPendingRef.current = false;
+            recovery.resolve();
+          } else {
+            recovery.clear();
+          }
           if (closeUnsavedDialog) setUnsavedDialogOpen(false);
           toast.success(m['collab.save_success']());
           (onAfterSave ?? onCancel)();
@@ -517,7 +546,7 @@ function EditorShell({
     if (!snapshot) return;
     const yText = session.yText;
     if (!yText) return;
-    if (yText.toString() === snapshot.text) {
+    if (snapshot.retention !== 'until-resolved' && yText.toString() === snapshot.text) {
       // Snapshot matches the synced doc — nothing unsaved was lost.
       recovery.clear();
       recoveryPromptedRef.current = true;
@@ -565,12 +594,13 @@ function EditorShell({
               }
             });
           }
-          recovery.clear();
+          if (snapshot.retention === 'until-resolved') restoredPendingRef.current = true;
+          else recovery.clear();
         },
       },
       cancel: {
         label: m['collab.recovery_dismiss'](),
-        onClick: () => recovery.clear(),
+        onClick: () => (snapshot.retention === 'until-resolved' ? recovery.resolve() : recovery.clear()),
       },
     });
   }, [useRealtimeSave, session.synced, session.yText, recovery]);
@@ -813,7 +843,7 @@ function EditorShell({
           the server has broadcast `crowi:force-reload`, and the user
           must explicitly click "Reload" — we don't auto-reload to
           give them a chance to copy any local unsaved text out. */}
-      <CollabForceReloadDialog open={forceReload.open} reason={forceReload.reason} />
+      <CollabForceReloadDialog open={forceReload.open} reason={forceReload.reason} recovery={recovery.pending} onResolveRecovery={recovery.resolve} />
     </div>
   );
 }

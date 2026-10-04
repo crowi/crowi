@@ -23,9 +23,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
  * feeds a save, only a restore proposal the user explicitly accepts.
  *
  * Storage shape (one key per page): `crowi:collab-recovery:<pageId>` →
- * `{ text, savedAt }`. We keep only the latest snapshot per page; the
+ * `{ text, savedAt, retention? }`. We keep only the latest snapshot per page; the
  * TTL sweeps stale entries on read so a one-off crash doesn't leave a
- * forever-pending restore prompt.
+ * forever-pending restore prompt. An until-resolved copy is the exception: no
+ * TTL, no overwrite, no clear, until the user resolves it.
  */
 
 const KEY_PREFIX = 'crowi:collab-recovery:';
@@ -36,14 +37,30 @@ const DEFAULT_SNAPSHOT_INTERVAL_MS = 5_000;
 /** Entries older than this are treated as expired and ignored / swept. */
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24h
 
+/**
+ * `until-resolved` marks the copy captured when a session's document was swapped out from under the user (a token
+ * reissue, an epoch change, a force-reload, a lost permission). It is kept past the TTL and across tabs and visits
+ * until the user resolves it, and nothing else may overwrite or remove it.
+ */
+export type RecoveryRetention = 'until-resolved';
+
 interface RecoveryEntry {
   text: string;
   savedAt: number;
+  retention?: RecoveryRetention;
 }
 
 export interface RecoverySnapshot {
   text: string;
   savedAt: number;
+  retention?: RecoveryRetention;
+  /** `false` only for an until-resolved copy the browser refused to store: it lives in this tab's memory alone. */
+  persisted?: boolean;
+}
+
+export interface CaptureBeforeDisposeResult {
+  /** The copy is in localStorage. `false` means it is held in memory only (or a different copy is still pending). */
+  stored: boolean;
 }
 
 export interface UseCollabRecoveryBufferOptions {
@@ -75,31 +92,70 @@ export interface UseCollabRecoveryBufferResult {
   recoverable: RecoverySnapshot | null;
   /** Force a snapshot now (e.g. just before a known-destructive reload). */
   snapshotNow: () => void;
-  /** Drop the stored buffer for this page (after restore / dismiss). */
+  /** Drop the stored buffer for this page (after restore / dismiss). Never removes an until-resolved copy. */
   clear: () => void;
+  /**
+   * Synchronously keep the text of a document that is about to be destroyed, with the until-resolved marker. An
+   * empty text is kept too. While an earlier, different copy is unresolved it is left in place and this returns
+   * `{ stored: false }`.
+   */
+  captureBeforeDispose: (pageId: string, text: string) => CaptureBeforeDisposeResult;
+  /** The unresolved copy for this page, from storage or from memory when storage refused it. */
+  pending: RecoverySnapshot | null;
+  /** The user's explicit resolution (copied, downloaded, discarded, or restored and saved): drop every copy. */
+  resolve: () => void;
 }
 
 function storageKey(pageId: string): string {
   return `${KEY_PREFIX}${pageId}`;
 }
 
-function readEntry(pageId: string, ttlMs: number): RecoveryEntry | null {
-  if (typeof window === 'undefined') return null;
+/** Until-resolved copies the browser refused to store, kept for this tab's life. */
+const memoryHeld = new Map<string, RecoveryEntry>();
+
+function parseEntry(raw: string | null): RecoveryEntry | null {
+  if (!raw) return null;
   try {
-    const raw = window.localStorage.getItem(storageKey(pageId));
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<RecoveryEntry>;
     if (typeof parsed?.text !== 'string' || typeof parsed?.savedAt !== 'number') return null;
-    if (Date.now() - parsed.savedAt > ttlMs) {
-      // Expired — sweep it so a stale prompt never resurfaces.
-      window.localStorage.removeItem(storageKey(pageId));
-      return null;
-    }
-    return { text: parsed.text, savedAt: parsed.savedAt };
+    return { text: parsed.text, savedAt: parsed.savedAt, ...(parsed.retention === 'until-resolved' ? { retention: 'until-resolved' as const } : {}) };
   } catch {
-    // Corrupt JSON / disabled storage — treat as "nothing to recover".
     return null;
   }
+}
+
+function storedEntry(pageId: string): RecoveryEntry | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return parseEntry(window.localStorage.getItem(storageKey(pageId)));
+  } catch {
+    return null;
+  }
+}
+
+function pendingEntry(pageId: string): RecoverySnapshot | null {
+  const stored = storedEntry(pageId);
+  if (stored?.retention === 'until-resolved') return { ...stored, persisted: true };
+  const held = memoryHeld.get(pageId);
+  return held ? { ...held, persisted: false } : null;
+}
+
+function readEntry(pageId: string, ttlMs: number): RecoverySnapshot | null {
+  if (typeof window === 'undefined') return null;
+  const pending = pendingEntry(pageId);
+  if (pending) return pending;
+  const entry = storedEntry(pageId);
+  if (!entry) return null;
+  if (Date.now() - entry.savedAt > ttlMs) {
+    // Expired — sweep it so a stale prompt never resurfaces.
+    try {
+      window.localStorage.removeItem(storageKey(pageId));
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+  return { text: entry.text, savedAt: entry.savedAt };
 }
 
 function writeEntry(pageId: string, text: string): void {
@@ -110,6 +166,7 @@ function writeEntry(pageId: string, text: string): void {
   // recoverable work, so a write of '' is a no-op (it also can't usefully
   // overwrite a meaningful earlier snapshot — see `snapshotNow` / the timer).
   if (text.length === 0) return;
+  if (pendingEntry(pageId)) return;
   try {
     const entry: RecoveryEntry = { text, savedAt: Date.now() };
     window.localStorage.setItem(storageKey(pageId), JSON.stringify(entry));
@@ -120,11 +177,39 @@ function writeEntry(pageId: string, text: string): void {
 
 function removeEntry(pageId: string): void {
   if (typeof window === 'undefined') return;
+  if (pendingEntry(pageId)) return;
   try {
     window.localStorage.removeItem(storageKey(pageId));
   } catch {
     // ignore
   }
+}
+
+function resolveEntry(pageId: string): void {
+  memoryHeld.delete(pageId);
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(storageKey(pageId));
+  } catch {
+    // ignore
+  }
+}
+
+/** The synchronous capture behind `captureBeforeDispose`; usable from a provider teardown with no React in between. */
+export function captureRecoveryBeforeDispose(pageId: string, text: string): CaptureBeforeDisposeResult {
+  const existing = pendingEntry(pageId);
+  if (existing) return { stored: existing.text === text && existing.persisted === true };
+  const entry: RecoveryEntry = { text, savedAt: Date.now(), retention: 'until-resolved' };
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(storageKey(pageId), JSON.stringify(entry));
+      if (pendingEntry(pageId)?.text === text) return { stored: true };
+    } catch {
+      // Refused: held in memory below, and the UI blocks reload until it is resolved.
+    }
+  }
+  memoryHeld.set(pageId, entry);
+  return { stored: false };
 }
 
 export function useCollabRecoveryBuffer(options: UseCollabRecoveryBufferOptions): UseCollabRecoveryBufferResult {
@@ -154,6 +239,7 @@ export function useCollabRecoveryBuffer(options: UseCollabRecoveryBufferOptions)
   // Read any prior snapshot ONCE on mount (per page). Reading after the
   // first snapshot write would echo back this session's own text.
   const [recoverable, setRecoverable] = useState<RecoverySnapshot | null>(null);
+  const [pending, setPending] = useState<RecoverySnapshot | null>(null);
   useEffect(() => {
     // Reading the prior snapshot once on mount IS the external-resource
     // sync this effect exists for (localStorage is the external store) —
@@ -163,9 +249,11 @@ export function useCollabRecoveryBuffer(options: UseCollabRecoveryBufferOptions)
     if (!pageId) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setRecoverable(null);
+      setPending(null);
       return;
     }
     setRecoverable(readEntry(pageId, ttlMs));
+    setPending(pendingEntry(pageId));
   }, [pageId, ttlMs]);
 
   const snapshotNow = useCallback(() => {
@@ -189,7 +277,28 @@ export function useCollabRecoveryBuffer(options: UseCollabRecoveryBufferOptions)
     }
     suppressedRef.current = true;
     removeEntry(pageId);
+    setRecoverable(pendingEntry(pageId));
+  }, [pageId]);
+
+  const captureBeforeDispose = useCallback(
+    (targetPageId: string, text: string) => {
+      const result = captureRecoveryBeforeDispose(targetPageId, text);
+      if (targetPageId === pageId) setPending(pendingEntry(targetPageId));
+      return result;
+    },
+    [pageId],
+  );
+
+  const resolve = useCallback(() => {
+    if (!pageId) return;
+    if (intervalRef.current !== null) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+    suppressedRef.current = true;
+    resolveEntry(pageId);
     setRecoverable(null);
+    setPending(null);
   }, [pageId]);
 
   // Periodic snapshot while an active editing session is enabled.
@@ -237,5 +346,8 @@ export function useCollabRecoveryBuffer(options: UseCollabRecoveryBufferOptions)
   // `{ recoverable, snapshotNow, clear }` was a fresh reference every render,
   // so any consumer effect listing `recovery` in its deps re-ran on every
   // parent render (re-subscribing the restore-prompt / status effects).
-  return useMemo(() => ({ recoverable, snapshotNow, clear }), [recoverable, snapshotNow, clear]);
+  return useMemo(
+    () => ({ recoverable, snapshotNow, clear, captureBeforeDispose, pending, resolve }),
+    [recoverable, snapshotNow, clear, captureBeforeDispose, pending, resolve],
+  );
 }

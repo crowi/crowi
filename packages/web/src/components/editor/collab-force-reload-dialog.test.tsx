@@ -41,4 +41,67 @@ describe('CollabForceReloadDialog', () => {
     // i18n wording.
     expect(screen.getByText(/yjs-state-corrupted/)).toBeDefined();
   });
+
+  describe('D-8: copy/download/discard、storage不可では回収前reload抑止、権限喪失時自動restoreしない', () => {
+    const buttons = () => screen.getAllByRole('button');
+    const reloadButton = () => buttons()[buttons().length - 1];
+
+    it('offers copy, download and discard for the kept text, and never a restore', async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      const onDownload = vi.fn();
+      const onResolveRecovery = vi.fn();
+      render(
+        <CollabForceReloadDialog
+          open={true}
+          reason="page-renamed"
+          recovery={{ text: 'kept text', persisted: true }}
+          onDownload={onDownload}
+          onResolveRecovery={onResolveRecovery}
+        />,
+      );
+      expect(screen.getByDisplayValue('kept text')).toBeDefined();
+      expect(buttons()).toHaveLength(4);
+      await act(async () => {
+        buttons()[0].click();
+      });
+      expect(writeText).toHaveBeenCalledWith('kept text');
+      act(() => {
+        buttons()[1].click();
+      });
+      expect(onDownload).toHaveBeenCalledWith('kept text');
+      // Download alone does not resolve: the copy stays until the user discards it.
+      expect(onResolveRecovery).not.toHaveBeenCalled();
+      act(() => {
+        buttons()[2].click();
+      });
+      expect(onResolveRecovery).toHaveBeenCalledTimes(1);
+    });
+
+    it('a stored copy does not block reload', () => {
+      const onReload = vi.fn();
+      render(<CollabForceReloadDialog open={true} recovery={{ text: 'kept', persisted: true }} onReload={onReload} />);
+      act(() => {
+        reloadButton().click();
+      });
+      expect(onReload).toHaveBeenCalledTimes(1);
+    });
+
+    it('a copy held only in memory blocks reload until it is downloaded or discarded', () => {
+      const onReload = vi.fn();
+      render(<CollabForceReloadDialog open={true} recovery={{ text: '', persisted: false }} onReload={onReload} onDownload={vi.fn()} />);
+      expect(screen.getByRole('alert')).toBeDefined();
+      act(() => {
+        reloadButton().click();
+      });
+      expect(onReload).not.toHaveBeenCalled();
+      act(() => {
+        buttons()[1].click();
+      });
+      act(() => {
+        reloadButton().click();
+      });
+      expect(onReload).toHaveBeenCalledTimes(1);
+    });
+  });
 });

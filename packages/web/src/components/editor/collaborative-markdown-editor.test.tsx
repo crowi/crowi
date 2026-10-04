@@ -212,6 +212,7 @@ describe('CollaborativeMarkdownEditor', () => {
       hasEverSynced: false,
       authRecoveryExhausted: false,
       readonly: false,
+      stopped: null,
       subscribeStateless: () => () => undefined,
       sendStateless: () => false,
     };
