@@ -3,7 +3,25 @@ import { toHast } from 'mdast-util-to-hast';
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import {
+  deepBlockquoteAst,
+  deepDataSvgHtml,
+  deepRawHtml,
+  hostilePageHtmlFixtures,
+  largePageHtmlFixtures,
+  producerHtmlFixtures,
+} from './__fixtures__/page-html';
 import { renderMdastToReactNode } from './render-mdast';
+import { MAX_RENDER_DEPTH, PAGE_HTML_FAILURE_TEXT, PAGE_HTML_TOO_DEEP_TEXT } from './sanitize-page-html';
+
+/** A namespaced SVG, the shape real diagram producers emit, as a data URL. */
+const REAL_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20" fill="#0a0"/><text x="2" y="12">real</text></svg>';
+const REAL_SVG_DATA_URL = `data:image/svg+xml;base64,${Buffer.from(REAL_SVG).toString('base64')}`;
+
+/** The decoded SVG documents of every `data:image/svg+xml` image in `html`. */
+function decodedSvgImages(html: string): string[] {
+  return [...html.matchAll(/src="data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)"/g)].map((m) => Buffer.from(m[1], 'base64').toString('utf8'));
+}
 
 /** Render a bare root's children through the real helper, with no caller-supplied components. */
 const render = (children: unknown[]): string =>
@@ -70,7 +88,7 @@ describe('renderMdastToReactNode', () => {
         // `renderCodeBlockForPreview`.
         {
           type: 'html',
-          value: '<div data-source-line="5"><img class="diagram-embed fake-diagram-embed" alt="Diagram" src="data:image/svg+xml;base64,PHN2Zy8+"></div>',
+          value: `<div data-source-line="5"><img class="diagram-embed fake-diagram-embed" alt="Diagram" src="${REAL_SVG_DATA_URL}"></div>`,
         },
       ],
     };
@@ -82,7 +100,11 @@ describe('renderMdastToReactNode', () => {
     expect(html).toContain('data-source-line="3"');
     // The code-block replacement's HTML-string-embedded anchor survives too.
     expect(html).toContain('data-source-line="5"');
-    expect(html).toContain('src="data:image/svg+xml;base64,PHN2Zy8+"');
+    // The data URL is re-sanitised and re-encoded (RFC-0026 §13 H-6), so
+    // the bytes can differ; what it draws must not.
+    const [svg] = decodedSvgImages(html);
+    expect(svg).toContain('<rect width="40" height="20" fill="#0a0"/>');
+    expect(svg).toContain('>real</text>');
   });
 
   it('renders an unknown inline tag as the literal text the author typed', () => {
@@ -144,8 +166,8 @@ describe('renderMdastToReactNode', () => {
         {
           type: 'html',
           value:
-            '<div data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready"><svg></svg></div>' +
-            '<img data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready" alt="diagram" src="data:image/svg+xml;base64,PHN2Zy8+">' +
+            `<div data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready">${REAL_SVG}</div>` +
+            `<img data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready" alt="diagram" src="${REAL_SVG_DATA_URL}">` +
             '<div data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="error">boom</div>',
         },
       ],
@@ -153,10 +175,14 @@ describe('renderMdastToReactNode', () => {
     const node = renderMdastToReactNode(mdast, { sectionWrap: false, components: {} });
     const html = renderToStaticMarkup(node);
 
-    expect(html).toContain('<div data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready"><svg');
-    expect(html).toContain(
-      'data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready" alt="diagram" src="data:image/svg+xml;base64,PHN2Zy8+"',
+    // The inline SVG becomes an image of the same, sanitised document.
+    expect(html).toMatch(
+      /<div data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready"><img src="data:image\/svg\+xml;base64,[^"]+" alt="" width="40" height="20"\/><\/div>/,
     );
+    expect(html).toMatch(
+      /<img src="data:image\/svg\+xml;base64,[^"]+" alt="diagram" width="40" height="20" data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready"\/>/,
+    );
+    for (const svg of decodedSvgImages(html)) expect(svg).toContain('>real</text>');
     expect(html).toContain('<div data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="error">boom</div>');
   });
 
@@ -181,7 +207,7 @@ describe('renderMdastToReactNode', () => {
   // browser regardless of what its decoded bytes contain; this test
   // proves the web-side conversion step doesn't accidentally undo that).
   it('a diagram <img> whose base64 payload embeds script/onerror/javascript: bytes never resurfaces them as executable markup after hast-util-raw/JSX', () => {
-    const maliciousSvgBytes = '<svg><text><script>alert(1)</script> onerror=alert(2) javascript:alert(3)</text></svg>';
+    const maliciousSvgBytes = '<svg xmlns="http://www.w3.org/2000/svg"><text><script>alert(1)</script> onerror=alert(2) javascript:alert(3)</text></svg>';
     const dataUrl = `data:image/svg+xml;base64,${Buffer.from(maliciousSvgBytes).toString('base64')}`;
     const diagramImgHtml = `<img class="diagram-embed fake-diagram-embed" alt="Diagram" src="${dataUrl}">`;
     const mdast = { type: 'root', children: [{ type: 'html', value: diagramImgHtml }] };
@@ -337,11 +363,13 @@ describe('link-card embed HTML survives the real render pipeline', () => {
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
   });
 
-  it('preserves the error-card structure — the link stays a working, clickable anchor', () => {
+  it('keeps a legacy error card readable with a working link, dropping its retired class', () => {
     const html = renderHtmlNode(ERROR_CARD_HTML);
     expect(html).toContain('href="https://example.test/unreachable"');
     expect(html).toContain('Preview unavailable');
-    expect(html).toContain('class="crowi-link-card crowi-link-card-error"');
+    // `crowi-link-card-error` is not in the closed class set (RFC-0026 §13 H-3).
+    expect(html).toContain('class="crowi-link-card"');
+    expect(html).not.toContain('crowi-link-card-error');
   });
 });
 
@@ -857,11 +885,12 @@ describe('crowiAlert rendering', () => {
  * closed map rather than taken from the element.
  */
 describe('an author-written <aside>', () => {
-  it('passes a plain aside through untouched', () => {
+  it('passes a plain aside through as an aside, keeping its text but not its class or id', () => {
     const html = render([{ type: 'html', value: '<aside class="sidebar" id="note-1">side note</aside>' }]);
+    expect(html).toContain('<aside');
     expect(html).toContain('side note');
-    expect(html).toContain('class="sidebar"');
-    expect(html).toContain('id="note-1"');
+    expect(html).not.toContain('class="sidebar"');
+    expect(html).not.toContain('id="note-1"');
     expect(html).not.toContain('crowi-alert');
   });
 
@@ -878,5 +907,194 @@ describe('an author-written <aside>', () => {
     const html = render([{ type: 'html', value: '<aside data-crowi-alert-variant="bogus">claimed</aside>' }]);
     expect(html).toContain('claimed');
     expect(html).not.toContain('crowi-alert-title');
+  });
+});
+
+/**
+ * RFC-0026 §13 — the body policy as seen through the real page pipeline
+ * (`toHast` → `raw` → `sanitizePageHast` → JSX → static markup). The unit
+ * suite (`sanitize-page-html.test.ts`) covers each rule; this suite proves
+ * the rules hold for the markup React actually produces, for both raw HTML
+ * and `hName` / `hProperties` / `hChildren` input, and that every producer
+ * fixture keeps its meaning.
+ */
+describe('page body policy through the real pipeline (RFC-0026 §13)', () => {
+  const renderAst = (ast: unknown, sectionWrap = false) => renderToStaticMarkup(renderMdastToReactNode(ast, { sectionWrap, components: {} }));
+
+  for (const fixture of hostilePageHtmlFixtures) {
+    it(`${fixture.id} ${fixture.label}: no live script, handler, form, focus steal or unsafe URL reaches the markup`, () => {
+      const html = renderAst(fixture.ast ?? { type: 'root', children: [{ type: 'html', value: fixture.html }] }, true);
+      // React's own `<link rel="preload" as="image">` hint for each image is not body markup.
+      expect(html.replace(/<link rel="preload" as="image"[^>]*>/g, '')).not.toMatch(
+        /<(script|style|iframe|object|embed|form|button|textarea|select|dialog|template|meta|base|link|label)\b/i,
+      );
+      expect(html).not.toMatch(/<input(?![^>]*type="checkbox")/i);
+      expect(html).not.toMatch(/\son[a-z]+=/i);
+      expect(html).not.toMatch(/(href|src|action|formaction)="\s*(javascript|vbscript|data:text)/i);
+      expect(html).not.toMatch(/\s(autofocus|tabindex|contenteditable|accesskey|popover|popovertarget|commandfor|srcset|target="_(top|parent)")/i);
+      expect(html).not.toMatch(/position:\s*(fixed|absolute|sticky)|z-index|opacity|transform/i);
+      expect(html).not.toMatch(/\sid="(radix-)?_[rR]_/);
+    });
+  }
+
+  it('HTML5 repair runs before the policy: mis-nested markup ends up repaired and clean', () => {
+    const html = renderAst({ type: 'root', children: [{ type: 'html', value: '<p><b><i>x</b></i><table><tr><td>c<form><button>b' }] });
+    expect(html).toContain('<p><b><i>x</i></b></p>');
+    expect(html).toContain('<td>c</td>');
+    expect(html).not.toContain('<button');
+  });
+
+  it('an escaped unknown tag stays as the literal text the author typed', () => {
+    const html = renderAst({ type: 'root', children: [{ type: 'paragraph', children: [{ type: 'html', value: '<thing onclick="x()">' }] }] });
+    expect(html).toContain('&lt;thing onclick=&quot;x()&quot;&gt;');
+  });
+
+  for (const name of ['P-2 mermaid', 'P-2 mermaid (no sidecar)'] as const) {
+    it(`${name}: the Mermaid image keeps its diagram metadata and its decoded SVG content`, () => {
+      const html = renderAst(producerHtmlFixtures[name].ast);
+      expect(html).toContain('class="diagram-embed mermaid-embed"');
+      expect(html).toContain('data-crowi-renderer-presentation="diagram"');
+      expect(html).toContain('alt="Mermaid diagram (flowchart)"');
+      const [svg] = decodedSvgImages(html);
+      for (const part of ['<style>', '>Start<', '>Yes<', '>End<', 'class="flowchart']) expect(svg).toContain(part);
+    });
+  }
+
+  it('P-2 / P-3: the stored sidecar does not change what the body shows', () => {
+    expect(renderAst(producerHtmlFixtures['P-2 mermaid'].ast)).toBe(renderAst(producerHtmlFixtures['P-2 mermaid (no sidecar)'].ast));
+    expect(renderAst(producerHtmlFixtures['P-3 plantuml svg'].ast)).toBe(renderAst(producerHtmlFixtures['P-3 plantuml svg (no sidecar)'].ast));
+    expect(renderAst(producerHtmlFixtures['P-3 plantuml png'].ast)).toBe(renderAst(producerHtmlFixtures['P-3 plantuml png (no sidecar)'].ast));
+  });
+
+  it('P-3: inline PlantUML SVG becomes an image whose decoded document keeps filter, gradient and text', () => {
+    const html = renderAst(producerHtmlFixtures['P-3 plantuml svg'].ast);
+    expect(html).toMatch(/<div class="diagram-embed plantuml-embed" data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready"><img /);
+    expect(html).not.toContain('<svg');
+    const [svg] = decodedSvgImages(html);
+    for (const part of ['<filter', '<feGaussianBlur', '<feColorMatrix', '<linearGradient', 'filter="url(#', '>Alice<', '>Bob<', '>gradient<']) {
+      expect(svg).toContain(part);
+    }
+  });
+
+  it('P-3: the PNG fallback keeps its raster data and diagram metadata', () => {
+    const html = renderAst(producerHtmlFixtures['P-3 plantuml png'].ast);
+    expect(html).toMatch(/src="data:image\/png;base64,iVBORw0KGgo/);
+    expect(html).toContain('class="diagram-embed plantuml-embed"');
+  });
+
+  it('T-1 / T-6: rejected image sources lose their src; a deep data SVG fails only its own figure', () => {
+    const html = renderAst({
+      type: 'root',
+      children: [
+        { type: 'paragraph', children: [{ type: 'text', value: 'before' }] },
+        { type: 'html', value: '<img alt="a" src="javascript:alert(1)"><img alt="b" src="data:image/png;base64,PHN2Zy8+">' },
+        { type: 'html', value: deepDataSvgHtml() },
+        { type: 'html', value: REAL_SVG },
+        { type: 'paragraph', children: [{ type: 'text', value: 'after' }] },
+      ],
+    });
+    expect(html).toContain('<img alt="a"/><img alt="b"/>');
+    expect(html).toContain('<span>図を表示できません。</span>');
+    expect(decodedSvgImages(html)).toHaveLength(1);
+    expect(html).toContain('before');
+    expect(html).toContain('after');
+  });
+
+  it('P-4: link cards keep their structure in a table cell and inline, after HTML5 repair', () => {
+    const html = renderAst(producerHtmlFixtures['P-4 link card'].ast);
+    expect(html.match(/<figure class="crowi-link-card">/g)).toHaveLength(4);
+    expect(html).toContain(
+      '<td><figure class="crowi-link-card"><a target="_blank" rel="noopener noreferrer" href="https://example.com/article" class="crowi-link-card-link">',
+    );
+    expect(html).toContain('Example &lt;Title&gt;');
+    expect(html).toContain('<img src="https://example.com/og.png" alt="" loading="lazy" class="crowi-link-card-image"/>');
+  });
+
+  it('P-7 / H-5: heading ids equal the stored TOC anchors and their section ids', () => {
+    const fixture = producerHtmlFixtures['P-7 headings'];
+    const html = renderAst(fixture.ast, true);
+    for (const entry of fixture.toc ?? []) {
+      expect(html).toContain(`id="${entry.anchorId}"`);
+      expect(html).toContain(`data-section-id="${entry.anchorId}"`);
+    }
+  });
+
+  it('P-7: frontmatter, alert, task list, emoji, figures and placeholders keep their markers', () => {
+    const html = renderAst(producerHtmlFixtures['P-7 core'].ast);
+    for (const part of [
+      '<dl class="crowi-frontmatter">',
+      'class="crowi-alert crowi-alert-note"',
+      '<ul class="contains-task-list">',
+      '<input type="checkbox" disabled=""/>',
+      '<span role="img" aria-label="smile emoji">😄</span>',
+      '<figure class="crowi-figure" data-crowi-image-align="left">',
+      'data-crowi-image-float="right"',
+      'data-crowi-image-width="40%"',
+      'class="crowi-embed-placeholder crowi-embed-placeholder-aspect" style="aspect-ratio:1.7778" aria-hidden="true"',
+      'crowi-embed-placeholder-error-not_found" role="status"',
+      'data-crowi-renderer-state="error" role="status"',
+    ]) {
+      expect(html).toContain(part);
+    }
+  });
+
+  it('P-8 / F-1: the golden-corpus footnote keeps its reference, label, definition and back reference', () => {
+    const html = renderAst(producerHtmlFixtures['P-8 footnotes (golden corpus)'].ast);
+    expect(html).toContain(
+      '<sup><a href="#user-content-fn-1" id="user-content-fnref-1" data-footnote-ref="true" aria-describedby="footnote-label">1</a></sup>',
+    );
+    expect(html).toContain('<section data-footnotes="true" class="footnotes"><h2 id="footnote-label" class="sr-only">Footnotes</h2>');
+    expect(html).toContain('<li id="user-content-fn-1">');
+    expect(html).toContain('<a href="#user-content-fnref-1" data-footnote-backref="true" aria-label="Back to reference 1" class="data-footnote-backref">↩</a>');
+  });
+
+  it('L-1: a 12,000-line highlighted code block keeps every line through to its last one', () => {
+    const html = renderAst(largePageHtmlFixtures.code12k());
+    expect(html.match(/<span class="line">/g)).toHaveLength(12_001);
+    expect(html).toContain('// last line 12000');
+  }, 60_000);
+
+  it('L-1: a 5,000-row table keeps every row through to the last cell', () => {
+    const html = renderAst(largePageHtmlFixtures.table5k());
+    expect(html.match(/<tr>/g)).toHaveLength(5_002);
+    expect(html).toContain('last-9');
+  }, 60_000);
+
+  it('L-1: a sidecar-less 36,000-line block over 8 MiB of AST is shown in full, with no size cut', () => {
+    const ast = largePageHtmlFixtures.code36k();
+    expect(JSON.stringify(ast).length).toBeGreaterThan(8 * 1024 * 1024);
+    const html = renderAst(ast);
+    expect(html.match(/<span class="line">/g)).toHaveLength(36_001);
+    expect(html).toContain('// last line 36000');
+  }, 120_000);
+
+  it('L-1: a subtree past the depth limit is replaced in place; siblings and footnotes stay', () => {
+    const html = renderAst(deepBlockquoteAst(MAX_RENDER_DEPTH + 3));
+    expect(html).toContain(PAGE_HTML_TOO_DEEP_TEXT);
+    expect(html).not.toContain('deepest');
+    for (const part of ['before', 'after', 'footnote body', 'id="user-content-fn-n"']) expect(html).toContain(part);
+    const shallow = renderAst(deepBlockquoteAst(50));
+    expect(shallow).toContain('deepest');
+    expect(shallow).not.toContain(PAGE_HTML_TOO_DEEP_TEXT);
+  });
+
+  it('L-1: raw HTML too deep for the parser is localised to its own block', () => {
+    const html = renderAst({
+      type: 'root',
+      children: [
+        { type: 'paragraph', children: [{ type: 'text', value: 'before' }] },
+        { type: 'html', value: deepRawHtml(20_000) },
+        { type: 'paragraph', children: [{ type: 'text', value: 'after' }] },
+      ],
+    });
+    expect(html).toContain('before');
+    expect(html).toContain('after');
+    expect(html).toContain(PAGE_HTML_TOO_DEEP_TEXT);
+    expect(html).not.toContain('deep raw');
+  }, 60_000);
+
+  it('a root that is not a tree shows the fixed message instead of the body', () => {
+    const html = renderAst({ type: 'paragraph', children: [] });
+    expect(html).toBe(`<p class="text-muted-foreground">${PAGE_HTML_FAILURE_TEXT}</p>`);
   });
 });

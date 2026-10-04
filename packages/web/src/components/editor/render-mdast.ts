@@ -5,10 +5,11 @@ import { toHast } from 'mdast-util-to-hast';
 import type { State } from 'mdast-util-to-hast';
 import { raw } from 'hast-util-raw';
 import { toJsxRuntime } from 'hast-util-to-jsx-runtime';
-import type { Element as HastElement, Nodes as HastNodes, Properties as HastProperties } from 'hast';
+import type { Element as HastElement, Nodes as HastNodes, Properties as HastProperties, Root as HastRoot, RootContent } from 'hast';
 import type { ReactNode } from 'react';
 import { CrowiAlert, type CrowiAlertVariant, isCrowiAlertVariant } from './crowi-alert';
 import { isKnownTag } from './known-tags';
+import { PAGE_HTML_FAILURE_TEXT, PAGE_HTML_TOO_DEEP_TEXT, preparePageRenderInput, reportPageHtmlFailure, sanitizePageHast } from './sanitize-page-html';
 
 /**
  * feature-renderer-frontmatter §D-5 — wire shape of the `crowiFrontmatter`
@@ -286,51 +287,99 @@ export interface RenderMdastOptions {
 }
 
 /**
- * Convert a server-emitted mdast tree to a React node, running the
- * same `toHast → raw → toJsxRuntime` pipeline the show page uses.
- *
- * Why share this with the preview: the show page's renderer is the
- * single source of truth for "what this body looks like". Duplicating
- * the conversion on the preview side risks drift (e.g. different
- * shiki escape behaviour for HTML fences). Going through one helper
- * means edit preview and page show are byte-identical for the same
- * input.
- *
- * `allowDangerousHtml: true` is required because shiki-highlighted
- * fences arrive as `html` mdast nodes carrying `<pre class="shiki">…`
- * markup; `mdast-util-to-hast` turns them into `raw` hast nodes which
- * `hast-util-to-jsx-runtime` ignores unless we let `hast-util-raw`
- * parse them into real elements first.
+ * `raw()` over the whole body, falling back to parsing the top-level
+ * children one by one when the whole-body parse throws (a very deep raw
+ * HTML block can exhaust the stack). A child that still fails is replaced
+ * by a fixed text node, so one pathological block never takes its
+ * siblings with it.
  */
-export function renderMdastToReactNode(renderedAst: unknown, options: RenderMdastOptions): ReactNode {
-  if (!renderedAst) return null;
-  const hast = toHast(renderedAst as Parameters<typeof toHast>[0], {
+function parseRawLocalized(hast: HastRoot): HastRoot {
+  try {
+    return raw(hast as HastNodes) as HastRoot;
+  } catch {
+    const children: RootContent[] = [];
+    let failed = 0;
+    for (const child of hast.children) {
+      try {
+        const parsed = raw({ type: 'root', children: [child] } as HastNodes) as HastRoot;
+        children.push(...parsed.children);
+      } catch {
+        failed++;
+        children.push({ type: 'text', value: PAGE_HTML_TOO_DEEP_TEXT });
+      }
+    }
+    if (failed > 0) reportPageHtmlFailure('page-html-budget', { nodes: failed });
+    return { type: 'root', children };
+  }
+}
+
+/**
+ * The page-body chokepoint: every caller (show page, history, portal,
+ * user page, editor preview) gets its HAST from here.
+ *
+ * Order matters (RFC-0026 §13 H-1): the structural guard runs on the
+ * input before any recursive conversion; the policy runs on the parsed
+ * HTML5 tree before `stripUnknownElements`, so an unknown or foreign
+ * element is judged by the policy (and dropped with its subtree where
+ * required) before the unknown-tag unwrap could promote its children.
+ * Nothing after the policy turns author strings back into HTML.
+ */
+export function buildSafePageHast(renderedAst: unknown, options: Pick<RenderMdastOptions, 'sectionWrap'> = {}): HastRoot {
+  const input = preparePageRenderInput(renderedAst);
+  const hast = toHast(input as unknown as Parameters<typeof toHast>[0], {
     allowDangerousHtml: true,
     // `mdast-util-to-hast`'s `Handlers` type is keyed by the STANDARD
     // mdast type union, so a Crowi-owned type needs a cast here — same
     // shape-escape as the `components` cast at both `renderMdastToReactNode`
     // call sites.
     handlers: { crowiFrontmatter: crowiFrontmatterHandler, crowiAlert: crowiAlertHandler } as unknown as NonNullable<Parameters<typeof toHast>[1]>['handlers'],
-  });
-  if (!hast) return null;
+  }) as HastRoot;
   if (options.sectionWrap) {
-    // Section wrap MUST run before `raw()` so the walker only sees the
+    // Section wrap runs before `raw()` so the walker only sees the
     // shallow mdast-derived top-level tree — `raw` expands shiki output
-    // into hundreds of nodes per highlighted block and walking those
-    // is wasted work.
+    // into hundreds of nodes per highlighted block.
     wrapSections(hast as HastLike);
   }
   // Demote unrecognised raw-HTML tags (e.g. a literal `<thing>` typed in
   // prose) to text BEFORE `raw()` parses them, so they render as the
-  // verbatim text the author typed instead of vanishing into an empty
-  // unknown DOM element (which also makes React warn).
+  // verbatim text the author typed.
   escapeUnknownRawHtml(hast as HastLike);
-  const parsed = raw(hast as HastNodes);
-  // Safety net: drop any unknown element that survived (unknown tag
-  // nested inside an otherwise-recognised raw-HTML block), keeping its
-  // children so no React unknown-tag warning is left behind.
-  stripUnknownElements(parsed as HastLike);
-  return toJsxRuntime(parsed, {
+  const parsed = parseRawLocalized(hast);
+  const safe = sanitizePageHast(parsed);
+  stripUnknownElements(safe as HastLike);
+  return safe;
+}
+
+function renderFailure(): ReactNode {
+  return jsx('p', { className: 'text-muted-foreground', children: PAGE_HTML_FAILURE_TEXT });
+}
+
+/**
+ * Convert a server-emitted mdast tree to a React node through
+ * {@link buildSafePageHast}.
+ *
+ * Why share this with the preview: the show page's renderer is the
+ * single source of truth for "what this body looks like", and the
+ * preview must be no less safe than the saved page.
+ *
+ * `allowDangerousHtml: true` is required because shiki-highlighted
+ * fences and renderer-plugin output arrive as `html` mdast nodes; the
+ * policy in `sanitize-page-html.ts` decides what of that HTML survives.
+ *
+ * A failure that cannot be localised (the input is not a tree at all)
+ * renders a fixed message instead of the body; the surrounding page
+ * chrome is unaffected.
+ */
+export function renderMdastToReactNode(renderedAst: unknown, options: RenderMdastOptions): ReactNode {
+  if (!renderedAst) return null;
+  let safe: HastRoot;
+  try {
+    safe = buildSafePageHast(renderedAst, options);
+  } catch {
+    reportPageHtmlFailure('page-html-invalid');
+    return renderFailure();
+  }
+  return toJsxRuntime(safe, {
     Fragment,
     jsx,
     jsxs,
