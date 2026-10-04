@@ -1,500 +1,347 @@
-// Pin WS_TOKEN_SECRET before the api util's resolveWsTokenSecret() fires
-// (it captures the secret on first call). Matches the smoke test for
-// boot parity; compaction itself doesn't sign tokens, but the api dist's
-// model factory side-imports may indirectly reach for the secret in
-// future phases.
-process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secret-base64-32bytes-=';
-
+import { Types } from 'mongoose';
 import * as Y from 'yjs';
-import { startInMemoryMongo, registerTestModels, type SmokeMongo } from './setup';
-import { encodeYjsDelta, makeFixtures, type CollabFixtures } from './fixtures';
-import type { CollabModels } from '../models';
-import { createCompactor } from '../compaction';
-import { createOnChange } from '../hooks/on-change';
-import { createOnStoreDocument } from '../hooks/on-store-document';
+import { type Compactor, createCompactor } from '../compaction';
+import { createDocBaseRevisionStore } from '../doc-base-revision';
+import { createDocEpochStore } from '../doc-epoch';
 import { createOnLoadDocument } from '../hooks/on-load-document';
-import { CONTENT_FIELD } from '../yjs-doc';
+import { createOnStoreDocument } from '../hooks/on-store-document';
+import { createInvalidatedPagesStore } from '../invalidation';
 import { payloadToUint8Array } from '../yjs-payload';
+import { CONTENT_FIELD } from '../yjs-doc';
+import { createTestPersistence, encodeYjsDelta, makeBroadcastDoc, makeFixtures } from './fixtures';
+import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
 
 /**
- * Phase 4 tests for the PageYjsUpdate append + compaction loop.
- *
- * Strategy: drive the hooks + compactor directly (no Hocuspocus
- * WebSocket — see smoke.test.ts for the reasoning) so we can assert
- * DB state at every step. The mocks for "concurrent edit safety" use
- * a real second insert *between* the find and the deleteMany inside
- * the compactor, so the race we're testing is faithful.
+ * D-6: every checkpoint is a maintenance compare-and-set that merges the existing checkpoint, the captured live
+ * bytes and exactly the document epoch's journal rows, prunes only what it folded after an accepted write, and hands
+ * anything it could not finish to a retry job that does not wait for new input.
  */
 
-describe('@crowi/collab Phase 4 compaction', () => {
+const textOf = (bytes: Uint8Array | null | undefined): string => {
+  const doc = new Y.Doc();
+  if (bytes && bytes.length > 0) Y.applyUpdate(doc, bytes);
+  return doc.getText(CONTENT_FIELD).toString();
+};
+
+const docOf = (text: string): Y.Doc => {
+  const doc = new Y.Doc();
+  doc.getText(CONTENT_FIELD).insert(0, text);
+  return doc;
+};
+
+/** A manual timer seam: scheduled callbacks run only when the test says so. */
+function manualSchedule() {
+  const pending: Array<{ fn: () => void; ms: number; cancelled: boolean }> = [];
+  return {
+    pending,
+    schedule: (fn: () => void, ms: number) => {
+      const entry = { fn, ms, cancelled: false };
+      pending.push(entry);
+      return {
+        cancel: () => {
+          entry.cancelled = true;
+        },
+      };
+    },
+    async runAll() {
+      const due = pending.splice(0).filter((entry) => !entry.cancelled);
+      for (const entry of due) entry.fn();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    },
+  };
+}
+
+describe('createCompactor', () => {
   let memMongo: SmokeMongo;
-  let models: CollabModels;
-  let fixtures: CollabFixtures;
+  let models: TestModels;
 
   beforeAll(async () => {
     memMongo = await startInMemoryMongo();
-    const reg = registerTestModels();
-    models = reg.models;
-    fixtures = makeFixtures(models);
+    models = registerTestModels().models;
   });
-
   afterAll(async () => {
     await memMongo.stop();
   });
 
-  const seedPage = (overrides?: Record<string, unknown>) => fixtures.seedPage(overrides);
-  const seedRevision = (pageId: string, body: string) => fixtures.seedRevision(pageId, body);
-  const countPending = (pageId: string) => fixtures.countPending(pageId);
-
-  it('compactPage folds yjsState + pending PageYjsUpdate rows into one and deletes the rows', async () => {
-    const { pageId } = await seedPage();
-
-    // Seed an initial checkpoint + a few pending deltas. We capture
-    // each delta via the `Y.Doc.update` event (same way Hocuspocus's
-    // `onChange` receives them in production) so the byte payloads
-    // are valid Yjs updates referencing the live doc's clientID.
-    const liveDoc = new Y.Doc();
-    liveDoc.getText(CONTENT_FIELD).insert(0, 'A');
-    const initialState = Buffer.from(Y.encodeStateAsUpdate(liveDoc));
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (models.Page as any).updateOne({ _id: pageId }, { $set: { yjsState: initialState, yjsCheckpointAt: new Date(Date.now() - 1000) } }).exec();
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const PageYjsUpdate = models.PageYjsUpdate as any;
-    const deltas: Buffer[] = [];
-    const captureUpdate = (update: Uint8Array): void => {
-      deltas.push(Buffer.from(update));
-    };
-    liveDoc.on('update', captureUpdate);
-    for (const ch of ['B', 'C', 'D', 'E', 'F']) {
-      liveDoc.getText(CONTENT_FIELD).insert(liveDoc.getText(CONTENT_FIELD).length, ch);
-    }
-    liveDoc.off('update', captureUpdate);
-    expect(deltas.length).toBe(5);
-    for (let i = 0; i < deltas.length; i += 1) {
-      await PageYjsUpdate.create({
-        pageId,
-        payload: deltas[i],
-        createdAt: new Date(Date.now() + i),
-      });
-    }
-    expect(await countPending(pageId)).toBe(5);
-
-    const compactor = createCompactor({
-      models: { Page: models.Page, PageYjsUpdate: models.PageYjsUpdate, Revision: models.Revision },
-    });
-    const result = await compactor.compactPage(pageId);
-
-    expect(result).toEqual({ compactedCount: 5, newYjsStateBytes: expect.any(Number) });
-    expect(await countPending(pageId)).toBe(0);
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const after = await (models.Page as any).findById(pageId).select('yjsState yjsCheckpointAt').exec();
-    expect(after?.yjsState).toBeInstanceOf(Buffer);
-    expect((after?.yjsState as Buffer).length).toBeGreaterThan(0);
-    expect(after?.yjsCheckpointAt).toBeInstanceOf(Date);
-
-    // Round-trip: applying the new yjsState into a fresh doc yields the
-    // merged content of base + every delta.
-    const restoredDoc = new Y.Doc();
-    Y.applyUpdate(restoredDoc, new Uint8Array(after?.yjsState as Buffer));
-    expect(restoredDoc.getText(CONTENT_FIELD).toString()).toBe('ABCDEF');
-  });
-
-  it('compactPage is idempotent — a same-page in-flight call returns null', async () => {
-    const { pageId } = await seedPage();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const PageYjsUpdate = models.PageYjsUpdate as any;
-    await PageYjsUpdate.create({
-      pageId,
-      payload: encodeYjsDelta('hello'),
+  const pageRow = (pageId: string) => models.Page.collection.findOne({ _id: new Types.ObjectId(pageId) });
+  const appendRow = (pageId: string, text: string | Buffer, epoch: number | null) =>
+    models.PageYjsUpdate.collection.insertOne({
+      pageId: new Types.ObjectId(pageId),
+      payload: typeof text === 'string' ? encodeYjsDelta(text) : text,
       createdAt: new Date(),
+      ...(epoch === null ? {} : { collabLifecycleVersion: epoch }),
     });
 
-    const compactor = createCompactor({
-      models: { Page: models.Page, PageYjsUpdate: models.PageYjsUpdate, Revision: models.Revision },
-    });
-
-    // Run two compactPage calls concurrently. The second one (whichever
-    // hits the inflight check second) must return null, leaving the
-    // first to complete normally.
-    const [a, b] = await Promise.all([compactor.compactPage(pageId), compactor.compactPage(pageId)]);
-    const nulls = [a, b].filter((r) => r === null);
-    const successes = [a, b].filter((r) => r !== null);
-    expect(nulls.length).toBe(1);
-    expect(successes.length).toBe(1);
-    expect(await countPending(pageId)).toBe(0);
-  });
-
-  it('concurrent appends during compaction survive: only the snapshotted ids are deleted', async () => {
-    const { pageId } = await seedPage();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const PageYjsUpdate = models.PageYjsUpdate as any;
-
-    // Seed 3 rows that the snapshot will see.
-    for (const ch of ['x', 'y', 'z']) {
-      await PageYjsUpdate.create({ pageId, payload: encodeYjsDelta(ch), createdAt: new Date() });
-    }
-
-    // Wrap deleteMany so we can sneak a new append in between the
-    // snapshot's `find` and its `deleteMany`. Mongoose's `deleteMany`
-    // returns a Query whose `.exec()` resolves a result; we keep that
-    // contract intact and only delay the await.
-    const realDeleteMany = PageYjsUpdate.deleteMany.bind(PageYjsUpdate);
-    const deleteSpy = jest.spyOn(PageYjsUpdate, 'deleteMany').mockImplementation(((filter: unknown) => {
-      const query = realDeleteMany(filter);
-      const originalExec = query.exec.bind(query);
-      query.exec = async () => {
-        // Append a brand new row *after* the compactor finished its
-        // find() but *before* the deleteMany has hit the DB. This is
-        // the race we're testing — the new row is not in
-        // `collectedIds`, so the delete must leave it alone.
-        await PageYjsUpdate.create({
-          pageId,
-          payload: encodeYjsDelta('late'),
-          createdAt: new Date(),
-        });
-        return originalExec();
+  describe('D-6: load/replay/count/time互換、snapshot後append保持、readonly最後接続でも受理済編集checkpoint、0 journalでも既存checkpointをmerge', () => {
+    test('folds this epoch’s rows with the live bytes, prunes exactly them, and keeps a row appended after the journal snapshot', async () => {
+      const fixtures = makeFixtures(models);
+      const { pageId } = await fixtures.seedPage();
+      await appendRow(pageId, 'journalled ', 0);
+      const persistence = createTestPersistence(models);
+      let lateRow: Types.ObjectId | null = null;
+      persistence.controls.beforeCheckpointCommit = async () => {
+        if (!lateRow) lateRow = (await appendRow(pageId, 'late', 0)).insertedId;
       };
-      return query;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    }) as any);
+      const compactor = createCompactor({ persistence: persistence.port });
+      const result = await compactor.compactDocument(pageId, docOf('live '), 0);
+      expect(result).toMatchObject({ compactedCount: 1 });
+      const row = await pageRow(pageId);
+      const text = textOf(payloadToUint8Array(row?.yjsState));
+      expect(text).toContain('live');
+      expect(text).toContain('journalled');
+      expect(text).not.toContain('late');
+      const remaining = await models.PageYjsUpdate.collection.find({ pageId: new Types.ObjectId(pageId) }).toArray();
+      expect(remaining.map((r) => String(r._id))).toEqual([String(lateRow)]);
+    });
 
-    try {
-      const compactor = createCompactor({
-        models: { Page: models.Page, PageYjsUpdate: models.PageYjsUpdate, Revision: models.Revision },
+    test('with no journal rows the existing checkpoint (another replica’s) is still merged, never overwritten', async () => {
+      const fixtures = makeFixtures(models);
+      const other = docOf('from replica B ');
+      const { pageId } = await fixtures.seedPage({ yjsState: Buffer.from(Y.encodeStateAsUpdate(other)), yjsCheckpointAt: new Date() });
+      const persistence = createTestPersistence(models);
+      const compactor = createCompactor({ persistence: persistence.port });
+      await compactor.compactDocument(pageId, docOf('from replica A'), 0);
+      const text = textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState));
+      expect(text).toContain('from replica B');
+      expect(text).toContain('from replica A');
+    });
+
+    test('a concurrent winner that checkpoints between this begin and commit makes it miss, and the retry merges the winner', async () => {
+      const fixtures = makeFixtures(models);
+      const { pageId } = await fixtures.seedPage();
+      const persistence = createTestPersistence(models);
+      let raced = false;
+      persistence.controls.beforeCheckpointCommit = async () => {
+        if (raced) return;
+        raced = true;
+        await models.Page.collection.updateOne(
+          { _id: new Types.ObjectId(pageId) },
+          { $set: { yjsState: Buffer.from(Y.encodeStateAsUpdate(docOf('winner '))), yjsCheckpointAt: new Date() } },
+        );
+      };
+      const compactor = createCompactor({ persistence: persistence.port });
+      await compactor.compactDocument(pageId, docOf('loser'), 0);
+      expect(persistence.controls.checkpointCommits).toBe(2);
+      const text = textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState));
+      expect(text).toContain('winner');
+      expect(text).toContain('loser');
+    });
+
+    test('a store whose last change came from a connection that is now readonly still checkpoints the admitted edits', async () => {
+      const fixtures = makeFixtures(models);
+      const { pageId } = await fixtures.seedPage();
+      const persistence = createTestPersistence(models);
+      const docEpochs = createDocEpochStore();
+      const compactor = createCompactor({ persistence: persistence.port });
+      const onStore = createOnStoreDocument({ persistence: persistence.port, compactor, docEpochs });
+      const doc = docOf('admitted before readonly');
+      docEpochs.bindDocument(doc, 0);
+      await onStore({ documentName: pageId, document: doc, lastContext: { readonly: true } } as never);
+      expect(textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState))).toBe('admitted before readonly');
+    });
+
+    test('the time trigger re-runs a store that wrote nothing once the last checkpoint is older than ten minutes', async () => {
+      const fixtures = makeFixtures(models);
+      const { pageId } = await fixtures.seedPage({ yjsCheckpointAt: new Date(Date.now() - 11 * 60 * 1000) });
+      const persistence = createTestPersistence(models);
+      const docEpochs = createDocEpochStore();
+      const compactDocument = jest.fn().mockResolvedValue(null);
+      const onStore = createOnStoreDocument({ persistence: persistence.port, compactor: { compactDocument }, docEpochs });
+      const doc = docOf('x');
+      docEpochs.bindDocument(doc, 0);
+      await onStore({ documentName: pageId, document: doc } as never);
+      expect(compactDocument).toHaveBeenCalledTimes(2);
+    });
+
+    test('an empty automatic candidate over a non-empty body is refused and nothing is pruned', async () => {
+      const fixtures = makeFixtures(models);
+      const { pageId } = await fixtures.seedPage();
+      await fixtures.seedRevision(pageId, 'real body');
+      const deletion = new Y.Doc();
+      deletion.getText(CONTENT_FIELD).insert(0, 'x');
+      deletion.getText(CONTENT_FIELD).delete(0, 1);
+      await appendRow(pageId, Buffer.from(Y.encodeStateAsUpdate(deletion)), 0);
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const schedule = manualSchedule();
+      const compactor = createCompactor({ persistence: createTestPersistence(models).port, schedule: schedule.schedule });
+      const result = await compactor.compactDocument(pageId, new Y.Doc(), 0);
+      warnSpy.mockRestore();
+      expect(result).toBeNull();
+      expect((await pageRow(pageId))?.yjsState ?? null).toBeNull();
+      expect(await fixtures.countPending(pageId)).toBe(1);
+      expect(compactor.pendingJobs()).toEqual([{ pageId, epoch: 0 }]);
+    });
+  });
+
+  describe('D-6/8: rename後に旧epoch journalを残しcleanupを遅延、旧行のlate appendも混在させcount/store/retry/save前candidateを作る。新epoch行だけfold/pruneし旧checkpointは保持、旧行の本文/delete setがcheckpoint/reloadに再混入しない。missing/nullはepoch 0だけ、未来epoch/破損/選別後0件も検査', () => {
+    test('after a rename, old-epoch rows (late ones included), future and corrupt rows stay out of every candidate and every prune', async () => {
+      const fixtures = makeFixtures(models);
+      // The rename kept the epoch-0 checkpoint; the Page is now at epoch 1.
+      const kept = docOf('kept checkpoint ');
+      const { pageId } = await fixtures.seedPage({ collabLifecycleVersion: 1, yjsState: Buffer.from(Y.encodeStateAsUpdate(kept)) });
+      const old = (await appendRow(pageId, 'OLD-EPOCH ', 0)).insertedId;
+      const legacy = (await appendRow(pageId, 'LEGACY ', null)).insertedId;
+      const fresh = (await appendRow(pageId, 'NEW-EPOCH ', 1)).insertedId;
+      const future = (await appendRow(pageId, 'FUTURE ', 2)).insertedId;
+      const corrupt = (await appendRow(pageId, Buffer.from([255, 254, 253]), 1)).insertedId;
+      const persistence = createTestPersistence(models);
+      let lateOld: Types.ObjectId | null = null;
+      persistence.controls.beforeCheckpointCommit = async () => {
+        if (!lateOld) lateOld = (await appendRow(pageId, 'LATE-OLD ', 0)).insertedId;
+      };
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const compactor = createCompactor({ persistence: persistence.port });
+      const live = new Y.Doc();
+      const result = await compactor.compactDocument(pageId, live, 1);
+      warnSpy.mockRestore();
+      expect(result?.compactedCount).toBe(1);
+      const text = textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState));
+      expect(text).toContain('kept checkpoint');
+      expect(text).toContain('NEW-EPOCH');
+      for (const excluded of ['OLD-EPOCH', 'LEGACY', 'FUTURE', 'LATE-OLD']) expect(text).not.toContain(excluded);
+      const remaining = (await models.PageYjsUpdate.collection.find({ pageId: new Types.ObjectId(pageId) }).toArray()).map((r) => String(r._id)).sort();
+      expect(remaining).toEqual([String(old), String(legacy), String(future), String(corrupt), String(lateOld)].sort());
+      expect(remaining).not.toContain(String(fresh));
+
+      // Reloading the Page never brings the old lineage back either.
+      const docEpochs = createDocEpochStore();
+      const onLoad = createOnLoadDocument({
+        persistence: persistence.port,
+        docBaseRevisions: createDocBaseRevisionStore(),
+        docEpochRevisions: docEpochs,
+        invalidatedPages: createInvalidatedPagesStore(),
       });
-      const result = await compactor.compactPage(pageId);
-      expect(result?.compactedCount).toBe(3);
-    } finally {
-      deleteSpy.mockRestore();
-    }
-
-    // The single late row must survive.
-    expect(await countPending(pageId)).toBe(1);
-  });
-
-  it('onChange appends to PageYjsUpdate and skips when context.readonly is true', async () => {
-    const { pageId } = await seedPage();
-    const compactor = createCompactor({
-      models: { Page: models.Page, PageYjsUpdate: models.PageYjsUpdate, Revision: models.Revision },
-    });
-    const onChange = createOnChange({
-      models: { PageYjsUpdate: models.PageYjsUpdate },
-      compactor,
+      const reloaded = makeBroadcastDoc();
+      await onLoad({ documentName: pageId, document: reloaded, instance: { documents: new Map() } } as never);
+      const reloadedText = reloaded.getText(CONTENT_FIELD).toString();
+      expect(reloadedText).toContain('NEW-EPOCH');
+      expect(reloadedText).not.toContain('OLD-EPOCH');
     });
 
-    // Read-only context: no append.
-    await onChange({
-      documentName: pageId,
-      update: new Uint8Array(encodeYjsDelta('ro')),
-      context: { userId: 'u1', pageId, readonly: true },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
-    expect(await countPending(pageId)).toBe(0);
-
-    // Normal context: append lands.
-    await onChange({
-      documentName: pageId,
-      update: new Uint8Array(encodeYjsDelta('rw')),
-      context: { userId: 'u1', pageId, readonly: false },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
-    expect(await countPending(pageId)).toBe(1);
-  });
-
-  it('onChange fires compactPage when pending count crosses the 100 threshold', async () => {
-    const { pageId } = await seedPage();
-    const compactor = createCompactor({
-      models: { Page: models.Page, PageYjsUpdate: models.PageYjsUpdate, Revision: models.Revision },
-    });
-    const compactSpy = jest.spyOn(compactor, 'compactPage');
-    const onChange = createOnChange({
-      models: { PageYjsUpdate: models.PageYjsUpdate },
-      compactor,
+    test('a row with no epoch is folded only on an epoch-0 page', async () => {
+      const fixtures = makeFixtures(models);
+      const { pageId } = await fixtures.seedPage();
+      await appendRow(pageId, 'legacy row', null);
+      const compactor = createCompactor({ persistence: createTestPersistence(models).port });
+      expect(await compactor.compactDocument(pageId, new Y.Doc(), 0)).toMatchObject({ compactedCount: 1 });
+      expect(textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState))).toBe('legacy row');
     });
 
-    // Feed 99 deltas — under threshold, no fire.
-    for (let i = 0; i < 99; i += 1) {
-      await onChange({
-        documentName: pageId,
-        update: new Uint8Array(encodeYjsDelta(`d${i}`)),
-        context: { userId: 'u1', pageId, readonly: false },
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } as any);
-    }
-    expect(compactSpy).not.toHaveBeenCalled();
-    expect(await countPending(pageId)).toBe(99);
-
-    // The 100th delta triggers (count % 10 === 0 check + db count >= 100).
-    await onChange({
-      documentName: pageId,
-      update: new Uint8Array(encodeYjsDelta('d99')),
-      context: { userId: 'u1', pageId, readonly: false },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
-
-    // `onChange` invokes `compactPage` synchronously and discards the
-    // promise on purpose, so edits are not serialized behind compaction
-    // (hooks/on-change.ts). The spy still captured that promise, so the
-    // test can await the very thing production drops — no drain needed
-    // for the call assertion, and no deadline for the effect.
-    expect(compactSpy).toHaveBeenCalledWith(pageId);
-
-    // Awaiting the captured promise is what makes this deterministic:
-    // it cannot resolve until `runCompaction`'s terminal `deleteMany`
-    // has been acknowledged, so the count below runs after the delete by
-    // causal order rather than by elapsed time. Two earlier versions of
-    // this test waited on a clock instead — a fixed 50ms, then a ~500ms
-    // poll — and both raced Mongo under CI's concurrent turbo tasks.
-    // Awaiting it also surfaces a compaction rejection as itself, rather
-    // than as a later count mismatch that cannot say why.
-    await expect(compactSpy.mock.results[0].value).resolves.toEqual(expect.objectContaining({ compactedCount: 100 }));
-
-    expect(await countPending(pageId)).toBe(0);
-  });
-
-  it('onStoreDocument: time-trigger is skipped when storeCheckpoint successfully compacted pending rows', async () => {
-    // Phase 4 simplify (Efficiency F3): when `storeCheckpoint` returns
-    // a non-null result, it already folded every pending row into
-    // `Page.yjsState` and bumped `yjsCheckpointAt` to now. Firing the
-    // time-trigger `compactPage` afterwards would walk an empty
-    // `PageYjsUpdate.find()` and return `null` — wasted round-trip.
-    // The hook now skips the time-trigger in that case.
-    const { pageId } = await seedPage();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const Page = models.Page as any;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const PageYjsUpdate = models.PageYjsUpdate as any;
-
-    // Backdate yjsCheckpointAt to 11 min ago + seed pending deltas.
-    await Page.updateOne({ _id: pageId }, { $set: { yjsCheckpointAt: new Date(Date.now() - 11 * 60 * 1000) } }).exec();
-    for (const ch of ['a', 'b', 'c']) {
-      await PageYjsUpdate.create({ pageId, payload: encodeYjsDelta(ch), createdAt: new Date() });
-    }
-
-    const compactor = createCompactor({
-      models: { Page: models.Page, PageYjsUpdate: models.PageYjsUpdate, Revision: models.Revision },
+    test('a document captured at an epoch the Page has left writes nothing and leaves no job', async () => {
+      const fixtures = makeFixtures(models);
+      const { pageId } = await fixtures.seedPage({ collabLifecycleVersion: 2 });
+      const compactor = createCompactor({ persistence: createTestPersistence(models).port });
+      expect(await compactor.compactDocument(pageId, docOf('stale document'), 1)).toBeNull();
+      expect((await pageRow(pageId))?.yjsState ?? null).toBeNull();
+      expect(compactor.pendingJobs()).toEqual([]);
     });
-    const compactSpy = jest.spyOn(compactor, 'compactPage');
-    const onStoreDocument = createOnStoreDocument({ models: { Page: models.Page }, compactor });
 
-    const doc = new Y.Doc();
-    doc.getText(CONTENT_FIELD).insert(0, 'live edit ');
-    await onStoreDocument({
-      documentName: pageId,
-      document: doc,
-      lastContext: { userId: 'u1', pageId, readonly: false },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
-
-    // Drain microtasks so any (incorrectly) scheduled time-trigger
-    // compactPage would have a chance to surface.
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(compactSpy).not.toHaveBeenCalled();
-    // storeCheckpoint did all the work — pending rows already gone
-    // and yjsCheckpointAt is fresh.
-    expect(await countPending(pageId)).toBe(0);
-    // hydrated `.exec()` (no `.lean()`) so `yjsState` round-trips as
-    // a real Node Buffer — `.lean()` returns it as a bson Binary
-    // whose `.length` is a method, not a number.
-    const fresh = await Page.findById(pageId).select('yjsCheckpointAt yjsState').exec();
-    expect((fresh?.yjsCheckpointAt as Date).getTime()).toBeGreaterThan(Date.now() - 60 * 1000);
-    expect((fresh?.yjsState as Buffer).length).toBeGreaterThan(0);
-  });
-
-  it('onStoreDocument: time-trigger fires when storeCheckpoint is skipped via the in-flight mutex', async () => {
-    // Complementary path: when `storeCheckpoint` returns `null`
-    // because another compaction holds the inflight mutex, the
-    // time-trigger has to step in so an aged checkpoint eventually
-    // recovers. We simulate the mutex by stubbing storeCheckpoint to
-    // return null — the hook should fall through to compactPage.
-    const { pageId } = await seedPage();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const Page = models.Page as any;
-    await Page.updateOne({ _id: pageId }, { $set: { yjsCheckpointAt: new Date(Date.now() - 11 * 60 * 1000) } }).exec();
-
-    const compactor = createCompactor({
-      models: { Page: models.Page, PageYjsUpdate: models.PageYjsUpdate, Revision: models.Revision },
-    });
-    jest.spyOn(compactor, 'storeCheckpoint').mockResolvedValue(null);
-    const compactSpy = jest.spyOn(compactor, 'compactPage');
-    const onStoreDocument = createOnStoreDocument({ models: { Page: models.Page }, compactor });
-
-    await onStoreDocument({
-      documentName: pageId,
-      document: new Y.Doc(),
-      lastContext: { userId: 'u1', pageId, readonly: false },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
-
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(compactSpy).toHaveBeenCalledWith(pageId);
-  });
-
-  it('crash recovery: onLoadDocument applies Page.yjsState + every residual PageYjsUpdate in order', async () => {
-    const { pageId } = await seedPage();
-    await seedRevision(pageId, 'unused-body');
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const Page = models.Page as any;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const PageYjsUpdate = models.PageYjsUpdate as any;
-
-    // Build a baseline state ('AB') + a chain of incremental updates
-    // produced from the same ydoc, mimicking what compaction-then-
-    // crash would leave behind (last checkpoint = 'AB', three deltas
-    // appending C, D, E that compaction never folded in). Capture the
-    // deltas via `Y.Doc.update` events (the same way Hocuspocus does
-    // in production).
-    const liveDoc = new Y.Doc();
-    liveDoc.getText(CONTENT_FIELD).insert(0, 'AB');
-    const baseState = Buffer.from(Y.encodeStateAsUpdate(liveDoc));
-    await Page.updateOne({ _id: pageId }, { $set: { yjsState: baseState, yjsCheckpointAt: new Date() } }).exec();
-
-    const deltas: Buffer[] = [];
-    const captureUpdate = (update: Uint8Array): void => {
-      deltas.push(Buffer.from(update));
-    };
-    liveDoc.on('update', captureUpdate);
-    for (const ch of ['C', 'D', 'E']) {
-      liveDoc.getText(CONTENT_FIELD).insert(liveDoc.getText(CONTENT_FIELD).length, ch);
-    }
-    liveDoc.off('update', captureUpdate);
-    expect(deltas.length).toBe(3);
-    for (let i = 0; i < deltas.length; i += 1) {
-      await PageYjsUpdate.create({
+    test('the save-linked candidate excludes other epochs as well and prunes nothing', async () => {
+      const fixtures = makeFixtures(models);
+      const user = await fixtures.seedUser();
+      const { pageId } = await fixtures.seedPage({ collabLifecycleVersion: 1 });
+      await appendRow(pageId, 'OLD ', 0);
+      await appendRow(pageId, 'SAME ', 1);
+      const persistence = createTestPersistence(models);
+      const begun = await persistence.port.beginSave({
         pageId,
-        payload: deltas[i],
-        createdAt: new Date(Date.now() + i),
+        userId: user._id.toHexString(),
+        snapshot: { body: 'saved', bytes: Y.encodeStateAsUpdate(docOf('saved')), docBase: null, epoch: 1 },
       });
-    }
-
-    const onLoadDocument = createOnLoadDocument({
-      models: { Page: models.Page, Revision: models.Revision, PageYjsUpdate: models.PageYjsUpdate },
+      if (begun.kind !== 'ok') throw new Error('begin failed');
+      const compactor = createCompactor({ persistence: persistence.port });
+      expect(await compactor.saveCheckpoint(pageId, begun.attempt, Y.encodeStateAsUpdate(docOf('saved')), 1)).toBe('accepted');
+      const text = textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState));
+      expect(text).toContain('saved');
+      expect(text).toContain('SAME');
+      expect(text).not.toContain('OLD');
+      expect(await fixtures.countPending(pageId)).toBe(2);
     });
-    const restored = new Y.Doc();
-    await onLoadDocument({
-      documentName: pageId,
-      document: restored,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
-    expect(restored.getText(CONTENT_FIELD).toString()).toBe('ABCDE');
-    // Residual rows are NOT cleared by load — only compaction deletes
-    // them. They're re-applied idempotently on every load and will be
-    // cleaned up by the next compactor pass (or the 1h TTL).
-    expect(await countPending(pageId)).toBe(3);
   });
 
-  it('onLoadDocument: corrupt yjsState falls back to body seed and still applies residual updates without throwing', async () => {
-    // Path coverage: yjsState is invalid → applyUpdate throws → seed
-    // from revision body → replay residual rows. The residual rows
-    // were originally encoded against a different clientID so the
-    // merged CRDT state isn't a literal concatenation, but the load
-    // must (a) not throw and (b) produce non-empty content. This is
-    // the best-effort recovery contract documented in `onLoadDocument`.
-    const { pageId } = await seedPage();
-    await seedRevision(pageId, 'fallback seed');
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const Page = models.Page as any;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const PageYjsUpdate = models.PageYjsUpdate as any;
+  describe('D-6: 保存がpointerを進めcheckpointがmiss→入力停止→独立timerで成功、TTL相当削除/reload後も保存後の編集を保持。inflight dirty/unload後retry/shutdown、epoch変更では旧jobを書かない', () => {
+    const setupMissing = async (misses: number) => {
+      const fixtures = makeFixtures(models);
+      const { pageId } = await fixtures.seedPage();
+      const persistence = createTestPersistence(models);
+      let left = misses;
+      persistence.controls.beforeCheckpointCommit = async () => {
+        if (left <= 0) return;
+        left -= 1;
+        // A pointer-moving save checkpointed in between: the stored bytes changed under every attempt.
+        await models.Page.collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { yjsCheckpointAt: new Date(Date.now() + left) } });
+      };
+      const schedule = manualSchedule();
+      const compactor: Compactor = createCompactor({ persistence: persistence.port, schedule: schedule.schedule });
+      return { fixtures, pageId, persistence, schedule, compactor };
+    };
 
-    await Page.updateOne({ _id: pageId }, { $set: { yjsState: Buffer.from([0xff, 0xff, 0xff, 0xff]) } }).exec();
-    await PageYjsUpdate.create({ pageId, payload: encodeYjsDelta('residual'), createdAt: new Date() });
+    test('three misses hand the bytes to a job that succeeds on its own timer with no new input, and survives the TTL', async () => {
+      const { fixtures, pageId, schedule, compactor } = await setupMissing(3);
+      const live = docOf('typed after the save');
+      expect(await compactor.compactDocument(pageId, live, 0)).toBeNull();
+      expect(compactor.pendingJobs()).toEqual([{ pageId, epoch: 0 }]);
+      expect(schedule.pending.map((entry) => entry.ms)).toEqual([5000]);
+      live.destroy();
+      await schedule.runAll();
+      expect(compactor.pendingJobs()).toEqual([]);
+      // The journal is gone (TTL), the document unloaded: the reload still has the edit.
+      await models.PageYjsUpdate.collection.deleteMany({ pageId: new Types.ObjectId(pageId) });
+      expect(textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState))).toBe('typed after the save');
+      expect(await fixtures.countPending(pageId)).toBe(0);
+    });
 
-    // Deterministically hits `hooks/on-load-document.ts`'s yjsState
-    // Y.applyUpdate-failed body-seed-fallback warn — assert the operator
-    // warning contract alongside the recovery behaviour. Ported from
-    // `packages/api/src/test/setup.ts`'s spy-per-test pattern; spy is
-    // inline (no shared helper) so mockRestore() runs even if an
-    // expect() above throws.
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      const onLoadDocument = createOnLoadDocument({
-        models: { Page: models.Page, Revision: models.Revision, PageYjsUpdate: models.PageYjsUpdate },
-      });
-      const doc = new Y.Doc();
-      await expect(
-        onLoadDocument({
-          documentName: pageId,
-          document: doc,
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        } as any),
-      ).resolves.not.toThrow();
-      expect(doc.getText(CONTENT_FIELD).toString().length).toBeGreaterThan(0);
-      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('failed Y.applyUpdate; falling back to body seed'), expect.any(String));
-    } finally {
-      warnSpy.mockRestore();
-    }
-  });
+    test('input arriving while a job exists is merged into it (dirty), never dropped', async () => {
+      const { pageId, schedule, compactor } = await setupMissing(3);
+      await compactor.compactDocument(pageId, docOf('first '), 0);
+      const second = docOf('second');
+      expect(await compactor.compactDocument(pageId, second, 0)).toBeNull();
+      await schedule.runAll();
+      await schedule.runAll();
+      const text = textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState));
+      expect(text).toContain('first');
+      expect(text).toContain('second');
+      expect(compactor.pendingJobs()).toEqual([]);
+    });
 
-  it('onLoadDocument: corrupt PageYjsUpdate rows are deleted on load so warnings do not repeat', async () => {
-    // Reviewer-driven (Quality F9): poisoned rows survive the per-row
-    // try/catch in `replayResidualUpdates`, so they would warn on every
-    // load until the 1h TTL clears them. After the load they should be
-    // gone — Y.applyUpdate's `Unexpected end of array` failure on a
-    // 0xff…0xff payload triggers the cleanup path.
-    const { pageId } = await seedPage();
-    await seedRevision(pageId, 'seed');
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const PageYjsUpdate = models.PageYjsUpdate as any;
-    await PageYjsUpdate.create({ pageId, payload: Buffer.from([0xff, 0xff, 0xff, 0xff]), createdAt: new Date() });
-    await PageYjsUpdate.create({ pageId, payload: encodeYjsDelta('ok'), createdAt: new Date() });
-    expect(await countPending(pageId)).toBe(2);
+    test('a failed attempt backs off exponentially up to the ceiling', async () => {
+      const { pageId, persistence, schedule, compactor } = await setupMissing(0);
+      persistence.controls.checkpointCommitFailures = 100;
+      await compactor.compactDocument(pageId, docOf('x'), 0);
+      const delays: number[] = [];
+      for (let i = 0; i < 6; i++) {
+        delays.push(schedule.pending[schedule.pending.length - 1].ms);
+        await schedule.runAll();
+      }
+      expect(delays).toEqual([5000, 10000, 20000, 40000, 60000, 60000]);
+    });
 
-    // Deterministically hits `hooks/on-load-document.ts`'s corrupt
-    // PageYjsUpdate skip warn — assert the operator warning contract
-    // alongside the cleanup behaviour. Ported from
-    // `packages/api/src/test/setup.ts`'s spy-per-test pattern; spy is
-    // inline (no shared helper) so mockRestore() runs even if an
-    // expect() above throws.
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    try {
-      const onLoadDocument = createOnLoadDocument({
-        models: { Page: models.Page, Revision: models.Revision, PageYjsUpdate: models.PageYjsUpdate },
-      });
-      await onLoadDocument({
-        documentName: pageId,
-        document: new Y.Doc(),
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } as any);
-      // The corrupt row is gone; the well-formed one is left in place
-      // because only compaction (not load) removes successful rows.
-      expect(await countPending(pageId)).toBe(1);
-      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('skipping corrupt PageYjsUpdate'), expect.any(String));
-    } finally {
-      warnSpy.mockRestore();
-    }
-  });
+    test('an epoch change ends the job without writing the old bytes into the new generation', async () => {
+      const { pageId, persistence, schedule, compactor } = await setupMissing(0);
+      persistence.controls.checkpointCommitFailures = 1;
+      await compactor.compactDocument(pageId, docOf('old generation'), 0);
+      expect(compactor.pendingJobs()).toHaveLength(1);
+      await models.Page.collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { collabLifecycleVersion: 1 } });
+      await schedule.runAll();
+      expect(compactor.pendingJobs()).toEqual([]);
+      expect((await pageRow(pageId))?.yjsState ?? null).toBeNull();
+    });
 
-  it('payloadToUint8Array: forwards a raw Uint8Array as-is (covers the test-side branch)', () => {
-    const arr = new Uint8Array([1, 2, 3, 4]);
-    const out = payloadToUint8Array(arr);
-    expect(out).toBe(arr);
-  });
+    test('shutdown runs every pending job once more and leaves no timer armed', async () => {
+      const { pageId, persistence, schedule, compactor } = await setupMissing(0);
+      persistence.controls.checkpointCommitFailures = 1;
+      await compactor.compactDocument(pageId, docOf('flushed at shutdown'), 0);
+      await compactor.flush();
+      expect(textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState))).toBe('flushed at shutdown');
+      expect(schedule.pending.every((entry) => entry.cancelled)).toBe(true);
+    });
 
-  it('TTL index regression: PageYjsUpdate has expireAfterSeconds=3600 on createdAt', async () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const PageYjsUpdate = models.PageYjsUpdate as any;
-    // Build the schema's indexes before reading them. registerTestModels() →
-    // mongoose.model() kicks the autoIndex build off in the background
-    // (fire-and-forget) and startInMemoryMongo() does not await it, so reading
-    // indexInformation() immediately is a race: a fast/real-mongo run wins it,
-    // but a slower memory-server run (CI's fallback) reads before
-    // pageYjsUpdate_ttl exists and gets `undefined`. createIndexes() explicitly
-    // builds every schema-declared index and resolves when done — deterministic
-    // regardless of the autoIndex setting (Model.init() would only await the
-    // build when autoIndex is enabled). Same pattern as
-    // api/src/models/user-uniqueness.test.ts. Removing the TTL declaration from
-    // the schema still leaves it unbuilt, so this stays a real regression guard.
-    await PageYjsUpdate.createIndexes();
-    // Index info varies slightly across Mongo driver versions; both
-    // `getIndexes()` and `indexInformation({full: true})` work but the
-    // latter exposes the expireAfterSeconds option directly.
-    const indexes = await PageYjsUpdate.collection.indexInformation({ full: true });
-    const ttl = (indexes as Array<{ name: string; key: Record<string, number>; expireAfterSeconds?: number }>).find((idx) => idx.name === 'pageYjsUpdate_ttl');
-    expect(ttl).toBeDefined();
-    expect(ttl?.key).toEqual({ createdAt: 1 });
-    expect(ttl?.expireAfterSeconds).toBe(3600);
+    test('an outcome nobody could judge cleans up nothing', async () => {
+      const { fixtures, pageId, persistence, compactor } = await setupMissing(0);
+      await appendRow(pageId, 'row', 0);
+      persistence.controls.checkpointCommitFailures = 1;
+      await compactor.compactDocument(pageId, docOf('x'), 0);
+      expect(await fixtures.countPending(pageId)).toBe(1);
+    });
   });
 });

@@ -2,16 +2,16 @@ import { Types } from 'mongoose';
 import * as Y from 'yjs';
 import { createCompactor } from '../compaction';
 import { createDocBaseRevisionStore, type DocBaseRevisionStore } from '../doc-base-revision';
+import { createDocEpochStore, type DocEpochStore } from '../doc-epoch';
 import { createOnChange } from '../hooks/on-change';
 import { createOnLoadDocument } from '../hooks/on-load-document';
 import { createOnStoreDocument } from '../hooks/on-store-document';
 import { createInvalidatedPagesStore, createPageInvalidator, type InvalidatedPagesStore, type PageInvalidator } from '../invalidation';
-import type { CollabModels } from '../models';
 import type { CollabContext } from '../types';
 import { CONTENT_FIELD } from '../yjs-doc';
 import { payloadToUint8Array } from '../yjs-payload';
-import { type CollabFixtures, encodeYjsDelta, makeFixtures } from './fixtures';
-import { registerTestModels, type SmokeMongo, startInMemoryMongo } from './setup';
+import { type CollabFixtures, createTestAuthorization, createTestPersistence, createTestRechecker, encodeYjsDelta, makeFixtures, testVector } from './fixtures';
+import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
 
 /**
  * G1 regression tests that exercise the Hocuspocus document lifecycle shape.
@@ -83,32 +83,29 @@ class HocuspocusLifecycleHarness {
   private readonly onChange: ReturnType<typeof createOnChange>;
   private readonly onStoreDocument: ReturnType<typeof createOnStoreDocument>;
 
-  constructor(
-    private readonly models: CollabModels,
-    opts: { schedule?: (fn: () => void, ms: number) => void } = {},
-  ) {
+  readonly docEpochs: DocEpochStore;
+  readonly persistence: ReturnType<typeof createTestPersistence>;
+
+  constructor(models: TestModels, opts: { schedule?: (fn: () => void, ms: number) => void } = {}) {
     this.docBaseRevisions = createDocBaseRevisionStore();
     this.invalidatedPages = createInvalidatedPagesStore();
-    const compactor = createCompactor({ models: { Page: models.Page, PageYjsUpdate: models.PageYjsUpdate, Revision: models.Revision } });
+    this.docEpochs = createDocEpochStore();
+    this.persistence = createTestPersistence(models);
+    const persistence = this.persistence.port;
+    const compactor = createCompactor({ persistence });
     this.onLoadDocument = createOnLoadDocument({
-      models: { Page: models.Page, Revision: models.Revision, PageYjsUpdate: models.PageYjsUpdate },
+      persistence,
       docBaseRevisions: this.docBaseRevisions,
+      docEpochRevisions: this.docEpochs,
       invalidatedPages: this.invalidatedPages,
     });
-    this.onChange = createOnChange({ models: { PageYjsUpdate: models.PageYjsUpdate }, compactor });
-    // AC-34 regression note: `docBaseRevisions`/`invalidatedPages` MUST be
-    // wired here (mirrors production `server.ts`) so a forced close that
-    // lands DURING a drain (the invalidator's grace-period close, now that
-    // it actually reaches a stale connection — see the AC-34 fix in
-    // `invalidation.ts`) is correctly SKIPPED by `onStoreDocument`'s G1
-    // guard instead of checkpointing the stale live doc's content back
-    // into `Page.yjsState` over the external edit. Omitting these two here
-    // previously went unnoticed only because the drain could never reach a
-    // still-connected stale connection in the first place (the bug this
-    // harness now exists to catch).
+    this.onChange = createOnChange({ persistence, compactor, docEpochs: this.docEpochs });
+    // The sentinel base and the tombstone are wired exactly as in `server.ts`: a forced close during a drain must
+    // skip the checkpoint instead of persisting the stale live document over the external edit.
     this.onStoreDocument = createOnStoreDocument({
-      models: { Page: models.Page },
+      persistence,
       compactor,
+      docEpochs: this.docEpochs,
       docBaseRevisions: this.docBaseRevisions,
       invalidatedPages: this.invalidatedPages,
     });
@@ -229,7 +226,7 @@ const waitFor = async (predicate: () => boolean | Promise<boolean>, timeoutMs = 
 
 describe('external-edit invalidation real lifecycle edges (G1)', () => {
   let memMongo: SmokeMongo | undefined;
-  let models: CollabModels;
+  let models: TestModels;
   let fixtures: CollabFixtures;
   let warnSpy: jest.SpyInstance | undefined;
 
@@ -259,39 +256,43 @@ describe('external-edit invalidation real lifecycle edges (G1)', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const PageYjsUpdate = () => models.PageYjsUpdate as any;
 
-  const contextFor = (pageId: string): CollabContext => ({
-    userId: new Types.ObjectId().toString(),
-    pageId,
-    readonly: false,
-  });
+  const contextFor = (pageId: string): CollabContext => {
+    const userId = new Types.ObjectId().toString();
+    return { userId, pageId, readonly: false, epoch: 0, av: testVector(pageId, userId), connectionId: `conn-${userId}` };
+  };
 
   const seedPageWithRevision = async (body: string): Promise<{ pageId: string; revisionId: string }> => {
     const { pageId } = await fixtures.seedPage();
     const revisionId = await fixtures.seedRevision(pageId, body);
-    await Page()
-      .updateOne({ _id: pageId }, { $set: { currentRevision: revisionId } })
-      .exec();
+    await Page().collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { currentRevision: new Types.ObjectId(revisionId) } });
     return { pageId, revisionId };
   };
 
+  /** What `Page.updatePage` does to the row: a new body, the Yjs lineage reset and the epoch advanced in one write. */
   const externalEdit = async (pageId: string, body: string): Promise<string> => {
-    const page = await Page().findById(pageId).exec();
+    const page = await Page().collection.findOne({ _id: new Types.ObjectId(pageId) });
     if (!page) throw new Error(`externalEdit: page ${pageId} not found`);
-    const rev = await Revision().create({ path: page.path, body, author: page.creator, format: 'markdown' });
-    await Page()
-      .updateOne(
-        { _id: pageId },
-        {
-          $set: {
-            revision: rev._id,
-            currentRevision: rev._id,
-            yjsState: null,
-            yjsCheckpointAt: null,
-          },
+    const rev = await Revision().collection.insertOne({
+      path: page.path,
+      page: page._id,
+      body,
+      author: page.creator,
+      format: 'markdown',
+      createdAt: new Date(),
+    });
+    await Page().collection.updateOne(
+      { _id: page._id },
+      {
+        $set: {
+          revision: rev.insertedId,
+          currentRevision: rev.insertedId,
+          yjsState: null,
+          yjsCheckpointAt: null,
+          collabLifecycleVersion: (page.collabLifecycleVersion ?? 0) + 1,
         },
-      )
-      .exec();
-    return rev._id.toString();
+      },
+    );
+    return rev.insertedId.toString();
   };
 
   const decodeYjsState = (state: Buffer | null | undefined): string | null => {
@@ -346,13 +347,13 @@ describe('external-edit invalidation real lifecycle edges (G1)', () => {
     });
 
     await externalEdit(pageId, 'EXTERNAL BODY AFTER HTTP SAVE');
-    expect((await Page().findById(pageId).lean().exec()).yjsState ?? null).toBeNull();
+    expect((await Page().collection.findOne({ _id: new Types.ObjectId(pageId) }))?.yjsState ?? null).toBeNull();
 
     await harness.invalidator.invalidatePages([pageId], 'page-body-replaced');
     drains.forEach((fn) => fn());
     await waitFor(() => !harness.documents.has(pageId));
 
-    const page = await Page().findById(pageId).lean().exec();
+    const page = await Page().collection.findOne({ _id: new Types.ObjectId(pageId) });
     expect(decodeYjsState(page.yjsState as Buffer | null | undefined)).not.toBe('STALE DOC THAT MUST NOT BE CHECKPOINTED');
     expect(page.yjsState ?? null).toBeNull();
 
@@ -368,11 +369,7 @@ describe('external-edit invalidation real lifecycle edges (G1)', () => {
     // Simulate a pre-external-edit collab delta that made it to the append
     // log but was not checkpointed. A fresh materialisation must not replay
     // this old-lineage row on top of the external edit body.
-    await PageYjsUpdate().create({
-      pageId,
-      payload: encodeYjsDelta('OLD LINEAGE ROW'),
-      createdAt: new Date(),
-    });
+    await PageYjsUpdate().collection.insertOne({ pageId: new Types.ObjectId(pageId), payload: encodeYjsDelta('OLD LINEAGE ROW'), createdAt: new Date() });
     expect(await fixtures.countPending(pageId)).toBe(1);
 
     await externalEdit(pageId, 'EXTERNAL BODY ONLY');
@@ -430,5 +427,58 @@ describe('external-edit invalidation real lifecycle edges (G1)', () => {
     expect(fresh.document).not.toBe(staleDocument);
     expect(fresh.document?.getText(CONTENT_FIELD).toString()).toBe('EXTERNAL BODY WINS');
     await fresh.disconnect();
+  });
+
+  describe('D-4: invalidatorのrename/delete理由をforce-reloadへ通し、認可通知でcheckpointを削除しない（command配線は別行）', () => {
+    test('the invalidator passes the rename / delete reason to force-reload, and an authorization re-check deletes no checkpoint', async () => {
+      const drains: Array<() => void> = [];
+      const harness = new HocuspocusLifecycleHarness(models, { schedule: (fn) => drains.push(fn) });
+      const { pageId } = await seedPageWithRevision('body');
+      const conn = await harness.openDirectConnection(pageId, contextFor(pageId));
+      await conn.transact((doc) => doc.getText(CONTENT_FIELD).insert(0, 'checkpointed '));
+      await harness.persistence.port.readPage(pageId);
+      const compactor = createCompactor({ persistence: harness.persistence.port });
+      const document = conn.document as HarnessDocument;
+      await compactor.compactDocument(pageId, document, 0);
+      const before = (await Page().collection.findOne({ _id: new Types.ObjectId(pageId) }))?.yjsState;
+      expect(before).toBeTruthy();
+
+      const authorization = createTestAuthorization(models);
+      const rechecker = createTestRechecker(authorization.port, harness.docEpochs);
+      await rechecker.recheckConnections({ pageId });
+      await rechecker.stop();
+      const after = (await Page().collection.findOne({ _id: new Types.ObjectId(pageId) }))?.yjsState;
+      expect(Buffer.from(payloadToUint8Array(after)).equals(Buffer.from(payloadToUint8Array(before)))).toBe(true);
+
+      await harness.invalidator.invalidatePages([pageId], 'page-renamed');
+      expect(document.broadcasts.map((b) => JSON.parse(b).reason)).toEqual(['page-renamed']);
+      drains.splice(0).forEach((fn) => fn());
+
+      const deleted = await seedPageWithRevision('gone');
+      const other = await harness.openDirectConnection(deleted.pageId, contextFor(deleted.pageId));
+      await harness.invalidator.invalidatePages([deleted.pageId], 'page-deleted');
+      expect((other.document as HarnessDocument).broadcasts.map((b) => JSON.parse(b).reason)).toEqual(['page-deleted']);
+      drains.splice(0).forEach((fn) => fn());
+    });
+  });
+
+  describe('D-8: checkpoint済未保存本文がrename後も復元される、journal-only自動carryは保証しない', () => {
+    test('a rename keeps the checkpointed unsaved text; a journal-only edit is not carried to the new epoch', async () => {
+      const harness = new HocuspocusLifecycleHarness(models);
+      const { pageId } = await seedPageWithRevision('saved ');
+      const conn = await harness.openDirectConnection(pageId, contextFor(pageId));
+      await conn.transact((doc) => doc.getText(CONTENT_FIELD).insert(6, 'checkpointed-unsaved '));
+      const compactor = createCompactor({ persistence: harness.persistence.port });
+      await compactor.compactDocument(pageId, conn.document as HarnessDocument, 0);
+      await conn.transact((doc) => doc.getText(CONTENT_FIELD).insert(0, 'journal-only '));
+      // The rename advances the epoch and keeps the checkpoint.
+      await Page().collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $inc: { collabLifecycleVersion: 1 }, $set: { path: `/renamed-${pageId}` } });
+      harness.documents.delete(pageId);
+
+      const reopened = await harness.openDirectConnection(pageId, contextFor(pageId));
+      const text = reopened.document?.getText(CONTENT_FIELD).toString() ?? '';
+      expect(text).toContain('checkpointed-unsaved');
+      expect(text).not.toContain('journal-only');
+    });
   });
 });

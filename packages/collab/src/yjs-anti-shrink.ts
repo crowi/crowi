@@ -23,8 +23,8 @@ import { payloadToUint8Array } from './yjs-payload';
  * case. Everything else — including a large deletion to a few chars, and a
  * legitimate empty clear when the baseline is itself empty — is persisted.
  *
- * The SAVE path does not use this at all (a user save is explicit intent,
- * always persisted; see `save-flow.ts`). The on-load empty→body-seed
+ * The SAVE path bypasses this (a user save is explicit intent; see
+ * `save-flow.ts`, which refuses an empty save body before its checkpoint). The on-load empty→body-seed
  * fallback (`on-load-document.ts`) is the complementary protection: a
  * stale/empty yjsState never even materialises empty over a non-empty body.
  *
@@ -42,7 +42,8 @@ export interface AntiShrinkInput {
   baselineBody: string | null | undefined;
   /**
    * Bypass the desync check entirely. Set by the SAVE path (explicit user
-   * intent) so a deliberate empty clear / large deletion always persists.
+   * intent): its merged candidate may hold later accepted deletions. An
+   * empty save body itself is refused before its checkpoint.
    */
   allowShrink?: boolean;
 }
