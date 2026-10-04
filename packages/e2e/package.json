@@ -4,8 +4,9 @@
   "private": true,
   "description": "Playwright end-to-end tests for Crowi",
   "scripts": {
-    "build:runtime": "pnpm --workspace-root turbo run build --filter=@crowi/api --filter=@crowi/api-contract --filter=@crowi/collab --filter=@crowi/runner --filter=@crowi/plugin-storage-local --filter=@crowi/plugin-search-mongo --filter=@crowi/plugin-mail-smtp --filter=@crowi/plugin-renderer-katex --filter=@crowi/plugin-renderer-mermaid",
+    "build:runtime": "pnpm --workspace-root turbo run build --filter=@crowi/api --filter=@crowi/admin-cli --filter=@crowi/api-contract --filter=@crowi/collab --filter=@crowi/runner --filter=@crowi/plugin-storage-local --filter=@crowi/plugin-search-mongo --filter=@crowi/plugin-mail-smtp --filter=@crowi/plugin-renderer-katex --filter=@crowi/plugin-renderer-mermaid",
     "e2e": "pnpm build:runtime && tsx src/global-setup.ts && playwright test",
+    "e2e:model": "pnpm build:runtime && tsx src/global-setup.ts && tsx src/model-authority-setup.ts && E2E_AUTHORITY=model playwright test tests/rbac-hierarchy.spec.ts tests/page-permission.spec.ts",
     "e2e:headed": "pnpm build:runtime && tsx src/global-setup.ts && playwright test --headed",
     "e2e:debug": "pnpm build:runtime && tsx src/global-setup.ts && playwright test --debug",
     "start:api": "cd runner && NODE_ENV=development PORT=4290 MONGO_URI=mongodb://localhost:27017/crowi_e2e CLIENT_URL=http://localhost:4291 SECRET_TOKEN=crowi-e2e-secret-token-for-tests-32chars PASSWORD_SEED=crowi-e2e-password-seed REDIS_URL=redis://localhost:6379 REDIS_KEY_PREFIX=crowi-e2e node ../../api/dist/app.js",
