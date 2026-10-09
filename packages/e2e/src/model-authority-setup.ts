@@ -4,10 +4,10 @@ import { E2E_MONGO_URI } from './config';
 import { assertE2eDatabaseName } from './db';
 
 /**
- * The model-authority run of the e2e suite: after `global-setup` reset `crowi_e2e`, apply the activation arms and the
- * authority cutover the way an operator does in a stopped maintenance — each migration by id, each in its own CLI
- * process, with the same environment and working directory `start:api` uses — and require every one to exit 0 before
- * Playwright starts the servers under the model authority.
+ * The model-authority run of the e2e suite: after `global-setup` reset `crowi_e2e` to an upgraded wiki, apply the
+ * activation arms and the authority cutover the way an operator does in a stopped maintenance — each migration by id,
+ * each in its own CLI process, with the same environment and working directory `start:api` uses — and require every
+ * one to exit 0 before Playwright starts the servers under the model authority.
  */
 
 /** The first stop, then the final stop, of the cutover procedure, in order. */

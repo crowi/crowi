@@ -32,6 +32,25 @@ export async function dropE2eDatabase(): Promise<void> {
 }
 
 /**
+ * Make the reset database an upgraded wiki: write the all-off activation row an existing deployment boots with. A
+ * server starting on an empty database would otherwise be installed under the model authority, and the suite's
+ * legacy run tests the legacy authority. The model run starts from this row too and applies the operator migrations.
+ */
+export async function seedLegacyActivationRow(): Promise<void> {
+  assertE2eDatabaseName(E2E_MONGO_URI);
+
+  await withE2eDb((db) =>
+    db
+      .collection<{ _id: string }>('authorizationactivationstates')
+      .updateOne(
+        { _id: 'global' },
+        { $setOnInsert: { arms: { 'revision-staging': false, 'page-marker-producers': false, 'model-authority': false } } },
+        { upsert: true },
+      ),
+  );
+}
+
+/**
  * Count `PluginRenderCache` rows (Mongoose collection name
  * `pluginrendercaches`) for a given `pageId` + `pluginName`.
  * feature-renderer-plugin-boundary Phase 2 — `renderer-plugins.spec.ts`
