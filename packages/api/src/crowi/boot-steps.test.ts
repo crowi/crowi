@@ -333,6 +333,8 @@ interface BootWorkerReport {
   collections: string[];
   everyoneId: string | null;
   rootId: string | null;
+  /** The cutover mode the booted process runs under. */
+  authority: string;
 }
 
 /**
@@ -391,6 +393,7 @@ describe('accessPolicyBootstrap boot step (RFC-0026)', () => {
     // Leave a healthy, freshly converged authorization state behind for the next case.
     await wipeBootstrapRows();
     await ensureAccessPolicyBootstrap(crowi);
+    await mongoose.connection.db?.dropCollection('authorizationactivationstates').catch(() => undefined);
   });
 
   it('runs after the boot migrations and relation indexes, is skipped by the CLI, and awaits crowi.ensureAccessPolicyBootstrap()', async () => {
@@ -482,9 +485,10 @@ describe('accessPolicyBootstrap boot step (RFC-0026)', () => {
     expect(server.executed.indexOf('relationUniqueIndexes')).toBeGreaterThan(server.executed.indexOf('bootMigrations'));
     expect(server.executed.indexOf('accessPolicyBootstrap')).toBeGreaterThan(server.executed.indexOf('relationUniqueIndexes'));
     for (const name of [...RBAC_COLLECTIONS, 'pages']) expect({ name, present: server.collections.includes(name) }).toEqual({ name, present: true });
-    // Neither boot creates the activation collection: only an activation migration does.
+    // The CLI never creates the activation collection. This database holds no user, Page or installed setting, so
+    // the server creates the row of a fresh install before reading it.
     expect(cli.collections).not.toContain('authorizationactivationstates');
-    expect(server.collections).not.toContain('authorizationactivationstates');
+    expect(server.collections).toContain('authorizationactivationstates');
     const pageIndexes = await collectionOf('pages').listIndexes().toArray();
     expect(pageIndexes.find((i) => JSON.stringify(i.key) === JSON.stringify({ path: 1 }))?.unique).toBe(true);
     expect(pageIndexes.some((i) => JSON.stringify(i.key) === JSON.stringify({ 'accessPolicyTransition.operationId': 1, _id: 1 }))).toBe(true);
@@ -503,6 +507,33 @@ describe('accessPolicyBootstrap boot step (RFC-0026)', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ principalType: 'role', principalId: hexOf(first.everyone.roleId), level: 'manage' });
   });
+
+  it('starts two servers booting together on an empty database under the model authority, with one row between them', async () => {
+    const installed = await collectionOf('configs').find({ ns: 'crowi' }).toArray();
+    await collectionOf('users').deleteMany({});
+    await collectionOf('pages').deleteMany({});
+    await collectionOf('configs').deleteMany({ ns: 'crowi' });
+    await mongoose.connection.db?.dropCollection('authorizationactivationstates').catch(() => undefined);
+    try {
+      const reports = await Promise.all([runBootWorker('server'), runBootWorker('server')]);
+      expect(reports.map((report) => report.authority)).toEqual(['model', 'model']);
+      const rows = await collectionOf('authorizationactivationstates').find({}).toArray();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        _id: 'global',
+        arms: { 'revision-staging': true, 'page-marker-producers': true, 'model-authority': true },
+        cutover: { mode: 'model', version: 0, evidence: null },
+      });
+
+      // The CLI on the same empty database writes nothing.
+      await mongoose.connection.db?.dropCollection('authorizationactivationstates').catch(() => undefined);
+      const cli = await runBootWorker('cli');
+      expect(cli.authority).toBe('legacy');
+      expect(cli.collections).not.toContain('authorizationactivationstates');
+    } finally {
+      if (installed.length > 0) await collectionOf('configs').insertMany(installed);
+    }
+  }, 120000);
 
   it('boots two fresh database processes concurrently treats namespace exists as success and converges on one catalog and one root', async () => {
     const db = mongoose.connection.db;

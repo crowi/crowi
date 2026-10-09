@@ -13,6 +13,7 @@ import path from 'node:path';
 import mongoose from 'mongoose';
 import Crowi from 'src/crowi';
 import { ALL_BOOT_STEPS, resolveBootOrder } from 'src/crowi/boot-steps';
+import { getCutoverSnapshot } from 'src/service/page-access/cutover-state';
 import { TEST_SECRET_TOKEN } from './secret-token-env';
 
 const SERVER_SLICE_SKIP: ReadonlySet<string> = new Set(['redis', 'artifactPolicy', 'seedOAuthClients', 'renderer', 'plugins', 'mailer', 'lru']);
@@ -46,7 +47,14 @@ async function main(): Promise<void> {
   const everyone = await db.collection('roles').findOne({ normalizedName: 'everyone' });
   const root = await db.collection('pageaccesspolicies').findOne({ scopeKey: 'root' });
   process.stdout.write(
-    `${JSON.stringify({ mode, executed, collections, everyoneId: everyone?._id.toHexString() ?? null, rootId: root?._id.toHexString() ?? null })}\n`,
+    `${JSON.stringify({
+      mode,
+      executed,
+      collections,
+      everyoneId: everyone?._id.toHexString() ?? null,
+      rootId: root?._id.toHexString() ?? null,
+      authority: getCutoverSnapshot(crowi).mode,
+    })}\n`,
   );
   await crowi.teardownForCli();
 }

@@ -5,6 +5,7 @@ import {
   beginCutoverEvidence,
   CutoverError,
   type CutoverEvidence,
+  isBornModelCutover,
   readActivationAndCutover,
   recordCutoverReconciliation,
 } from 'src/models/authorization-activation-state';
@@ -315,6 +316,7 @@ export const authorizationCutover = define({
   isPending: async (ctx) => (await readActivationAndCutover(ctx.crowi)).cutover.mode !== 'model',
   detect: async (ctx): Promise<DetectReport> => {
     const { cutover, arms } = await readActivationAndCutover(ctx.crowi);
+    if (isBornModelCutover(cutover)) return { summary: 'cutover model since installation: nothing to migrate', counts: { model: 1 } };
     if (cutover.mode === 'model') return { summary: `cutover model at version ${cutover.version}`, counts: { model: 1 } };
     return {
       summary: `cutover ${cutover.mode} at version ${cutover.version}; model-authority arm ${arms['model-authority'] ? 'on' : 'off'}; evidence ${hasValidEvidence(cutover) ? 'complete' : 'missing'}`,

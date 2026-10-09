@@ -454,6 +454,9 @@ describe('authorization model boundary', () => {
       'enableActivationArm',
       'ensureActivationRow',
       'ensureAuthorizationActivationStateIndexes',
+      'ensureBornModelActivationRow',
+      'hasActivationRow',
+      'isBornModelCutover',
       'readActivationAndCutover',
       'readActivationState',
       'readCutoverState',
@@ -484,9 +487,12 @@ describe('authorization model boundary', () => {
     );
 
     // Its errors carry a fixed code and nothing from the row or the driver.
+    const seeded = await collectionOf('authorizationactivationstates').find({}).toArray();
+    await collectionOf('authorizationactivationstates').deleteMany({});
     await collectionOf('authorizationactivationstates').insertOne({ _id: 'global', arms: { secret: 'value-0123456789abcdef01234567' } } as never);
     const corrupt = await activationModule.readActivationState(crowi).catch((e: unknown) => e);
     await collectionOf('authorizationactivationstates').deleteMany({});
+    if (seeded.length > 0) await collectionOf('authorizationactivationstates').insertMany(seeded);
     expect(corrupt).toBeInstanceOf(activationModule.ActivationStateError);
     expect(corrupt).toBeInstanceOf(AuthorizationModelError);
     expect(`${(corrupt as Error).message} ${JSON.stringify(corrupt)} ${String((corrupt as Error).cause ?? '')}`).not.toMatch(/secret|value-|0123456789/);

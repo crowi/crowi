@@ -3,6 +3,7 @@ import { runBootMigrations } from 'src/migration/run-boot-migrations';
 import { setPageWriteBoundaryMode } from 'src/models/page-write-boundary';
 import { getActivationSnapshot, loadActivationSnapshot } from 'src/service/page-access/activation-arm';
 import { assertCutoverBootConsistency, loadCutoverSnapshot } from 'src/service/page-access/cutover-state';
+import { establishFreshInstallAuthority } from 'src/service/page-access/fresh-install-authority';
 import type { BootLayer } from 'src/util/boot-reporter';
 import { runOAuthClientSeed } from 'src/util/oauth-client-seed';
 
@@ -70,11 +71,14 @@ export const ALL_BOOT_STEPS: BootStep[] = [
     name: 'activationState',
     layer: 'core',
     // Every process that can write Pages — the server and the admin CLI alike — runs under the arms it reads
-    // here. The CLI keeps this step: its own Page rewrites must obey the same arms. A read only; it creates no
-    // collection, and a failed read stops boot rather than reading as "disabled".
+    // here. The CLI keeps this step: its own Page rewrites must obey the same arms. A failed read stops boot
+    // rather than reading as "disabled". Before reading, a server on an empty database creates the row of a
+    // fresh install (born under the model authority when its build is ready); the CLI never writes here, so on
+    // any other database this is a read only.
     after: ['models'],
     debugLabel: 'loadActivationSnapshot',
-    run: async (crowi) => {
+    run: async (crowi, ctx) => {
+      if (ctx.mode === 'server') await establishFreshInstallAuthority(crowi);
       await loadActivationSnapshot(crowi);
     },
   },

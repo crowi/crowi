@@ -10,7 +10,8 @@ const MODULE = 'authorization-activation-state';
 /**
  * Which write-protection arms are switched on, as one durable row. Arms only ever go from false to true, through
  * the activation migrations an operator applies while every API replica is stopped, so a replica may read the row
- * once at boot and keep that value for its whole lifetime.
+ * once at boot and keep that value for its whole lifetime. A deployment installed on an empty database instead
+ * starts with the row already complete (every arm on, the cutover at model): `ensureBornModelActivationRow`.
  *
  * The same row carries the `cutover` sub-document: which authority the deployment runs under and the evidence the
  * final reconciliation recorded. Its writers below are compare-and-sets on the mode and version only; every arm
@@ -103,6 +104,40 @@ export async function ensureActivationRow(crowi: Crowi): Promise<void> {
         .exec();
     } catch (err) {
       // A concurrent upsert inserted the same `_id` first: the row exists, which is all this asks for.
+      if (!isDuplicateKeyError(err)) throw err;
+    }
+  });
+}
+
+/** Whether the row exists, whatever it holds. Read from the primary; it neither validates nor creates anything. */
+export async function hasActivationRow(crowi: Crowi): Promise<boolean> {
+  return guarded(MODULE, async () => (await compileAuthorizationActivationState(crowi).countDocuments({}).limit(1).read('primary').exec()) > 0);
+}
+
+const ALL_ENABLED: Readonly<Record<ActivationArm, boolean>> = Object.freeze({
+  'revision-staging': true,
+  'page-marker-producers': true,
+  'model-authority': true,
+});
+
+/**
+ * Create the row of a deployment born under the model authority: every arm on and the cutover at model, version 0,
+ * with no evidence, since there was no legacy data to reconcile. One `$setOnInsert` upsert, so replicas booting at
+ * once against the same empty database all end with the one row the first of them inserted, and an existing row —
+ * whatever it holds — is left exactly as it is. The caller decides that the database is empty and the build ready.
+ */
+export async function ensureBornModelActivationRow(crowi: Crowi): Promise<void> {
+  await ensureAuthorizationActivationStateIndexes(crowi);
+  await guarded(MODULE, async () => {
+    try {
+      await compileAuthorizationActivationState(crowi)
+        .updateOne(
+          { _id: ROW_ID },
+          { $setOnInsert: { arms: { ...ALL_ENABLED }, cutover: { mode: 'model', version: 0, changedAt: new Date(), evidence: null } } },
+          { upsert: true, ...MAJORITY },
+        )
+        .exec();
+    } catch (err) {
       if (!isDuplicateKeyError(err)) throw err;
     }
   });
@@ -283,8 +318,14 @@ function validateCutover(raw: unknown): CutoverState {
   const { mode, version, changedAt, evidence } = raw;
   if (!isCutoverMode(mode) || !isVersion(version)) corrupt();
   if (changedAt !== null && !isDate(changedAt)) corrupt();
+  // Version 0 under model is only ever written by `ensureBornModelActivationRow`, which records no evidence; the
+  // operator path reaches model at version 3 or later, always with evidence.
+  if (mode === 'model' && version === 0 && evidence !== null) corrupt();
   return Object.freeze({ mode, version, changedAt: changedAt as Date | null, evidence: validateCutoverEvidence(evidence) });
 }
+
+/** Whether the deployment was installed under the model authority rather than cut over to it. */
+export const isBornModelCutover = (cutover: CutoverState): boolean => cutover.mode === 'model' && cutover.version === 0 && cutover.evidence === null;
 
 /** The arms and the cutover of the one row, both validated, read from the primary in one query. */
 async function readActivationRow(crowi: Crowi): Promise<{ state: AuthorizationActivationState; cutover: CutoverState; cutoverPresent: boolean }> {
