@@ -67,6 +67,12 @@ Stopping and starting works the same way, but you have to clear the coordination
 
 Page permission protection comes in three stages, each switched on by its own migration that you apply during a maintenance stop. A routine upgrade never enables them: a bare `crowi-admin migrate apply` leaves them out, boot does not check them, and `crowi-admin migrate status` does not count them as pending. Running without applying them is a supported state.
 
+<Callout type="info">
+  **The procedure in this section is only for upgrading an existing wiki.** A newly installed wiki runs under the new page permissions (the page access policies) from the start. When the api server starts on an empty database, with no user, no page and the installer not yet run, it starts with all three stages enabled and the authority already at `model`. There is no legacy data to move, so none of the migrations below needs to be applied, and `crowi-admin migrate plan` lists every one of them as already done.
+
+  If the build or the plugin set does not meet a prerequisite, a server on an empty database starts under the legacy authority instead and logs the warning `fresh install starts under the legacy authority: a prerequisite does not hold` with the name of the prerequisite. In that case, or when you applied a stage migration with the CLI before the first server start, switch over with the procedure in this section.
+</Callout>
+
 | Order | Migration ID | Stage it enables |
 | --- | --- | --- |
 | 1 | `authorization-enable-revision-staging` | revision-staging |
