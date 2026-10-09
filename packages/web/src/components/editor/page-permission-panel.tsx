@@ -23,6 +23,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import { levelLabel, levelsFor, principalText, principalTypeLabel } from '@/lib/page-access-labels';
 import type { HeldPageAccessOperation, PageAccessOutcome, PageAccessRequest } from '@/lib/page-access-operation-store';
 import { useAuth } from '@/lib/use-auth';
 import { usePageAccessCycle, usePageAccessOperationRunner } from '@/lib/use-page-access';
@@ -44,39 +45,10 @@ type Confirmation = { request: PageAccessRequest; digest: string; reason: Destru
 
 type Notice = { kind: 'saved' | 'stale' | 'forbidden' | 'not-found' | 'model-required' | 'held' | 'blocked' } | { kind: 'failed'; code: string };
 
-const ROLE_LEVELS = ['read', 'comment', 'edit', 'manage'] as const;
-const USER_LEVELS = ['none', 'read', 'comment', 'edit', 'manage'] as const;
-/** R-5: a link holder never holds MANAGE. */
-const LINK_HOLDER_LEVELS = ['read', 'comment', 'edit'] as const;
-
-const levelLabel = (level: string): string => {
-  switch (level) {
-    case 'none':
-      return m['edit.page_access.level_none']();
-    case 'read':
-      return m['edit.page_access.level_read']();
-    case 'comment':
-      return m['edit.page_access.level_comment']();
-    case 'edit':
-      return m['edit.page_access.level_edit']();
-    case 'manage':
-      return m['edit.page_access.level_manage']();
-    default:
-      return level;
-  }
-};
-
 const inheritedFromText = (from: PageAccessInheritedFrom | null): string | null => {
   if (!from) return null;
   if (from.kind === 'root') return m['edit.page_access.inherited_from_root']();
   return from.path === null ? m['edit.page_access.inherited_from_hidden']() : m['edit.page_access.inherited_from_page']({ path: from.path });
-};
-
-const principalText = (row: Pick<PageAccessBinding, 'principalType' | 'principalId'>, everyoneRoleId: string | null): string => {
-  if (row.principalType === 'linkClaimant') return m['edit.page_access.principal_link_holder']();
-  if (row.principalType === 'role' && row.principalId === everyoneRoleId) return m['edit.page_access.principal_everyone']();
-  const type = row.principalType === 'role' ? m['edit.page_access.principal_role']() : m['edit.page_access.principal_user']();
-  return `${type} ${row.principalId}`;
 };
 
 const copyRows = (bindings: readonly PageAccessBinding[]): Row[] =>
@@ -252,7 +224,6 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
           {cycle.error.status === 404 && <RecoveryGuidance admin={user?.admin === true} />}
         </div>
       )}
-      {cycle.status === 'ready' && cycle.summary.authorityMode === 'legacy' && <p className="text-sm">{m['edit.page_access.legacy_notice']()}</p>}
       {cycle.status === 'ready' && cycle.summary.authorityMode === 'model' && (
         <div className="space-y-1 text-sm" data-testid="page-access-summary">
           <p>{m['edit.page_access.your_level']({ level: levelLabel(cycle.summary.effectiveLevel) })}</p>
@@ -464,7 +435,7 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
       {rows.map((row, index) => {
         if (row.principalType === 'linkClaimant') return null;
         const isEveryone = row.principalType === 'role' && row.principalId === everyoneRoleId;
-        const levels = row.principalType === 'user' ? USER_LEVELS : ROLE_LEVELS;
+        const levels = levelsFor(row.principalType);
         const error = errorFor(index);
         return (
           <div key={`${index}-${row.principalType}`} className="space-y-1" data-testid="page-access-row">
@@ -478,8 +449,8 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
                   update(index, { principalType: e.target.value, level: e.target.value === 'role' && row.level === 'none' ? 'read' : row.level })
                 }
               >
-                <option value="role">{m['edit.page_access.principal_role']()}</option>
-                <option value="user">{m['edit.page_access.principal_user']()}</option>
+                <option value="role">{principalTypeLabel('role')}</option>
+                <option value="user">{principalTypeLabel('user')}</option>
               </select>
               {isEveryone ? (
                 <span className="self-center text-sm">{m['edit.page_access.principal_everyone']()}</span>
@@ -534,7 +505,7 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
               value={rows[linkIndex].level}
               onChange={(e) => update(linkIndex, { level: e.target.value })}
             >
-              {LINK_HOLDER_LEVELS.map((level) => (
+              {levelsFor('linkClaimant').map((level) => (
                 <option key={level} value={level}>
                   {levelLabel(level)}
                 </option>

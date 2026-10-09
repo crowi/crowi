@@ -1,25 +1,39 @@
 'use client';
 
 import { useState } from 'react';
-import type { AuthorizationSweepReport, DestructiveReason, RecoveryAction, RecoveryRepairResult, RecoveryReport, RootPolicy } from '@crowi/api-contract';
+import type {
+  AuthorizationAuditEvent,
+  AuthorizationSweepReport,
+  DestructiveReason,
+  RecoveryAction,
+  RecoveryRepairResult,
+  RecoveryReport,
+  Role,
+  RootPolicy,
+} from '@crowi/api-contract';
 import { AdminOperationPanel } from '@/components/admin/admin-operation-status';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { levelLabel, levelsFor, principalTypeLabel } from '@/lib/page-access-labels';
 import {
   type AdminAuthorizationRequest,
   type AdminMutationOutcome,
   useAdminAuditEvents,
   useAdminOperationRunner,
   useAdminRecovery,
+  useAdminRoles,
   useAdminRootPolicy,
   useAdminSweep,
   useRecoveryRepairResult,
   useResumeRecoveryRepair,
 } from '@/lib/use-admin-access';
+import { useAppInfo } from '@/lib/use-app-info';
 import { m } from '@paraglide/messages.js';
 
 type BindingRow = { principalType: string; principalId: string; level: string };
@@ -27,15 +41,27 @@ type BindingRow = { principalType: string; principalId: string; level: string };
 type Draft = { rows: BindingRow[]; baseRevision: string | null };
 type Confirmation = { digest: string; reason: DestructiveReason; bindings: BindingRow[]; baseRevision: string | null } | null;
 
-const LEVELS = ['none', 'read', 'comment', 'edit', 'manage'] as const;
 const PRINCIPAL_TYPES = ['role', 'user', 'linkClaimant'] as const;
+/** The API's page-size ceiling: one read lists every Role a wiki of this size has. */
+const ROLE_LIST_LIMIT = 200;
+const ALL_ROLES = '__all__';
+
+/** Every Role by id, with the everyone Role under the name readers see for it. Empty until the list loads or when it fails. */
+function useRoleNames(): { roles: Role[]; nameOf: (id: string) => string | null } {
+  const { data } = useAdminRoles({ limit: ROLE_LIST_LIMIT });
+  const roles = data?.items ?? [];
+  const names = new Map(
+    roles.map((role) => [role.id, role.membership === 'implicit-all' ? m['edit.page_access.principal_everyone']() : role.displayName] as const),
+  );
+  return { roles, nameOf: (id) => names.get(id) ?? null };
+}
 
 /**
  * /admin/access
  *
- * The root policy, the administrators' audit trail, and the recovery listing with the explicit sweep. The
- * listing names what is broken by identifier and what can be done about it; repairs run only from the
- * maintenance CLI, so this page shows the command to run and retries only the notifications a repair still owes.
+ * The wiki-wide default permissions, the administrators' history of permission changes, and the permission data
+ * that needs an administrator, with the explicit sweep. Repairs run only from the maintenance CLI, so the last
+ * section shows the command to run and retries only the notifications a repair still owes.
  */
 export default function AdminAccessPage() {
   return (
@@ -54,6 +80,8 @@ export default function AdminAccessPage() {
 function RootPolicySection() {
   const root = useAdminRootPolicy();
   const runner = useAdminOperationRunner();
+  const { data: appInfo } = useAppInfo();
+  const roleNames = useRoleNames();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation>(null);
 
@@ -110,70 +138,82 @@ function RootPolicySection() {
   };
 
   const update = (index: number, patch: Partial<BindingRow>) => edit(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
+  const changeType = (index: number, principalType: string) => {
+    const row = rows[index];
+    const level = levelsFor(principalType).includes(row.level) ? row.level : 'read';
+    update(index, { principalType, principalId: principalType === 'linkClaimant' ? '*' : '', level });
+  };
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>{m['admin.access.root_heading']()}</CardTitle>
+        <CardDescription>{m['admin.access.root_lead']()}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {/* The root is editable before the cutover so it can be prepared; it only starts deciding access after it. */}
+        {appInfo?.authorityMode === 'legacy' && <p className="text-muted-foreground text-sm">{m['admin.access.root_legacy_note']()}</p>}
         <AdminOperationPanel runner={runner} onRecheckOutcome={followUpRecheck} />
         {root.isLoading && <LoadingSpinner />}
         {root.error && <ErrorAlert message={root.error instanceof Error ? root.error.message : m['admin.access.failed_to_load']()} />}
-        {current && (
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm" data-testid="root-policy-health">
-            <dt>{m['admin.access.health']()}</dt>
-            <dd>{current.health === 'healthy' ? m['admin.access.health_healthy']() : m['admin.access.health_unhealthy']({ code: current.code })}</dd>
-            <dt>{m['admin.access.head_revision']()}</dt>
-            <dd className="font-mono text-xs">{current.headRevision ?? m['admin.access.head_revision_none']()}</dd>
-          </dl>
+        {current?.health === 'unhealthy' && (
+          <Alert variant="destructive" data-testid="root-policy-unreadable">
+            <AlertDescription>{m['admin.access.root_unreadable']()}</AlertDescription>
+          </Alert>
         )}
-        {current?.health === 'healthy' && <p className="text-muted-foreground text-xs">{m['admin.access.health_note']()}</p>}
-        {current?.health === 'unhealthy' && <p className="text-sm">{m['admin.access.unhealthy_replace']()}</p>}
 
         {current && (
           <form onSubmit={save} className="space-y-3">
             {rows.map((row, index) => (
-              <div key={`${index}-${row.principalType}`} className="grid gap-2 sm:grid-cols-[10rem_1fr_8rem_auto]">
-                <select
-                  aria-label={m['admin.access.principal_type']()}
-                  className="rounded-md border px-2 py-1 text-sm"
-                  value={row.principalType}
-                  onChange={(e) => update(index, { principalType: e.target.value })}
-                >
-                  {PRINCIPAL_TYPES.map((type) => (
-                    <option key={type} value={type}>
-                      {type}
-                    </option>
-                  ))}
-                </select>
-                <Input aria-label={m['admin.access.principal_id']()} value={row.principalId} onChange={(e) => update(index, { principalId: e.target.value })} />
-                <select
-                  aria-label={m['admin.access.level']()}
-                  className="rounded-md border px-2 py-1 text-sm"
-                  value={row.level}
-                  onChange={(e) => update(index, { level: e.target.value })}
-                >
-                  {LEVELS.map((level) => (
-                    <option key={level} value={level}>
-                      {level}
-                    </option>
-                  ))}
-                </select>
-                <Button type="button" variant="outline" size="sm" onClick={() => edit(rows.filter((_, i) => i !== index))}>
+              <div key={`${index}-${row.principalType}`} className="grid gap-2 sm:grid-cols-[10rem_1fr_9rem_auto]" data-testid="root-policy-row">
+                <Select value={row.principalType} onValueChange={(value) => changeType(index, value)}>
+                  <SelectTrigger className="w-full" aria-label={m['admin.access.principal_type']()}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PRINCIPAL_TYPES.map((type) => (
+                      <SelectItem key={type} value={type}>
+                        {principalTypeLabel(type)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {row.principalType === 'role' ? (
+                  <RolePicker value={row.principalId} roleNames={roleNames} onChange={(principalId) => update(index, { principalId })} />
+                ) : row.principalType === 'user' ? (
+                  <Input
+                    aria-label={m['admin.access.principal_id']()}
+                    value={row.principalId}
+                    onChange={(e) => update(index, { principalId: e.target.value })}
+                  />
+                ) : (
+                  <span className="text-muted-foreground self-center text-sm">{principalTypeLabel(row.principalType)}</span>
+                )}
+                <Select value={row.level} onValueChange={(level) => update(index, { level })}>
+                  <SelectTrigger className="w-full" aria-label={m['admin.access.level']()}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {withCurrent(levelsFor(row.principalType), row.level).map((level) => (
+                      <SelectItem key={level} value={level}>
+                        {levelLabel(level)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button type="button" variant="outline" onClick={() => edit(rows.filter((_, i) => i !== index))}>
                   {m['common.delete']()}
                 </Button>
               </div>
             ))}
-            <div className="flex gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={() => edit([...rows, { principalType: 'user', principalId: '', level: 'read' }])}>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" onClick={() => edit([...rows, { principalType: 'role', principalId: '', level: 'read' }])}>
                 {m['admin.access.add_binding']()}
               </Button>
               {draft && (
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
                   onClick={() => {
                     setDraft(null);
                     setConfirmation(null);
@@ -208,6 +248,30 @@ function RootPolicySection() {
   );
 }
 
+/** The offered choices, plus the stored value when it is not one of them, so opening a row never silently changes it. */
+const withCurrent = (choices: readonly string[], current: string): readonly string[] =>
+  current === '' || choices.includes(current) ? choices : [...choices, current];
+
+/** A Role chosen by name. An id the list does not hold (not loaded, failed, or deleted) stays selectable under its id. */
+function RolePicker({ value, roleNames, onChange }: { value: string; roleNames: ReturnType<typeof useRoleNames>; onChange: (roleId: string) => void }) {
+  const unlisted = value !== '' && roleNames.nameOf(value) === null;
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger className="w-full" aria-label={m['admin.access.principal_id']()}>
+        <SelectValue placeholder={m['admin.access.role_placeholder']()} />
+      </SelectTrigger>
+      <SelectContent>
+        {roleNames.roles.map((role) => (
+          <SelectItem key={role.id} value={role.id}>
+            {roleNames.nameOf(role.id)}
+          </SelectItem>
+        ))}
+        {unlisted && <SelectItem value={value}>{m['admin.access.role_unlisted']({ id: value })}</SelectItem>}
+      </SelectContent>
+    </Select>
+  );
+}
+
 const reasonText = (reason: DestructiveReason): string => {
   switch (reason) {
     case 'no-actionable-manager':
@@ -219,48 +283,67 @@ const reasonText = (reason: DestructiveReason): string => {
   }
 };
 
+const AUDIT_KIND_LABELS: Record<AuthorizationAuditEvent['kind'], () => string> = {
+  'role.create': () => m['admin.access.audit_kind_role_create'](),
+  'role.update': () => m['admin.access.audit_kind_role_update'](),
+  'role.delete': () => m['admin.access.audit_kind_role_delete'](),
+  'membership.add': () => m['admin.access.audit_kind_membership_add'](),
+  'membership.remove': () => m['admin.access.audit_kind_membership_remove'](),
+  'external-key.set': () => m['admin.access.audit_kind_external_key_set'](),
+  'external-key.unset': () => m['admin.access.audit_kind_external_key_unset'](),
+  'root-policy.replace': () => m['admin.access.audit_kind_root_policy_replace'](),
+  'recovery.repair': () => m['admin.access.audit_kind_recovery_repair'](),
+};
+
+const AUDIT_OUTCOME_LABELS: Record<AuthorizationAuditEvent['outcome'], () => string> = {
+  succeeded: () => m['admin.access.audit_outcome_succeeded'](),
+  failed: () => m['admin.access.audit_outcome_failed'](),
+  refused: () => m['admin.access.audit_outcome_refused'](),
+};
+
 function AuditSection() {
   const [cursors, setCursors] = useState<string[]>([]);
-  const [roleFilter, setRoleFilter] = useState('');
-  const [appliedFilter, setAppliedFilter] = useState<string | undefined>(undefined);
+  const [roleFilter, setRoleFilter] = useState<string | undefined>(undefined);
+  const roleNames = useRoleNames();
   const after = cursors[cursors.length - 1];
-  const audit = useAdminAuditEvents({ after, roleId: appliedFilter });
+  const audit = useAdminAuditEvents({ after, roleId: roleFilter });
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>{m['admin.access.audit_heading']()}</CardTitle>
+        <CardDescription>{m['admin.access.audit_lead']()}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
-        <form
-          className="flex items-end gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setCursors([]);
-            setAppliedFilter(roleFilter.trim() || undefined);
-          }}
-        >
-          <div className="flex-1 space-y-1">
-            <Label htmlFor="audit-role-filter">{m['admin.access.audit_role_filter']()}</Label>
-            <Input id="audit-role-filter" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} />
-          </div>
-          <Button type="submit" variant="outline">
-            {m['admin.access.audit_apply_filter']()}
-          </Button>
-        </form>
+        <div className="space-y-1">
+          <Label htmlFor="audit-role-filter">{m['admin.access.audit_role_filter']()}</Label>
+          <Select
+            value={roleFilter ?? ALL_ROLES}
+            onValueChange={(value) => {
+              setCursors([]);
+              setRoleFilter(value === ALL_ROLES ? undefined : value);
+            }}
+          >
+            <SelectTrigger id="audit-role-filter" className="w-full sm:w-72">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_ROLES}>{m['admin.access.audit_all_roles']()}</SelectItem>
+              {roleNames.roles.map((role) => (
+                <SelectItem key={role.id} value={role.id}>
+                  {roleNames.nameOf(role.id)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
         {audit.isLoading && <LoadingSpinner />}
         {audit.error && <ErrorAlert message={audit.error instanceof Error ? audit.error.message : m['admin.access.failed_to_load']()} />}
-        {audit.data && (
+        {audit.data && audit.data.items.length === 0 && <p className="text-muted-foreground text-sm">{m['admin.access.audit_empty']()}</p>}
+        {audit.data && audit.data.items.length > 0 && (
           <ul className="divide-y rounded-md border text-sm" aria-label={m['admin.access.audit_heading']()}>
             {audit.data.items.map((event) => (
-              <li key={event.id} className="grid gap-1 px-3 py-2">
-                <span>
-                  {new Date(event.at).toLocaleString()} — {event.kind} — {event.outcome}
-                </span>
-                <span className="text-muted-foreground font-mono text-xs">
-                  {[event.target.roleId, event.target.userId, event.target.policyId, event.target.provider].filter(Boolean).join(' / ')} · {event.operationId}
-                </span>
-              </li>
+              <AuditRow key={event.id} event={event} roleName={event.target.roleId ? roleNames.nameOf(event.target.roleId) : null} />
             ))}
           </ul>
         )}
@@ -278,6 +361,23 @@ function AuditSection() {
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+function AuditRow({ event, roleName }: { event: AuthorizationAuditEvent; roleName: string | null }) {
+  const ids = [event.target.roleId, event.target.userId, event.target.pageId, event.target.policyId, event.target.provider].filter(Boolean);
+  return (
+    <li className="grid gap-1 px-3 py-2" data-testid="audit-event">
+      <span className="flex flex-wrap items-baseline gap-x-2">
+        <time dateTime={event.at} className="text-muted-foreground">
+          {new Date(event.at).toLocaleString()}
+        </time>
+        <span className="font-medium">{AUDIT_KIND_LABELS[event.kind]()}</span>
+        {roleName && <span>{m['admin.access.audit_target_role']({ name: roleName })}</span>}
+        <span className={event.outcome === 'succeeded' ? 'text-muted-foreground' : 'text-destructive'}>{AUDIT_OUTCOME_LABELS[event.outcome]()}</span>
+      </span>
+      <span className="text-muted-foreground font-mono text-xs break-all">{[m['admin.access.audit_actor']({ id: event.actorId }), ...ids].join(' · ')}</span>
+    </li>
   );
 }
 
@@ -384,6 +484,8 @@ function RowActions({ actions, pageId }: { actions: RecoveryAction[]; pageId?: s
   );
 }
 
+type RecoveryGroup = { total: number; truncated: boolean; items: ({ repairOwner: string; repairActions?: RecoveryAction[] } & Record<string, unknown>)[] };
+
 function RecoverySection() {
   const recovery = useAdminRecovery();
   const sweep = useAdminSweep();
@@ -391,46 +493,68 @@ function RecoverySection() {
 
   const runSweep = async (cursor: AuthorizationSweepReport['nextCursor']) => setReport(await sweep.mutateAsync({ cursor }));
 
-  type Group = { total: number; truncated: boolean; items: ({ repairOwner: string; repairActions?: RecoveryAction[] } & Record<string, unknown>)[] };
-  const groups: [string, Group][] = recovery.data
+  const groups: { label: string; group: RecoveryGroup }[] = recovery.data
     ? [
-        ...(Object.keys(CATEGORY_LABELS) as (keyof RecoveryReport['categories'])[]).map(
-          (key) => [CATEGORY_LABELS[key](), recovery.data.categories[key] as Group] as [string, Group],
-        ),
-        [m['admin.access.health_issues'](), recovery.data.healthIssues as Group],
+        ...(Object.keys(CATEGORY_LABELS) as (keyof RecoveryReport['categories'])[]).map((key) => ({
+          label: CATEGORY_LABELS[key](),
+          group: recovery.data.categories[key] as RecoveryGroup,
+        })),
+        { label: m['admin.access.health_issues'](), group: recovery.data.healthIssues as RecoveryGroup },
       ]
     : [];
+  // A truncated group may list fewer rows than it counts; the count decides whether it needs attention.
+  const flagged = groups.filter(({ group }) => group.total > 0);
+  const clear = groups.filter(({ group }) => group.total === 0);
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>{m['admin.access.recovery_heading']()}</CardTitle>
+        <CardDescription>{m['admin.access.recovery_lead']()}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <p className="text-muted-foreground text-xs">{m['admin.access.recovery_note']()}</p>
-        <p className="text-muted-foreground text-xs">{m['admin.access.repair_cli_hint']()}</p>
         {recovery.isLoading && <LoadingSpinner />}
         {recovery.error && <ErrorAlert message={recovery.error instanceof Error ? recovery.error.message : m['admin.access.failed_to_load']()} />}
-        {groups.map(([label, group]) => (
-          <section key={label} className="space-y-1" aria-label={label}>
-            <h3 className="text-sm font-semibold">
-              {label} ({m['admin.access.recovery_total']({ total: group.total })}
-              {group.truncated ? `, ${m['admin.access.recovery_truncated']()}` : ''})
-            </h3>
-            {group.items.length > 0 && (
-              <ul className="space-y-1 text-xs">
-                {group.items.map((row, index) => (
-                  <li key={`${label}-${index}`} className="font-mono">
-                    {describeRow(row)} — {m['admin.access.repair_owner']({ owner: row.repairOwner })}
-                    <RowActions actions={row.repairActions ?? []} pageId={typeof row.pageId === 'string' ? row.pageId : undefined} />
-                  </li>
-                ))}
-              </ul>
+        {recovery.data && flagged.length === 0 && (
+          <p className="text-sm" data-testid="recovery-all-clear">
+            {m['admin.access.recovery_none']({ count: groups.length })}
+          </p>
+        )}
+        {flagged.length > 0 && (
+          <>
+            <p className="text-muted-foreground text-xs">{m['admin.access.recovery_note']()}</p>
+            {flagged.map(({ label, group }) => (
+              <section key={label} className="space-y-2 rounded-md border p-3" aria-label={label}>
+                <h3 className="flex flex-wrap items-baseline gap-x-2 text-sm font-semibold">
+                  {label}
+                  <span className="text-muted-foreground text-xs font-normal">
+                    {m['admin.access.recovery_total']({ total: group.total })}
+                    {group.truncated ? ` · ${m['admin.access.recovery_truncated']()}` : ''}
+                  </span>
+                </h3>
+                {group.items.length > 0 && (
+                  <ul className="space-y-2 text-xs">
+                    {group.items.map((row, index) => (
+                      <li key={`${label}-${index}`} className="space-y-1">
+                        <p className="font-mono break-all">
+                          {describeRow(row)} — {m['admin.access.repair_owner']({ owner: row.repairOwner })}
+                        </p>
+                        <RowActions actions={row.repairActions ?? []} pageId={typeof row.pageId === 'string' ? row.pageId : undefined} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            ))}
+            {clear.length > 0 && (
+              <p className="text-muted-foreground text-xs" data-testid="recovery-clear">
+                {m['admin.access.recovery_clean']({ labels: clear.map(({ label }) => label).join(' · ') })}
+              </p>
             )}
-          </section>
-        ))}
+          </>
+        )}
         <div className="space-y-2">
-          <Button type="button" onClick={() => void runSweep(null)} disabled={sweep.isPending}>
+          <Button type="button" variant="outline" onClick={() => void runSweep(null)} disabled={sweep.isPending}>
             {m['admin.access.run_sweep']()}
           </Button>
           {report && (

@@ -439,7 +439,7 @@ describe('Q-3/R-4: 60秒内の再表示で旧 bindings を loading 中に出さ�
   });
 });
 
-describe('U-4/Q-4: Sheet/drawer と panel を組み合わせ、Esc/外側クリック/drawer 閉鎖/forceClose で draft と確認だけを破棄し、未確定要求は同じ actor/page の再表示から結果確認可能。legacy は summary のみ', () => {
+describe('U-4/Q-4: Sheet/drawer と panel を組み合わせ、Esc/外側クリック/drawer 閉鎖/forceClose で draft と確認だけを破棄し、未確定要求は同じ actor/page の再表示から結果確認可能。drawer の panel は model のときだけ表示', () => {
   const openSheet = async () => {
     fireEvent.click(screen.getByRole('button', { name: m['edit.page_access.open']() }));
     await ready();
@@ -493,33 +493,46 @@ describe('U-4/Q-4: Sheet/drawer と panel を組み合わせ、Esc/外側クリ�
     expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
   });
 
-  it('closes the drawer the same way and shows only the summary under legacy authority', async () => {
-    api.summary.mockImplementation(() => respond(200, LEGACY));
-    function DrawerHost() {
-      const [open, setOpen] = useState(false);
-      return (
-        <PageSettingsDrawer
-          pageId="page1"
-          pagePath="/docs"
-          authorityMode="legacy"
-          open={open}
-          onOpenChange={setOpen}
-          grant={1}
-          onChangeGrant={() => undefined}
-        />
-      );
-    }
+  function DrawerHost({ authorityMode }: { authorityMode: 'legacy' | 'model' | null }) {
+    const [open, setOpen] = useState(false);
+    return (
+      <PageSettingsDrawer
+        pageId="page1"
+        pagePath="/docs"
+        authorityMode={authorityMode}
+        open={open}
+        onOpenChange={setOpen}
+        grant={1}
+        onChangeGrant={() => undefined}
+      />
+    );
+  }
+  const renderDrawer = (authorityMode: 'legacy' | 'model' | null) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <DrawerHost />
+        <DrawerHost authorityMode={authorityMode} />
       </QueryClientProvider>,
     );
     fireEvent.click(screen.getByRole('button', { name: m['edit.page_settings']() }));
-    await waitFor(() => expect(screen.getByText(m['edit.page_access.legacy_notice']())).toBeTruthy());
+  };
+
+  it.each(['legacy', null] as const)('renders no access panel in the drawer under %s authority and reads nothing for it', async (mode) => {
+    renderDrawer(mode);
+    await waitFor(() => expect(screen.getByText(m['edit.page_settings_description']())).toBeTruthy());
+    await act(async () => undefined);
+    expect(screen.queryByText(m['edit.page_access.title']())).toBeNull();
+    expect(screen.queryByTestId('page-permission-panel')).toBeNull();
+    expect(api.summary).not.toHaveBeenCalled();
     expect(api.policy).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: m['edit.page_access.create_own']() })).toBeNull();
+  });
+
+  it('closes the drawer the same way under model authority, dropping the panel with it', async () => {
+    renderDrawer('model');
+    await ready();
+    expect(screen.getByText(m['edit.page_access.title']())).toBeTruthy();
+    expect(await screen.findByRole('button', { name: m['edit.page_access.create_own']() })).toBeTruthy();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByText(m['edit.page_access.legacy_notice']())).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('page-permission-panel')).toBeNull());
   });
 });

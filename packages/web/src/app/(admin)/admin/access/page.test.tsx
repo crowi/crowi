@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,12 +11,16 @@ const api = vi.hoisted(() => ({
   sweepPost: vi.fn(),
   repairGet: vi.fn(),
   repairResume: vi.fn(),
+  rolesGet: vi.fn(),
+  appInfoGet: vi.fn(),
   calls: [] as string[],
 }));
 
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
+    app: { info: { $get: api.appInfoGet } },
     admin: {
+      roles: { $get: api.rolesGet },
       access: {
         'root-policy': { $get: api.rootGet, $put: api.rootPut },
         audit: { $get: api.auditGet },
@@ -31,10 +35,24 @@ vi.mock('@/lib/api-client', () => ({
 }));
 
 import { m } from '@paraglide/messages.js';
+import { levelLabel, principalTypeLabel } from '@/lib/page-access-labels';
 import AdminAccessPage from './page';
 
 const respond = (status: number, body: unknown) => Promise.resolve({ status, json: async () => body });
 const EVERYONE = 'eeeeeeeeeeeeeeeeeeeeeeee';
+const EDITORS = 'dddddddddddddddddddddddd';
+const role = (id: string, displayName: string, membership: 'explicit' | 'implicit-all' = 'explicit') => ({
+  id,
+  displayName,
+  normalizedName: displayName.toLowerCase(),
+  description: '',
+  color: null,
+  order: 0,
+  membership,
+  protected: membership === 'implicit-all',
+  status: 'active',
+  memberCount: 0,
+});
 const OWNER = 'feature-rbac-phase5-recovery-repair';
 const category = (
   items: Record<string, unknown>[] = [],
@@ -60,9 +78,32 @@ const renderPage = () => {
 const putKey = (index: number) => (api.rootPut.mock.calls[index][0] as { header: { 'idempotency-key': string } }).header['idempotency-key'];
 const putBody = (index: number) => (api.rootPut.mock.calls[index][0] as { json: Record<string, unknown> }).json;
 const status = () => screen.getByTestId('admin-operation-status');
+const rootRows = () => screen.findAllByTestId('root-policy-row');
+const levelTrigger = (index: number) => screen.getAllByRole('combobox', { name: m['admin.access.level']() })[index];
+
+/** Opens a Radix Select by its trigger and picks the option with this visible text. */
+const pick = (trigger: HTMLElement, option: string) => {
+  act(() => trigger.click());
+  const choice = screen.getAllByRole('option').find((candidate) => candidate.textContent === option);
+  if (!choice)
+    throw new Error(
+      `no option "${option}" in ${screen
+        .getAllByRole('option')
+        .map((o) => o.textContent)
+        .join(', ')}`,
+    );
+  act(() => choice.click());
+};
+const pickLevel = (index: number, level: string) => pick(levelTrigger(index), levelLabel(level));
 
 beforeEach(() => {
-  for (const fn of [api.rootGet, api.rootPut, api.auditGet, api.recoveryGet, api.sweepPost, api.repairGet, api.repairResume]) fn.mockReset();
+  Element.prototype.scrollIntoView ??= vi.fn();
+  Element.prototype.hasPointerCapture ??= vi.fn(() => false);
+  Element.prototype.releasePointerCapture ??= vi.fn();
+  for (const fn of [api.rootGet, api.rootPut, api.auditGet, api.recoveryGet, api.sweepPost, api.repairGet, api.repairResume, api.rolesGet, api.appInfoGet])
+    fn.mockReset();
+  api.rolesGet.mockImplementation(() => respond(200, { items: [role(EVERYONE, 'everyone', 'implicit-all'), role(EDITORS, 'Editors')], next: null }));
+  api.appInfoGet.mockImplementation(() => Promise.resolve({ ok: true, status: 200, json: async () => ({ authorityMode: 'model' }) }));
   api.calls.length = 0;
   revision = '1'.repeat(24);
   api.rootGet.mockImplementation(() => {
@@ -103,13 +144,13 @@ afterEach(() => {
 describe('AdminAccessPage', () => {
   it('D-6 の health / revision、E-1 の確認 replay で root GET → 新 key 未確認 PUT → 新 key 確認 PUT、D-7 の責任先・修復ボタンなし、E-1 の202 / begin busy / 終端成功を hook から区別した表示', async () => {
     renderPage();
-    const health = await screen.findByTestId('root-policy-health');
-    expect(health).toHaveTextContent(m['admin.access.health_healthy']());
-    expect(health).toHaveTextContent(revision);
+    await rootRows();
+    // The revision is kept for the stale-edit check only; nothing on the page shows it.
+    expect(document.body).not.toHaveTextContent(revision);
 
     // Lower everyone: the first answer is a replayed refusal with no digest. The page reads the root again, asks again unconfirmed
     // under a new key, shows the reason it gets, and publishes the confirmation under yet another key.
-    fireEvent.change(screen.getAllByLabelText(m['admin.access.level']())[0], { target: { value: 'read' } });
+    pickLevel(0, 'read');
     api.rootPut
       .mockImplementationOnce(() => {
         api.calls.push('PUT');
@@ -167,15 +208,16 @@ describe('AdminAccessPage', () => {
 
   it('D-6 の編集は開始時の revision を保持し、編集中に他の管理者が保存した root を上書きせず stale として返す', async () => {
     const client = renderPage();
-    const health = await screen.findByTestId('root-policy-health');
+    await rootRows();
     const startedAt = revision;
-    fireEvent.change(screen.getAllByLabelText(m['admin.access.level']())[0], { target: { value: 'edit' } });
+    pickLevel(0, 'edit');
 
     // Another administrator publishes meanwhile; the page reads the new head, and the edit in progress stays.
     revision = '2'.repeat(24);
-    await client.refetchQueries();
-    await waitFor(() => expect(health).toHaveTextContent(revision));
-    expect(screen.getAllByLabelText(m['admin.access.level']())[0]).toHaveValue('edit');
+    const reads = api.rootGet.mock.calls.length;
+    await act(() => client.refetchQueries());
+    expect(api.rootGet.mock.calls.length).toBeGreaterThan(reads);
+    expect(levelTrigger(0)).toHaveTextContent(levelLabel('edit'));
 
     api.rootPut.mockImplementationOnce(() => respond(409, { error: { code: 'POLICY_REVISION_STALE', message: 'stale' } }));
     fireEvent.click(screen.getByRole('button', { name: m['admin.access.save_root']() }));
@@ -184,7 +226,7 @@ describe('AdminAccessPage', () => {
 
     // Discarding the edit shows the current root, and a save from there is published over the revision it shows.
     fireEvent.click(screen.getByRole('button', { name: m['admin.access.discard_draft']() }));
-    expect(screen.getAllByLabelText(m['admin.access.level']())[0]).toHaveValue('manage');
+    expect(levelTrigger(0)).toHaveTextContent(levelLabel('manage'));
     api.rootPut.mockImplementationOnce(() =>
       respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', policyId: 'p'.repeat(24), policyRevision: '3'.repeat(24) }),
     );
@@ -195,8 +237,8 @@ describe('AdminAccessPage', () => {
 
   it('E-1 の状態確認で DESTRUCTIVE_CONFIRMATION_REQUIRED の code-only replay を受けると、root GET → 新 key 未確認 PUT で確認内容を取り直してダイアログを出し、さらに新 key で確認を送る', async () => {
     renderPage();
-    await screen.findByTestId('root-policy-health');
-    fireEvent.change(screen.getAllByLabelText(m['admin.access.level']())[0], { target: { value: 'read' } });
+    await rootRows();
+    pickLevel(0, 'read');
 
     // The first send gets no answer: its key is held.
     api.rootPut.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
@@ -295,6 +337,138 @@ describe('AdminAccessPage', () => {
       expect(screen.queryAllByLabelText(/target|pointer|manager/i)).toEqual([]);
       for (const call of api.repairResume.mock.calls) expect((call[0] as { json: unknown }).json).toEqual({});
       expect(api.repairGet).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('既定の権限・変更履歴・対応が必要な権限データを平易な表示で出す', () => {
+    const typeTrigger = (index: number) => screen.getAllByRole('combobox', { name: m['admin.access.principal_type']() })[index];
+    const whoTrigger = (index: number) => screen.getAllByRole('combobox', { name: m['admin.access.principal_id']() })[index];
+    const allClear = () =>
+      respond(200, {
+        categories: Object.fromEntries(
+          [
+            'dangling-pointer',
+            'head-without-rows',
+            'manager-less',
+            'stale-marker',
+            'expired-operation',
+            'marker-value-diverged',
+            'recovery-required-operation',
+            'pending-creation',
+            'held-search-work',
+            'pointer-gate',
+            'malformed-marker-evidence',
+          ].map((key) => [key, category()]),
+        ),
+        healthIssues: category(),
+      });
+
+    it('shows each default entry by localised kind, Role name and level, and picks a Role by name', async () => {
+      api.rootGet.mockImplementation(() =>
+        respond(200, {
+          health: 'healthy',
+          policyId: 'p'.repeat(24),
+          headRevision: revision,
+          authorizationEpoch: 3,
+          bindings: [
+            { principalType: 'role', principalId: EVERYONE, level: 'read' },
+            { principalType: 'role', principalId: 'f'.repeat(24), level: 'edit' },
+            { principalType: 'user', principalId: 'u'.repeat(24), level: 'none' },
+            { principalType: 'linkClaimant', principalId: '*', level: 'comment' },
+          ],
+        }),
+      );
+      renderPage();
+      await waitFor(() => expect(whoTrigger(0)).toHaveTextContent(m['edit.page_access.principal_everyone']()));
+      expect(typeTrigger(0)).toHaveTextContent(principalTypeLabel('role'));
+      expect(typeTrigger(2)).toHaveTextContent(principalTypeLabel('user'));
+      expect(typeTrigger(3)).toHaveTextContent(principalTypeLabel('linkClaimant'));
+      expect(levelTrigger(0)).toHaveTextContent(levelLabel('read'));
+      expect(levelTrigger(2)).toHaveTextContent(levelLabel('none'));
+      // A Role the list does not hold keeps its id rather than reading as another Role.
+      expect(whoTrigger(1)).toHaveTextContent(m['admin.access.role_unlisted']({ id: 'f'.repeat(24) }));
+      expect(screen.getByRole('textbox', { name: m['admin.access.principal_id']() })).toHaveValue('u'.repeat(24));
+
+      pick(whoTrigger(1), 'Editors');
+      api.rootPut.mockImplementationOnce(() =>
+        respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', policyId: 'p'.repeat(24), policyRevision: '2'.repeat(24) }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: m['admin.access.save_root']() }));
+      await waitFor(() => expect(api.rootPut).toHaveBeenCalledTimes(1));
+      expect((putBody(0).bindings as unknown[])[1]).toEqual({ principalType: 'role', principalId: EDITORS, level: 'edit' });
+      expect((putBody(0).bindings as unknown[])[0]).toEqual({ principalType: 'role', principalId: EVERYONE, level: 'read' });
+    });
+
+    it('keeps every control of a row and the form buttons at the same height', async () => {
+      renderPage();
+      const [row] = await rootRows();
+      for (const control of within(row).getAllByRole('combobox')) expect(control).toHaveAttribute('data-size', 'default');
+      expect(within(row).getByRole('button', { name: m['common.delete']() })).toHaveAttribute('data-size', 'default');
+      for (const name of [m['admin.access.add_binding'](), m['admin.access.save_root']()])
+        expect(screen.getByRole('button', { name })).toHaveAttribute('data-size', 'default');
+    });
+
+    it('warns in plain words when the default cannot be read, and says when it is not in effect yet', async () => {
+      api.rootGet.mockImplementation(() =>
+        respond(200, { health: 'unhealthy', code: 'null-head', policyId: 'p'.repeat(24), headRevision: null, authorizationEpoch: 3, bindings: null }),
+      );
+      api.appInfoGet.mockImplementation(() => Promise.resolve({ ok: true, status: 200, json: async () => ({ authorityMode: 'legacy' }) }));
+      renderPage();
+      expect(await screen.findByTestId('root-policy-unreadable')).toHaveTextContent(m['admin.access.root_unreadable']());
+      expect(await screen.findByText(m['admin.access.root_legacy_note']())).toBeInTheDocument();
+      expect(screen.getByTestId('root-policy-unreadable')).not.toHaveTextContent('null-head');
+    });
+
+    it('names each history entry by what was done and the Role it concerns, and says when there is none', async () => {
+      api.auditGet.mockImplementation(() =>
+        respond(200, {
+          items: [
+            {
+              id: '1'.repeat(24),
+              at: '2026-10-01T00:00:00.000Z',
+              actorId: 'a'.repeat(24),
+              kind: 'membership.add',
+              target: { roleId: EDITORS, userId: 'u'.repeat(24) },
+              operationId: 'o'.repeat(24),
+              outcome: 'refused',
+              detail: null,
+            },
+          ],
+          next: null,
+        }),
+      );
+      renderPage();
+      const [event] = await screen.findAllByTestId('audit-event');
+      await waitFor(() => expect(event).toHaveTextContent(m['admin.access.audit_target_role']({ name: 'Editors' })));
+      expect(event).toHaveTextContent(m['admin.access.audit_kind_membership_add']());
+      expect(event).toHaveTextContent(m['admin.access.audit_outcome_refused']());
+      expect(event).not.toHaveTextContent('membership.add');
+      cleanup();
+
+      api.auditGet.mockImplementation(() => respond(200, { items: [], next: null }));
+      renderPage();
+      expect(await screen.findByText(m['admin.access.audit_empty']())).toBeInTheDocument();
+      expect(screen.queryByRole('list', { name: m['admin.access.audit_heading']() })).not.toBeInTheDocument();
+    });
+
+    it('reports one all-clear line when no category has rows, and lists only the flagged ones otherwise', async () => {
+      // The default listing flags manager-less and the unreadable ones: those two get sections, the rest one line.
+      renderPage();
+      await screen.findByRole('region', { name: m['admin.access.category_manager_less']() });
+      expect(screen.getAllByRole('region')).toHaveLength(2);
+      expect(screen.getByText(m['admin.access.recovery_note']())).toBeInTheDocument();
+      const clear = screen.getByTestId('recovery-clear');
+      expect(clear).toHaveTextContent(m['admin.access.category_dangling_pointer']());
+      expect(clear).not.toHaveTextContent(m['admin.access.category_manager_less']());
+      expect(screen.queryByTestId('recovery-all-clear')).not.toBeInTheDocument();
+      cleanup();
+
+      api.recoveryGet.mockImplementation(allClear);
+      renderPage();
+      expect(await screen.findByTestId('recovery-all-clear')).toHaveTextContent(m['admin.access.recovery_none']({ count: 12 }));
+      expect(screen.queryByRole('region')).not.toBeInTheDocument();
+      expect(screen.queryByText(m['admin.access.recovery_note']())).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: m['admin.access.run_sweep']() })).toBeInTheDocument();
     });
   });
 });

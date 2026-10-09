@@ -138,25 +138,31 @@ describe('GrantChip', () => {
   });
 });
 
-describe('U-4: legacy の private/link-only indicator を維持、model/未確定では非表示、permission sheet の入口を維持', () => {
+describe('U-4: legacy の private/link-only indicator を維持、model/未確定では非表示。permission sheet の入口は model のときだけ表示', () => {
   const chips = (container: HTMLElement) => container.querySelectorAll('[data-page-grant]');
+  const accessEntry = () => screen.queryByRole('button', { name: m['edit.page_access.open']() });
+  const MODEL = { data: { title: 'Crowi', authorityMode: 'model' } };
 
-  it.each([PageGrantEnum.RESTRICTED, PageGrantEnum.SPECIFIED, PageGrantEnum.OWNER])('legacy keeps the grant %s indicator', (grant) => {
+  it.each([
+    PageGrantEnum.RESTRICTED,
+    PageGrantEnum.SPECIFIED,
+    PageGrantEnum.OWNER,
+  ])('legacy keeps the grant %s indicator and offers no access entry', (grant) => {
     const { container } = renderHeader(<PageHeader page={makePage({ grant })} sticky showActions />);
     expect(chips(container).length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: m['edit.page_access.open']() })).toBeTruthy();
+    expect(accessEntry()).toBeNull();
   });
 
   it.each([
-    ['model', { data: { title: 'Crowi', authorityMode: 'model' } }],
-    ['loading', { data: undefined, isLoading: true }],
-    ['failed', { data: undefined, isError: true }],
-  ] as const)('%s hides the legacy indicator and keeps the access entry', (_label, appInfo) => {
+    ['model', MODEL, true],
+    ['loading', { data: undefined, isLoading: true }, false],
+    ['failed', { data: undefined, isError: true }, false],
+  ] as const)('%s hides the legacy indicator (access entry shown: %s)', (_label, appInfo, entryShown) => {
     useAppInfo.mockReturnValue(appInfo);
     for (const grant of [PageGrantEnum.RESTRICTED, PageGrantEnum.SPECIFIED, PageGrantEnum.OWNER]) {
       const { container, unmount } = renderHeader(<PageHeader page={makePage({ grant })} sticky showActions />);
       expect(chips(container)).toHaveLength(0);
-      expect(screen.getByRole('button', { name: m['edit.page_access.open']() })).toBeTruthy();
+      expect(accessEntry() !== null).toBe(entryShown);
       unmount();
     }
     // Without a title row the legacy row is not drawn for a link-only page either.
@@ -164,13 +170,14 @@ describe('U-4: legacy の private/link-only indicator を維持、model/未確�
     expect(chips(container)).toHaveLength(0);
   });
 
-  it('offers the access entry without an edit button, and not to a signed-out reader', () => {
+  it('offers the access entry under model without an edit button, and not to a signed-out reader', () => {
+    useAppInfo.mockReturnValue(MODEL);
     renderHeader(<PageHeader page={makePage()} />);
-    expect(screen.getByRole('button', { name: m['edit.page_access.open']() })).toBeTruthy();
+    expect(accessEntry()).toBeTruthy();
     cleanup();
     useAuth.mockReturnValue({ user: null, isAuthenticated: false });
     renderHeader(<PageHeader page={makePage()} />);
-    expect(screen.queryByRole('button', { name: m['edit.page_access.open']() })).toBeNull();
+    expect(accessEntry()).toBeNull();
   });
 });
 

@@ -265,7 +265,9 @@ export function PageHeader({
               <LinkSharePopover page={page} forceClose={compact} />
             </span>
           )}
-          {isAuthenticated && page.status !== PageStatusEnum.DELETED && <PagePermissionSheet pageId={page._id} pagePath={page.path} forceClose={compact} />}
+          {isAuthenticated && appInfo?.authorityMode === 'model' && page.status !== PageStatusEnum.DELETED && (
+            <PagePermissionSheet pageId={page._id} pagePath={page.path} forceClose={compact} />
+          )}
           {editButton && <span className="md:hidden">{editButton}</span>}
           {showActions && (
             <>

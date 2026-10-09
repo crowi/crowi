@@ -13,7 +13,7 @@ export interface PageSettingsDrawerProps {
   pagePath: string;
   /**
    * The authority the server reported for this open of the drawer: `null` until that read succeeds (or when it
-   * failed). Only `legacy` shows the visibility selector.
+   * failed). Only `legacy` shows the visibility selector, and only `model` shows the access panel.
    */
   authorityMode: 'legacy' | 'model' | null;
   open: boolean;
@@ -28,8 +28,9 @@ export interface PageSettingsDrawerProps {
 
 /**
  * Bottom drawer that gathers page-scoped editor settings behind one button next to Save: the legacy visibility
- * selector while the server decides with legacy authority, and the Page's access panel. Built on the bottom
- * `Sheet` so it slides up from the bottom edge, which reads well on mobile where the footer Save row lives.
+ * selector while the server decides with legacy authority, and the Page's access panel once it decides with model
+ * authority. Built on the bottom `Sheet` so it slides up from the bottom edge, which reads well on mobile where the
+ * footer Save row lives.
  */
 export function PageSettingsDrawer({
   pageId,
@@ -63,10 +64,12 @@ export function PageSettingsDrawer({
           </div>
         )}
         {authorityMode === 'model' && <p className="text-muted-foreground text-sm">{m['edit.page_access.policy_managed']()}</p>}
-        <div className="space-y-2">
-          <p className="text-sm font-medium">{m['edit.page_access.title']()}</p>
-          <PagePermissionPanel pageId={pageId} pagePath={pagePath} open={open} />
-        </div>
+        {authorityMode === 'model' && (
+          <div className="space-y-2">
+            <p className="text-sm font-medium">{m['edit.page_access.title']()}</p>
+            <PagePermissionPanel pageId={pageId} pagePath={pagePath} open={open} />
+          </div>
+        )}
       </SheetContent>
     </Sheet>
   );

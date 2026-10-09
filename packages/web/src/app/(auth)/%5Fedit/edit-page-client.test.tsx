@@ -198,7 +198,7 @@ describe('CreatePageEditor (_edit?path=)', () => {
   });
 });
 
-describe('U-4: 実 drawer を組み合わせ、既存/新規編集の legacy は GrantSelect と callback が動作、model/未取得/失敗は非表示で callback 未配線。open ごとに app-info 再取得し成功を待つ', () => {
+describe('U-4: 実 drawer を組み合わせ、既存/新規編集の legacy は GrantSelect と callback が動作、model/未取得/失敗は非表示で callback 未配線。access panel は model のときだけ。open ごとに app-info 再取得し成功を待つ', () => {
   const LEGACY_SUMMARY = { authorityMode: 'legacy', effectiveLevel: null, canManage: false, policyState: null, inheritedFrom: null, linkClaimantEnabled: null };
   const appInfoAnswering = (answers: Array<Promise<unknown>>) => {
     const refetch = vi.fn();
@@ -229,7 +229,9 @@ describe('U-4: 実 drawer を組み合わせ、既存/新規編集の legacy は
     expect(grantSelect()).toBeNull();
     release({ isSuccess: true, data: { authorityMode: 'legacy' } });
     await waitFor(() => expect(grantSelect()).not.toBeNull());
-    if (pageId === null) expect(screen.getByText(m['edit.page_access.unsaved']())).toBeTruthy();
+    // Under legacy the drawer offers no access panel, saved page or not.
+    expect(screen.queryByText(m['edit.page_access.title']())).toBeNull();
+    expect(screen.queryByText(m['edit.page_access.unsaved']())).toBeNull();
     Element.prototype.scrollIntoView ??= vi.fn();
     Element.prototype.hasPointerCapture ??= vi.fn(() => false);
     Element.prototype.releasePointerCapture ??= vi.fn();
@@ -253,6 +255,8 @@ describe('U-4: 実 drawer を組み合わせ、既存/新規編集の legacy は
     openDrawer();
     if (label === 'model') await waitFor(() => expect(screen.getByText(m['edit.page_access.policy_managed']())).toBeTruthy());
     else await act(async () => undefined);
+    // The access panel comes only with a model answer; a failed read shows nothing of it.
+    expect(screen.queryByText(m['edit.page_access.title']()) !== null).toBe(label === 'model');
     expect(grantSelect()).toBeNull();
     expect(screen.queryByRole('combobox')).toBeNull();
     expect(onChangeGrant).not.toHaveBeenCalled();

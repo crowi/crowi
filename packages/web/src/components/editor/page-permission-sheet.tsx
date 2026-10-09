@@ -15,8 +15,8 @@ interface PagePermissionSheetProps {
 }
 
 /**
- * The page header's entry to a Page's access, open to every authenticated reader. The Sheet is application UI
- * portaled to the body, outside the Page content.
+ * The page header's entry to a Page's access, offered to every authenticated reader once the wiki decides with
+ * model authority. The Sheet is application UI portaled to the body, outside the Page content.
  */
 export function PagePermissionSheet({ pageId, pagePath, forceClose = false }: PagePermissionSheetProps) {
   const [open, setOpen] = useForceCloseable(forceClose);

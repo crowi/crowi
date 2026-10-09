@@ -9,16 +9,15 @@ import { expect, test } from '../src/fixtures';
  *
  * The default e2e run starts the server under the legacy authority, and `e2e:model` starts it after the cutover
  * migrations under the model authority. Each scenario reads the authority from `/api/app/info` and runs the half that
- * matches: the legacy half checks the read-only summary, the kept visibility selector, the legacy banner and the
- * server's `POLICY_MODEL_REQUIRED` refusal of every policy write; the model half edits a policy in the panel and reads
- * it back, finds no legacy selector, and lets a link holder claim a page and see the policy banner.
+ * matches: the legacy half checks that no access entry is offered, the kept visibility selector, the legacy banner and
+ * the server's `POLICY_MODEL_REQUIRED` refusal of every policy write; the model half edits a policy in the panel and
+ * reads it back, finds no legacy selector, and lets a link holder claim a page and see the policy banner.
  */
 
 const ACCESS_ENTRY = /^(Access|アクセス権限)$/;
 const PAGE_SETTINGS = /^(Page settings|ページ設定)$/;
 const VISIBILITY = /^(Visibility|公開範囲)$/;
 const RESTRICTED_OPTION = /^(Anyone with the link|リンクを知っている人)$/;
-const LEGACY_NOTICE = /(legacy visibility setting|従来の公開範囲)/;
 const LEGACY_BANNER_TITLE = /^(Share this link to invite an editor|リンクを共有すると編集メンバーを招待できます)$/;
 const POLICY_BANNER_TITLE = /^(Share this link to give access|リンクを共有してアクセスを渡せます)$/;
 const POLICY_MANAGED = /(managed by the access policy|アクセスポリシーで管理します)/;
@@ -83,18 +82,23 @@ test.describe('page access UI (RFC-0026 row 7)', () => {
   });
 
   test.describe('U-1/U-4 の header/drawer の pageId、未保存案内、panel/Sheet/AlertDialog が `.crowi-content-boundary` の外の portal に描画され通常の開閉/確認操作ができる、保存後の再読', () => {
-    test('the header entry opens the access Sheet for this Page outside the page content, and Escape closes it', async ({ userAPage }) => {
-      test.skip(authority !== 'legacy', 'the legacy half of the row');
+    test('the header offers the access entry only under the model authority; it opens the Sheet for this Page outside the page content, and Escape closes it', async ({
+      userAPage,
+    }) => {
       const path = uniquePath('header');
       const pageId = await createPageViaApi(userAPage.context(), { path, body: '# Header entry\n\nbody' });
       await openPage(userAPage, path);
+      if (authority === 'legacy') {
+        await expect(userAPage.getByRole('button', { name: ACCESS_ENTRY })).toHaveCount(0);
+        return;
+      }
 
       const summaryRequest = userAPage.waitForRequest((request) => request.url().startsWith(`${E2E_API_URL}/api/pages/${pageId}/access/summary`));
       await userAPage.getByRole('button', { name: ACCESS_ENTRY }).first().click();
       await summaryRequest;
       const sheet = userAPage.getByTestId('page-permission-sheet');
       await expect(sheet).toBeVisible();
-      await expect(sheet.getByText(LEGACY_NOTICE)).toBeVisible();
+      await expect(sheet.getByTestId('page-access-summary')).toBeVisible();
       // Application UI: portaled to the body, never inside the page content.
       expect(await sheet.evaluate((node, boundary) => node.closest(boundary) === null && node.parentElement?.closest('body') !== null, BOUNDARY)).toBe(true);
       expect(await userAPage.locator(`${BOUNDARY} [data-testid="page-permission-sheet"]`).count()).toBe(0);
@@ -103,17 +107,21 @@ test.describe('page access UI (RFC-0026 row 7)', () => {
       await expect(sheet).toHaveCount(0);
     });
 
-    test('the editor drawer carries the same panel for this Page, keeps the legacy selector, and a saved grant is read back', async ({ userAPage }) => {
+    test('the editor drawer keeps the legacy selector without an access panel, and a saved grant is read back', async ({ userAPage }) => {
       test.skip(authority !== 'legacy', 'the legacy half of the row');
       const path = uniquePath('drawer');
       const pageId = await createPageViaApi(userAPage.context(), { path, body: '# Drawer\n\nbody' });
       await userAPage.goto(`/_edit?page_id=${pageId}`);
-      const summaryRequest = userAPage.waitForRequest((request) => request.url().startsWith(`${E2E_API_URL}/api/pages/${pageId}/access/summary`));
+      const summaryReads: string[] = [];
+      userAPage.on('request', (request) => {
+        if (request.url().startsWith(`${E2E_API_URL}/api/pages/${pageId}/access/summary`)) summaryReads.push(request.url());
+      });
       await userAPage.getByRole('button', { name: PAGE_SETTINGS }).click();
-      await summaryRequest;
-      const drawer = userAPage.getByRole('dialog').filter({ has: userAPage.getByText(LEGACY_NOTICE) });
+      const drawer = userAPage.getByRole('dialog').filter({ has: userAPage.getByRole('combobox', { name: VISIBILITY }) });
       await expect(drawer).toBeVisible();
       await expect(drawer.getByText(POLICY_MANAGED)).toHaveCount(0);
+      await expect(drawer.getByTestId('page-permission-panel')).toHaveCount(0);
+      expect(summaryReads).toEqual([]);
 
       const select = drawer.getByRole('combobox', { name: VISIBILITY });
       await expect(select).toBeVisible();
@@ -160,7 +168,6 @@ test.describe('page access UI (RFC-0026 row 7)', () => {
       await userAPage.getByRole('button', { name: ACCESS_ENTRY }).first().click();
       const sheet = userAPage.getByTestId('page-permission-sheet');
       await expect(sheet.getByTestId('page-access-summary')).toBeVisible();
-      await expect(sheet.getByText(LEGACY_NOTICE)).toHaveCount(0);
       await sheet.getByRole('button', { name: CREATE_OWN }).click();
       await sheet.getByLabel(LINK_HOLDER_TOGGLE).check();
       await sheet.getByRole('combobox', { name: LINK_HOLDER_LEVEL }).selectOption('edit');
