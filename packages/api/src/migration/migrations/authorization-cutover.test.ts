@@ -329,6 +329,27 @@ describe('migration/authorization-cutover', () => {
       const head = await readCurrentPolicy(crowi, (await rowOf(overCap)).effectiveAccessPolicyId as Types.ObjectId);
       expect(head).not.toBeNull();
     });
+
+    it('blocks the backfill and the freeze on a non-public `/` by its id, and runs once the operator makes `/` public', async () => {
+      const top = await insert({ path: '/', grant: 4, creator: creator._id, grantedUsers: [creator._id] });
+      await expect(applyById(crowi, CUTOVER_IDS.backfill)).rejects.toMatchObject({
+        code: 'cutover-not-ready',
+        detail: { reason: 'backfill-incomplete', ids: expect.arrayContaining([`top-page-not-public:${hexOf(top)}`]) },
+      });
+      expect((await rowOf(top)).effectiveAccessPolicyId).toBeUndefined();
+
+      await pages().updateOne({ _id: top }, { $set: { grant: 1 } });
+      await applyById(crowi, CUTOVER_IDS.backfill);
+      await applyById(crowi, CUTOVER_IDS.compare);
+
+      // A `/` turned non-public behind the API while comparing: the freeze refuses on it.
+      await pages().updateOne({ _id: top }, { $set: { grant: 2 } });
+      await expect(applyById(crowi, CUTOVER_IDS.freeze)).rejects.toMatchObject({
+        code: 'cutover-not-ready',
+        detail: { reason: 'freeze-blocked', ids: expect.arrayContaining([`top-page-not-public:${hexOf(top)}`]) },
+      });
+      expect((await state()).mode).toBe('compare');
+    });
   });
 
   // Case: AC-26

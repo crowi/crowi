@@ -239,6 +239,9 @@ const LEGACY_GRANT_RESTRICTED = 2;
 const LEGACY_GRANT_SPECIFIED = 3;
 const LEGACY_GRANT_OWNER = 4;
 
+/** Whether a stored legacy grant is PUBLIC: an absent or zero grant reads as public, as the legacy model did. */
+export const isLegacyPublicGrant = (grant: unknown): boolean => grant === undefined || grant === null || grant === 0 || grant === LEGACY_GRANT_PUBLIC;
+
 export type LegacyAccessBlocker = 'unknown-grant' | 'malformed-id' | 'malformed-array' | 'creator-missing' | 'binding-limit';
 
 export type LegacyAccessTarget =
@@ -276,7 +279,7 @@ const idHexOf = (value: unknown): string | null => {
  */
 export function deriveLegacyAccessTarget(row: RawLegacyAcl, everyoneHex: string): LegacyAccessTarget {
   const grant = row.grant;
-  const isPublic = grant === undefined || grant === null || grant === 0 || grant === LEGACY_GRANT_PUBLIC;
+  const isPublic = isLegacyPublicGrant(grant);
   if (!isPublic && grant !== LEGACY_GRANT_RESTRICTED && grant !== LEGACY_GRANT_SPECIFIED && grant !== LEGACY_GRANT_OWNER) {
     return { kind: 'blocked', code: 'unknown-grant' };
   }

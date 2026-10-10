@@ -13,8 +13,8 @@ import { STATUS_DELETED } from 'src/models/page-visibility';
 import { readEveryoneRole } from 'src/models/role';
 import { findActiveUserIdsPrimary } from 'src/models/user';
 import { readUserAuthorizationState, scanUserAuthorizationStates, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
-import { readVerifiedBindings, resolveNearestAnchor } from './anchor-resolver';
-import { computeActionableManagers, deriveLegacyAccessTarget, type LegacyAccessTarget, type RawLegacyAcl } from './policy-bindings';
+import { isTopPagePath, readVerifiedBindings, resolveNearestAnchor } from './anchor-resolver';
+import { computeActionableManagers, deriveLegacyAccessTarget, isLegacyPublicGrant, type LegacyAccessTarget, type RawLegacyAcl } from './policy-bindings';
 import { inspectCutoverSearchConfiguration, matchesSearchReceipt } from './cutover-search';
 import { buildRecoveryReport } from './recovery-inventory';
 
@@ -31,7 +31,7 @@ export const MIGRATION_BATCH = 100;
 const SAMPLE_LIMIT = 20;
 const MAX_CLAIMS = 512;
 
-export type CutoverDifferenceKind = 'binding' | 'pointer' | 'claim' | 'relation' | 'topology' | 'malformed' | 'limit' | 'pending';
+export type CutoverDifferenceKind = 'binding' | 'pointer' | 'claim' | 'relation' | 'topology' | 'malformed' | 'limit' | 'pending' | 'top-page-not-public';
 
 export const CUTOVER_DIFFERENCE_KINDS: readonly CutoverDifferenceKind[] = [
   'binding',
@@ -42,6 +42,7 @@ export const CUTOVER_DIFFERENCE_KINDS: readonly CutoverDifferenceKind[] = [
   'malformed',
   'limit',
   'pending',
+  'top-page-not-public',
 ];
 
 export type CutoverReconciliation = {
@@ -55,7 +56,17 @@ export type CutoverReconciliation = {
 
 /** Collects differences: every one is counted, the first twenty (one per id and code) are kept as samples. */
 export class DifferenceCollector {
-  readonly counts: Record<CutoverDifferenceKind, number> = { binding: 0, pointer: 0, claim: 0, relation: 0, topology: 0, malformed: 0, limit: 0, pending: 0 };
+  readonly counts: Record<CutoverDifferenceKind, number> = {
+    binding: 0,
+    pointer: 0,
+    claim: 0,
+    relation: 0,
+    topology: 0,
+    malformed: 0,
+    limit: 0,
+    pending: 0,
+    'top-page-not-public': 0,
+  };
   readonly samples: { id: string; code: CutoverDifferenceKind }[] = [];
   private readonly seen = new Set<string>();
 
@@ -148,6 +159,9 @@ export function expectedAuthorizationPath(row: MigrationPageRow, cls: MigrationP
   const restored = path.replace(/^\/trash/, '') || '/';
   return restored.startsWith('/') ? restored : null;
 }
+
+/** Whether a migrated row is the top page `/`, which always points at the root policy. A trashed Page is never `/`. */
+export const isTopMigrationPage = (cls: MigrationPageClass, authorizationPath: string): boolean => cls !== 'trash' && isTopPagePath(authorizationPath);
 
 /** The `everyone` Role id the legacy PUBLIC grant maps to, or null when the bootstrap has not produced a usable one. */
 export async function readEveryoneHex(crowi: Crowi): Promise<string | null> {
@@ -373,6 +387,12 @@ async function checkPage(crowi: Crowi, state: ReconcileState, row: MigrationPage
     state.differences.add('malformed', id);
     return;
   }
+  // `/` follows the root policy whatever its bindings are, so only a public `/` can migrate without changing who reads it.
+  const top = isTopMigrationPage(cls, authorizationPath);
+  if (top && !isLegacyPublicGrant(row.grant)) {
+    state.differences.add('top-page-not-public', id);
+    return;
+  }
 
   const pointer = row.effectiveAccessPolicyId;
   const generation = row.accessGeneration;
@@ -394,12 +414,14 @@ async function checkPage(crowi: Crowi, state: ReconcileState, row: MigrationPage
     state.differences.add('malformed', id);
     return;
   }
-  if (digest !== target.digest) state.differences.add('binding', id);
+  if (!top && digest !== target.digest) state.differences.add('binding', id);
   state.target.update(JSON.stringify([id, hex(pointer), generation ?? null, hex(head._id), head.headRevision, head.authorizationEpoch, digest]));
 
-  // Topology: a live Page with its own page-scope policy points at it, any other live Page at the nearest anchor. A
+  // Topology: `/` points at the root, a live Page with its own page-scope policy at it, any other live Page at the nearest anchor. A
   // trashed Page or a stub keeps whatever equivalent policy it names (the binding check above covers it).
-  if (cls === 'live') {
+  if (top) {
+    if (head.scopeKey !== 'root') state.differences.add('topology', id);
+  } else if (cls === 'live') {
     const own = await readPolicySafe(crowi, () => readPolicyByScope(crowi, { kind: 'page', anchorPageId: row._id }));
     if (own === 'malformed') {
       state.differences.add('malformed', id);

@@ -172,7 +172,7 @@ export const authorizationCompare = define({
 // authorization-freeze
 // ---------------------------------------------------------------------------------------------
 
-/** Blockers a freeze refuses on: unreadable or oversized ACLs, unresolved work and Pages still waiting for a confirmation. */
+/** Blockers a freeze refuses on: unreadable or oversized ACLs, unresolved work, a non-public `/` and Pages still waiting for a confirmation. */
 async function freezeBlockers(crowi: Crowi): Promise<{ counts: Record<string, number>; ids: string[] }> {
   const result = await reconcileLegacyAccess(crowi);
   const counts: Record<string, number> = {
@@ -180,6 +180,7 @@ async function freezeBlockers(crowi: Crowi): Promise<{ counts: Record<string, nu
     limit: result.counts.limit,
     pending: result.counts.pending,
     relation: result.counts.relation,
+    'top-page-not-public': result.counts['top-page-not-public'],
   };
   const ids = result.samples.filter((sample) => sample.code in counts).map((sample) => `${sample.code}:${sample.id}`);
   let confirmations = 0;

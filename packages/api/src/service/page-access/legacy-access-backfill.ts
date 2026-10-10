@@ -23,6 +23,7 @@ import {
   expectedClaimsOf,
   forEachMigrationActor,
   forEachMigrationRow,
+  isTopMigrationPage,
   legacyTargetOf,
   type MigrationCursor,
   type MigrationPageClass,
@@ -37,6 +38,7 @@ import {
   computeActionableManagers,
   createSnapshot,
   type LegacyAccessTarget,
+  isLegacyPublicGrant,
   type SnapshotConfirmation,
   validateLegacyPageAccessBindings,
 } from './policy-bindings';
@@ -104,7 +106,9 @@ export async function writeMigratedPageAccess(
   return 'conflict';
 }
 
-type PageOutcome = { kind: 'done' } | { kind: 'difference'; code: 'binding' | 'pointer' | 'topology' | 'malformed' | 'limit' | 'pending' };
+type PageOutcome =
+  | { kind: 'done' }
+  | { kind: 'difference'; code: 'binding' | 'pointer' | 'topology' | 'malformed' | 'limit' | 'pending' | 'top-page-not-public' };
 
 const newRevision = (): LowercaseObjectIdHex => hex(new Types.ObjectId()) as LowercaseObjectIdHex;
 
@@ -170,6 +174,16 @@ async function migratePage(
   const authorizationPath = expectedAuthorizationPath(row, cls);
   if (authorizationPath === null) return { kind: 'difference', code: 'malformed' };
   if ((row.accessPolicyTransition ?? null) !== null || (row.historyTransition ?? null) !== null) return { kind: 'difference', code: 'pending' };
+
+  if (isTopMigrationPage(cls, authorizationPath)) {
+    // `/` never holds its own policy. Folding a non-public `/` into the root would widen who reads it, so the
+    // operator makes it public first.
+    if (!isLegacyPublicGrant(row.grant)) return { kind: 'difference', code: 'top-page-not-public' };
+    const root = await readPolicySafe(crowi, () => readPolicyByScope(crowi, { kind: 'root' }));
+    if (!root || root === 'malformed') return { kind: 'difference', code: 'malformed' };
+    const written = await writeMigratedPageAccess(crowi, { row, policyId: root._id, authorizationPath });
+    return written === 'conflict' ? { kind: 'difference', code: 'pointer' } : { kind: 'done' };
+  }
 
   let policyId: Types.ObjectId | null = null;
   const own = await readPolicySafe(crowi, () => readPolicyByScope(crowi, { kind: 'page', anchorPageId: row._id }));
@@ -308,6 +322,8 @@ export async function listBackfillConfirmations(
     if (classified.kind !== 'target') continue;
     const target = legacyTargetOf(row, everyoneHex);
     if (target.kind !== 'ok') continue;
+    // `/` never publishes a policy: a public one lands on the root, any other is a blocker, not a confirmation.
+    if (typeof row.path === 'string' && isTopMigrationPage(classified.class, row.path)) continue;
     const own = await readPolicySafe(crowi, () => readPolicyByScope(crowi, { kind: 'page', anchorPageId: row._id }));
     if (own === 'malformed') continue;
     const ownDigest = own ? await verifiedHeadDigest(crowi, own) : null;

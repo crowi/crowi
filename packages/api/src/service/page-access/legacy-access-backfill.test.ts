@@ -240,6 +240,42 @@ describe('legacy access backfill', () => {
     });
   });
 
+  // The top page `/` never holds its own policy.
+  describe('the top page `/`', () => {
+    it('points a public `/` at the root without a policy of its own and reconciles clean', async () => {
+      const owner = await makeUser(crowi);
+      const top = await insert({ path: '/', grant: 1, creator: owner._id });
+      const child = await insert({ path: '/top-child', grant: 1, creator: owner._id });
+      const root = await readPolicyByScope(crowi, { kind: 'root' });
+
+      const result = await runLegacyAccessBackfill(crowi);
+      expect(String((await rowOf(top)).effectiveAccessPolicyId)).toBe(String(root?._id));
+      expect(String((await rowOf(child)).effectiveAccessPolicyId)).toBe(String(root?._id));
+      expect(await readPolicyByScope(crowi, { kind: 'page', anchorPageId: top })).toBeNull();
+      expect(result.counts['top-page-not-public']).toBe(0);
+      expect(isReconciliationClean(result)).toBe(true);
+    });
+
+    it('blocks a non-public `/` with top-page-not-public and its id, publishes nothing for it, and migrates once the operator makes it public', async () => {
+      const owner = await makeUser(crowi);
+      for (const grant of [2, 3, 4]) {
+        await resetWorld();
+        const top = await insert({ path: '/', grant, creator: owner._id, grantedUsers: [owner._id] });
+        const result = await runLegacyAccessBackfill(crowi);
+        expect(result.counts['top-page-not-public']).toBe(1);
+        expect(result.samples).toContainEqual({ id: hexOf(top), code: 'top-page-not-public' });
+        expect((await rowOf(top)).effectiveAccessPolicyId).toBeUndefined();
+        expect(await readPolicyByScope(crowi, { kind: 'page', anchorPageId: top })).toBeNull();
+        expect((await listBackfillConfirmations(crowi, { cursor: null, simulatedAnchors: new Map() })).items).toEqual([]);
+
+        await pages().updateOne({ _id: top }, { $set: { grant: 1 } });
+        const after = await runLegacyAccessBackfill(crowi);
+        expect(String((await rowOf(top)).effectiveAccessPolicyId)).toBe(String(await rootId()));
+        expect(isReconciliationClean(after)).toBe(true);
+      }
+    });
+  });
+
   // Case: AC-6 — trashed Pages and redirect stubs.
   describe('stored stub ACLを使用、stubをanchorにしない、後続move/repoint除外、trash元path、保持policyあり/なし、復元不能', () => {
     it('migrates a stub by its own ACL without making it an anchor, a trashed Page under its restore path, and refuses a trash path that cannot be restored', async () => {
