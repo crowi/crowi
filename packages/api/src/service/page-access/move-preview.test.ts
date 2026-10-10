@@ -491,7 +491,7 @@ describe('move preview (M) — the top page follows the wiki-wide default', () =
     await armOn('model');
     const anchor = await anchorAt(`/mp-top-${randomTag()}/a`);
     const refused = await plan(request(anchor, '/'));
-    expect(refused).toMatchObject({ ok: false, refusal: { status: 400, body: { error: { code: 'PAGE_INVALID_NAME' } } } });
+    expect(refused).toMatchObject({ ok: false, refusal: { status: 409, code: 'ROOT_PAGE_FOLLOWS_DEFAULT' } });
   });
 
   it('refuses keeping the original grants as an own policy on `/`, and lets the same move adopt the default', async () => {
@@ -501,7 +501,7 @@ describe('move preview (M) — the top page follows the wiki-wide default', () =
     const parentPolicy = (await collectionOf('pages').findOne({ _id: parent }))?.effectiveAccessPolicyId as Types.ObjectId;
     const child = await readyPage(`/mp-top-${tag}/scope/child`, alice, { head: await readCurrentPolicy(crowi, parentPolicy) });
     const kept = await plan(request(child._id, '/', 'keep-original'));
-    expect(kept).toMatchObject({ ok: false, refusal: { status: 400, body: { error: { code: 'PAGE_INVALID_NAME' } } } });
+    expect(kept).toMatchObject({ ok: false, refusal: { status: 409, code: 'ROOT_PAGE_FOLLOWS_DEFAULT' } });
     const adopted = await plan(request(child._id, '/', 'adopt-destination'));
     expect(adopted).toMatchObject({ ok: true, plan: { publish: null } });
   });
@@ -510,7 +510,7 @@ describe('move preview (M) — the top page follows the wiki-wide default', () =
     await armOn('model');
     const trashed = await anchorAt('/trash/', 'deleted');
     const refused = await plan({ ...request(trashed, ''), command: 'restore', newPath: null });
-    expect(refused).toMatchObject({ ok: false, refusal: { status: 400, body: { error: { code: 'PAGE_REVERT_FAILED' } } } });
+    expect(refused).toMatchObject({ ok: false, refusal: { status: 409, code: 'ROOT_PAGE_FOLLOWS_DEFAULT' } });
   });
 
   describe.each(['legacy', 'model'] as const)('a Page whose legacy grant is not public, under %s authority', (authority) => {

@@ -135,7 +135,7 @@ export type HierarchyRefusal =
   | { status: 404 }
   | { status: 403 }
   | { status: 400; body: { error: { code: string; message: string; conflicts?: { path: string; reasons: string[] }[] } } }
-  | { status: 409; code: 'AUTHORIZATION_OPERATION_IN_PROGRESS' | 'POLICY_UNUSABLE' | 'PAGE_TRANSITION_IN_PROGRESS' };
+  | { status: 409; code: 'AUTHORIZATION_OPERATION_IN_PROGRESS' | 'POLICY_UNUSABLE' | 'PAGE_TRANSITION_IN_PROGRESS' | 'ROOT_PAGE_FOLLOWS_DEFAULT' };
 
 export type MovePlanResult = { ok: true; plan: MovePlan } | { ok: false; refusal: HierarchyRefusal };
 
@@ -861,11 +861,7 @@ async function buildModelPlan(
     if (!isTopPagePath(page.toPath)) continue;
     const keepsOwn = page.anchor && (rule.movedTarget ?? page.pointer) === page.pointer;
     const getsOwn = publish !== null && root !== null && page.pageId.equals(root.page._id);
-    if (keepsOwn || getsOwn) {
-      return command === 'restore'
-        ? badRequest('PAGE_REVERT_FAILED', 'The top page follows the wiki-wide default and cannot be restored with its own page permissions.')
-        : badRequest('PAGE_INVALID_NAME', 'The top page follows the wiki-wide default and cannot keep its own page permissions.');
-    }
+    if (keepsOwn || getsOwn) return refuse({ status: 409, code: 'ROOT_PAGE_FOLLOWS_DEFAULT' });
   }
   if (rule.remainderFrom && root) {
     const ids = await scanPointerMembers(crowi, {

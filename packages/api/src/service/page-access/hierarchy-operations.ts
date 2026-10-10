@@ -325,11 +325,16 @@ function refusalCode(refusal: HierarchyRefusal): string {
     case 400:
       return 'page-transition-in-progress';
     case 409:
-      return refusal.code === 'POLICY_UNUSABLE'
-        ? 'policy-unusable'
-        : refusal.code === 'AUTHORIZATION_OPERATION_IN_PROGRESS'
-          ? 'busy'
-          : 'page-transition-in-progress';
+      switch (refusal.code) {
+        case 'POLICY_UNUSABLE':
+          return 'policy-unusable';
+        case 'AUTHORIZATION_OPERATION_IN_PROGRESS':
+          return 'busy';
+        case 'ROOT_PAGE_FOLLOWS_DEFAULT':
+          return 'root-page-follows-default';
+        case 'PAGE_TRANSITION_IN_PROGRESS':
+          return 'page-transition-in-progress';
+      }
   }
 }
 

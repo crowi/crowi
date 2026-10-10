@@ -76,6 +76,8 @@ export function answerFailure(code: string, details: { digest?: string; reason?:
       return { status: 409, body: hierarchyConflictBody('POLICY_UNUSABLE') };
     case 'policy-in-use':
       return { status: 409, body: hierarchyConflictBody('POLICY_IN_USE') };
+    case 'root-page-follows-default':
+      return { status: 409, body: hierarchyConflictBody('ROOT_PAGE_FOLLOWS_DEFAULT') };
     case 'busy':
       return { status: 409, body: hierarchyConflictBody('AUTHORIZATION_OPERATION_IN_PROGRESS') };
     case 'destructive-confirmation-required':
