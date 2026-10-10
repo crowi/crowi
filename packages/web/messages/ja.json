@@ -47,6 +47,7 @@
   "admin.access.reason_no_actionable_manager": "この変更を保存すると、ページの権限を管理できる人がいなくなります。",
   "admin.access.reason_predecessor_unreadable": "今の設定を読み取れないため、この変更で問題が起きないかを確かめられません。",
   "admin.access.reason_root_everyone_lowered": "全員 (ログインしているすべてのユーザー) の権限が下がります。",
+  "admin.access.everyone_required": "既定の権限から全員は外せません。読み込み直してから保存してください。",
   "admin.access.recovery_heading": "対応が必要な権限データ",
   "admin.access.recovery_lead": "管理者の対応が必要な権限データを表示します。通常の運用では何も表示されません。",
   "admin.access.recovery_note": "修復は保守用 CLI からのみ行います。すべての API サーバーとワーカーを停止し、データベースをバックアップしてから、crowi-admin access-repair preview と apply --maintenance --confirm-quiesced を実行します。各行には、識別子と行える対処を載せています。再起動後に残った通知は、この画面から再試行できます。",

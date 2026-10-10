@@ -89,13 +89,15 @@ function RootPolicySection() {
   const current: RootPolicy | undefined = root.data;
   // An unedited form shows the current root and publishes over its revision; an edit keeps the revision it started
   // from, so a change another administrator published meanwhile is refused as stale instead of being overwritten.
-  const rows: BindingRow[] = draft?.rows ?? (current?.health === 'healthy' ? current.bindings.map((b) => ({ ...b })) : []);
+  const rows: BindingRow[] = draft?.rows ?? (current ? withEveryoneFirst(current.health === 'healthy' ? current.bindings : [], current.everyoneRoleId) : []);
   const baseRevision: string | null = draft ? draft.baseRevision : (current?.headRevision ?? null);
   const storedUserIds = useMemo(
     () => (current?.health === 'healthy' ? current.bindings.filter((b) => b.principalType === 'user').map((b) => b.principalId) : []),
     [current],
   );
   const knownUsers = useKnownUsers(adminUserSource, storedUserIds);
+  const everyoneRequired =
+    runner.outcome?.kind === 'failed' && (runner.outcome.details?.bindingErrors ?? []).some((error) => error.code === 'everyone-required');
   const listedUserIds = new Set(rows.filter((row) => row.principalType === 'user').map((row) => row.principalId));
   const edit = (next: BindingRow[]) => setDraft({ rows: next, baseRevision });
 
@@ -169,56 +171,68 @@ function RootPolicySection() {
           </Alert>
         )}
 
+        {everyoneRequired && (
+          <Alert variant="destructive">
+            <AlertDescription>{m['admin.access.everyone_required']()}</AlertDescription>
+          </Alert>
+        )}
+
         {current && (
           <form onSubmit={save} className="space-y-3">
-            {rows.map((row, index) => (
-              <div key={`${index}-${row.principalType}`} className="grid gap-2 sm:grid-cols-[10rem_1fr_9rem_auto]" data-testid="root-policy-row">
-                <Select value={row.principalType} onValueChange={(value) => changeType(index, value)}>
-                  <SelectTrigger className="w-full" aria-label={m['admin.access.principal_type']()}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PRINCIPAL_TYPES.map((type) => (
-                      <SelectItem key={type} value={type}>
-                        {principalTypeLabel(type)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {row.principalType === 'role' ? (
-                  <RolePicker value={row.principalId} roleNames={roleNames} onChange={(principalId) => update(index, { principalId })} />
-                ) : row.principalType === 'user' ? (
-                  <UserPicker
-                    source={adminUserSource}
-                    value={row.principalId}
-                    resolve={knownUsers.resolve}
-                    takenIds={listedUserIds}
-                    ariaLabel={m['user_picker.search_label']()}
-                    onChange={(user) => {
-                      if (user) knownUsers.remember(user);
-                      update(index, { principalId: user?._id ?? '' });
-                    }}
-                  />
-                ) : (
-                  <span className="text-muted-foreground self-center text-sm">{principalTypeLabel(row.principalType)}</span>
-                )}
-                <Select value={row.level} onValueChange={(level) => update(index, { level })}>
-                  <SelectTrigger className="w-full" aria-label={m['admin.access.level']()}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {withCurrent(levelsFor(row.principalType), row.level).map((level) => (
-                      <SelectItem key={level} value={level}>
-                        {levelLabel(level)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Button type="button" variant="outline" onClick={() => edit(rows.filter((_, i) => i !== index))}>
-                  {m['common.delete']()}
-                </Button>
-              </div>
-            ))}
+            {rows.map((row, index) =>
+              index === 0 ? (
+                <div key="everyone" className="grid gap-2 sm:grid-cols-[10rem_1fr_9rem_auto]" data-testid="root-policy-row">
+                  <FixedCell>{principalTypeLabel('role')}</FixedCell>
+                  <FixedCell>{m['edit.page_access.principal_everyone']()}</FixedCell>
+                  <LevelSelect levels={levelsFor('role')} value={row.level} onChange={(level) => update(index, { level })} />
+                  {/* Holds the delete column's width so every row lines up. */}
+                  <Button type="button" variant="outline" className="invisible" aria-hidden tabIndex={-1} disabled>
+                    {m['common.delete']()}
+                  </Button>
+                </div>
+              ) : (
+                <div key={`${index}-${row.principalType}`} className="grid gap-2 sm:grid-cols-[10rem_1fr_9rem_auto]" data-testid="root-policy-row">
+                  <Select value={row.principalType} onValueChange={(value) => changeType(index, value)}>
+                    <SelectTrigger className="w-full" aria-label={m['admin.access.principal_type']()}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {PRINCIPAL_TYPES.map((type) => (
+                        <SelectItem key={type} value={type}>
+                          {principalTypeLabel(type)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {row.principalType === 'role' ? (
+                    <RolePicker
+                      value={row.principalId}
+                      roleNames={roleNames}
+                      exclude={current?.everyoneRoleId}
+                      onChange={(principalId) => update(index, { principalId })}
+                    />
+                  ) : row.principalType === 'user' ? (
+                    <UserPicker
+                      source={adminUserSource}
+                      value={row.principalId}
+                      resolve={knownUsers.resolve}
+                      takenIds={listedUserIds}
+                      ariaLabel={m['user_picker.search_label']()}
+                      onChange={(user) => {
+                        if (user) knownUsers.remember(user);
+                        update(index, { principalId: user?._id ?? '' });
+                      }}
+                    />
+                  ) : (
+                    <span className="text-muted-foreground self-center text-sm">{principalTypeLabel(row.principalType)}</span>
+                  )}
+                  <LevelSelect levels={levelsFor(row.principalType)} value={row.level} onChange={(level) => update(index, { level })} />
+                  <Button type="button" variant="outline" onClick={() => edit(rows.filter((_, i) => i !== index))}>
+                    {m['common.delete']()}
+                  </Button>
+                </div>
+              ),
+            )}
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" onClick={() => edit([...rows, { principalType: 'role', principalId: '', level: 'read' }])}>
                 {m['admin.access.add_binding']()}
@@ -235,7 +249,7 @@ function RootPolicySection() {
                   {m['admin.access.discard_draft']()}
                 </Button>
               )}
-              <Button type="submit" disabled={runner.isPending || rows.length === 0}>
+              <Button type="submit" disabled={runner.isPending}>
                 {m['admin.access.save_root']()}
               </Button>
             </div>
@@ -261,12 +275,59 @@ function RootPolicySection() {
   );
 }
 
+/**
+ * The rows of the root, with everyone first. The root always binds everyone; one missing from what is stored is shown
+ * at read, so saving puts it back.
+ */
+const withEveryoneFirst = (bindings: readonly BindingRow[], everyoneRoleId: string): BindingRow[] => {
+  const isEveryone = (b: BindingRow) => b.principalType === 'role' && b.principalId === everyoneRoleId;
+  const everyone = bindings.find(isEveryone) ?? { principalType: 'role', principalId: everyoneRoleId, level: 'read' };
+  return [{ ...everyone }, ...bindings.filter((b) => !isEveryone(b)).map((b) => ({ ...b }))];
+};
+
+/** A cell of the fixed everyone row, as tall as the controls of the editable rows. */
+function FixedCell({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="border-input bg-muted/40 flex h-9 items-center rounded-md border px-3 text-sm" data-testid="root-policy-fixed-cell">
+      {children}
+    </span>
+  );
+}
+
+function LevelSelect({ levels, value, onChange }: { levels: readonly string[]; value: string; onChange: (level: string) => void }) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger className="w-full" aria-label={m['admin.access.level']()}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {withCurrent(levels, value).map((level) => (
+          <SelectItem key={level} value={level}>
+            {levelLabel(level)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 /** The offered choices, plus the stored value when it is not one of them, so opening a row never silently changes it. */
 const withCurrent = (choices: readonly string[], current: string): readonly string[] =>
   current === '' || choices.includes(current) ? choices : [...choices, current];
 
 /** A Role chosen by name. An id the list does not hold (not loaded, failed, or deleted) stays selectable under its id. */
-function RolePicker({ value, roleNames, onChange }: { value: string; roleNames: ReturnType<typeof useRoleNames>; onChange: (roleId: string) => void }) {
+function RolePicker({
+  value,
+  roleNames,
+  exclude,
+  onChange,
+}: {
+  value: string;
+  roleNames: ReturnType<typeof useRoleNames>;
+  /** A Role that has its own fixed row and so cannot be picked again. */
+  exclude?: string;
+  onChange: (roleId: string) => void;
+}) {
   const unlisted = value !== '' && roleNames.nameOf(value) === null;
   return (
     <Select value={value} onValueChange={onChange}>
@@ -274,11 +335,13 @@ function RolePicker({ value, roleNames, onChange }: { value: string; roleNames: 
         <SelectValue placeholder={m['admin.access.role_placeholder']()} />
       </SelectTrigger>
       <SelectContent>
-        {roleNames.roles.map((role) => (
-          <SelectItem key={role.id} value={role.id}>
-            {roleNames.nameOf(role.id)}
-          </SelectItem>
-        ))}
+        {roleNames.roles
+          .filter((role) => role.id !== exclude)
+          .map((role) => (
+            <SelectItem key={role.id} value={role.id}>
+              {roleNames.nameOf(role.id)}
+            </SelectItem>
+          ))}
         {unlisted && <SelectItem value={value}>{m['admin.access.role_unlisted']({ id: value })}</SelectItem>}
       </SelectContent>
     </Select>
