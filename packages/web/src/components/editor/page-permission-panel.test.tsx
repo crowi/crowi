@@ -581,16 +581,17 @@ describe('ユーザーの binding は名前で示し、メンバー一覧で名�
 
     // Editing keeps the unknown user's row, by id, and lets it be removed or chosen again.
     fireEvent.click(button(m['edit.page_access.edit_own']()));
+    // (row 0 is the fixed everyone row)
     const rows = screen.getAllByTestId('page-access-row');
-    expect(rows[0]).toHaveTextContent(m['user_picker.unknown_user']({ id: id('1') }));
-    expect(within(rows[1]).getByText('Ken')).toBeTruthy();
+    expect(rows[1]).toHaveTextContent(m['user_picker.unknown_user']({ id: id('1') }));
+    expect(within(rows[2]).getByText('Ken')).toBeTruthy();
     // A user already in the policy is marked in the results and cannot be added twice.
-    fireEvent.click(within(rows[0]).getByRole('button', { name: m['user_picker.change']() }));
-    fireEvent.change(within(rows[0]).getByLabelText(m['user_picker.search_label']()), { target: { value: 'k' } });
+    fireEvent.click(within(rows[1]).getByRole('button', { name: m['user_picker.change']() }));
+    fireEvent.change(within(rows[1]).getByLabelText(m['user_picker.search_label']()), { target: { value: 'k' } });
     const results = await screen.findByRole('list', { name: m['user_picker.results']() });
     expect(within(results).getByRole('button', { name: /Ken/ })).toBeDisabled();
-    fireEvent.click(within(rows[0]).getByRole('button', { name: m['edit.page_access.remove_row']() }));
-    expect(screen.getAllByTestId('page-access-row')).toHaveLength(1);
+    fireEvent.click(within(rows[1]).getByRole('button', { name: m['edit.page_access.remove_row']() }));
+    expect(screen.getAllByTestId('page-access-row')).toHaveLength(2);
   });
 });
 
@@ -650,5 +651,81 @@ describe('the top page follows the wiki-wide default and holds no policy of its 
     fireEvent.click(button(m['edit.page_access.save']()));
     await waitFor(() => expect(screen.getByText(m['edit.page_access.root_refused']())).toBeTruthy());
     expect(screen.queryByRole('button', { name: m['edit.page_access.save']() })).toBeNull();
+  });
+});
+
+describe('everyone is the fixed first row of a page policy; none means the policy leaves everyone out', () => {
+  const explicitWith = (bindings: unknown[]) => {
+    api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
+    api.policy.mockImplementation(() => respond(200, explicitPolicy({ bindings })));
+  };
+  const rows = () => screen.getAllByTestId('page-access-row');
+  const levelOf = (row: HTMLElement) => within(row).getByLabelText(m['edit.page_access.level']()) as HTMLSelectElement;
+
+  it('pins everyone first with no remove button and levels none to manage, and leaves the other rows as they were', async () => {
+    explicitWith([
+      { principalType: 'user', principalId: id('2'), level: 'read' },
+      { principalType: 'role', principalId: EVERYONE, level: 'comment' },
+    ]);
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
+    const [fixed, other] = rows();
+    expect(fixed).toHaveTextContent(m['edit.page_access.principal_everyone']());
+    expect((within(fixed).getByLabelText(m['edit.page_access.principal_type']()) as HTMLSelectElement).disabled).toBe(true);
+    expect(within(fixed).queryByRole('button', { name: m['edit.page_access.remove_row']() })).toBeNull();
+    expect([...levelOf(fixed).options].map((o) => o.value)).toEqual(['none', 'read', 'comment', 'edit', 'manage']);
+    expect(levelOf(fixed).value).toBe('comment');
+    expect(within(other).getByRole('button', { name: m['edit.page_access.remove_row']() })).toBeTruthy();
+    expect(levelOf(other).value).toBe('read');
+
+    fireEvent.change(levelOf(fixed), { target: { value: 'edit' } });
+    api.put.mockImplementation(() => respond(200, SUCCESS));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(callArg(api.put, 0).json.bindings).toEqual([
+      { principalType: 'role', principalId: EVERYONE, level: 'edit' },
+      { principalType: 'user', principalId: id('2'), level: 'read' },
+    ]);
+  });
+
+  it('shows a policy without everyone as everyone: none, and saves none by leaving everyone out', async () => {
+    explicitWith([{ principalType: 'user', principalId: id('2'), level: 'manage' }]);
+    renderPanel();
+    await ready();
+    const list = await screen.findByTestId('page-access-bindings');
+    expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent(`${m['edit.page_access.principal_everyone']()}${levelLabel('none')}`);
+    fireEvent.click(button(m['edit.page_access.edit_own']()));
+    expect(levelOf(rows()[0]).value).toBe('none');
+
+    // Bindings are indexed as sent: with everyone left out, index 1 is the role row (row 2 on screen).
+    fireEvent.click(button(m['edit.page_access.add_role']()));
+    fireEvent.change(screen.getByLabelText(m['edit.page_access.principal_id']()), { target: { value: id('3') } });
+    api.put.mockImplementationOnce(() =>
+      respond(400, { error: { code: 'VALIDATION_ERROR', message: 'x', details: { bindingErrors: [{ index: 1, code: 'inactive-principal' }] } } }),
+    );
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(callArg(api.put, 0).json.bindings).toEqual([
+      { principalType: 'user', principalId: id('2'), level: 'manage' },
+      { principalType: 'role', principalId: id('3'), level: 'read' },
+    ]);
+    const error = m['edit.page_access.binding_error']({ code: 'inactive-principal' });
+    expect(within(rows()[2]).getByText(error)).toBeTruthy();
+    expect(within(rows()[1]).queryByText(error)).toBeNull();
+  });
+
+  it('keeps an empty policy from being saved, with a note, until a row grants something', async () => {
+    explicitWith([{ principalType: 'user', principalId: id('2'), level: 'manage' }]);
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
+    fireEvent.click(within(rows()[1]).getByRole('button', { name: m['edit.page_access.remove_row']() }));
+    expect((button(m['edit.page_access.save']()) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(m['edit.page_access.empty_policy_note']())).toBeTruthy();
+
+    fireEvent.change(levelOf(rows()[0]), { target: { value: 'read' } });
+    expect((button(m['edit.page_access.save']()) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText(m['edit.page_access.empty_policy_note']())).toBeNull();
   });
 });

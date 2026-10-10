@@ -757,6 +757,7 @@
   "edit.page_access.save": "Save",
   "edit.page_access.discard": "Discard changes",
   "edit.page_access.binding_error": "This row was not accepted ({code})",
+  "edit.page_access.empty_policy_note": "To set everyone to none, add at least one role or user.",
   "edit.page_access.saved": "Saved.",
   "edit.page_access.stale": "These settings were changed elsewhere. Load the latest settings, review them, then edit again.",
   "edit.page_access.reload": "Load the latest settings",

@@ -757,6 +757,7 @@
   "edit.page_access.save": "保存",
   "edit.page_access.discard": "編集を破棄",
   "edit.page_access.binding_error": "この行は受け付けられません ({code})",
+  "edit.page_access.empty_policy_note": "全員を「なし」にするときは、ロールかユーザーを1つ以上追加してください。",
   "edit.page_access.saved": "保存しました。",
   "edit.page_access.stale": "設定が他の操作で変更されました。最新の内容を読み込んで見直してから、もう一度編集してください。",
   "edit.page_access.reload": "最新の内容を読み込む",

@@ -55,13 +55,28 @@ const inheritedFromText = (from: PageAccessInheritedFrom | null): string | null 
   return from.path === null ? m['edit.page_access.inherited_from_hidden']() : m['edit.page_access.inherited_from_page']({ path: from.path });
 };
 
-const copyRows = (bindings: readonly PageAccessBinding[]): Row[] =>
-  bindings.map((b) => ({ principalType: b.principalType, principalId: b.principalId, level: b.level }));
+/**
+ * The bindings with everyone first. A policy that leaves everyone out shows it at `none`: a Role at `none` takes no
+ * part in a policy, which is how the API stores it (it refuses a Role binding at `none`).
+ */
+const withEveryoneFirst = <T extends Row>(bindings: readonly T[], everyoneRoleId: string, missing: T): T[] => {
+  const isEveryone = (b: T) => b.principalType === 'role' && b.principalId === everyoneRoleId;
+  return [bindings.find(isEveryone) ?? missing, ...bindings.filter((b) => !isEveryone(b))].map((b) => ({ ...b }));
+};
+const everyoneAtNone = (everyoneRoleId: string): PageAccessBinding => ({ principalType: 'role', principalId: everyoneRoleId, level: 'none' });
 
-const requestOf = (draft: Draft): PageAccessRequest =>
-  draft.kind === 'install'
-    ? { method: 'put', body: { expectedRevision: null, expectedInheritedSource: { ...draft.source }, bindings: draft.rows.map((row) => ({ ...row })) } }
-    : { method: 'put', body: { expectedRevision: draft.expectedRevision, bindings: draft.rows.map((row) => ({ ...row })) } };
+/** The everyone row may be `none`; only a user row can be sent at `none`. */
+const EVERYONE_LEVELS = ['none', ...levelsFor('role')] as const;
+
+/** Whether a row is sent: everyone at `none` is the policy leaving everyone out. */
+const isSent = (row: Row): boolean => !(row.principalType === 'role' && row.level === 'none');
+
+const requestOf = (draft: Draft): PageAccessRequest => {
+  const bindings = draft.rows.filter(isSent).map((row) => ({ ...row }));
+  return draft.kind === 'install'
+    ? { method: 'put', body: { expectedRevision: null, expectedInheritedSource: { ...draft.source }, bindings } }
+    : { method: 'put', body: { expectedRevision: draft.expectedRevision, bindings } };
+};
 
 const removalRequestOf = (removal: Removal): PageAccessRequest => ({
   method: 'delete',
@@ -408,7 +423,11 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
                 size="sm"
                 disabled={locked}
                 onClick={() =>
-                  onDraft({ kind: 'install', rows: copyRows(policy.bindings), source: { policyId: policy.policyId, headRevision: policy.headRevision } })
+                  onDraft({
+                    kind: 'install',
+                    rows: withEveryoneFirst<Row>(policy.bindings, everyoneRoleId, everyoneAtNone(everyoneRoleId)),
+                    source: { policyId: policy.policyId, headRevision: policy.headRevision },
+                  })
                 }
               >
                 {m['edit.page_access.create_own']()}
@@ -421,7 +440,12 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
                 size="sm"
                 disabled={locked || policy.expectedRevision === null}
                 onClick={() =>
-                  policy.expectedRevision && onDraft({ kind: 'replace', rows: copyRows(policy.bindings), expectedRevision: policy.expectedRevision })
+                  policy.expectedRevision &&
+                  onDraft({
+                    kind: 'replace',
+                    rows: withEveryoneFirst<Row>(policy.bindings, everyoneRoleId, everyoneAtNone(everyoneRoleId)),
+                    expectedRevision: policy.expectedRevision,
+                  })
                 }
               >
                 {m['edit.page_access.edit_own']()}
@@ -453,7 +477,10 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
   const setRows = (next: Row[]) => onDraft({ ...draft, rows: next });
   const update = (index: number, patch: Partial<Row>) => setRows(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
   const linkIndex = rows.findIndex((row) => row.principalType === 'linkClaimant');
-  const errorFor = (index: number) => bindingErrors.find((error) => error.index === index);
+  // The API indexes its errors by the bindings sent, which skip an everyone row at `none`.
+  const sentIndexOf = (index: number) => rows.slice(0, index).filter(isSent).length;
+  const errorFor = (index: number) => (index >= 0 && isSent(rows[index]) ? bindingErrors.find((error) => error.index === sentIndexOf(index)) : undefined);
+  const empty = !rows.some(isSent);
   const linkError = errorFor(linkIndex);
   const listedUserIds = new Set(rows.filter((row) => row.principalType === 'user').map((row) => row.principalId));
 
@@ -467,8 +494,8 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
     >
       {rows.map((row, index) => {
         if (row.principalType === 'linkClaimant') return null;
-        const isEveryone = row.principalType === 'role' && row.principalId === everyoneRoleId;
-        const levels = levelsFor(row.principalType);
+        const isEveryone = index === 0;
+        const levels = isEveryone ? EVERYONE_LEVELS : levelsFor(row.principalType);
         const error = errorFor(index);
         return (
           <div key={`${index}-${row.principalType}`} className="space-y-1" data-testid="page-access-row">
@@ -518,9 +545,16 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
                   </option>
                 ))}
               </select>
-              <Button type="button" variant="outline" size="sm" onClick={() => setRows(rows.filter((_, i) => i !== index))}>
-                {m['edit.page_access.remove_row']()}
-              </Button>
+              {isEveryone ? (
+                // Holds the remove column's width so every row lines up.
+                <Button type="button" variant="outline" size="sm" className="invisible" aria-hidden tabIndex={-1} disabled>
+                  {m['edit.page_access.remove_row']()}
+                </Button>
+              ) : (
+                <Button type="button" variant="outline" size="sm" onClick={() => setRows(rows.filter((_, i) => i !== index))}>
+                  {m['edit.page_access.remove_row']()}
+                </Button>
+              )}
             </div>
             {error && <p className="text-destructive text-xs">{m['edit.page_access.binding_error']({ code: error.code })}</p>}
           </div>
@@ -571,10 +605,11 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
         <Button type="button" variant="outline" size="sm" onClick={() => onDraft(null)}>
           {m['edit.page_access.discard']()}
         </Button>
-        <Button type="submit" size="sm" disabled={locked}>
+        <Button type="submit" size="sm" disabled={locked || empty}>
           {m['edit.page_access.save']()}
         </Button>
       </div>
+      {empty && <p className="text-muted-foreground text-xs">{m['edit.page_access.empty_policy_note']()}</p>}
     </form>
   );
 }
@@ -585,12 +620,12 @@ function BindingList({
   resolveUser,
 }: {
   bindings: readonly PageAccessBinding[];
-  everyoneRoleId: string | null;
+  everyoneRoleId: string;
   resolveUser: (id: string) => ResolvedUser;
 }) {
   return (
     <ul className="divide-y rounded-md border text-sm" data-testid="page-access-bindings">
-      {bindings.map((binding) => (
+      {withEveryoneFirst(bindings, everyoneRoleId, everyoneAtNone(everyoneRoleId)).map((binding) => (
         <li key={`${binding.principalType}:${binding.principalId}`} className="flex justify-between gap-2 px-3 py-1.5">
           <span className="truncate">
             {binding.principalType === 'user'
