@@ -827,7 +827,7 @@ describe('the coordinator refuses an install anchored at `/`', () => {
     const other = await pageUnder(root, { path: '/coordinator-other', creator: alice._id });
     const policyId = newId();
     const policyRevision = hexOf(newId());
-    // The intent the page policy command built for an install before it refused `/`.
+    // An install intent for `/` written by a caller other than the page policy command.
     const begun = await operationsModule.beginAuthorizationOperation(crowi, {
       kind: 'page-transition',
       actorKey: hexOf(alice._id),
