@@ -1550,6 +1550,64 @@ describe('Routes /api/pages/rename (Hono renamePage)', () => {
       expect(await Page.findOne({ path: `${rootTo}/child` })).toBeNull();
     });
   });
+
+  describe('onto the top page `/`', () => {
+    const TOP_PAGE_PUBLIC_ONLY = { code: 'TOP_PAGE_GRANT_PUBLIC_ONLY', message: 'The top page is always public.' };
+    const historyOperationsOf = (pageId: string) => Page.db.collection('pagehistoryoperations').countDocuments({ page: new Types.ObjectId(pageId) });
+
+    beforeEach(async () => {
+      await Page.deleteMany({ path: '/' });
+    });
+    afterEach(async () => {
+      await Page.deleteMany({ path: '/' });
+    });
+
+    it('refuses a page that is not public, alone or with its subtree, as its preview does, and writes nothing', async () => {
+      const headers = authHeaders(accessToken);
+      const rootFrom = `${PATH_PREFIX}top-owned`;
+      const rootRes = await request(app).post('/api/pages').set(headers).send({ path: rootFrom, body: '# owned', grant: 4 });
+      expect(rootRes.body.page.grant).toBe(4);
+      const rootId = rootRes.body.page._id;
+      await request(app)
+        .post('/api/pages')
+        .set(headers)
+        .send({ path: `${rootFrom}/child`, body: '# child' });
+
+      for (const include_descendants of [false, true]) {
+        const preview = await request(app).post('/api/pages/move-preview').set(headers).send({ page_id: rootId, new_path: '/', include_descendants });
+        expect(preview.status).toBe(400);
+        expect(preview.body.error).toEqual(TOP_PAGE_PUBLIC_ONLY);
+
+        const res = await request(app)
+          .post('/api/pages/rename')
+          .set(headers)
+          .set('Idempotency-Key', idempotencyKey())
+          .send({ page_id: rootId, new_path: '/', include_descendants, create_redirect: true });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toEqual(TOP_PAGE_PUBLIC_ONLY);
+      }
+
+      expect(await Page.findById(rootId)).toMatchObject({ path: rootFrom, grant: 4 });
+      expect(await Page.findOne({ path: `${rootFrom}/child`, redirectTo: null })).not.toBeNull();
+      expect(await Page.countDocuments({ path: '/' })).toBe(0);
+      expect(await historyOperationsOf(rootId)).toBe(0);
+    });
+
+    it('still moves a public page onto `/`', async () => {
+      const headers = authHeaders(accessToken);
+      const rootRes = await request(app)
+        .post('/api/pages')
+        .set(headers)
+        .send({ path: `${PATH_PREFIX}top-public`, body: '# public' });
+      const rootId = rootRes.body.page._id;
+
+      const preview = await request(app).post('/api/pages/move-preview').set(headers).send({ page_id: rootId, new_path: '/' });
+      expect(preview.status).toBe(200);
+      const res = await request(app).post('/api/pages/rename').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: rootId, new_path: '/' });
+      expect(res.status).toBe(200);
+      expect(res.body.page).toMatchObject({ path: '/', grant: 1 });
+    });
+  });
 });
 
 describe('Routes /api/pages/rename-subtree (Hono renameSubtree — portal-less folder)', () => {
@@ -2361,6 +2419,57 @@ describe('Routes /api/pages/revert (Hono revertDeletedPage)', () => {
 
         expect(res.status).toBe(409);
         expect(res.body.error.code).toBe('PAGE_TRANSITION_IN_PROGRESS');
+      });
+    });
+
+    describe('back onto the top page `/`', () => {
+      beforeEach(async () => {
+        await Page.deleteMany({ path: { $in: ['/', '/trash/'] } });
+      });
+      afterEach(async () => {
+        await Page.deleteMany({ path: { $in: ['/', '/trash/'] } });
+      });
+
+      /** A trashed `/`, with the redirect stub its trash left at `/`. */
+      const trashTopPage = async (headers: Record<string, string>): Promise<string> => {
+        const createRes = await request(app).post('/api/pages').set(headers).send({ path: '/', body: '# top' });
+        expect(createRes.status).toBe(200);
+        const pageId = createRes.body.page._id;
+        const deleteRes = await request(app).delete('/api/pages').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: pageId });
+        expect(deleteRes.status).toBe(200);
+        expect(deleteRes.body.page.path).toBe('/trash/');
+        return pageId;
+      };
+
+      it('refuses a trashed page that is not public, as its preview does, and leaves the stub at `/` in place', async () => {
+        const headers = authHeaders(accessToken);
+        const pageId = await trashTopPage(headers);
+        await Page.updateOne({ _id: pageId }, { $set: { grant: 4 } });
+        const stub = await Page.findOne({ path: '/' });
+        expect(stub?.redirectTo).toBe('/trash/');
+
+        const preview = await request(app).post('/api/pages/restore-preview').set(headers).send({ page_id: pageId });
+        expect(preview.status).toBe(400);
+        expect(preview.body.error).toEqual({ code: 'TOP_PAGE_GRANT_PUBLIC_ONLY', message: 'The top page is always public.' });
+
+        const res = await request(app).post('/api/pages/revert').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: pageId });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toEqual({ code: 'TOP_PAGE_GRANT_PUBLIC_ONLY', message: 'The top page is always public.' });
+
+        expect(await Page.findById(pageId)).toMatchObject({ path: '/trash/', status: 'deleted', grant: 4 });
+        expect(await Page.findById(stub?._id)).toMatchObject({ path: '/', redirectTo: '/trash/' });
+        expect(await Page.db.collection('pagehistoryoperations').countDocuments({ page: new Types.ObjectId(pageId), command: 'restore' })).toBe(0);
+      });
+
+      it('still restores a public trashed `/`', async () => {
+        const headers = authHeaders(accessToken);
+        const pageId = await trashTopPage(headers);
+
+        const preview = await request(app).post('/api/pages/restore-preview').set(headers).send({ page_id: pageId });
+        expect(preview.status).toBe(200);
+        const res = await request(app).post('/api/pages/revert').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: pageId });
+        expect(res.status).toBe(200);
+        expect(res.body.page).toMatchObject({ path: '/', grant: 1, status: 'published' });
       });
     });
   });

@@ -512,4 +512,51 @@ describe('move preview (M) — the top page follows the wiki-wide default', () =
     const refused = await plan({ ...request(trashed, ''), command: 'restore', newPath: null });
     expect(refused).toMatchObject({ ok: false, refusal: { status: 400, body: { error: { code: 'PAGE_REVERT_FAILED' } } } });
   });
+
+  describe.each(['legacy', 'model'] as const)('a Page whose legacy grant is not public, under %s authority', (authority) => {
+    const topPagePublicOnly = {
+      ok: false,
+      refusal: { status: 400, body: { error: { code: 'TOP_PAGE_GRANT_PUBLIC_ONLY', message: 'The top page is always public.' } } },
+    };
+    const pageAt = async (path: string, grant: number, status?: string) =>
+      readyPage(path, alice, { grant, status, head: authority === 'model' ? await rootHead() : null });
+
+    beforeEach(async () => {
+      await armOn(authority);
+    });
+
+    it('may not be renamed onto `/`, with or without its subtree; a public Page may', async () => {
+      const tag = randomTag();
+      const owned = await pageAt(`/mp-top-${tag}/owned`, 4);
+      await pageAt(`/mp-top-${tag}/owned/child`, 1);
+      expect(await plan(request(owned._id, '/'))).toEqual(topPagePublicOnly);
+      expect(await plan({ ...request(owned._id, '/'), command: 'subtree-rename', includeDescendants: true })).toEqual(topPagePublicOnly);
+
+      const open = await pageAt(`/mp-top-${tag}/open`, 1);
+      expect(await plan(request(open._id, '/', 'adopt-destination'))).toMatchObject({ ok: true, plan: { rootTo: '/' } });
+    });
+
+    it('may not be restored onto `/`; a public trashed `/` may', async () => {
+      const trashed = await pageAt('/trash/', 2, 'deleted');
+      expect(await plan({ ...request(trashed._id, ''), command: 'restore', newPath: null })).toEqual(topPagePublicOnly);
+
+      await collectionOf('pages').updateOne({ _id: trashed._id }, { $set: { grant: 1 } });
+      expect(await plan({ ...request(trashed._id, ''), command: 'restore', newPath: null })).toMatchObject({ ok: true, plan: { rootTo: '/' } });
+    });
+
+    it('is refused by the execute as by the preview, before any operation exists', async () => {
+      const tag = randomTag();
+      const owned = await pageAt(`/mp-top-${tag}/owned`, 3);
+      const renamed = await runHierarchyCommand({ command: 'rename', actor: alice, pageId: owned._id, newPath: '/' });
+      expect(renamed).toEqual({ kind: 'refused', refusal: topPagePublicOnly.refusal });
+      const trashed = await pageAt('/trash/', 4, 'deleted');
+      const restored = await runHierarchyCommand({ command: 'restore', actor: alice, pageId: trashed._id });
+      expect(restored).toEqual({ kind: 'refused', refusal: topPagePublicOnly.refusal });
+
+      expect(await collectionOf('pages').findOne({ _id: owned._id })).toMatchObject({ path: `/mp-top-${tag}/owned`, grant: 3 });
+      expect(await collectionOf('pages').findOne({ _id: trashed._id })).toMatchObject({ path: '/trash/', status: 'deleted' });
+      expect(await collectionOf('pages').countDocuments({ path: '/' })).toBe(0);
+      expect(await collectionOf('authorizationoperations').countDocuments({})).toBe(0);
+    });
+  });
 });

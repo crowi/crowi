@@ -28,7 +28,13 @@ import {
   segmentBase,
 } from './anchor-resolver';
 import { findOverlappingPendingTopology } from './pointer-operation';
-import { type DestructiveReason, destructiveConfirmationFor, type UnvalidatedBinding, validatePageAccessBindings } from './policy-bindings';
+import {
+  type DestructiveReason,
+  destructiveConfirmationFor,
+  isLegacyPublicGrant,
+  type UnvalidatedBinding,
+  validatePageAccessBindings,
+} from './policy-bindings';
 
 /**
  * M: what a path operation would do, decided the same way for its preview and for its execute. A plan names the
@@ -136,6 +142,12 @@ export type MovePlanResult = { ok: true; plan: MovePlan } | { ok: false; refusal
 const refuse = (refusal: HierarchyRefusal): MovePlanResult => ({ ok: false, refusal });
 const badRequest = (code: string, message: string, conflicts?: { path: string; reasons: string[] }[]): MovePlanResult =>
   refuse({ status: 400, body: { error: conflicts ? { code, message, conflicts } : { code, message } } });
+
+/** The refusal of every request that would leave the top page `/` with a grant other than public. */
+export const TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR = { code: 'TOP_PAGE_GRANT_PUBLIC_ONLY', message: 'The top page is always public.' } as const;
+
+/** Whether a Page holding `grant` would arrive at `toPath` as a top page `/` that is not public. */
+export const landsNonPublicOnTopPage = (toPath: string, grant: unknown): boolean => isTopPagePath(toPath) && !isLegacyPublicGrant(grant);
 
 const MAX_TARGETS = 4096;
 const TOKEN_DOMAIN = 'crowi-hierarchy-preview-v1';
@@ -573,6 +585,11 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
       if (mode === 'model') return refuse({ status: 404 });
       return badRequest('PAGE_RENAME_TREE_FAILED', 'There are no pages to move under this path.', []);
     }
+  }
+
+  // `/` is always public. A move or restore keeps each Page's legacy grant, so none that is not public may land there.
+  if (movers.some((mover) => landsNonPublicOnTopPage(mapMovedPath(mover.path, { rootFrom, rootTo, fromBase, toBase }), mover.grant))) {
+    return badRequest(TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR.code, TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR.message);
   }
 
   // ---- the destination rules of the existing command ----

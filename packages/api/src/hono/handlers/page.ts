@@ -103,8 +103,10 @@ import {
   buildRestorePreview,
   buildTrashPreview,
   isHierarchyBusy,
+  landsNonPublicOnTopPage,
   type MoveExecuteConfirmation,
   type MovePlanResult,
+  TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR,
   toMovePreview,
 } from 'src/service/page-access/move-preview';
 import { runLegacyVisibilityOperation } from 'src/service/page-access/mutation-operations';
@@ -165,7 +167,7 @@ const pageBadRequestBody = (code: string, message: string) => ({
   error: { code, message },
 });
 
-const TOP_PAGE_GRANT_MESSAGE = 'The top page is always public.';
+const TOP_PAGE_GRANT_PUBLIC_ONLY_BODY = { error: { ...TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR } };
 
 /** The fixed message of a content write that lost to a concurrent change after it began: re-read and retry. */
 const PAGE_WRITE_RETRY_MESSAGE = 'The page was changed while this request was being applied. Reload the page and try again.';
@@ -1250,7 +1252,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           });
           if (outcome.kind === 'not-found') return c.json(PAGE_NOT_FOUND_BODY, 404);
           if (outcome.kind === 'retry') return c.json(pageBadRequestBody('PAGE_GRANT_UPDATE_FAILED', PAGE_GRANT_RETRY_MESSAGE), 400);
-          if (outcome.kind === 'top-page-public-only') return c.json(pageBadRequestBody('TOP_PAGE_GRANT_PUBLIC_ONLY', TOP_PAGE_GRANT_MESSAGE), 400);
+          if (outcome.kind === 'top-page-public-only') return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
           // feature-restricted-grant-share-banner §6 — the new visibility resets `grantedUsers`, so the search
           // index is refreshed too (fire-and-forget, tracked so the test harness can drain it).
           crowi.trackSideEffect(indexPageInSearchById(crowi, page_id));
@@ -1942,6 +1944,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           if (await Page.isNonExistentUserPage(restoreToPath)) {
             return c.json(pageBadRequestBody('PAGE_REVERT_FAILED', 'Cannot revert non existent user page.'), 400);
           }
+          if (landsNonPublicOnTopPage(restoreToPath, pageData.grant)) return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
           const occupant = (await Page.findPageByPath(restoreToPath)) as PageDocument | null;
           if (occupant != null) {
             // Only the stub this page's own delete left behind may be removed.
@@ -2372,6 +2375,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
               return c.json(renameInProgressBody, 409);
             }
             if (!(await mayManage(pageData, user))) return c.json(PAGE_NOT_FOUND_BODY, 404);
+            if (landsNonPublicOnTopPage(newPagePath, pageData.grant)) return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
             const oldStripped = pageData.path.replace(/\/+$/, '');
             const descendantRoot = pageData.path.endsWith('/') ? pageData.path : `${pageData.path}/`;
             const selfPaths = new Set([pageData.path, oldStripped]);
@@ -2541,6 +2545,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             return c.json(renameInProgressBody, 409);
           }
           if (!(await mayManage(pageData, user))) return c.json(PAGE_NOT_FOUND_BODY, 404);
+          if (landsNonPublicOnTopPage(newPagePath, pageData.grant)) return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
 
           // Only a first delivery validates the destination. A replay must not:
           // by then the page is already sitting at that destination, so the

@@ -9685,7 +9685,7 @@ export interface paths {
                         "application/json": components["schemas"]["HierarchyPending"];
                     };
                 };
-                /** @description PAGE_REVERT_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE / VALIDATION_ERROR */
+                /** @description PAGE_REVERT_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE / VALIDATION_ERROR / TOP_PAGE_GRANT_PUBLIC_ONLY (a page that is not public cannot be restored to the top page `/`) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -10172,7 +10172,7 @@ export interface paths {
                         "application/json": components["schemas"]["MovePreview"];
                     };
                 };
-                /** @description VALIDATION_ERROR / INVALID_PAGE_ID / the path, portal or occupant refusal the execute would answer */
+                /** @description VALIDATION_ERROR / INVALID_PAGE_ID / the path, portal or occupant refusal the execute would answer (TOP_PAGE_GRANT_PUBLIC_ONLY: a page that is not public cannot land at the top page `/`) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -10354,7 +10354,7 @@ export interface paths {
                         "application/json": components["schemas"]["MovePreview"];
                     };
                 };
-                /** @description VALIDATION_ERROR / INVALID_PAGE_ID / the path, portal or occupant refusal the execute would answer */
+                /** @description VALIDATION_ERROR / INVALID_PAGE_ID / the path, portal or occupant refusal the execute would answer (TOP_PAGE_GRANT_PUBLIC_ONLY: a page that is not public cannot land at the top page `/`) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -10536,7 +10536,7 @@ export interface paths {
                         "application/json": components["schemas"]["MovePreview"];
                     };
                 };
-                /** @description VALIDATION_ERROR / INVALID_PAGE_ID / the path, portal or occupant refusal the execute would answer */
+                /** @description VALIDATION_ERROR / INVALID_PAGE_ID / the path, portal or occupant refusal the execute would answer (TOP_PAGE_GRANT_PUBLIC_ONLY: a page that is not public cannot land at the top page `/`) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -10852,7 +10852,7 @@ export interface paths {
                         "application/json": components["schemas"]["HierarchyPending"];
                     };
                 };
-                /** @description PAGE_INVALID_NAME / PAGE_EXISTS / PAGE_RENAME_FAILED / PAGE_RENAME_TREE_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE / VALIDATION_ERROR */
+                /** @description PAGE_INVALID_NAME / PAGE_EXISTS / PAGE_RENAME_FAILED / PAGE_RENAME_TREE_FAILED / IDEMPOTENCY_KEY_REQUIRED / PAGE_TRANSITION_INCOMPLETE / VALIDATION_ERROR / TOP_PAGE_GRANT_PUBLIC_ONLY (a page that is not public cannot be moved to the top page `/`) */
                 400: {
                     headers: {
                         [name: string]: unknown;
