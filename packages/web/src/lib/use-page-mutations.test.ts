@@ -1,18 +1,19 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type PropsWithChildren } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Mock `apiClient` so every mutation call hits our fake instead of the
 // network. Each mutation owns its own dedicated fn so a test only needs to
 // configure the endpoint(s) it exercises.
-const { putPage, putGrant, deletePage, revertPage, renamePage, renameSubtree } = vi.hoisted(() => ({
+const { putPage, putGrant, deletePage, revertPage, renamePage, renameSubtree, movePreview } = vi.hoisted(() => ({
   putPage: vi.fn(),
   putGrant: vi.fn(),
   deletePage: vi.fn(),
   revertPage: vi.fn(),
   renamePage: vi.fn(),
   renameSubtree: vi.fn(),
+  movePreview: vi.fn(),
 }));
 vi.mock('./api-client', () => ({
   apiClient: {
@@ -23,22 +24,24 @@ vi.mock('./api-client', () => ({
       revert: { $post: revertPage },
       rename: { $post: renamePage },
       'rename-subtree': { $post: renameSubtree },
+      'move-preview': { $post: movePreview },
     },
   },
 }));
 
+import { PAGE_LIST_FAMILY_ROOT, pageAccessKeys, pageHistoryKeys, pageKeys, userPageKeys } from './page-query-keys';
+import { draftsKeys } from './use-drafts';
 import {
   invalidatePageContentQueries,
   PageRevisionConflictError,
   useDeletePage,
+  useMovePreview,
   useRenamePage,
   useRenameSubtree,
   useRevertDeletedPage,
   useSetPageGrant,
   useUpdatePage,
 } from './use-page-mutations';
-import { PAGE_LIST_FAMILY_ROOT, pageAccessKeys, pageHistoryKeys, pageKeys, userPageKeys } from './page-query-keys';
-import { draftsKeys } from './use-drafts';
 
 beforeEach(() => {
   putPage.mockReset();
@@ -47,6 +50,7 @@ beforeEach(() => {
   revertPage.mockReset();
   renamePage.mockReset();
   renameSubtree.mockReset();
+  movePreview.mockReset();
 });
 
 afterEach(() => {
@@ -500,5 +504,28 @@ describe('path operations under page-level permissions (RFC-0026 E-4) — AC-12'
       confirmationDigest: 'd',
       confirmationReason: 'no-actionable-manager',
     });
+  });
+});
+
+describe('a move refused because it would make the top page non-public', () => {
+  it("shows the localized reason, not the server's English message", async () => {
+    const { m } = await import('@paraglide/messages.js');
+    movePreview.mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: async () => ({ error: { code: 'TOP_PAGE_GRANT_PUBLIC_ONLY', message: 'The top page is always public.' } }),
+    });
+    const { wrapper } = makeMutationContext();
+    const { result } = renderHook(() => useMovePreview(), { wrapper });
+
+    let caught: unknown;
+    await act(async () => {
+      try {
+        await result.current.mutateAsync({ page_id: 'p1', new_path: '/' } as never);
+      } catch (err) {
+        caught = err;
+      }
+    });
+    expect((caught as Error).message).toBe(m['errors.top_page_move_public_only']());
   });
 });

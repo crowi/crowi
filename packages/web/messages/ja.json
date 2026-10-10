@@ -707,6 +707,7 @@
   "edit.grant_restricted": "リンクを知っている人のみ",
   "edit.grant_settings_hint": "このページを誰が閲覧できるか",
   "edit.grant_top_page_public": "トップページは常に公開です。",
+  "errors.top_page_move_public_only": "トップページは常に公開です。公開以外のページはトップページへ移動・復元できません。",
   "edit.grant_specified": "特定ユーザーのみ",
   "edit.grant_update_failed": "公開範囲の変更に失敗しました",
   "edit.invalid_params_description": "page_id か path のいずれかをクエリで指定してください。",

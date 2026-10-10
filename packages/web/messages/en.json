@@ -707,6 +707,7 @@
   "edit.grant_restricted": "Anyone with the link",
   "edit.grant_settings_hint": "Who can view this page",
   "edit.grant_top_page_public": "The top page is always public.",
+  "errors.top_page_move_public_only": "The top page is always public. A page that is not public cannot be moved or restored to the top page.",
   "edit.grant_specified": "Specified users",
   "edit.grant_update_failed": "Failed to update visibility",
   "edit.invalid_params_description": "Please pass either page_id or path as a query string.",
