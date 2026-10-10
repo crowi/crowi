@@ -44,6 +44,7 @@ const MODEL_MANAGER = {
   policyState: 'inherited',
   inheritedFrom: { kind: 'root', path: null },
   linkClaimantEnabled: false,
+  ownPolicyAllowed: true,
 };
 const POLICY = {
   policyState: 'inherited',
@@ -54,6 +55,7 @@ const POLICY = {
   everyoneRoleId: 'c'.repeat(24),
   expectedRevision: null,
   inheritedPolicy: null,
+  ownPolicyAllowed: true,
 };
 const PUT_BODY = { expectedRevision: null, expectedInheritedSource: { policyId: 'a'.repeat(24), headRevision: 'b'.repeat(24) }, bindings: [] };
 

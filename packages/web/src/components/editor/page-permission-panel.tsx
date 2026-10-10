@@ -45,7 +45,9 @@ type Removal = { expectedRevision: string; preview: PageAccessInheritedPolicy };
 /** A refusal that asked for a destructive confirmation, bound to the exact request, digest and reason it named. */
 type Confirmation = { request: PageAccessRequest; digest: string; reason: DestructiveReason };
 
-type Notice = { kind: 'saved' | 'stale' | 'forbidden' | 'not-found' | 'model-required' | 'held' | 'blocked' } | { kind: 'failed'; code: string };
+type Notice =
+  | { kind: 'saved' | 'stale' | 'forbidden' | 'not-found' | 'model-required' | 'root-follows-default' | 'held' | 'blocked' }
+  | { kind: 'failed'; code: string };
 
 const inheritedFromText = (from: PageAccessInheritedFrom | null): string | null => {
   if (!from) return null;
@@ -192,6 +194,11 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
         setNotice({ kind: 'model-required' });
         reload();
         return;
+      case 'ROOT_PAGE_FOLLOWS_DEFAULT':
+        discardLocal();
+        setNotice({ kind: 'root-follows-default' });
+        reload();
+        return;
       default:
         setNotice({ kind: 'failed', code: outcome.code });
     }
@@ -229,8 +236,22 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
       {cycle.status === 'ready' && cycle.summary.authorityMode === 'model' && (
         <div className="space-y-1 text-sm" data-testid="page-access-summary">
           <p>{m['edit.page_access.your_level']({ level: levelLabel(cycle.summary.effectiveLevel) })}</p>
-          <p>{cycle.summary.policyState === 'explicit' ? m['edit.page_access.state_explicit']() : m['edit.page_access.state_inherited']()}</p>
-          {cycle.summary.inheritedFrom && <p>{inheritedFromText(cycle.summary.inheritedFrom)}</p>}
+          {cycle.summary.ownPolicyAllowed ? (
+            <>
+              <p>{cycle.summary.policyState === 'explicit' ? m['edit.page_access.state_explicit']() : m['edit.page_access.state_inherited']()}</p>
+              {cycle.summary.inheritedFrom && <p>{inheritedFromText(cycle.summary.inheritedFrom)}</p>}
+            </>
+          ) : (
+            <>
+              {cycle.summary.policyState === 'explicit' && <p>{m['edit.page_access.state_explicit']()}</p>}
+              <p>{cycle.summary.policyState === 'explicit' ? m['edit.page_access.root_stray_policy']() : m['edit.page_access.root_follows_default']()}</p>
+              {user?.admin === true && (
+                <Link href="/admin/access" className="underline">
+                  {m['edit.page_access.root_edit_default']()}
+                </Link>
+              )}
+            </>
+          )}
         </div>
       )}
       {cycle.status === 'ready' && cycle.summary.authorityMode === 'model' && cycle.summary.canManage && cycle.policyError && (
@@ -315,6 +336,8 @@ function NoticeLine({ notice, onReview }: { notice: Notice; onReview: () => void
         return m['edit.page_access.not_found']();
       case 'model-required':
         return m['edit.page_access.model_required']();
+      case 'root-follows-default':
+        return m['edit.page_access.root_refused']();
       case 'held':
         return m['edit.page_access.held_pending']();
       case 'blocked':
@@ -380,28 +403,32 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
         <BindingList bindings={policy.bindings} everyoneRoleId={everyoneRoleId} resolveUser={knownUsers.resolve} />
         <div className="flex flex-wrap gap-2">
           {policy.policyState === 'inherited' ? (
-            <Button
-              type="button"
-              size="sm"
-              disabled={locked}
-              onClick={() =>
-                onDraft({ kind: 'install', rows: copyRows(policy.bindings), source: { policyId: policy.policyId, headRevision: policy.headRevision } })
-              }
-            >
-              {m['edit.page_access.create_own']()}
-            </Button>
-          ) : (
-            <>
+            policy.ownPolicyAllowed && (
               <Button
                 type="button"
                 size="sm"
-                disabled={locked || policy.expectedRevision === null}
+                disabled={locked}
                 onClick={() =>
-                  policy.expectedRevision && onDraft({ kind: 'replace', rows: copyRows(policy.bindings), expectedRevision: policy.expectedRevision })
+                  onDraft({ kind: 'install', rows: copyRows(policy.bindings), source: { policyId: policy.policyId, headRevision: policy.headRevision } })
                 }
               >
-                {m['edit.page_access.edit_own']()}
+                {m['edit.page_access.create_own']()}
               </Button>
+            )
+          ) : (
+            <>
+              {policy.ownPolicyAllowed && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={locked || policy.expectedRevision === null}
+                  onClick={() =>
+                    policy.expectedRevision && onDraft({ kind: 'replace', rows: copyRows(policy.bindings), expectedRevision: policy.expectedRevision })
+                  }
+                >
+                  {m['edit.page_access.edit_own']()}
+                </Button>
+              )}
               <Button
                 type="button"
                 size="sm"

@@ -90,6 +90,7 @@ const modelSummary = (linkClaimantEnabled: boolean): PageAccessSummary => ({
   policyState: 'inherited',
   inheritedFrom: { kind: 'root', path: null },
   linkClaimantEnabled,
+  ownPolicyAllowed: true,
 });
 const LEGACY_SUMMARY: PageAccessSummary = {
   authorityMode: 'legacy',

@@ -28,6 +28,7 @@ vi.mock('@/lib/use-auth', () => ({ useAuth }));
 vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
 
 import { CONTENT_BOUNDARY_CLASS } from '@/components/page-view/page-content-boundary';
+import { levelLabel } from '@/lib/page-access-labels';
 import { getPageAccessOperationStore } from '@/lib/page-access-operation-store';
 import { PagePermissionPanel } from './page-permission-panel';
 import { PagePermissionSheet } from './page-permission-sheet';
@@ -49,6 +50,7 @@ const summary = (overrides: Record<string, unknown> = {}) => ({
   policyState: 'inherited',
   inheritedFrom: { kind: 'root', path: null },
   linkClaimantEnabled: false,
+  ownPolicyAllowed: true,
   ...overrides,
 });
 const LEGACY = { authorityMode: 'legacy', effectiveLevel: null, canManage: false, policyState: null, inheritedFrom: null, linkClaimantEnabled: null };
@@ -61,6 +63,7 @@ const inheritedPolicy = (overrides: Record<string, unknown> = {}) => ({
   everyoneRoleId: EVERYONE,
   expectedRevision: null,
   inheritedPolicy: null,
+  ownPolicyAllowed: true,
   ...overrides,
 });
 const explicitPolicy = (overrides: Record<string, unknown> = {}) => ({
@@ -81,6 +84,7 @@ const explicitPolicy = (overrides: Record<string, unknown> = {}) => ({
       { principalType: 'user', principalId: id('2'), level: 'edit' },
     ],
   },
+  ownPolicyAllowed: true,
   ...overrides,
 });
 
@@ -587,5 +591,80 @@ describe('ユーザーの binding は名前で示し、メンバー一覧で名�
     expect(within(results).getByRole('button', { name: /Ken/ })).toBeDisabled();
     fireEvent.click(within(rows[0]).getByRole('button', { name: m['edit.page_access.remove_row']() }));
     expect(screen.getAllByTestId('page-access-row')).toHaveLength(1);
+  });
+});
+
+describe('the top page follows the wiki-wide default and holds no policy of its own', () => {
+  const rootSummary = (overrides: Record<string, unknown> = {}) => summary({ ownPolicyAllowed: false, ...overrides });
+  const followsDefault = () => m['edit.page_access.root_follows_default']();
+  const editDefault = () => m['edit.page_access.root_edit_default']();
+
+  it('shows the default entries read-only, with no own-policy action, and links only an administrator to the default', async () => {
+    api.summary.mockImplementation(() => respond(200, rootSummary()));
+    api.policy.mockImplementation(() => respond(200, inheritedPolicy({ ownPolicyAllowed: false })));
+    renderPanel();
+    await waitFor(() => expect(screen.getByTestId('page-access-bindings')).toBeTruthy());
+    expect(screen.getByText(followsDefault())).toBeTruthy();
+    expect(screen.queryByText(m['edit.page_access.state_inherited']())).toBeNull();
+    expect(within(screen.getByTestId('page-access-bindings')).getByText(levelLabel('manage'))).toBeTruthy();
+    expect(screen.queryByRole('button', { name: m['edit.page_access.create_own']() })).toBeNull();
+    expect(screen.queryByRole('button', { name: m['edit.page_access.save']() })).toBeNull();
+    expect(screen.queryByText(editDefault())).toBeNull();
+    cleanup();
+
+    useAuth.mockReturnValue({ user: { id: 'u1', admin: true }, isAuthenticated: true });
+    renderPanel();
+    await waitFor(() => expect(screen.getByTestId('page-access-bindings')).toBeTruthy());
+    expect(screen.getByText(editDefault()).closest('a')?.getAttribute('href')).toBe('/admin/access');
+    expect(screen.queryByRole('button', { name: m['edit.page_access.create_own']() })).toBeNull();
+  });
+
+  it('tells a reader who cannot manage that the page follows the default', async () => {
+    api.summary.mockImplementation(() => respond(200, rootSummary({ canManage: false, effectiveLevel: 'read' })));
+    renderPanel();
+    await waitFor(() => expect(screen.getByText(followsDefault())).toBeTruthy());
+    expect(api.policy).not.toHaveBeenCalled();
+    expect(screen.queryByText(editDefault())).toBeNull();
+  });
+
+  it('offers only the return to the default for a stray own policy, through the preview', async () => {
+    api.summary.mockImplementation(() => respond(200, rootSummary({ policyState: 'explicit', inheritedFrom: null })));
+    api.policy.mockImplementation(() => respond(200, explicitPolicy({ ownPolicyAllowed: false })));
+    renderPanel();
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.root_stray_policy']())).toBeTruthy());
+    expect(screen.queryByText(followsDefault())).toBeNull();
+    expect(screen.queryByRole('button', { name: m['edit.page_access.edit_own']() })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.revert']() }));
+    api.del.mockImplementationOnce(() => respond(200, { ...SUCCESS, action: 'delete' }));
+    fireEvent.click(within(screen.getByTestId('page-access-removal-preview')).getByRole('button', { name: m['edit.page_access.revert_confirm']() }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(1));
+    expect(callArg(api.del, 0).json).toEqual({ expectedRevision: OWN_HEAD, expectedInheritedSource: { policyId: ROOT_POLICY, headRevision: ROOT_HEAD } });
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it('keeps the own-policy actions on an ordinary page', async () => {
+    renderPanel();
+    await ready();
+    expect(await screen.findByRole('button', { name: m['edit.page_access.create_own']() })).toBeTruthy();
+    expect(screen.getByText(m['edit.page_access.state_inherited']())).toBeTruthy();
+    expect(screen.queryByText(followsDefault())).toBeNull();
+    cleanup();
+
+    api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
+    api.policy.mockImplementation(() => respond(200, explicitPolicy()));
+    renderPanel();
+    expect(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() })).toBeTruthy();
+    expect(screen.getByRole('button', { name: m['edit.page_access.revert']() })).toBeTruthy();
+    expect(screen.queryByText(m['edit.page_access.root_stray_policy']())).toBeNull();
+  });
+
+  it('explains a ROOT_PAGE_FOLLOWS_DEFAULT refusal and drops the draft', async () => {
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    api.put.mockImplementationOnce(() => respond(409, { error: { code: 'ROOT_PAGE_FOLLOWS_DEFAULT', message: 'x' } }));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(screen.getByText(m['edit.page_access.root_refused']())).toBeTruthy());
+    expect(screen.queryByRole('button', { name: m['edit.page_access.save']() })).toBeNull();
   });
 });

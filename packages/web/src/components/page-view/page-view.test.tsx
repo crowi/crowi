@@ -476,6 +476,7 @@ const modelSummary = (linkClaimantEnabled: boolean) => ({
   policyState: 'inherited',
   inheritedFrom: { kind: 'root', path: null },
   linkClaimantEnabled,
+  ownPolicyAllowed: true,
 });
 const summaryEnabledCalls = () => usePageAccessSummary.mock.calls.map((call) => (call[1] as { enabled: boolean }).enabled);
 
