@@ -148,3 +148,17 @@ export const RecentlyViewedPagesResponseSchema = z.object({
   pages: z.array(PageSchema),
 });
 export type RecentlyViewedPagesResponse = z.infer<typeof RecentlyViewedPagesResponseSchema>;
+
+/**
+ * The Roles the caller is an explicit member of, active ones only, for choosing a Role by name. `everyone` is not
+ * listed: every signed-in user holds it implicitly, and the page permission panel shows it as its own row.
+ */
+export const MyRolesResponseSchema = z.object({
+  roles: z.array(
+    z.object({
+      id: z.string().regex(/^[0-9a-f]{24}$/),
+      name: z.string(),
+    }),
+  ),
+});
+export type MyRolesResponse = z.infer<typeof MyRolesResponseSchema>;

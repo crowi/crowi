@@ -2689,6 +2689,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the current user's own Roles
+         * @description The active Roles the caller is an explicit member of, as id and display name, so a page manager can choose a Role by name. Never lists Roles the caller is not a member of, inactive Roles or the implicit everyone Role.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The caller's active Role memberships */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            roles: {
+                                id: string;
+                                name: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/access-tokens": {
         parameters: {
             query?: never;
@@ -11591,6 +11652,9 @@ export interface paths {
                                 }[];
                             } | null;
                             ownPolicyAllowed: boolean;
+                            roleNames: {
+                                [key: string]: string;
+                            };
                         };
                     };
                 };
@@ -26232,6 +26296,9 @@ export interface components {
                 }[];
             } | null;
             ownPolicyAllowed: boolean;
+            roleNames: {
+                [key: string]: string;
+            };
         };
         ReplacePageAccessPolicyRequest: {
             expectedRevision: null;

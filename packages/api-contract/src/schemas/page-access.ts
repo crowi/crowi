@@ -5,8 +5,9 @@ import { ADMIN_AUTHORIZATION_ERROR_CODES, AdminRoleErrorSchema, ConfirmationDige
 /**
  * Wire shapes of a Page's access policy (`/pages/{pageId}/access/*`): the summary every reader may see, the
  * policy a manager edits, and the requests that set or remove the Page's own policy. Ids and revisions are
- * lowercase ObjectId hex. Nothing here names a principal's display name or email, and an ancestor is named only
- * by a path the caller may read (`path: null` otherwise), never by its id.
+ * lowercase ObjectId hex. No user's name or email appears here. Role names appear only in a policy read, and only for
+ * the Roles that policy binds, to a caller who manages the Page. An ancestor is named only by a path the caller may
+ * read (`path: null` otherwise), never by its id.
  */
 
 const ObjectIdHexSchema = z.string().regex(/^[0-9a-f]{24}$/);
@@ -83,6 +84,11 @@ export const PageAccessPolicySchema = z.object({
   expectedRevision: ObjectIdHexSchema.nullable(),
   inheritedPolicy: PageAccessInheritedPolicySchema.nullable(),
   ownPolicyAllowed: OwnPolicyAllowedSchema,
+  /**
+   * Display names of the active Roles bound in `bindings` or `inheritedPolicy.bindings`, keyed by Role id. A bound
+   * Role missing here is inactive or deleted. `everyone` is named by `everyoneRoleId` instead.
+   */
+  roleNames: z.record(ObjectIdHexSchema, z.string()),
 });
 export type PageAccessPolicy = z.infer<typeof PageAccessPolicySchema>;
 

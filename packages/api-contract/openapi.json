@@ -11100,6 +11100,12 @@
           },
           "ownPolicyAllowed": {
             "type": "boolean"
+          },
+          "roleNames": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -11111,7 +11117,8 @@
           "everyoneRoleId",
           "expectedRevision",
           "inheritedPolicy",
-          "ownPolicyAllowed"
+          "ownPolicyAllowed",
+          "roleNames"
         ]
       },
       "ReplacePageAccessPolicyRequest": {
@@ -17266,6 +17273,95 @@
                           "enum": [
                             "Internal server error"
                           ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/roles": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List the current user's own Roles",
+        "description": "The active Roles the caller is an explicit member of, as id and display name, so a page manager can choose a Role by name. Never lists Roles the caller is not a member of, inactive Roles or the implicit everyone Role.",
+        "responses": {
+          "200": {
+            "description": "The caller's active Role memberships",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "roles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{24}$"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "roles"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -43097,6 +43193,12 @@
                     },
                     "ownPolicyAllowed": {
                       "type": "boolean"
+                    },
+                    "roleNames": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -43108,7 +43210,8 @@
                     "everyoneRoleId",
                     "expectedRevision",
                     "inheritedPolicy",
-                    "ownPolicyAllowed"
+                    "ownPolicyAllowed",
+                    "roleNames"
                   ]
                 }
               }

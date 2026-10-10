@@ -722,6 +722,7 @@ const appAuthMeUserChain = new OpenAPIHono()
     c.json({ status: 'ok', message: '', accessToken: '', refreshToken: '', expiresIn: 0 } satisfies PasswordUpdateSuccess, 200),
   )
   .openapi(meRoutes.recentlyViewedPagesRoute, (c) => c.json({ pages: [] } satisfies RecentlyViewedPagesResponse, 200))
+  .openapi(meRoutes.myRolesRoute, (c) => c.json({ roles: [] }, 200))
   .openapi(accessTokenRoutes.listAccessTokensRoute, (c) => c.json({ accessTokens: [] } satisfies ListAccessTokensResponse, 200))
   .openapi(accessTokenRoutes.createAccessTokenRoute, (c) => c.json(stubCreateAccessToken, 201))
   .openapi(accessTokenRoutes.deleteAccessTokenRoute, (c) => c.json(stubAccessToken, 200))
@@ -1008,6 +1009,7 @@ const pageAccessContractApp = new OpenAPIHono()
         expectedRevision: null,
         inheritedPolicy: null,
         ownPolicyAllowed: true,
+        roleNames: {},
       },
       200,
     ),
