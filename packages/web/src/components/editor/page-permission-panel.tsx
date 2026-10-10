@@ -243,8 +243,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
             </>
           ) : (
             <>
-              {cycle.summary.policyState === 'explicit' && <p>{m['edit.page_access.state_explicit']()}</p>}
-              <p>{cycle.summary.policyState === 'explicit' ? m['edit.page_access.root_stray_policy']() : m['edit.page_access.root_follows_default']()}</p>
+              <p>{m['edit.page_access.root_follows_default']()}</p>
               {user?.admin === true && (
                 <Link href="/admin/access" className="underline">
                   {m['edit.page_access.root_edit_default']()}
@@ -417,18 +416,16 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
             )
           ) : (
             <>
-              {policy.ownPolicyAllowed && (
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={locked || policy.expectedRevision === null}
-                  onClick={() =>
-                    policy.expectedRevision && onDraft({ kind: 'replace', rows: copyRows(policy.bindings), expectedRevision: policy.expectedRevision })
-                  }
-                >
-                  {m['edit.page_access.edit_own']()}
-                </Button>
-              )}
+              <Button
+                type="button"
+                size="sm"
+                disabled={locked || policy.expectedRevision === null}
+                onClick={() =>
+                  policy.expectedRevision && onDraft({ kind: 'replace', rows: copyRows(policy.bindings), expectedRevision: policy.expectedRevision })
+                }
+              >
+                {m['edit.page_access.edit_own']()}
+              </Button>
               <Button
                 type="button"
                 size="sm"

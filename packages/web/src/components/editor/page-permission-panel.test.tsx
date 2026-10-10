@@ -627,21 +627,6 @@ describe('the top page follows the wiki-wide default and holds no policy of its 
     expect(screen.queryByText(editDefault())).toBeNull();
   });
 
-  it('offers only the return to the default for a stray own policy, through the preview', async () => {
-    api.summary.mockImplementation(() => respond(200, rootSummary({ policyState: 'explicit', inheritedFrom: null })));
-    api.policy.mockImplementation(() => respond(200, explicitPolicy({ ownPolicyAllowed: false })));
-    renderPanel();
-    await waitFor(() => expect(screen.getByText(m['edit.page_access.root_stray_policy']())).toBeTruthy());
-    expect(screen.queryByText(followsDefault())).toBeNull();
-    expect(screen.queryByRole('button', { name: m['edit.page_access.edit_own']() })).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.revert']() }));
-    api.del.mockImplementationOnce(() => respond(200, { ...SUCCESS, action: 'delete' }));
-    fireEvent.click(within(screen.getByTestId('page-access-removal-preview')).getByRole('button', { name: m['edit.page_access.revert_confirm']() }));
-    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(1));
-    expect(callArg(api.del, 0).json).toEqual({ expectedRevision: OWN_HEAD, expectedInheritedSource: { policyId: ROOT_POLICY, headRevision: ROOT_HEAD } });
-    expect(api.put).not.toHaveBeenCalled();
-  });
-
   it('keeps the own-policy actions on an ordinary page', async () => {
     renderPanel();
     await ready();
@@ -655,7 +640,6 @@ describe('the top page follows the wiki-wide default and holds no policy of its 
     renderPanel();
     expect(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() })).toBeTruthy();
     expect(screen.getByRole('button', { name: m['edit.page_access.revert']() })).toBeTruthy();
-    expect(screen.queryByText(m['edit.page_access.root_stray_policy']())).toBeNull();
   });
 
   it('explains a ROOT_PAGE_FOLLOWS_DEFAULT refusal and drops the draft', async () => {

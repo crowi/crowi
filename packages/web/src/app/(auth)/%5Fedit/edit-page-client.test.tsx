@@ -262,6 +262,24 @@ describe('U-4: 実 drawer を組み合わせ、既存/新規編集の legacy は
     expect(onChangeGrant).not.toHaveBeenCalled();
   });
 
+  it('legacy: the top page `/` shows that it is always public instead of the selector, while a portal keeps the selector', async () => {
+    appInfoAnswering([Promise.resolve({ isSuccess: true, data: { authorityMode: 'legacy' } })]);
+    const onChangeGrant = vi.fn();
+    const { unmount } = render(<EditorSettingsDrawer pageId="page-1" pagePath="/" grant={1} onChangeGrant={onChangeGrant} />);
+    openDrawer();
+    await waitFor(() => expect(screen.getByText(m['edit.grant_top_page_public']())).toBeTruthy());
+    expect(grantSelect()).not.toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(onChangeGrant).not.toHaveBeenCalled();
+    unmount();
+
+    appInfoAnswering([Promise.resolve({ isSuccess: true, data: { authorityMode: 'legacy' } })]);
+    render(<EditorSettingsDrawer pageId="page-2" pagePath="/portal/" grant={1} onChangeGrant={vi.fn()} />);
+    openDrawer();
+    await waitFor(() => expect(screen.getByRole('combobox')).toBeTruthy());
+    expect(screen.queryByText(m['edit.grant_top_page_public']())).toBeNull();
+  });
+
   it('reads the authority again on every open and does not reuse the previous answer', async () => {
     let second: (value: unknown) => void = () => undefined;
     const refetch = appInfoAnswering([Promise.resolve({ isSuccess: true, data: { authorityMode: 'legacy' } }), new Promise((resolve) => (second = resolve))]);

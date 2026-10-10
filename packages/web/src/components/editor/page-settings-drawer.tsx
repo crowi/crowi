@@ -60,7 +60,13 @@ export function PageSettingsDrawer({
               <p className="text-sm font-medium">{m['edit.grant_label']()}</p>
               <p className="text-muted-foreground text-sm">{m['edit.grant_settings_hint']()}</p>
             </div>
-            <GrantSelect value={grant} onChange={onChangeGrant} disabled={isGrantSaving} />
+            {pagePath === '/' ? (
+              <p className="text-muted-foreground text-sm" data-testid="grant-top-page-public">
+                {m['edit.grant_top_page_public']()}
+              </p>
+            ) : (
+              <GrantSelect value={grant} onChange={onChangeGrant} disabled={isGrantSaving} />
+            )}
           </div>
         )}
         {authorityMode === 'model' && <p className="text-muted-foreground text-sm">{m['edit.page_access.policy_managed']()}</p>}
