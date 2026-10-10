@@ -116,9 +116,13 @@ export async function readMutationOutcome<T>(response: WireResponse): Promise<Ad
 
 const pageQuery = (params: { after?: string; limit?: number }) => ({ after: params.after, limit: params.limit?.toString() }) as never;
 
-export function useAdminRoles(params: { after?: string; limit?: number } = {}) {
+/** The API's page-size ceiling: one read lists every Role a wiki of this size has. */
+export const ADMIN_ROLE_LIST_LIMIT = 200;
+
+export function useAdminRoles(params: { after?: string; limit?: number } = {}, opts: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: adminRoleKeys.list(params.after, params.limit),
+    enabled: opts.enabled ?? true,
     queryFn: async () => readOrThrow<ListRolesResponse>(await apiClient.admin.roles.$get({ query: pageQuery(params) })),
     placeholderData: keepPreviousData,
   });

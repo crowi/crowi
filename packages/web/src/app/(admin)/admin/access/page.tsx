@@ -25,6 +25,7 @@ import { levelLabel, levelsFor, principalTypeLabel } from '@/lib/page-access-lab
 import {
   type AdminAuthorizationRequest,
   type AdminMutationOutcome,
+  ADMIN_ROLE_LIST_LIMIT,
   useAdminAuditEvents,
   useAdminOperationRunner,
   useAdminRecovery,
@@ -43,13 +44,11 @@ type Draft = { rows: BindingRow[]; baseRevision: string | null };
 type Confirmation = { digest: string; reason: DestructiveReason; bindings: BindingRow[]; baseRevision: string | null } | null;
 
 const PRINCIPAL_TYPES = ['role', 'user', 'linkClaimant'] as const;
-/** The API's page-size ceiling: one read lists every Role a wiki of this size has. */
-const ROLE_LIST_LIMIT = 200;
 const ALL_ROLES = '__all__';
 
 /** Every Role by id, with the everyone Role under the name readers see for it. Empty until the list loads or when it fails. */
 function useRoleNames(): { roles: Role[]; nameOf: (id: string) => string | null } {
-  const { data } = useAdminRoles({ limit: ROLE_LIST_LIMIT });
+  const { data } = useAdminRoles({ limit: ADMIN_ROLE_LIST_LIMIT });
   const roles = data?.items ?? [];
   const names = new Map(
     roles.map((role) => [role.id, role.membership === 'implicit-all' ? m['edit.page_access.principal_everyone']() : role.displayName] as const),

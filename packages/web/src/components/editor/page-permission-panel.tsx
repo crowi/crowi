@@ -23,10 +23,12 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { type ResolvedUser, UserPicker, useKnownUsers, userText } from '@/components/user-picker';
 import { levelLabel, levelsFor, principalText, principalTypeLabel } from '@/lib/page-access-labels';
 import type { HeldPageAccessOperation, PageAccessOutcome, PageAccessRequest } from '@/lib/page-access-operation-store';
 import { useAuth } from '@/lib/use-auth';
+import { ADMIN_ROLE_LIST_LIMIT, useAdminRoles } from '@/lib/use-admin-access';
 import { useMyRoles } from '@/lib/use-my-roles';
 import { usePageAccessCycle, usePageAccessOperationRunner } from '@/lib/use-page-access';
 import { memberDirectorySource } from '@/lib/user-picker-sources';
@@ -394,8 +396,7 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
   // Page managers are not administrators: users are found and named through the member directory every signed-in user reads.
   const storedUserIds = useMemo(() => [...userIdsOf(policy.bindings), ...userIdsOf(policy.inheritedPolicy?.bindings ?? [])], [policy]);
   const knownUsers = useKnownUsers(memberDirectorySource, storedUserIds);
-  // A manager binds a Role by name from the Roles they belong to; a bound Role they do not belong to keeps its row.
-  const myRoles = useMyRoles({ enabled: draft !== null });
+  const bindableRoles = useBindableRoles(draft !== null, everyoneRoleId);
 
   if (removal) {
     return (
@@ -506,22 +507,19 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
           <div key={`${index}-${row.principalType}`} className="space-y-1" data-testid="page-access-row">
             {/* Narrow: type, level and remove on one line, the target under them. Wider: one line in that order. */}
             <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[7rem_minmax(0,1fr)_7rem_auto]">
-              <select
-                aria-label={m['edit.page_access.principal_type']()}
-                className={SELECT_CLASS}
+              <OptionSelect
+                label={m['edit.page_access.principal_type']()}
                 value={row.principalType}
                 disabled={isEveryone}
-                onChange={(e) =>
+                options={principalTypeOptions()}
+                onChange={(principalType) =>
                   update(index, {
-                    principalType: e.target.value,
+                    principalType,
                     principalId: '',
-                    level: e.target.value === 'role' && row.level === 'none' ? 'read' : row.level,
+                    level: principalType === 'role' && row.level === 'none' ? 'read' : row.level,
                   })
                 }
-              >
-                <option value="role">{principalTypeLabel('role')}</option>
-                <option value="user">{principalTypeLabel('user')}</option>
-              </select>
+              />
               <div className="order-last col-span-3 min-w-0 sm:order-none sm:col-span-1">
                 {isEveryone ? (
                   <FixedCell>{m['edit.page_access.principal_everyone']()}</FixedCell>
@@ -540,26 +538,19 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
                 ) : (
                   <RoleTarget
                     value={row.principalId}
-                    myRoles={myRoles}
+                    bindable={bindableRoles}
                     boundNames={policy.roleNames}
                     takenIds={listedRoleIds}
-                    everyoneRoleId={everyoneRoleId}
                     onChange={(principalId) => update(index, { principalId })}
                   />
                 )}
               </div>
-              <select
-                aria-label={m['edit.page_access.level']()}
-                className={SELECT_CLASS}
+              <OptionSelect
+                label={m['edit.page_access.level']()}
                 value={row.level}
-                onChange={(e) => update(index, { level: e.target.value })}
-              >
-                {levels.map((level) => (
-                  <option key={level} value={level}>
-                    {levelLabel(level)}
-                  </option>
-                ))}
-              </select>
+                options={levelOptions(levels)}
+                onChange={(level) => update(index, { level })}
+              />
               {isEveryone ? (
                 // Holds the remove column's width so every row lines up.
                 <span className="size-9" aria-hidden />
@@ -599,18 +590,13 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
         </label>
         {linkIndex >= 0 && (
           <>
-            <select
-              aria-label={m['edit.page_access.principal_link_holder']()}
-              className={cn(SELECT_CLASS, 'w-auto')}
+            <OptionSelect
+              label={m['edit.page_access.principal_link_holder']()}
+              className="w-fit"
               value={rows[linkIndex].level}
-              onChange={(e) => update(linkIndex, { level: e.target.value })}
-            >
-              {levelsFor('linkClaimant').map((level) => (
-                <option key={level} value={level}>
-                  {levelLabel(level)}
-                </option>
-              ))}
-            </select>
+              options={levelOptions(levelsFor('linkClaimant'))}
+              onChange={(level) => update(linkIndex, { level })}
+            />
             {linkError && <p className="text-destructive text-xs">{m['edit.page_access.binding_error']({ code: linkError.code })}</p>}
           </>
         )}
@@ -664,7 +650,45 @@ function BindingList({
   );
 }
 
-const SELECT_CLASS = 'border-input h-9 w-full min-w-0 rounded-md border bg-transparent px-2 text-sm shadow-xs disabled:opacity-70';
+type Option = { value: string; label: string; disabled?: boolean };
+
+const principalTypeOptions = (): Option[] => ['role', 'user'].map((type) => ({ value: type, label: principalTypeLabel(type) }));
+
+const levelOptions = (levels: readonly string[]): Option[] => levels.map((level) => ({ value: level, label: levelLabel(level) }));
+
+/** A select as tall as the inputs beside it, filling its cell unless a class says otherwise. */
+function OptionSelect({
+  label,
+  value,
+  options,
+  onChange,
+  disabled = false,
+  placeholder,
+  className,
+}: {
+  label: string;
+  value: string;
+  options: readonly Option[];
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  placeholder?: string;
+  className?: string;
+}) {
+  return (
+    <Select value={value} onValueChange={onChange} disabled={disabled}>
+      <SelectTrigger aria-label={label} className={cn('w-full min-w-0 disabled:opacity-70', className)}>
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
 
 /** A cell that shows a target which cannot be changed here, as tall as the controls beside it. */
 function FixedCell({ children, muted = false }: { children: ReactNode; muted?: boolean }) {
@@ -687,55 +711,65 @@ function DiscardLink({ onClick, children }: { onClick: () => void; children: Rea
   );
 }
 
+type BindableRoles = { roles: { id: string; name: string }[]; isPending: boolean; isError: boolean; anyRole: boolean };
+
 /**
- * A Role row's target. A new row, or one bound to a Role the user belongs to, chooses among the user's own Roles
- * by name. A bound Role the user does not belong to stays as it is, shown by the name the policy read gave it, or
- * as an unknown Role when it has none (inactive or deleted); its level can still be changed and the row removed.
+ * The Roles a manager may bind by name, never everyone (it has its own row). An administrator may bind any active
+ * Role, read from the admin Role list; anyone else only the Roles they belong to, and never reads the admin list.
+ */
+function useBindableRoles(enabled: boolean, everyoneRoleId: string): BindableRoles {
+  const { user } = useAuth();
+  const admin = user?.admin === true;
+  const mine = useMyRoles({ enabled: enabled && !admin });
+  const all = useAdminRoles({ limit: ADMIN_ROLE_LIST_LIMIT }, { enabled: enabled && admin });
+  const source = admin ? all : mine;
+  const roles = admin
+    ? (all.data?.items ?? []).filter((role) => role.membership !== 'implicit-all').map((role) => ({ id: role.id, name: role.displayName }))
+    : (mine.data ?? []);
+  return { roles: roles.filter((role) => role.id !== everyoneRoleId), isPending: source.isPending, isError: source.isError, anyRole: admin };
+}
+
+/**
+ * A Role row's target, chosen by name among the Roles the manager may bind. A bound Role outside that list stays
+ * as it is for a manager who is not an administrator, shown by the name the policy read gave it, or as an unknown
+ * Role when it has none (inactive or deleted); its level can still be changed and the row removed. An administrator
+ * may move any row to another Role, so for them such a Role is the current choice of a select instead.
  */
 function RoleTarget({
   value,
-  myRoles,
+  bindable,
   boundNames,
   takenIds,
-  everyoneRoleId,
   onChange,
 }: {
   value: string;
-  myRoles: ReturnType<typeof useMyRoles>;
+  bindable: BindableRoles;
   boundNames: Readonly<Record<string, string>>;
   takenIds: ReadonlySet<string>;
-  everyoneRoleId: string;
   onChange: (roleId: string) => void;
 }) {
-  const own = (myRoles.data ?? []).filter((role) => role.id !== everyoneRoleId);
-  const isOwn = own.some((role) => role.id === value);
-  if (value !== '' && !isOwn && !myRoles.isPending) {
-    const name = boundNames[value];
-    return <FixedCell muted={name === undefined}>{name ?? m['edit.page_access.role_unknown']({ id: value })}</FixedCell>;
-  }
-  const placeholder = myRoles.isPending
+  const listed = bindable.roles.some((role) => role.id === value);
+  const unlisted = value !== '' && !listed && !bindable.isPending;
+  const unlistedName = boundNames[value] ?? m['edit.page_access.role_unknown']({ id: value });
+  if (unlisted && !bindable.anyRole) return <FixedCell muted={boundNames[value] === undefined}>{unlistedName}</FixedCell>;
+  const options = bindable.roles.map((role) => ({ value: role.id, label: role.name, disabled: role.id !== value && takenIds.has(role.id) }));
+  if (unlisted) options.push({ value, label: unlistedName, disabled: false });
+  const placeholder = bindable.isPending
     ? m['common.loading']()
-    : myRoles.isError
+    : bindable.isError
       ? m['edit.page_access.own_roles_failed']()
-      : own.length === 0
+      : options.length === 0
         ? m['edit.page_access.no_own_roles']()
         : m['edit.page_access.role_placeholder']();
   return (
-    <select
-      aria-label={m['edit.page_access.principal_id']()}
-      className={cn(SELECT_CLASS, value === '' && 'text-muted-foreground')}
+    <OptionSelect
+      label={m['edit.page_access.principal_id']()}
       value={value}
-      disabled={myRoles.isPending}
-      onChange={(e) => onChange(e.target.value)}
-    >
-      <option value="" disabled>
-        {placeholder}
-      </option>
-      {own.map((role) => (
-        <option key={role.id} value={role.id} disabled={role.id !== value && takenIds.has(role.id)}>
-          {role.name}
-        </option>
-      ))}
-    </select>
+      placeholder={placeholder}
+      // With no Role to offer, the placeholder says why and there is nothing to open.
+      disabled={options.length === 0}
+      options={options}
+      onChange={onChange}
+    />
   );
 }

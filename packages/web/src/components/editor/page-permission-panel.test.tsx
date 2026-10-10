@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   put: vi.fn(),
   del: vi.fn(),
   admin: vi.fn(),
+  adminRoles: vi.fn(),
   users: vi.fn(),
   myRoles: vi.fn(),
 }));
@@ -21,7 +22,7 @@ vi.mock('@/lib/api-client', () => ({
     pages: {
       ':pageId': { access: { summary: { $get: api.summary }, policy: { $get: api.policy, $put: api.put, $delete: api.del } } },
     },
-    admin: new Proxy({}, { get: () => api.admin }),
+    admin: new Proxy({}, { get: (_target, key) => (key === 'roles' ? { $get: api.adminRoles } : api.admin) }),
     users: { $get: api.users },
     me: { roles: { $get: api.myRoles } },
   },
@@ -101,6 +102,25 @@ const directoryPage = (users: unknown[]) =>
 /** The Roles the signed-in manager belongs to (GET /me/roles). */
 const WRITERS = { id: id('3'), name: 'Writers' };
 const MY_ROLES = [WRITERS, { id: id('5'), name: 'Editors' }];
+const adminRole = (roleId: string, displayName: string, membership: 'explicit' | 'implicit-all' = 'explicit') => ({
+  id: roleId,
+  displayName,
+  normalizedName: displayName.toLowerCase(),
+  description: '',
+  color: null,
+  order: 0,
+  membership,
+  protected: membership === 'implicit-all',
+  status: 'active',
+  memberCount: 0,
+});
+/** Every active Role, as the admin Role list returns it: the manager's own two, one they are not in, and everyone. */
+const ALL_ROLES = [
+  adminRole(EVERYONE, 'everyone', 'implicit-all'),
+  adminRole(WRITERS.id, 'Writers'),
+  adminRole(id('5'), 'Editors'),
+  adminRole(id('6'), 'Auditors'),
+];
 
 const SUCCESS = { operationId: id('9'), outcome: 'applied', action: 'put', policyId: OWN_POLICY, policyRevision: OWN_HEAD };
 const confirmRefusal = { error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'x', details: { digest: DIGEST, reason: 'no-actionable-manager' } } };
@@ -127,13 +147,45 @@ function renderPanel(props: { pageId?: string | null; open?: boolean } = {}) {
 
 const button = (name: string) => screen.getByRole('button', { name });
 const ready = () => waitFor(() => expect(screen.queryByTestId('page-access-summary')).not.toBeNull());
+const combobox = (name: string, scope: HTMLElement = document.body) => within(scope).getByRole('combobox', { name });
+const roleTrigger = (scope?: HTMLElement) => combobox(m['edit.page_access.principal_id'](), scope);
+/** Waits for a Role row's select to have the manager's own Roles loaded. */
+const rolesLoaded = (scope?: HTMLElement) => waitFor(() => expect(roleTrigger(scope)).toBeEnabled());
+
+/** Opens a Radix Select by its trigger and picks the option with this visible text. */
+const pick = (trigger: HTMLElement, option: string) => {
+  act(() => trigger.click());
+  const choice = screen.getAllByRole('option').find((candidate) => candidate.textContent === option);
+  if (!choice)
+    throw new Error(
+      `no option "${option}" in ${screen
+        .getAllByRole('option')
+        .map((o) => o.textContent)
+        .join(', ')}`,
+    );
+  act(() => choice.click());
+};
+
+/** Opens a Radix Select by its trigger, reads its options as [text, disabled], and closes it again. */
+const optionsOf = (trigger: HTMLElement) => {
+  act(() => trigger.click());
+  const options = screen.getAllByRole('option').map((option) => [option.textContent, option.getAttribute('aria-disabled') === 'true'] as const);
+  fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+  expect(screen.queryByRole('listbox')).toBeNull();
+  return options;
+};
+const optionTexts = (trigger: HTMLElement) => optionsOf(trigger).map(([text]) => text);
 
 beforeEach(() => {
+  Element.prototype.scrollIntoView ??= vi.fn();
+  Element.prototype.hasPointerCapture ??= vi.fn(() => false);
+  Element.prototype.releasePointerCapture ??= vi.fn();
   for (const fn of Object.values(api)) fn.mockReset();
   useAuth.mockReturnValue({ user: { id: 'u1', admin: false }, isAuthenticated: true });
   api.summary.mockImplementation(() => respond(200, summary()));
   api.policy.mockImplementation(() => respond(200, inheritedPolicy()));
   api.myRoles.mockImplementation(() => respond(200, { roles: MY_ROLES }));
+  api.adminRoles.mockImplementation(() => respond(200, { items: ALL_ROLES, next: null }));
   api.users.mockImplementation(({ query }: { query: { q?: string } }) =>
     directoryPage(query.q ? DIRECTORY.filter((user) => user.name.toLowerCase().includes((query.q as string).toLowerCase())) : DIRECTORY),
   );
@@ -269,19 +321,19 @@ describe('U-3 の everyoneRoleId、Role/user、none、admin API を呼ばない'
     fireEvent.click(button(m['edit.page_access.add_role']()));
     fireEvent.click(button(m['edit.page_access.add_user']()));
     // A Role row offers the Roles the manager belongs to, by name.
-    await screen.findByRole('option', { name: WRITERS.name });
-    fireEvent.change(screen.getByLabelText(m['edit.page_access.principal_id']()), { target: { value: WRITERS.id } });
+    await rolesLoaded();
+    pick(roleTrigger(), WRITERS.name);
     // A user row is chosen by searching the member directory, never the admin user list.
     fireEvent.change(screen.getByLabelText(m['user_picker.search_label']()), { target: { value: 'mi' } });
     const results = await screen.findByRole('listbox', { name: m['user_picker.results']() });
     expect(api.users.mock.calls.at(-1)?.[0]).toMatchObject({ query: { q: 'mi' } });
     fireEvent.click(within(results).getByRole('option', { name: /Mio/ }));
     expect(await within(screen.getByTestId('user-picker-chosen')).findByText('Mio')).toBeTruthy();
-    const levels = screen.getAllByLabelText(m['edit.page_access.level']()) as HTMLSelectElement[];
+    const levels = screen.getAllByRole('combobox', { name: m['edit.page_access.level']() });
     // Role rows offer no `none`; user rows do.
-    expect([...levels[1].options].map((o) => o.value)).not.toContain('none');
-    expect([...levels[2].options].map((o) => o.value)).toContain('none');
-    fireEvent.change(levels[2], { target: { value: 'none' } });
+    expect(optionTexts(levels[1])).not.toContain(levelLabel('none'));
+    expect(optionTexts(levels[2])).toContain(levelLabel('none'));
+    pick(levels[2], levelLabel('none'));
     api.put.mockImplementation(() => respond(200, SUCCESS));
     fireEvent.click(button(m['edit.page_access.save']()));
     await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
@@ -291,6 +343,7 @@ describe('U-3 の everyoneRoleId、Role/user、none、admin API を呼ばない'
       { principalType: 'user', principalId: id('4'), level: 'none' },
     ]);
     expect(api.admin).not.toHaveBeenCalled();
+    expect(api.adminRoles).not.toHaveBeenCalled();
   });
 });
 
@@ -301,9 +354,9 @@ describe('U-3/R-5: link-holder 有効化で * 行を追加、read/comment/edit �
     fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
     const toggle = screen.getByLabelText(m['edit.page_access.link_holder_toggle']());
     fireEvent.click(toggle);
-    const select = screen.getByLabelText(m['edit.page_access.principal_link_holder']()) as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toEqual(['read', 'comment', 'edit']);
-    fireEvent.change(select, { target: { value: 'edit' } });
+    const select = combobox(m['edit.page_access.principal_link_holder']());
+    expect(optionTexts(select)).toEqual(['read', 'comment', 'edit'].map(levelLabel));
+    pick(select, levelLabel('edit'));
     api.put.mockImplementationOnce(() =>
       respond(400, { error: { code: 'VALIDATION_ERROR', message: 'x', details: { bindingErrors: [{ index: 1, code: 'x' }] } } }),
     );
@@ -587,6 +640,7 @@ describe('ユーザーの binding は名前で示し、メンバー一覧で名�
     await within(list).findByText(`${m['edit.page_access.principal_user']()} Ken (@ken)`);
     expect(within(list).getByText(`${m['edit.page_access.principal_user']()} ${m['user_picker.unknown_user']({ id: id('1') })}`)).toBeTruthy();
     expect(api.admin).not.toHaveBeenCalled();
+    expect(api.adminRoles).not.toHaveBeenCalled();
     // The lookup walks the directory itself, not a search by text.
     expect(api.users.mock.calls[0][0]).toEqual({ query: { limit: '100', offset: '0' } });
 
@@ -671,7 +725,7 @@ describe('everyone is the fixed first row of a page policy; none means the polic
     api.policy.mockImplementation(() => respond(200, explicitPolicy({ bindings })));
   };
   const rows = () => screen.getAllByTestId('page-access-row');
-  const levelOf = (row: HTMLElement) => within(row).getByLabelText(m['edit.page_access.level']()) as HTMLSelectElement;
+  const levelOf = (row: HTMLElement) => combobox(m['edit.page_access.level'](), row);
 
   it('pins everyone first with no remove button and levels none to manage, and leaves the other rows as they were', async () => {
     explicitWith([
@@ -683,14 +737,14 @@ describe('everyone is the fixed first row of a page policy; none means the polic
     fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
     const [fixed, other] = rows();
     expect(fixed).toHaveTextContent(m['edit.page_access.principal_everyone']());
-    expect((within(fixed).getByLabelText(m['edit.page_access.principal_type']()) as HTMLSelectElement).disabled).toBe(true);
+    expect(combobox(m['edit.page_access.principal_type'](), fixed)).toBeDisabled();
     expect(within(fixed).queryByRole('button', { name: m['edit.page_access.remove_row']() })).toBeNull();
-    expect([...levelOf(fixed).options].map((o) => o.value)).toEqual(['none', 'read', 'comment', 'edit', 'manage']);
-    expect(levelOf(fixed).value).toBe('comment');
+    expect(optionTexts(levelOf(fixed))).toEqual(['none', 'read', 'comment', 'edit', 'manage'].map(levelLabel));
+    expect(levelOf(fixed).textContent).toBe(levelLabel('comment'));
     expect(within(other).getByRole('button', { name: m['edit.page_access.remove_row']() })).toBeTruthy();
-    expect(levelOf(other).value).toBe('read');
+    expect(levelOf(other).textContent).toBe(levelLabel('read'));
 
-    fireEvent.change(levelOf(fixed), { target: { value: 'edit' } });
+    pick(levelOf(fixed), levelLabel('edit'));
     api.put.mockImplementation(() => respond(200, SUCCESS));
     fireEvent.click(button(m['edit.page_access.save']()));
     await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
@@ -707,13 +761,13 @@ describe('everyone is the fixed first row of a page policy; none means the polic
     const list = await screen.findByTestId('page-access-bindings');
     expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent(`${m['edit.page_access.principal_everyone']()}${levelLabel('none')}`);
     fireEvent.click(button(m['edit.page_access.edit_own']()));
-    expect(levelOf(rows()[0]).value).toBe('none');
+    expect(levelOf(rows()[0]).textContent).toBe(levelLabel('none'));
 
     // Bindings are indexed as sent: with everyone left out, index 1 is the role row (row 2 on screen).
     fireEvent.click(button(m['edit.page_access.add_role']()));
     // A Role row offers the Roles the manager belongs to, by name.
-    await screen.findByRole('option', { name: WRITERS.name });
-    fireEvent.change(screen.getByLabelText(m['edit.page_access.principal_id']()), { target: { value: WRITERS.id } });
+    await rolesLoaded();
+    pick(roleTrigger(), WRITERS.name);
     api.put.mockImplementationOnce(() =>
       respond(400, { error: { code: 'VALIDATION_ERROR', message: 'x', details: { bindingErrors: [{ index: 1, code: 'inactive-principal' }] } } }),
     );
@@ -737,7 +791,7 @@ describe('everyone is the fixed first row of a page policy; none means the polic
     expect((button(m['edit.page_access.save']()) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(m['edit.page_access.empty_policy_note']())).toBeTruthy();
 
-    fireEvent.change(levelOf(rows()[0]), { target: { value: 'read' } });
+    pick(levelOf(rows()[0]), levelLabel('read'));
     expect((button(m['edit.page_access.save']()) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByText(m['edit.page_access.empty_policy_note']())).toBeNull();
   });
@@ -775,22 +829,27 @@ describe('the access sheet is wide enough for a row, and roles are chosen by nam
     await ready();
     fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
     fireEvent.click(button(m['edit.page_access.add_role']()));
-    await screen.findAllByRole('option', { name: WRITERS.name });
-    const select = within(rows()[3]).getByLabelText(m['edit.page_access.principal_id']()) as HTMLSelectElement;
-    expect([...select.options].map((o) => [o.textContent, o.disabled])).toEqual([
-      [m['edit.page_access.role_placeholder'](), true],
+    await rolesLoaded(rows()[3]);
+    const select = roleTrigger(rows()[3]);
+    expect(select.textContent).toBe(m['edit.page_access.role_placeholder']());
+    expect(optionsOf(select)).toEqual([
       ['Writers', true],
       ['Editors', false],
     ]);
     // The row already bound to Writers chooses among the same roles, with its own one selected.
-    expect((within(rows()[2]).getByLabelText(m['edit.page_access.principal_id']()) as HTMLSelectElement).value).toBe(WRITERS.id);
+    expect(roleTrigger(rows()[2]).textContent).toBe(WRITERS.name);
+    expect(optionsOf(roleTrigger(rows()[2]))).toEqual([
+      ['Writers', false],
+      ['Editors', false],
+    ]);
 
-    fireEvent.change(select, { target: { value: id('5') } });
+    pick(select, 'Editors');
     api.put.mockImplementation(() => respond(200, SUCCESS));
     fireEvent.click(button(m['edit.page_access.save']()));
     await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
     expect(callArg(api.put, 0).json.bindings).toContainEqual({ principalType: 'role', principalId: id('5'), level: 'read' });
     expect(api.admin).not.toHaveBeenCalled();
+    expect(api.adminRoles).not.toHaveBeenCalled();
   });
 
   it('says so when the manager belongs to no role', async () => {
@@ -799,7 +858,8 @@ describe('the access sheet is wide enough for a row, and roles are chosen by nam
     await ready();
     fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
     fireEvent.click(button(m['edit.page_access.add_role']()));
-    expect(await screen.findByRole('option', { name: m['edit.page_access.no_own_roles']() })).toBeInTheDocument();
+    await waitFor(() => expect(roleTrigger()).toHaveTextContent(m['edit.page_access.no_own_roles']()));
+    expect(roleTrigger()).toBeDisabled();
   });
 
   it('keeps a bound role the manager is not in by its name, and an unnamed one as an unknown role, both with an editable level and removable', async () => {
@@ -823,7 +883,7 @@ describe('the access sheet is wide enough for a row, and roles are chosen by nam
     expect(within(outsider).queryByLabelText(m['edit.page_access.principal_id']())).toBeNull();
     expect(within(gone).getByTestId('page-access-fixed-target')).toHaveTextContent(m['edit.page_access.role_unknown']({ id: GONE }));
 
-    fireEvent.change(within(outsider).getByLabelText(m['edit.page_access.level']()), { target: { value: 'edit' } });
+    pick(combobox(m['edit.page_access.level'](), outsider), levelLabel('edit'));
     fireEvent.click(within(gone).getByRole('button', { name: m['edit.page_access.remove_row']() }));
     api.put.mockImplementation(() => respond(200, SUCCESS));
     fireEvent.click(button(m['edit.page_access.save']()));
@@ -831,6 +891,64 @@ describe('the access sheet is wide enough for a row, and roles are chosen by nam
     expect(callArg(api.put, 0).json.bindings).toEqual([
       { principalType: 'user', principalId: id('2'), level: 'manage' },
       { principalType: 'role', principalId: OUTSIDER, level: 'edit' },
+    ]);
+  });
+
+  it('offers an administrator every active role from the admin role list, never everyone, and not only their own', async () => {
+    useAuth.mockReturnValue({ user: { id: 'u1', admin: true }, isAuthenticated: true });
+    explicitWith([
+      { principalType: 'user', principalId: id('2'), level: 'manage' },
+      { principalType: 'role', principalId: WRITERS.id, level: 'read' },
+    ]);
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
+    fireEvent.click(button(m['edit.page_access.add_role']()));
+    await rolesLoaded(rows()[3]);
+    expect(optionsOf(roleTrigger(rows()[3]))).toEqual([
+      ['Writers', true],
+      ['Editors', false],
+      ['Auditors', false],
+    ]);
+    expect(api.adminRoles).toHaveBeenCalledWith({ query: { after: undefined, limit: '200' } });
+    expect(api.myRoles).not.toHaveBeenCalled();
+
+    pick(roleTrigger(rows()[3]), 'Auditors');
+    api.put.mockImplementation(() => respond(200, SUCCESS));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(callArg(api.put, 0).json.bindings).toContainEqual({ principalType: 'role', principalId: OUTSIDER, level: 'read' });
+  });
+
+  it('lets an administrator move a bound role they are not in, or an unknown one, to another role', async () => {
+    useAuth.mockReturnValue({ user: { id: 'u1', admin: true }, isAuthenticated: true });
+    explicitWith(
+      [
+        { principalType: 'user', principalId: id('2'), level: 'manage' },
+        { principalType: 'role', principalId: OUTSIDER, level: 'comment' },
+        { principalType: 'role', principalId: GONE, level: 'read' },
+      ],
+      { [OUTSIDER]: 'Auditors' },
+    );
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
+    await rolesLoaded(rows()[2]);
+    const [, , outsider, gone] = rows();
+    expect(within(outsider).queryByTestId('page-access-fixed-target')).toBeNull();
+    expect(within(gone).queryByTestId('page-access-fixed-target')).toBeNull();
+    expect(roleTrigger(outsider).textContent).toBe('Auditors');
+    expect(roleTrigger(gone).textContent).toBe(m['edit.page_access.role_unknown']({ id: GONE }));
+
+    pick(roleTrigger(outsider), 'Editors');
+    pick(roleTrigger(gone), 'Writers');
+    api.put.mockImplementation(() => respond(200, SUCCESS));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(callArg(api.put, 0).json.bindings).toEqual([
+      { principalType: 'user', principalId: id('2'), level: 'manage' },
+      { principalType: 'role', principalId: id('5'), level: 'comment' },
+      { principalType: 'role', principalId: WRITERS.id, level: 'read' },
     ]);
   });
 
