@@ -10,6 +10,7 @@
  *   DELETE /me/picture               — clear picture
  *   PUT    /me/password              — change password
  *   GET    /me/recently-viewed-pages — recently-viewed pages (capped at 5)
+ *   GET    /me/roles                 — the caller's own active Role memberships
  *
  * Personal access token management (RFC-0010, replacing the legacy
  * `GET/POST /me/apiToken`) lives in `./access-token.ts`.
@@ -37,6 +38,7 @@ import path from 'node:path';
 
 import {
   getProfileRoute,
+  myRolesRoute,
   recentlyViewedPagesRoute,
   updatePasswordRoute,
   updateProfileRoute,
@@ -52,6 +54,7 @@ import type Crowi from 'src/crowi';
 import { PROFILE_PICTURE_ALLOWED_MIME, PROFILE_PICTURE_MAX_BYTES, resolveEffectiveUploadMime } from 'src/hono/handlers/attachment';
 import type { PageDocument } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
+import { readOwnRoleNames } from 'src/service/page-access/active-roles';
 import { authorizePagesRead } from 'src/service/page-authorization-read';
 import FileUploader from 'src/util/file-uploader';
 import { createJwtUtil } from 'src/util/jwt';
@@ -160,6 +163,7 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
   // no scope guard here.
   applyScope(app, getProfileRoute, 'profile:read');
   applyScope(app, recentlyViewedPagesRoute, 'profile:read');
+  applyScope(app, myRolesRoute, 'profile:read');
   applyScope(app, updateProfileRoute, 'profile:write');
   applyScope(app, updateThemeRoute, 'profile:write');
   applyScope(app, uploadPictureRoute, 'profile:write');
@@ -591,5 +595,9 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
         // rather than a 5xx so the dropdown UI degrades gracefully.
         return c.json({ pages: [] }, 200);
       }
+    })
+    .openapi(myRolesRoute, async (c) => {
+      const user = c.get('user');
+      return c.json({ roles: await readOwnRoleNames(crowi, user._id) }, 200);
     });
 };

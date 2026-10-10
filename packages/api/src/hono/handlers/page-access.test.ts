@@ -903,6 +903,7 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
         expectedRevision: null,
         inheritedPolicy: null,
         ownPolicyAllowed: true,
+        roleNames: {},
       });
       expect(bindingsSpy).toHaveBeenCalled();
       expect(everyoneSpy.mock.calls.length).toBeGreaterThan(everyoneCallsAfterRefusals);
@@ -1192,6 +1193,36 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       const top = await anchorFixture('/', [binding('user', alice._id, 'manage')]);
       expect(await summary(alice, top.pageId)).toEqual({ status: 404, body: NOT_FOUND });
       expect(await policy(alice, top.pageId)).toEqual({ status: 404, body: NOT_FOUND });
+    });
+  });
+
+  describe('policy GET の roleNames は自身と解除先に bind された active Role の名前だけ', () => {
+    it('names the active Roles bound on the Page and on its removal target, leaving out inactive and unbound ones', async () => {
+      const alice = await makeActor('names');
+      const ownRole = await makeRole(crowi, 'own-bound');
+      const outerRole = await makeRole(crowi, 'outer-bound');
+      const goneRole = await makeRole(crowi, 'gone-bound');
+      const unboundRole = await makeRole(crowi, 'unbound');
+      await joinRole(crowi, unboundRole, alice._id);
+      await anchorFixture(`${PREFIX}names`, [binding('user', alice._id, 'manage'), binding('role', outerRole, 'read')]);
+      const inner = await anchorFixture(`${PREFIX}names/inner`, [
+        binding('user', alice._id, 'manage'),
+        binding('role', ownRole, 'edit'),
+        binding('role', goneRole, 'read'),
+      ]);
+      await collectionOf('roles').updateOne({ _id: goneRole }, { $set: { status: 'inactive' } });
+      const nameOf = async (roleId: Types.ObjectId) => ((await collectionOf('roles').findOne({ _id: roleId })) as { displayName: string }).displayName;
+
+      const res = await policy(alice, inner.pageId);
+      expect(res.status).toBe(200);
+      expect(res.body.roleNames).toEqual({ [hexOf(ownRole)]: await nameOf(ownRole), [hexOf(outerRole)]: await nameOf(outerRole) });
+    });
+
+    it('names nothing for a policy that binds only users and everyone', async () => {
+      const alice = await makeActor('names-none');
+      const page = await pageUnder(root, { path: `${PREFIX}names-none` });
+      expect((await install(alice, page, [binding('user', alice._id, 'manage')])).status).toBe(200);
+      expect((await policy(alice, page)).body.roleNames).toEqual({});
     });
   });
 });
