@@ -10886,6 +10886,9 @@
               },
               "linkClaimantEnabled": {
                 "type": "boolean"
+              },
+              "ownPolicyAllowed": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -10894,7 +10897,8 @@
               "canManage",
               "policyState",
               "inheritedFrom",
-              "linkClaimantEnabled"
+              "linkClaimantEnabled",
+              "ownPolicyAllowed"
             ]
           },
           {
@@ -11083,6 +11087,9 @@
               "inheritedFrom",
               "bindings"
             ]
+          },
+          "ownPolicyAllowed": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -11093,7 +11100,8 @@
           "bindings",
           "everyoneRoleId",
           "expectedRevision",
-          "inheritedPolicy"
+          "inheritedPolicy",
+          "ownPolicyAllowed"
         ]
       },
       "ReplacePageAccessPolicyRequest": {
@@ -11335,7 +11343,8 @@
                   "EXTERNAL_KEY_STALE",
                   "EXTERNAL_KEY_TAKEN",
                   "CONFLICT",
-                  "POLICY_MODEL_REQUIRED"
+                  "POLICY_MODEL_REQUIRED",
+                  "ROOT_PAGE_FOLLOWS_DEFAULT"
                 ]
               },
               "message": {
@@ -42394,6 +42403,9 @@
                         },
                         "linkClaimantEnabled": {
                           "type": "boolean"
+                        },
+                        "ownPolicyAllowed": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -42402,7 +42414,8 @@
                         "canManage",
                         "policyState",
                         "inheritedFrom",
-                        "linkClaimantEnabled"
+                        "linkClaimantEnabled",
+                        "ownPolicyAllowed"
                       ]
                     },
                     {
@@ -42483,7 +42496,8 @@
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
                             "CONFLICT",
-                            "POLICY_MODEL_REQUIRED"
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
                           ]
                         },
                         "message": {
@@ -42747,7 +42761,8 @@
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
                             "CONFLICT",
-                            "POLICY_MODEL_REQUIRED"
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
                           ]
                         },
                         "message": {
@@ -43069,6 +43084,9 @@
                         "inheritedFrom",
                         "bindings"
                       ]
+                    },
+                    "ownPolicyAllowed": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -43079,7 +43097,8 @@
                     "bindings",
                     "everyoneRoleId",
                     "expectedRevision",
-                    "inheritedPolicy"
+                    "inheritedPolicy",
+                    "ownPolicyAllowed"
                   ]
                 }
               }
@@ -43121,7 +43140,8 @@
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
                             "CONFLICT",
-                            "POLICY_MODEL_REQUIRED"
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
                           ]
                         },
                         "message": {
@@ -43418,7 +43438,8 @@
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
                             "CONFLICT",
-                            "POLICY_MODEL_REQUIRED"
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
                           ]
                         },
                         "message": {
@@ -43842,7 +43863,8 @@
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
                             "CONFLICT",
-                            "POLICY_MODEL_REQUIRED"
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
                           ]
                         },
                         "message": {
@@ -44104,7 +44126,7 @@
             }
           },
           "409": {
-            "description": "POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only",
+            "description": "POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (a PUT on the top page `/`) / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only",
             "content": {
               "application/json": {
                 "schema": {
@@ -44139,7 +44161,8 @@
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
                             "CONFLICT",
-                            "POLICY_MODEL_REQUIRED"
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
                           ]
                         },
                         "message": {
@@ -44486,7 +44509,8 @@
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
                             "CONFLICT",
-                            "POLICY_MODEL_REQUIRED"
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
                           ]
                         },
                         "message": {
@@ -44748,7 +44772,7 @@
             }
           },
           "409": {
-            "description": "POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only",
+            "description": "POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (a PUT on the top page `/`) / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only",
             "content": {
               "application/json": {
                 "schema": {
@@ -44783,7 +44807,8 @@
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
                             "CONFLICT",
-                            "POLICY_MODEL_REQUIRED"
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
                           ]
                         },
                         "message": {

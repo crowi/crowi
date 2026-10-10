@@ -11365,6 +11365,7 @@ export interface paths {
                                 path: string | null;
                             } | null;
                             linkClaimantEnabled: boolean;
+                            ownPolicyAllowed: boolean;
                         } | {
                             /** @enum {string} */
                             authorityMode: "legacy";
@@ -11386,7 +11387,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -11476,7 +11477,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -11589,6 +11590,7 @@ export interface paths {
                                     level: "none" | "read" | "comment" | "edit" | "manage";
                                 }[];
                             } | null;
+                            ownPolicyAllowed: boolean;
                         };
                     };
                 };
@@ -11601,7 +11603,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -11698,7 +11700,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -11831,7 +11833,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -11919,7 +11921,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only */
+                /** @description POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (a PUT on the top page `/`) / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -11928,7 +11930,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -12046,7 +12048,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -12134,7 +12136,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only */
+                /** @description POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (a PUT on the top page `/`) / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -12143,7 +12145,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -26182,6 +26184,7 @@ export interface components {
                 path: string | null;
             } | null;
             linkClaimantEnabled: boolean;
+            ownPolicyAllowed: boolean;
         } | {
             /** @enum {string} */
             authorityMode: "legacy";
@@ -26224,6 +26227,7 @@ export interface components {
                     level: "none" | "read" | "comment" | "edit" | "manage";
                 }[];
             } | null;
+            ownPolicyAllowed: boolean;
         };
         ReplacePageAccessPolicyRequest: {
             expectedRevision: null;
@@ -26275,7 +26279,7 @@ export interface components {
         PageAccessError: {
             error: {
                 /** @enum {string} */
-                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED";
+                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                 message: string;
                 operationId?: string;
                 retryAt?: string;

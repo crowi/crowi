@@ -19,6 +19,13 @@ export const PageAccessInheritedFromSchema = z.object({
 export type PageAccessInheritedFrom = z.infer<typeof PageAccessInheritedFromSchema>;
 
 /**
+ * Whether the Page may hold a policy of its own. `false` only for the top page `/`, whose access is always the
+ * wiki-wide default (the root policy): a PUT there answers `409 ROOT_PAGE_FOLLOWS_DEFAULT`. A `/` that already holds
+ * one reports `policyState: 'explicit'` with `false` here, and its DELETE stays allowed.
+ */
+const OwnPolicyAllowedSchema = z.boolean();
+
+/**
  * What the caller may know about a Page's access. Under legacy authority every RBAC field is `null`: the legacy
  * visibility applies and nothing of the policy is evaluated or shown.
  */
@@ -30,6 +37,7 @@ export const PageAccessSummarySchema = z.discriminatedUnion('authorityMode', [
     policyState: z.enum(['explicit', 'inherited']),
     inheritedFrom: PageAccessInheritedFromSchema.nullable(),
     linkClaimantEnabled: z.boolean(),
+    ownPolicyAllowed: OwnPolicyAllowedSchema,
   }),
   z.object({
     authorityMode: z.literal('legacy'),
@@ -74,6 +82,7 @@ export const PageAccessPolicySchema = z.object({
   everyoneRoleId: ObjectIdHexSchema,
   expectedRevision: ObjectIdHexSchema.nullable(),
   inheritedPolicy: PageAccessInheritedPolicySchema.nullable(),
+  ownPolicyAllowed: OwnPolicyAllowedSchema,
 });
 export type PageAccessPolicy = z.infer<typeof PageAccessPolicySchema>;
 
@@ -127,11 +136,11 @@ export const PageAccessMutationResultSchema = z.object({
 });
 export type PageAccessMutationResult = z.infer<typeof PageAccessMutationResultSchema>;
 
-export const PAGE_ACCESS_ERROR_CODES = [...ADMIN_AUTHORIZATION_ERROR_CODES, 'POLICY_MODEL_REQUIRED'] as const;
+export const PAGE_ACCESS_ERROR_CODES = [...ADMIN_AUTHORIZATION_ERROR_CODES, 'POLICY_MODEL_REQUIRED', 'ROOT_PAGE_FOLLOWS_DEFAULT'] as const;
 
 /**
  * A refusal of a policy read or write, in the admin authorization envelope. `POLICY_MODEL_REQUIRED` means the
- * deployment still runs legacy authority. A first destructive-confirmation refusal carries `details.digest` and
+ * deployment still runs legacy authority. `ROOT_PAGE_FOLLOWS_DEFAULT` refuses a PUT on the top page `/`. A first destructive-confirmation refusal carries `details.digest` and
  * `details.reason`; a replayed refusal carries its code only.
  */
 export const PageAccessErrorSchema = z.object({

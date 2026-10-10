@@ -1007,6 +1007,7 @@ const pageAccessContractApp = new OpenAPIHono()
         everyoneRoleId: '',
         expectedRevision: null,
         inheritedPolicy: null,
+        ownPolicyAllowed: true,
       },
       200,
     ),

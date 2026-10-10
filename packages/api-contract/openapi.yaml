@@ -7511,6 +7511,8 @@ components:
                 - path
             linkClaimantEnabled:
               type: boolean
+            ownPolicyAllowed:
+              type: boolean
           required:
             - authorityMode
             - effectiveLevel
@@ -7518,6 +7520,7 @@ components:
             - policyState
             - inheritedFrom
             - linkClaimantEnabled
+            - ownPolicyAllowed
         - type: object
           properties:
             authorityMode:
@@ -7651,6 +7654,8 @@ components:
             - authorizationEpoch
             - inheritedFrom
             - bindings
+        ownPolicyAllowed:
+          type: boolean
       required:
         - policyState
         - policyId
@@ -7660,6 +7665,7 @@ components:
         - everyoneRoleId
         - expectedRevision
         - inheritedPolicy
+        - ownPolicyAllowed
     ReplacePageAccessPolicyRequest:
       anyOf:
         - type: object
@@ -7838,6 +7844,7 @@ components:
                 - EXTERNAL_KEY_TAKEN
                 - CONFLICT
                 - POLICY_MODEL_REQUIRED
+                - ROOT_PAGE_FOLLOWS_DEFAULT
             message:
               type: string
             operationId:
@@ -28312,6 +28319,8 @@ paths:
                           - path
                       linkClaimantEnabled:
                         type: boolean
+                      ownPolicyAllowed:
+                        type: boolean
                     required:
                       - authorityMode
                       - effectiveLevel
@@ -28319,6 +28328,7 @@ paths:
                       - policyState
                       - inheritedFrom
                       - linkClaimantEnabled
+                      - ownPolicyAllowed
                   - type: object
                     properties:
                       authorityMode:
@@ -28381,6 +28391,7 @@ paths:
                           - EXTERNAL_KEY_TAKEN
                           - CONFLICT
                           - POLICY_MODEL_REQUIRED
+                          - ROOT_PAGE_FOLLOWS_DEFAULT
                       message:
                         type: string
                       operationId:
@@ -28562,6 +28573,7 @@ paths:
                           - EXTERNAL_KEY_TAKEN
                           - CONFLICT
                           - POLICY_MODEL_REQUIRED
+                          - ROOT_PAGE_FOLLOWS_DEFAULT
                       message:
                         type: string
                       operationId:
@@ -28780,6 +28792,8 @@ paths:
                       - authorizationEpoch
                       - inheritedFrom
                       - bindings
+                  ownPolicyAllowed:
+                    type: boolean
                 required:
                   - policyState
                   - policyId
@@ -28789,6 +28803,7 @@ paths:
                   - everyoneRoleId
                   - expectedRevision
                   - inheritedPolicy
+                  - ownPolicyAllowed
         '400':
           description: VALIDATION_ERROR (page id)
           content:
@@ -28826,6 +28841,7 @@ paths:
                           - EXTERNAL_KEY_TAKEN
                           - CONFLICT
                           - POLICY_MODEL_REQUIRED
+                          - ROOT_PAGE_FOLLOWS_DEFAULT
                       message:
                         type: string
                       operationId:
@@ -29026,6 +29042,7 @@ paths:
                           - EXTERNAL_KEY_TAKEN
                           - CONFLICT
                           - POLICY_MODEL_REQUIRED
+                          - ROOT_PAGE_FOLLOWS_DEFAULT
                       message:
                         type: string
                       operationId:
@@ -29322,6 +29339,7 @@ paths:
                           - EXTERNAL_KEY_TAKEN
                           - CONFLICT
                           - POLICY_MODEL_REQUIRED
+                          - ROOT_PAGE_FOLLOWS_DEFAULT
                       message:
                         type: string
                       operationId:
@@ -29487,7 +29505,8 @@ paths:
                   - error
         '409':
           description: >-
-            POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE /
+            POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (a PUT on the top
+            page `/`) / POLICY_REVISION_STALE /
             DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a
             first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS /
             IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only
@@ -29526,6 +29545,7 @@ paths:
                           - EXTERNAL_KEY_TAKEN
                           - CONFLICT
                           - POLICY_MODEL_REQUIRED
+                          - ROOT_PAGE_FOLLOWS_DEFAULT
                       message:
                         type: string
                       operationId:
@@ -29771,6 +29791,7 @@ paths:
                           - EXTERNAL_KEY_TAKEN
                           - CONFLICT
                           - POLICY_MODEL_REQUIRED
+                          - ROOT_PAGE_FOLLOWS_DEFAULT
                       message:
                         type: string
                       operationId:
@@ -29936,7 +29957,8 @@ paths:
                   - error
         '409':
           description: >-
-            POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE /
+            POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (a PUT on the top
+            page `/`) / POLICY_REVISION_STALE /
             DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a
             first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS /
             IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only
@@ -29975,6 +29997,7 @@ paths:
                           - EXTERNAL_KEY_TAKEN
                           - CONFLICT
                           - POLICY_MODEL_REQUIRED
+                          - ROOT_PAGE_FOLLOWS_DEFAULT
                       message:
                         type: string
                       operationId:

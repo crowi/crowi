@@ -47,7 +47,7 @@ const writeResponses = {
   404: { description: 'PAGE_NOT_FOUND: missing, a redirect, not readable or in transition', content: json(PageNotFoundErrorSchema) },
   409: {
     description:
-      'POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only',
+      'POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (a PUT on the top page `/`) / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only',
     content: json(PageAccessErrorSchema),
   },
   500: { description: 'Internal server error', content: json(InternalServerErrorSchema) },
