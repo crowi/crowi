@@ -1,6 +1,5 @@
 'use client';
 
-import { useState } from 'react';
 import type {
   AuthorizationAuditEvent,
   AuthorizationSweepReport,
@@ -11,15 +10,17 @@ import type {
   Role,
   RootPolicy,
 } from '@crowi/api-contract';
+import { m } from '@paraglide/messages.js';
+import { useMemo, useState } from 'react';
 import { AdminOperationPanel } from '@/components/admin/admin-operation-status';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ErrorAlert } from '@/components/ui/error-alert';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { UserPicker, useKnownUsers } from '@/components/user-picker';
 import { levelLabel, levelsFor, principalTypeLabel } from '@/lib/page-access-labels';
 import {
   type AdminAuthorizationRequest,
@@ -34,7 +35,7 @@ import {
   useResumeRecoveryRepair,
 } from '@/lib/use-admin-access';
 import { useAppInfo } from '@/lib/use-app-info';
-import { m } from '@paraglide/messages.js';
+import { adminUserSource } from '@/lib/user-picker-sources';
 
 type BindingRow = { principalType: string; principalId: string; level: string };
 /** An edit of the root: the rows being edited and the head revision they were read from, kept together until published or discarded. */
@@ -90,6 +91,12 @@ function RootPolicySection() {
   // from, so a change another administrator published meanwhile is refused as stale instead of being overwritten.
   const rows: BindingRow[] = draft?.rows ?? (current?.health === 'healthy' ? current.bindings.map((b) => ({ ...b })) : []);
   const baseRevision: string | null = draft ? draft.baseRevision : (current?.headRevision ?? null);
+  const storedUserIds = useMemo(
+    () => (current?.health === 'healthy' ? current.bindings.filter((b) => b.principalType === 'user').map((b) => b.principalId) : []),
+    [current],
+  );
+  const knownUsers = useKnownUsers(adminUserSource, storedUserIds);
+  const listedUserIds = new Set(rows.filter((row) => row.principalType === 'user').map((row) => row.principalId));
   const edit = (next: BindingRow[]) => setDraft({ rows: next, baseRevision });
 
   const askForConfirmation = (bindings: BindingRow[], expectedRevision: string | null, outcome: AdminMutationOutcome): boolean => {
@@ -181,10 +188,16 @@ function RootPolicySection() {
                 {row.principalType === 'role' ? (
                   <RolePicker value={row.principalId} roleNames={roleNames} onChange={(principalId) => update(index, { principalId })} />
                 ) : row.principalType === 'user' ? (
-                  <Input
-                    aria-label={m['admin.access.principal_id']()}
+                  <UserPicker
+                    source={adminUserSource}
                     value={row.principalId}
-                    onChange={(e) => update(index, { principalId: e.target.value })}
+                    resolve={knownUsers.resolve}
+                    takenIds={listedUserIds}
+                    ariaLabel={m['user_picker.search_label']()}
+                    onChange={(user) => {
+                      if (user) knownUsers.remember(user);
+                      update(index, { principalId: user?._id ?? '' });
+                    }}
                   />
                 ) : (
                   <span className="text-muted-foreground self-center text-sm">{principalTypeLabel(row.principalType)}</span>

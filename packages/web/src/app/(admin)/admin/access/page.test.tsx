@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** The access page with its real hooks; only the typed API client is faked. */
@@ -13,6 +13,8 @@ const api = vi.hoisted(() => ({
   repairResume: vi.fn(),
   rolesGet: vi.fn(),
   appInfoGet: vi.fn(),
+  usersGet: vi.fn(),
+  userSearch: vi.fn(),
   calls: [] as string[],
 }));
 
@@ -21,6 +23,7 @@ vi.mock('@/lib/api-client', () => ({
     app: { info: { $get: api.appInfoGet } },
     admin: {
       roles: { $get: api.rolesGet },
+      users: { $get: (args: { query: { q?: string } }) => (args.query.q !== undefined ? api.userSearch(args) : api.usersGet(args)) },
       access: {
         'root-policy': { $get: api.rootGet, $put: api.rootPut },
         audit: { $get: api.auditGet },
@@ -53,6 +56,9 @@ const role = (id: string, displayName: string, membership: 'explicit' | 'implici
   status: 'active',
   memberCount: 0,
 });
+const UMA = 'a1'.repeat(12);
+const BOB = 'b2'.repeat(12);
+const listedUser = (id: string, name: string, username: string) => ({ _id: id, name, username, email: `${username}@example.com`, image: null, status: 2 });
 const OWNER = 'feature-rbac-phase5-recovery-repair';
 const category = (
   items: Record<string, unknown>[] = [],
@@ -79,6 +85,7 @@ const putKey = (index: number) => (api.rootPut.mock.calls[index][0] as { header:
 const putBody = (index: number) => (api.rootPut.mock.calls[index][0] as { json: Record<string, unknown> }).json;
 const status = () => screen.getByTestId('admin-operation-status');
 const rootRows = () => screen.findAllByTestId('root-policy-row');
+const rows = () => screen.getAllByTestId('root-policy-row');
 const levelTrigger = (index: number) => screen.getAllByRole('combobox', { name: m['admin.access.level']() })[index];
 
 /** Opens a Radix Select by its trigger and picks the option with this visible text. */
@@ -100,8 +107,22 @@ beforeEach(() => {
   Element.prototype.scrollIntoView ??= vi.fn();
   Element.prototype.hasPointerCapture ??= vi.fn(() => false);
   Element.prototype.releasePointerCapture ??= vi.fn();
-  for (const fn of [api.rootGet, api.rootPut, api.auditGet, api.recoveryGet, api.sweepPost, api.repairGet, api.repairResume, api.rolesGet, api.appInfoGet])
+  for (const fn of [
+    api.rootGet,
+    api.rootPut,
+    api.auditGet,
+    api.recoveryGet,
+    api.sweepPost,
+    api.repairGet,
+    api.repairResume,
+    api.rolesGet,
+    api.appInfoGet,
+    api.usersGet,
+    api.userSearch,
+  ])
     fn.mockReset();
+  api.usersGet.mockImplementation(() => respond(200, { users: [listedUser(UMA, 'Uma', 'uma')], pager: { next: null } }));
+  api.userSearch.mockImplementation(() => respond(200, { users: [listedUser(UMA, 'Uma', 'uma'), listedUser(BOB, 'Bob', 'bob')], pager: { next: null } }));
   api.rolesGet.mockImplementation(() => respond(200, { items: [role(EVERYONE, 'everyone', 'implicit-all'), role(EDITORS, 'Editors')], next: null }));
   api.appInfoGet.mockImplementation(() => Promise.resolve({ ok: true, status: 200, json: async () => ({ authorityMode: 'model' }) }));
   api.calls.length = 0;
@@ -373,7 +394,7 @@ describe('AdminAccessPage', () => {
           bindings: [
             { principalType: 'role', principalId: EVERYONE, level: 'read' },
             { principalType: 'role', principalId: 'f'.repeat(24), level: 'edit' },
-            { principalType: 'user', principalId: 'u'.repeat(24), level: 'none' },
+            { principalType: 'user', principalId: UMA, level: 'none' },
             { principalType: 'linkClaimant', principalId: '*', level: 'comment' },
           ],
         }),
@@ -387,7 +408,10 @@ describe('AdminAccessPage', () => {
       expect(levelTrigger(2)).toHaveTextContent(levelLabel('none'));
       // A Role the list does not hold keeps its id rather than reading as another Role.
       expect(whoTrigger(1)).toHaveTextContent(m['admin.access.role_unlisted']({ id: 'f'.repeat(24) }));
-      expect(screen.getByRole('textbox', { name: m['admin.access.principal_id']() })).toHaveValue('u'.repeat(24));
+      // A user entry is shown by name, looked up in the admin user list.
+      expect(await within(rows()[2]).findByText('Uma')).toBeInTheDocument();
+      expect(rows()[2]).toHaveTextContent('@uma');
+      expect(rows()[2]).not.toHaveTextContent(UMA);
 
       pick(whoTrigger(1), 'Editors');
       api.rootPut.mockImplementationOnce(() =>
@@ -397,6 +421,44 @@ describe('AdminAccessPage', () => {
       await waitFor(() => expect(api.rootPut).toHaveBeenCalledTimes(1));
       expect((putBody(0).bindings as unknown[])[1]).toEqual({ principalType: 'role', principalId: EDITORS, level: 'edit' });
       expect((putBody(0).bindings as unknown[])[0]).toEqual({ principalType: 'role', principalId: EVERYONE, level: 'read' });
+    });
+
+    it('picks a user entry by searching the admin user list, and keeps an id it cannot name as an unknown user', async () => {
+      api.rootGet.mockImplementation(() =>
+        respond(200, {
+          health: 'healthy',
+          policyId: 'p'.repeat(24),
+          headRevision: revision,
+          authorizationEpoch: 3,
+          bindings: [
+            { principalType: 'role', principalId: EVERYONE, level: 'read' },
+            { principalType: 'user', principalId: UMA, level: 'edit' },
+            { principalType: 'user', principalId: 'c'.repeat(24), level: 'read' },
+          ],
+        }),
+      );
+      renderPage();
+      await within((await rootRows())[1]).findByText('Uma');
+      // An id the user list does not hold is still shown, by id, and the row can still be removed.
+      expect(rows()[2]).toHaveTextContent(m['user_picker.unknown_user']({ id: 'c'.repeat(24) }));
+      expect(within(rows()[2]).getByRole('button', { name: m['common.delete']() })).toBeEnabled();
+
+      // Choosing again searches the admin list; a user already listed is marked and cannot be picked twice.
+      fireEvent.click(within(rows()[2]).getByRole('button', { name: m['user_picker.change']() }));
+      fireEvent.change(within(rows()[2]).getByLabelText(m['user_picker.search_label']()), { target: { value: 'b' } });
+      const results = await screen.findByRole('list', { name: m['user_picker.results']() });
+      expect(api.userSearch.mock.calls[0][0]).toMatchObject({ query: { q: 'b' } });
+      expect(within(results).getByRole('button', { name: /Uma/ })).toBeDisabled();
+      fireEvent.click(within(results).getByRole('button', { name: /Bob/ }));
+      expect(await within(rows()[2]).findByText('Bob')).toBeInTheDocument();
+
+      api.rootPut.mockImplementationOnce(() =>
+        respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', policyId: 'p'.repeat(24), policyRevision: '2'.repeat(24) }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: m['admin.access.save_root']() }));
+      await waitFor(() => expect(api.rootPut).toHaveBeenCalledTimes(1));
+      expect((putBody(0).bindings as unknown[])[2]).toEqual({ principalType: 'user', principalId: BOB, level: 'read' });
+      expect((putBody(0).bindings as unknown[])[1]).toEqual({ principalType: 'user', principalId: UMA, level: 'edit' });
     });
 
     it('keeps every control of a row and the form buttons at the same height', async () => {

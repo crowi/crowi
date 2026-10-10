@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   put: vi.fn(),
   del: vi.fn(),
   admin: vi.fn(),
+  users: vi.fn(),
 }));
 const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
 
@@ -20,6 +21,7 @@ vi.mock('@/lib/api-client', () => ({
       ':pageId': { access: { summary: { $get: api.summary }, policy: { $get: api.policy, $put: api.put, $delete: api.del } } },
     },
     admin: new Proxy({}, { get: () => api.admin }),
+    users: { $get: api.users },
   },
 }));
 vi.mock('@/lib/use-auth', () => ({ useAuth }));
@@ -27,9 +29,9 @@ vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; chil
 
 import { CONTENT_BOUNDARY_CLASS } from '@/components/page-view/page-content-boundary';
 import { getPageAccessOperationStore } from '@/lib/page-access-operation-store';
-import { PageSettingsDrawer } from './page-settings-drawer';
 import { PagePermissionPanel } from './page-permission-panel';
 import { PagePermissionSheet } from './page-permission-sheet';
+import { PageSettingsDrawer } from './page-settings-drawer';
 
 const respond = (status: number, body: unknown) => Promise.resolve({ status, json: async () => body });
 const id = (c: string) => c.repeat(24);
@@ -82,6 +84,12 @@ const explicitPolicy = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const member = (c: string, name: string) => ({ _id: id(c), name, username: name.toLowerCase(), image: null });
+/** The member directory: active users only, so id('1') (a user who left) is not in it. */
+const DIRECTORY = [member('2', 'Ken'), member('4', 'Mio')];
+const directoryPage = (users: unknown[]) =>
+  Promise.resolve({ ok: true, status: 200, json: async () => ({ users, pager: { prev: null, next: null, offset: 0 }, total: users.length }) });
+
 const SUCCESS = { operationId: id('9'), outcome: 'applied', action: 'put', policyId: OWN_POLICY, policyRevision: OWN_HEAD };
 const confirmRefusal = { error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'x', details: { digest: DIGEST, reason: 'no-actionable-manager' } } };
 const staleRefusal = { error: { code: 'POLICY_REVISION_STALE', message: 'x' } };
@@ -113,6 +121,9 @@ beforeEach(() => {
   useAuth.mockReturnValue({ user: { id: 'u1', admin: false }, isAuthenticated: true });
   api.summary.mockImplementation(() => respond(200, summary()));
   api.policy.mockImplementation(() => respond(200, inheritedPolicy()));
+  api.users.mockImplementation(({ query }: { query: { q?: string } }) =>
+    directoryPage(query.q ? DIRECTORY.filter((user) => user.name.toLowerCase().includes((query.q as string).toLowerCase())) : DIRECTORY),
+  );
 });
 
 afterEach(() => {
@@ -195,7 +206,7 @@ describe('U-2/R-2: explicit の解除確定前に継承先 path と全 binding �
     const preview = screen.getByTestId('page-access-removal-preview');
     expect(within(preview).getByText(m['edit.page_access.inherited_from_root']())).toBeTruthy();
     expect(within(preview).getByText(m['edit.page_access.principal_everyone']())).toBeTruthy();
-    expect(within(preview).getByText(`${m['edit.page_access.principal_user']()} ${id('2')}`)).toBeTruthy();
+    expect(await within(preview).findByText(`${m['edit.page_access.principal_user']()} Ken (@ken)`)).toBeTruthy();
     expect(api.del).not.toHaveBeenCalled();
 
     api.policy.mockImplementation(() =>
@@ -244,9 +255,13 @@ describe('U-3 の everyoneRoleId、Role/user、none、admin API を呼ばない'
     expect(screen.getAllByText(m['edit.page_access.principal_everyone']()).length).toBeGreaterThan(0);
     fireEvent.click(button(m['edit.page_access.add_role']()));
     fireEvent.click(button(m['edit.page_access.add_user']()));
-    const ids = screen.getAllByLabelText(m['edit.page_access.principal_id']());
-    fireEvent.change(ids[0], { target: { value: id('3') } });
-    fireEvent.change(ids[1], { target: { value: id('4') } });
+    fireEvent.change(screen.getByLabelText(m['edit.page_access.principal_id']()), { target: { value: id('3') } });
+    // A user row is chosen by searching the member directory, never the admin user list.
+    fireEvent.change(screen.getByLabelText(m['user_picker.search_label']()), { target: { value: 'mi' } });
+    const results = await screen.findByRole('list', { name: m['user_picker.results']() });
+    expect(api.users.mock.calls.at(-1)?.[0]).toMatchObject({ query: { q: 'mi' } });
+    fireEvent.click(within(results).getByRole('button', { name: /Mio/ }));
+    expect(await within(screen.getByTestId('user-picker-chosen')).findByText('Mio')).toBeTruthy();
     const levels = screen.getAllByLabelText(m['edit.page_access.level']()) as HTMLSelectElement[];
     // Role rows offer no `none`; user rows do.
     expect([...levels[1].options].map((o) => o.value)).not.toContain('none');
@@ -534,5 +549,43 @@ describe('U-4/Q-4: Sheet/drawer と panel を組み合わせ、Esc/外側クリ�
     expect(await screen.findByRole('button', { name: m['edit.page_access.create_own']() })).toBeTruthy();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByTestId('page-permission-panel')).toBeNull());
+  });
+});
+
+describe('ユーザーの binding は名前で示し、メンバー一覧で名前を引けない ID は不明なユーザーとして残す', () => {
+  it('names users from the member directory and keeps an unknown id visible and editable', async () => {
+    api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
+    api.policy.mockImplementation(() =>
+      respond(
+        200,
+        explicitPolicy({
+          bindings: [
+            { principalType: 'user', principalId: id('1'), level: 'manage' },
+            { principalType: 'user', principalId: id('2'), level: 'read' },
+          ],
+        }),
+      ),
+    );
+    renderPanel();
+    await ready();
+    const list = await screen.findByTestId('page-access-bindings');
+    await within(list).findByText(`${m['edit.page_access.principal_user']()} Ken (@ken)`);
+    expect(within(list).getByText(`${m['edit.page_access.principal_user']()} ${m['user_picker.unknown_user']({ id: id('1') })}`)).toBeTruthy();
+    expect(api.admin).not.toHaveBeenCalled();
+    // The lookup walks the directory itself, not a search by text.
+    expect(api.users.mock.calls[0][0]).toEqual({ query: { limit: '100', offset: '0' } });
+
+    // Editing keeps the unknown user's row, by id, and lets it be removed or chosen again.
+    fireEvent.click(button(m['edit.page_access.edit_own']()));
+    const rows = screen.getAllByTestId('page-access-row');
+    expect(rows[0]).toHaveTextContent(m['user_picker.unknown_user']({ id: id('1') }));
+    expect(within(rows[1]).getByText('Ken')).toBeTruthy();
+    // A user already in the policy is marked in the results and cannot be added twice.
+    fireEvent.click(within(rows[0]).getByRole('button', { name: m['user_picker.change']() }));
+    fireEvent.change(within(rows[0]).getByLabelText(m['user_picker.search_label']()), { target: { value: 'k' } });
+    const results = await screen.findByRole('list', { name: m['user_picker.results']() });
+    expect(within(results).getByRole('button', { name: /Ken/ })).toBeDisabled();
+    fireEvent.click(within(rows[0]).getByRole('button', { name: m['edit.page_access.remove_row']() }));
+    expect(screen.getAllByTestId('page-access-row')).toHaveLength(1);
   });
 });

@@ -10,7 +10,7 @@ import type {
 } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -23,10 +23,12 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import { type ResolvedUser, UserPicker, useKnownUsers, userText } from '@/components/user-picker';
 import { levelLabel, levelsFor, principalText, principalTypeLabel } from '@/lib/page-access-labels';
 import type { HeldPageAccessOperation, PageAccessOutcome, PageAccessRequest } from '@/lib/page-access-operation-store';
 import { useAuth } from '@/lib/use-auth';
 import { usePageAccessCycle, usePageAccessOperationRunner } from '@/lib/use-page-access';
+import { memberDirectorySource } from '@/lib/user-picker-sources';
 import { PageAccessOperationRecovery } from './page-access-operation-recovery';
 
 type Row = { principalType: string; principalId: string; level: string };
@@ -345,15 +347,21 @@ interface PolicyEditorProps {
   onRemove: () => void;
 }
 
+const userIdsOf = (bindings: readonly PageAccessBinding[]): string[] =>
+  bindings.filter((binding) => binding.principalType === 'user').map((binding) => binding.principalId);
+
 function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, onRemoval, onSave, onRemove }: PolicyEditorProps) {
   const everyoneRoleId = policy.everyoneRoleId;
+  // Page managers are not administrators: users are found and named through the member directory every signed-in user reads.
+  const storedUserIds = useMemo(() => [...userIdsOf(policy.bindings), ...userIdsOf(policy.inheritedPolicy?.bindings ?? [])], [policy]);
+  const knownUsers = useKnownUsers(memberDirectorySource, storedUserIds);
 
   if (removal) {
     return (
       <section className="space-y-3" aria-label={m['edit.page_access.revert_preview_title']()} data-testid="page-access-removal-preview">
         <p className="text-sm font-medium">{m['edit.page_access.revert_preview_title']()}</p>
         <p className="text-sm">{inheritedFromText(removal.preview.inheritedFrom)}</p>
-        <BindingList bindings={removal.preview.bindings} everyoneRoleId={everyoneRoleId} />
+        <BindingList bindings={removal.preview.bindings} everyoneRoleId={everyoneRoleId} resolveUser={knownUsers.resolve} />
         <div className="flex gap-2">
           <Button type="button" size="sm" variant="destructive" disabled={locked} onClick={onRemove}>
             {m['edit.page_access.revert_confirm']()}
@@ -369,7 +377,7 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
   if (!draft) {
     return (
       <section className="space-y-3">
-        <BindingList bindings={policy.bindings} everyoneRoleId={everyoneRoleId} />
+        <BindingList bindings={policy.bindings} everyoneRoleId={everyoneRoleId} resolveUser={knownUsers.resolve} />
         <div className="flex flex-wrap gap-2">
           {policy.policyState === 'inherited' ? (
             <Button
@@ -423,6 +431,7 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
   const linkIndex = rows.findIndex((row) => row.principalType === 'linkClaimant');
   const errorFor = (index: number) => bindingErrors.find((error) => error.index === index);
   const linkError = errorFor(linkIndex);
+  const listedUserIds = new Set(rows.filter((row) => row.principalType === 'user').map((row) => row.principalId));
 
   return (
     <form
@@ -454,6 +463,18 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
               </select>
               {isEveryone ? (
                 <span className="self-center text-sm">{m['edit.page_access.principal_everyone']()}</span>
+              ) : row.principalType === 'user' ? (
+                <UserPicker
+                  source={memberDirectorySource}
+                  value={row.principalId}
+                  resolve={knownUsers.resolve}
+                  takenIds={listedUserIds}
+                  ariaLabel={m['user_picker.search_label']()}
+                  onChange={(user) => {
+                    if (user) knownUsers.remember(user);
+                    update(index, { principalId: user?._id ?? '' });
+                  }}
+                />
               ) : (
                 <Input
                   aria-label={m['edit.page_access.principal_id']()}
@@ -534,12 +555,24 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
   );
 }
 
-function BindingList({ bindings, everyoneRoleId }: { bindings: readonly PageAccessBinding[]; everyoneRoleId: string | null }) {
+function BindingList({
+  bindings,
+  everyoneRoleId,
+  resolveUser,
+}: {
+  bindings: readonly PageAccessBinding[];
+  everyoneRoleId: string | null;
+  resolveUser: (id: string) => ResolvedUser;
+}) {
   return (
     <ul className="divide-y rounded-md border text-sm" data-testid="page-access-bindings">
       {bindings.map((binding) => (
         <li key={`${binding.principalType}:${binding.principalId}`} className="flex justify-between gap-2 px-3 py-1.5">
-          <span className="truncate">{principalText(binding, everyoneRoleId)}</span>
+          <span className="truncate">
+            {binding.principalType === 'user'
+              ? `${principalTypeLabel('user')} ${userText(resolveUser(binding.principalId), binding.principalId)}`
+              : principalText(binding, everyoneRoleId)}
+          </span>
           <span>{levelLabel(binding.level)}</span>
         </li>
       ))}
