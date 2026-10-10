@@ -1131,7 +1131,7 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
     });
   });
 
-  describe('the top page `/` follows the wiki-wide default: no own policy, reported as such, refused with 409 ROOT_PAGE_FOLLOWS_DEFAULT, a stored one still removable', () => {
+  describe('the top page `/` follows the wiki-wide default: no own policy, reported as such, every write refused with 409 ROOT_PAGE_FOLLOWS_DEFAULT', () => {
     afterEach(async () => {
       await pages().deleteMany({ path: '/' });
     });
@@ -1177,25 +1177,21 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       expect(await pointerOf(other)).toBe(hexOf(root._id));
     });
 
-    it('reports a stored `/` policy as explicit and not allowed, refuses replacing it, and removes it back onto the root', async () => {
+    it('refuses a removal on `/` with 409 ROOT_PAGE_FOLLOWS_DEFAULT and writes nothing', async () => {
+      const alice = await makeActor('top');
+      const top = await pageUnder(root, { path: '/', authorizationPath: '/' });
+      const before = await durableCounts();
+      const removed = await del(alice, top, { expectedRevision: root.headRevision, expectedInheritedSource: sourceOf(root) });
+      expect([removed.status, removed.body.error?.code]).toEqual([409, 'ROOT_PAGE_FOLLOWS_DEFAULT']);
+      expect(await durableCounts()).toEqual(before);
+      expect(await pointerOf(top)).toBe(hexOf(root._id));
+    });
+
+    it('hides a policy found on `/` as unverifiable state: both reads answer 404', async () => {
       const alice = await makeActor('top');
       const top = await anchorFixture('/', [binding('user', alice._id, 'manage')]);
-      expect((await summary(alice, top.pageId)).body).toMatchObject({ policyState: 'explicit', inheritedFrom: null, ownPolicyAllowed: false });
-      expect((await policy(alice, top.pageId)).body).toMatchObject({
-        policyState: 'explicit',
-        ownPolicyAllowed: false,
-        inheritedPolicy: { policyId: hexOf(root._id), inheritedFrom: { kind: 'root', path: null } },
-      });
-
-      const before = await durableCounts();
-      const replaced = await put(alice, top.pageId, { expectedRevision: await ownRevision(top.pageId), bindings: [binding('user', alice._id, 'manage')] });
-      expect([replaced.status, replaced.body.error?.code]).toEqual([409, 'ROOT_PAGE_FOLLOWS_DEFAULT']);
-      expect(await durableCounts()).toEqual(before);
-
-      const removed = await remove(alice, top.pageId);
-      expect(removed.status).toBe(200);
-      expect(removed.body).toMatchObject({ action: 'delete', policyId: hexOf(root._id) });
-      expect(await pointerOf(top.pageId)).toBe(hexOf(root._id));
+      expect(await summary(alice, top.pageId)).toEqual({ status: 404, body: NOT_FOUND });
+      expect(await policy(alice, top.pageId)).toEqual({ status: 404, body: NOT_FOUND });
     });
   });
 });

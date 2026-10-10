@@ -1873,6 +1873,31 @@ describe('authorization operations', () => {
   });
 });
 
+describe('authorization operations — the top page `/` keeps the public legacy grant', () => {
+  afterEach(async () => {
+    await resetArmsForTest();
+    const Page = crowi.model('Page');
+    const top = await Page.find({ path: '/' }).lean();
+    await Page.deleteMany({ path: '/' });
+    await collectionOf('revisions').deleteMany({ page: { $in: top.map((p: { _id: Types.ObjectId }) => p._id) } });
+  });
+
+  it('refuses a non-public grant on `/` under the marker arm before any operation exists, and still accepts public', async () => {
+    const { runLegacyVisibilityOperation } = await import('./mutation-operations');
+    const Page = crowi.model('Page');
+    const owner = await makeUser(crowi);
+    await enableArmsForTest('page-marker-producers');
+    const top = await Page.createPage('/', '# top', owner as never, { creation: creationFor(owner), grant: 1 });
+    const operationsBefore = await collectionOf('authorizationoperations').countDocuments({});
+    for (const toGrant of [2, 3, 4]) {
+      expect(await runLegacyVisibilityOperation(crowi, { pageId: top._id, actorId: owner._id, toGrant })).toEqual({ kind: 'top-page-public-only' });
+    }
+    expect(await collectionOf('authorizationoperations').countDocuments({})).toBe(operationsBefore);
+    expect(await collectionOf('pages').findOne({ _id: top._id })).toMatchObject({ grant: 1, accessPolicyTransition: null });
+    expect((await runLegacyVisibilityOperation(crowi, { pageId: top._id, actorId: owner._id, toGrant: 1 })).kind).toBe('applied');
+  });
+});
+
 /** The default port from the shipped default set: a publisher nothing has replaced. */
 function createDefaultPublisher() {
   return createDefaultAuthorizationPorts().invalidationPublisher;

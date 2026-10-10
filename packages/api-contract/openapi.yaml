@@ -22769,7 +22769,10 @@ paths:
                 required:
                   - page
         '400':
-          description: Invalid request (INVALID_GRANT / PAGE_GRANT_UPDATE_FAILED)
+          description: >-
+            Invalid request (INVALID_GRANT / PAGE_GRANT_UPDATE_FAILED /
+            TOP_PAGE_GRANT_PUBLIC_ONLY: the top page `/` takes only the public
+            grant)
           content:
             application/json:
               schema:
@@ -29505,8 +29508,8 @@ paths:
                   - error
         '409':
           description: >-
-            POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (a PUT on the top
-            page `/`) / POLICY_REVISION_STALE /
+            POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (any write on the
+            top page `/`) / POLICY_REVISION_STALE /
             DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a
             first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS /
             IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only
@@ -29957,8 +29960,8 @@ paths:
                   - error
         '409':
           description: >-
-            POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (a PUT on the top
-            page `/`) / POLICY_REVISION_STALE /
+            POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (any write on the
+            top page `/`) / POLICY_REVISION_STALE /
             DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a
             first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS /
             IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only

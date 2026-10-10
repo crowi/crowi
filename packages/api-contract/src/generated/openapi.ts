@@ -8432,7 +8432,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Invalid request (INVALID_GRANT / PAGE_GRANT_UPDATE_FAILED) */
+                /** @description Invalid request (INVALID_GRANT / PAGE_GRANT_UPDATE_FAILED / TOP_PAGE_GRANT_PUBLIC_ONLY: the top page `/` takes only the public grant) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -11921,7 +11921,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (a PUT on the top page `/`) / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only */
+                /** @description POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (any write on the top page `/`) / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -12136,7 +12136,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (a PUT on the top page `/`) / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only */
+                /** @description POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (any write on the top page `/`) / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only */
                 409: {
                     headers: {
                         [name: string]: unknown;

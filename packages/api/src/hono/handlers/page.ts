@@ -165,6 +165,8 @@ const pageBadRequestBody = (code: string, message: string) => ({
   error: { code, message },
 });
 
+const TOP_PAGE_GRANT_MESSAGE = 'The top page is always public.';
+
 /** The fixed message of a content write that lost to a concurrent change after it began: re-read and retry. */
 const PAGE_WRITE_RETRY_MESSAGE = 'The page was changed while this request was being applied. Reload the page and try again.';
 
@@ -1248,6 +1250,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           });
           if (outcome.kind === 'not-found') return c.json(PAGE_NOT_FOUND_BODY, 404);
           if (outcome.kind === 'retry') return c.json(pageBadRequestBody('PAGE_GRANT_UPDATE_FAILED', PAGE_GRANT_RETRY_MESSAGE), 400);
+          if (outcome.kind === 'top-page-public-only') return c.json(pageBadRequestBody('TOP_PAGE_GRANT_PUBLIC_ONLY', TOP_PAGE_GRANT_MESSAGE), 400);
           // feature-restricted-grant-share-banner §6 — the new visibility resets `grantedUsers`, so the search
           // index is refreshed too (fire-and-forget, tracked so the test harness can drain it).
           crowi.trackSideEffect(indexPageInSearchById(crowi, page_id));

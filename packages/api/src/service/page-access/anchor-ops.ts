@@ -156,7 +156,7 @@ export type PageAccessPolicyState =
 /**
  * P-2 / leaf 7 preview: whether the Page is an anchor now, the head it is compared at, and — for an anchor — the
  * source a removal would land on, resolved with the Page itself ignored. `null` when the Page or a pointer it rests
- * on cannot be read.
+ * on cannot be read, or when `/` holds a policy of its own.
  */
 export async function readPageAccessPolicyState(crowi: Crowi, pageId: Types.ObjectId): Promise<PageAccessPolicyState | null> {
   let page: PageVersionEvidence | null;
@@ -175,6 +175,8 @@ export async function readPageAccessPolicyState(crowi: Crowi, pageId: Types.Obje
     throw err;
   }
   if (own) {
+    // `/` never holds its own policy: one found there is unverifiable state, hidden like a broken snapshot.
+    if (isTopPagePath(page.path)) return null;
     const inherited = await resolveNearestAnchor(crowi, page.path, { ignoreAnchorPageIds: [objectIdHex(page.pageId)] });
     return { kind: 'explicit', page, own, inherited: inherited.kind === 'ok' ? inherited.anchor : null };
   }
@@ -357,9 +359,9 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
   if (!authorized.ok) return { outcome: authorized.outcome };
   const evidence = page as PageVersionEvidence;
 
-  // `/` follows the root policy. Its region is the whole wiki, so an install would re-point every Page while
-  // Pages created later still resolve to the root. A removal stays open so a `/` anchor already stored can be undone.
-  if (action.kind === 'put' && isTopPagePath(evidence.path)) return { outcome: 'failed', code: ROOT_PAGE_FOLLOWS_DEFAULT, replay: false };
+  // `/` follows the root policy. Its region is the whole wiki, so an install would re-point every Page while Pages
+  // created later still resolve to the root; with no own policy there, a removal has nothing to remove either.
+  if (isTopPagePath(evidence.path)) return { outcome: 'failed', code: ROOT_PAGE_FOLLOWS_DEFAULT, replay: false };
 
   // PUT validates its bindings before anything else is compared.
   let validated: Awaited<ReturnType<typeof validatePageAccessBindings>> | null = null;

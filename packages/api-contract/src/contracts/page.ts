@@ -503,7 +503,7 @@ export const setPageGrantRoute = createRoute({
       content: { 'application/json': { schema: PageResponseSchema } },
     },
     400: {
-      description: 'Invalid request (INVALID_GRANT / PAGE_GRANT_UPDATE_FAILED)',
+      description: 'Invalid request (INVALID_GRANT / PAGE_GRANT_UPDATE_FAILED / TOP_PAGE_GRANT_PUBLIC_ONLY: the top page `/` takes only the public grant)',
       content: { 'application/json': { schema: PageBadRequestErrorSchema } },
     },
     401: {

@@ -33,6 +33,7 @@ import {
 import { authorizePageRead } from '../page-authorization-read';
 import { authorizePageMutation } from '../page-authorization-write';
 import { getActivationSnapshot } from './activation-snapshot';
+import { isTopPagePath } from './anchor-resolver';
 import { assertLegacyAuthorizationWritable, CutoverError, isAuthorizationFrozenError } from './cutover-state';
 import {
   type AuthorizationOperationPorts,
@@ -185,10 +186,10 @@ type Selection =
   | { kind: 'input-mismatch' }
   | { kind: 'invalid' }
   /** A new operation's own authorization (or its seeded / eligibility condition) refused it on the Page as it stands. */
-  | { kind: 'refused'; outcome: 'not-found' | 'retry' };
+  | { kind: 'refused'; outcome: 'not-found' | 'retry' | 'top-page-public-only' };
 
 /** What a new request starts from: the intent built on the Page it was just authorized on, or why it may not start. */
-type NewIntent = { kind: 'intent'; intent: Record<string, unknown> } | { kind: 'refused'; outcome: 'not-found' | 'retry' };
+type NewIntent = { kind: 'intent'; intent: Record<string, unknown> } | { kind: 'refused'; outcome: 'not-found' | 'retry' | 'top-page-public-only' };
 
 /** Whether an unlatched earlier attempt is in fact past its latch boundary by the primary's evidence. */
 type LatchEvidence = 'latched' | 'not-latched' | 'unknown';
@@ -331,7 +332,9 @@ export type LegacyVisibilityOutcome =
   | { kind: 'applied'; page: PageDocument }
   | { kind: 'not-found' }
   /** Nothing of this request was applied and it may be retried as is (an unseeded Page, a lost race, a pending earlier attempt). */
-  | { kind: 'retry' };
+  | { kind: 'retry' }
+  /** The top page `/` is always public: any other grant is refused before an operation exists. */
+  | { kind: 'top-page-public-only' };
 
 /** The fixed parts of a visibility operation, read back from its stored intent. */
 interface VisibilityIntent {
@@ -430,7 +433,7 @@ export async function runLegacyVisibilityOperation(
   }
   const evidence = await loadEvidence(crowi, input.pageId);
   if (!evidence) return { kind: 'not-found' };
-  const decision = await authorizeVisibilityChange(crowi, evidence, input.actorId);
+  const decision = await authorizeVisibilityChange(crowi, evidence, input.actorId, input.toGrant);
   if (decision !== 'allow') return { kind: decision };
 
   const outcome = await changePageVisibility(crowi, { pageId: input.pageId, toGrant: input.toGrant, actor: input.actorId, source: input.source });
@@ -454,10 +457,16 @@ async function refuseFrozenVisibility(crowi: Crowi, input: LegacyVisibilityInput
   throw new CutoverError('authorization-frozen');
 }
 
-/** A new visibility request on the Page as read: `manage`, then the W-3b seeded condition. */
-async function authorizeVisibilityChange(crowi: Crowi, evidence: PageVersionEvidence, actorId: Types.ObjectId): Promise<'allow' | 'not-found' | 'retry'> {
+/** A new visibility request on the Page as read: `manage`, the top page kept public, then the W-3b seeded condition. */
+async function authorizeVisibilityChange(
+  crowi: Crowi,
+  evidence: PageVersionEvidence,
+  actorId: Types.ObjectId,
+  toGrant: number,
+): Promise<'allow' | 'not-found' | 'retry' | 'top-page-public-only'> {
   const decision = await authorizePageMutation(crowi, snapshotOfEvidence(evidence), actorId, 'manage');
   if (decision !== 'allow') return 'not-found';
+  if (isTopPagePath(evidence.path) && toGrant !== GRANT_PUBLIC) return 'top-page-public-only';
   if (!isSeededPointer(evidence.raw.revision.present ? evidence.raw.revision.value : undefined)) return 'retry';
   return 'allow';
 }
@@ -478,7 +487,7 @@ async function runMarkedVisibility(
     buildIntent: async () => {
       const evidence = await loadEvidence(crowi, input.pageId);
       if (!evidence) return { kind: 'refused', outcome: 'not-found' };
-      const decision = await authorizeVisibilityChange(crowi, evidence, input.actorId);
+      const decision = await authorizeVisibilityChange(crowi, evidence, input.actorId, input.toGrant);
       if (decision !== 'allow') return { kind: 'refused', outcome: decision };
       const source = sourceOfEvidence(evidence);
       const listed = source.grantedUsers.present ? [...source.grantedUsers.value] : [];

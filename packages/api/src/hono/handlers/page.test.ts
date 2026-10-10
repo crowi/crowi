@@ -407,6 +407,41 @@ describe('Routes /api/pages/grant (Hono setPageGrant)', () => {
       const pageDoc = await Page.findById(pageId);
       expect(pageDoc.grant).toBe(1);
     });
+
+    describe('the top page `/`', () => {
+      afterEach(async () => {
+        await Page.deleteMany({ path: '/' });
+      });
+
+      it('refuses every non-public grant with 400 TOP_PAGE_GRANT_PUBLIC_ONLY and keeps `/` public', async () => {
+        const headers = authHeaders(accessToken);
+        const createRes = await request(app).post('/api/pages').set(headers).send({ path: '/', body: '# top', grant: 4 });
+        expect(createRes.status).toBe(200);
+        expect(createRes.body.page.grant).toBe(1);
+        const pageId = createRes.body.page._id;
+
+        for (const grant of [2, 3, 4]) {
+          const res = await request(app).put('/api/pages/grant').set(headers).send({ page_id: pageId, grant });
+          expect(res.status).toBe(400);
+          expect(res.body.error).toEqual({ code: 'TOP_PAGE_GRANT_PUBLIC_ONLY', message: 'The top page is always public.' });
+        }
+        expect((await Page.findById(pageId)).grant).toBe(1);
+
+        const publicRes = await request(app).put('/api/pages/grant').set(headers).send({ page_id: pageId, grant: 1 });
+        expect(publicRes.status).toBe(200);
+        expect(publicRes.body.page.grant).toBe(1);
+      });
+
+      it('answers 404 to a caller who cannot manage `/`, as for any other Page', async () => {
+        const ownerHeaders = authHeaders(accessToken);
+        const createRes = await request(app).post('/api/pages').set(ownerHeaders).send({ path: '/', body: '# top' });
+        expect(createRes.status).toBe(200);
+        // A stored non-public `/` from before the guard: only its owner may manage it.
+        await Page.updateOne({ _id: createRes.body.page._id }, { $set: { grant: 4 } });
+        const res = await request(app).put('/api/pages/grant').set(authHeaders(otherAccessToken)).send({ page_id: createRes.body.page._id, grant: 2 });
+        expect(res.status).toBe(404);
+      });
+    });
   });
 });
 

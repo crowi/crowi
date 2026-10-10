@@ -20,8 +20,8 @@ export type PageAccessInheritedFrom = z.infer<typeof PageAccessInheritedFromSche
 
 /**
  * Whether the Page may hold a policy of its own. `false` only for the top page `/`, whose access is always the
- * wiki-wide default (the root policy): a PUT there answers `409 ROOT_PAGE_FOLLOWS_DEFAULT`. A `/` that already holds
- * one reports `policyState: 'explicit'` with `false` here, and its DELETE stays allowed.
+ * wiki-wide default (the root policy): it always reads as inherited from the root, and a PUT or DELETE there answers
+ * `409 ROOT_PAGE_FOLLOWS_DEFAULT`.
  */
 const OwnPolicyAllowedSchema = z.boolean();
 
@@ -140,7 +140,7 @@ export const PAGE_ACCESS_ERROR_CODES = [...ADMIN_AUTHORIZATION_ERROR_CODES, 'POL
 
 /**
  * A refusal of a policy read or write, in the admin authorization envelope. `POLICY_MODEL_REQUIRED` means the
- * deployment still runs legacy authority. `ROOT_PAGE_FOLLOWS_DEFAULT` refuses a PUT on the top page `/`. A first destructive-confirmation refusal carries `details.digest` and
+ * deployment still runs legacy authority. `ROOT_PAGE_FOLLOWS_DEFAULT` refuses any write on the top page `/`. A first destructive-confirmation refusal carries `details.digest` and
  * `details.reason`; a replayed refusal carries its code only.
  */
 export const PageAccessErrorSchema = z.object({
