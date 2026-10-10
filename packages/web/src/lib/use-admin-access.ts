@@ -1,16 +1,12 @@
 'use client';
 
-import { useCallback, useState } from 'react';
-import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type {
   AdminAuthorizationErrorCode,
   AuthorizationSweepCursor,
   AuthorizationSweepReport,
   DestructiveReason,
-  ExternalKeyLookupResponse,
   ListAdminUsersResponse,
   ListAuthorizationAuditResponse,
-  ListRoleExternalKeysResponse,
   ListRoleMembersResponse,
   ListRolesResponse,
   RecoveryRepairResult,
@@ -18,6 +14,8 @@ import type {
   RoleUsageResponse,
   RootPolicy,
 } from '@crowi/api-contract';
+import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useState } from 'react';
 import { apiClient } from './api-client';
 
 /**
@@ -37,8 +35,6 @@ export const adminRoleKeys = {
   list: (after?: string, limit?: number) => [...adminRoleKeys.all, 'list', after ?? '', limit ?? 100] as const,
   members: (roleId: string, after?: string, limit?: number) => [...adminRoleKeys.all, 'members', roleId, after ?? '', limit ?? 100] as const,
   usage: (roleId: string, after?: string, limit?: number) => [...adminRoleKeys.all, 'usage', roleId, after ?? '', limit ?? 100] as const,
-  externalKeys: (roleId: string, after?: string, limit?: number) => [...adminRoleKeys.all, 'external-keys', roleId, after ?? '', limit ?? 100] as const,
-  externalKey: (pair: { provider: string; externalId: string }) => [...adminRoleKeys.all, 'external-key', pair.provider, pair.externalId] as const,
 };
 
 export const adminAccessKeys = {
@@ -156,31 +152,6 @@ export function useAdminRoleUsage(roleId: string | null, params: { after?: strin
   });
 }
 
-export function useAdminRoleExternalKeys(roleId: string | null, params: { after?: string; limit?: number } = {}) {
-  return useQuery({
-    queryKey: adminRoleKeys.externalKeys(roleId ?? '', params.after, params.limit),
-    enabled: roleId !== null,
-    queryFn: async () =>
-      readOrThrow<ListRoleExternalKeysResponse>(
-        await apiClient.admin.roles[':id']['external-keys'].$get({
-          param: { id: roleId as string },
-          query: pageQuery(params),
-        }),
-      ),
-    placeholderData: keepPreviousData,
-  });
-}
-
-/** Which Role an external pair maps to right now (`item: null` when unmapped). */
-export function useAdminExternalKeyLookup(pair: { provider: string; externalId: string } | null) {
-  return useQuery({
-    queryKey: adminRoleKeys.externalKey(pair ?? { provider: '', externalId: '' }),
-    enabled: pair !== null && pair.provider.length > 0 && pair.externalId.length > 0,
-    queryFn: async () =>
-      readOrThrow<ExternalKeyLookupResponse>(await apiClient.admin.roles['external-key'].$get({ query: pair as { provider: string; externalId: string } })),
-  });
-}
-
 export function useAdminRootPolicy() {
   return useQuery({
     queryKey: adminAccessKeys.rootPolicy(),
@@ -256,8 +227,6 @@ export type AdminAuthorizationRequest =
   | { kind: 'role.delete'; roleId: string }
   | { kind: 'member.add'; roleId: string; userId: string }
   | { kind: 'member.remove'; roleId: string; userId: string; confirmDestructive?: boolean; confirmationDigest?: string }
-  | { kind: 'external-key.set'; roleId: string; pair: { provider: string; externalId: string } }
-  | { kind: 'external-key.unset'; roleId: string; pair: { provider: string; externalId: string } }
   | {
       kind: 'root-policy.replace';
       body: {
@@ -290,10 +259,6 @@ async function send(request: AdminAuthorizationRequest, idempotencyKey: string):
         },
         header,
       });
-    case 'external-key.set':
-      return roles[':id']['external-key'].$put({ param: { id: request.roleId }, json: request.pair, header });
-    case 'external-key.unset':
-      return roles[':id']['external-key'].$delete({ param: { id: request.roleId }, json: request.pair, header });
     case 'root-policy.replace':
       return apiClient.admin.access['root-policy'].$put({ json: request.body, header });
   }

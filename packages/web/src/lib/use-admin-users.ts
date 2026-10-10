@@ -1,7 +1,5 @@
 'use client';
 
-import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
-import { apiClient } from './api-client';
 import type {
   AdminUserMutationResponse,
   DeleteAdminUserResponse,
@@ -15,6 +13,8 @@ import type {
   UpdateAdminUserEmailRequest,
 } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from './api-client';
 
 export interface UseAdminUsersParams {
   q?: string;
@@ -81,22 +81,24 @@ const throwAdminUserEditError = async (response: Response, fallback: string): Pr
  * (ts-rest) to `apiClient.admin.users.*.$method` (`createClient`). Wire
  * payload byte-identical; 409 still surfaces `EmailConflictError`.
  */
+export async function fetchAdminUsers(params: UseAdminUsersParams): Promise<ListAdminUsersResponse> {
+  const toQ = (v: number | undefined) => (v === undefined ? undefined : String(v));
+  const response = await apiClient.admin.users.$get({
+    query: {
+      q: params.q,
+      status: toQ(params.status),
+      page: toQ(params.page),
+      limit: toQ(params.limit),
+    },
+  });
+  if (response.status === 200) return (await response.json()) as ListAdminUsersResponse;
+  return throwAdminUserError(response, 'Failed to fetch users');
+}
+
 export function useAdminUsers(params: UseAdminUsersParams) {
   return useQuery({
     queryKey: adminUsersKeys.list(params),
-    queryFn: async (): Promise<ListAdminUsersResponse> => {
-      const toQ = (v: number | undefined) => (v === undefined ? undefined : String(v));
-      const response = await apiClient.admin.users.$get({
-        query: {
-          q: params.q,
-          status: toQ(params.status),
-          page: toQ(params.page),
-          limit: toQ(params.limit),
-        },
-      });
-      if (response.status === 200) return (await response.json()) as ListAdminUsersResponse;
-      return throwAdminUserError(response, 'Failed to fetch users');
-    },
+    queryFn: () => fetchAdminUsers(params),
     placeholderData: keepPreviousData,
     staleTime: 30 * 1000,
     refetchOnWindowFocus: false,

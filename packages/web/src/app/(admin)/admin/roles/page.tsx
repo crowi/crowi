@@ -1,29 +1,34 @@
 'use client';
 
-import { useId, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import type { Role } from '@crowi/api-contract';
+import { m } from '@paraglide/messages.js';
+import { useQueryClient } from '@tanstack/react-query';
+import { ChevronRight } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
 import { AdminOperationPanel } from '@/components/admin/admin-operation-status';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import { UserPicker, useKnownUsers } from '@/components/user-picker';
+import { errorMessage } from '@/lib/error-message';
+import { levelLabel } from '@/lib/page-access-labels';
 import {
   type AdminAuthorizationRequest,
   type AdminFailureDetails,
   type AdminMutationOutcome,
   adminRoleKeys,
   recheckUserInAdminList,
-  useAdminExternalKeyLookup,
   useAdminOperationRunner,
-  useAdminRoleExternalKeys,
   useAdminRoleMembers,
-  useAdminRoleUsage,
   useAdminRoles,
+  useAdminRoleUsage,
 } from '@/lib/use-admin-access';
-import { m } from '@paraglide/messages.js';
+import { adminUserSource, type PickerUser } from '@/lib/user-picker-sources';
+import { cn } from '@/lib/utils';
 
 type Runner = ReturnType<typeof useAdminOperationRunner>;
 
@@ -95,16 +100,29 @@ export default function AdminRolesPage() {
           {error && <ErrorAlert message={error instanceof Error ? error.message : m['admin.roles.failed_to_load']()} />}
           {data && (
             <ul className="divide-y rounded-md border" aria-label={m['admin.roles.list_heading']()}>
-              {data.items.map((role) => (
-                <li key={role.id} className="flex items-center justify-between px-3 py-2 text-sm">
-                  <button type="button" className="text-left font-medium hover:underline" onClick={() => setOpened(role)}>
-                    {role.displayName}
-                  </button>
-                  <span className="text-muted-foreground">
-                    {role.membership === 'implicit-all' ? m['admin.roles.everyone_members']() : m['admin.roles.member_count']({ count: role.memberCount })}
-                  </span>
-                </li>
-              ))}
+              {data.items.map((role) => {
+                const isOpen = selected?.id === role.id;
+                return (
+                  <li key={role.id}>
+                    <button
+                      type="button"
+                      aria-current={isOpen ? 'true' : undefined}
+                      className={cn(
+                        'flex w-full items-center gap-3 px-3 py-2 text-left text-sm transition-colors',
+                        'hover:bg-accent focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset',
+                        isOpen && 'bg-accent',
+                      )}
+                      onClick={() => setOpened(role)}
+                    >
+                      <span className="min-w-0 flex-1 truncate font-medium">{role.displayName}</span>
+                      <span className="text-muted-foreground shrink-0">
+                        {role.membership === 'implicit-all' ? m['admin.roles.everyone_members']() : m['admin.roles.member_count']({ count: role.memberCount })}
+                      </span>
+                      <ChevronRight className="text-muted-foreground h-4 w-4 shrink-0" aria-hidden="true" />
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
           <div className="flex gap-2">
@@ -208,7 +226,6 @@ function RoleDetail({
         )}
         <MembersSection role={role} runner={runner} flow={memberFlow} />
         <UsageSection role={role} />
-        <ExternalKeysSection role={role} runner={runner} />
       </CardContent>
     </Card>
   );
@@ -324,11 +341,37 @@ function useMemberChangeFlow(runner: Runner, open: (role: Role) => void) {
   };
 }
 
+/** Why an add was refused, at the add form. Codes not specific to adding a member read as everywhere else. */
+const memberAddErrorText = (code: string): string => {
+  switch (code) {
+    case 'VALIDATION_ERROR':
+      return m['admin.roles.add_error_invalid_user']();
+    case 'NOT_FOUND':
+      return m['admin.roles.add_error_not_found']();
+    case 'ALREADY_A_MEMBER':
+      return m['admin.roles.add_error_already_member']();
+    case 'ROLE_INACTIVE':
+      return m['admin.roles.add_error_role_inactive']();
+    case 'ROLE_IMPLICIT':
+      return m['admin.roles.add_error_role_implicit']();
+    // For a member add this is the per-user cap on Roles, not the cap on how many Roles the wiki has.
+    case 'ROLE_LIMIT_EXCEEDED':
+      return m['admin.roles.add_error_user_role_limit']();
+    case 'ACTOR_GENERATION_STALE':
+      return m['admin.roles.add_error_user_changed']();
+    case 'AUTHORIZATION_OPERATION_IN_PROGRESS':
+      return m['admin.roles.add_error_in_progress']();
+    default:
+      return errorMessage(code, m['admin.roles.add_error_generic']());
+  }
+};
+
 function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; flow: MemberChangeFlow }) {
-  const newMemberId = useId();
   const [after, setAfter] = useState<string | undefined>(undefined);
   const members = useAdminRoleMembers(role.membership === 'implicit-all' ? null : role.id, { after, limit: 100 });
-  const [newUserId, setNewUserId] = useState('');
+  const [picked, setPicked] = useState<PickerUser | null>(null);
+  const [addError, setAddError] = useState<string | null>(null);
+  const known = useKnownUsers(adminUserSource, []);
 
   if (role.membership === 'implicit-all') {
     return (
@@ -342,12 +385,21 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
   const confirmation = flow.confirmation?.roleId === role.id ? flow.confirmation : null;
   const userCheck = flow.userCheck?.roleId === role.id ? flow.userCheck : null;
 
+  const memberIds = new Set(members.data?.items.map((member) => member.userId));
+
+  const pick = (user: PickerUser | null) => {
+    if (user) known.remember(user);
+    setPicked(user);
+    setAddError(null);
+  };
+
   const add = async (event: React.FormEvent) => {
     event.preventDefault();
-    const userId = newUserId.trim();
-    if (!userId) return;
-    const outcome = await flow.add(role, userId);
-    if (outcome.kind === 'succeeded') setNewUserId('');
+    if (!picked) return;
+    setAddError(null);
+    const outcome = await flow.add(role, picked._id);
+    if (outcome.kind === 'succeeded') setPicked(null);
+    if (outcome.kind === 'failed') setAddError(memberAddErrorText(outcome.code));
   };
 
   return (
@@ -357,11 +409,17 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
       {members.data && (
         <ul className="divide-y rounded-md border" aria-label={m['admin.roles.members_heading']()}>
           {members.data.items.map((member) => (
-            <li key={member.userId} className="flex items-center justify-between px-3 py-2 text-sm">
-              <span>
-                {member.user ? `${member.user.name} (@${member.user.username})` : m['admin.roles.member_user_deleted']()}{' '}
-                <span className="text-muted-foreground font-mono text-xs">{member.userId}</span>
-              </span>
+            <li key={member.userId} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+              {member.user ? (
+                <span className="min-w-0">
+                  <span className="font-medium">{member.user.name || member.user.username}</span>{' '}
+                  <span className="text-muted-foreground">@{member.user.username}</span>
+                </span>
+              ) : (
+                <span className="min-w-0">
+                  {m['admin.roles.member_user_deleted']()} <span className="text-muted-foreground font-mono text-xs">{member.userId}</span>
+                </span>
+              )}
               <Button type="button" size="sm" variant="outline" disabled={runner.isPending} onClick={() => void flow.remove(role, member.userId)}>
                 {m['admin.roles.remove_member']()}
               </Button>
@@ -408,12 +466,21 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
         </p>
       )}
 
-      <form onSubmit={add} className="flex items-end gap-2">
-        <div className="flex-1 space-y-1">
-          <Label htmlFor={newMemberId}>{m['admin.roles.field_user_id']()}</Label>
-          <Input id={newMemberId} value={newUserId} onChange={(e) => setNewUserId(e.target.value)} />
-        </div>
-        <Button type="submit" disabled={runner.isPending}>
+      <form onSubmit={add} className="space-y-2">
+        <UserPicker
+          source={adminUserSource}
+          value={picked?._id ?? ''}
+          onChange={pick}
+          resolve={known.resolve}
+          takenIds={memberIds}
+          label={m['user_picker.search_label']()}
+        />
+        {addError && (
+          <p className="text-destructive text-sm" role="alert" data-testid="member-add-error">
+            {addError}
+          </p>
+        )}
+        <Button type="submit" disabled={runner.isPending || picked === null}>
           {m['admin.roles.add_member']()}
         </Button>
       </form>
@@ -426,8 +493,10 @@ function UsageSection({ role }: { role: Role }) {
   const usage = useAdminRoleUsage(role.id, { after, limit: 100 });
   return (
     <section className="space-y-3">
-      <h2 className="text-lg font-semibold">{m['admin.roles.usage_heading']()}</h2>
-      <p className="text-muted-foreground text-xs">{m['admin.roles.usage_health_note']()}</p>
+      <div>
+        <h2 className="text-lg font-semibold">{m['admin.roles.usage_heading']()}</h2>
+        <p className="text-muted-foreground text-sm">{m['admin.roles.usage_lead']()}</p>
+      </div>
       {usage.isLoading && <LoadingSpinner />}
       {usage.error && <ErrorAlert message={usage.error instanceof Error ? usage.error.message : m['admin.roles.failed_to_load']()} />}
       {usage.data && (
@@ -435,111 +504,29 @@ function UsageSection({ role }: { role: Role }) {
           <ul className="divide-y rounded-md border" aria-label={m['admin.roles.usage_heading']()}>
             {usage.data.items.length === 0 && <li className="px-3 py-2 text-sm">{m['admin.roles.usage_none']()}</li>}
             {usage.data.items.map((item) => (
-              <li key={item.policyId} className="px-3 py-2 text-sm">
-                <span className="font-mono text-xs">{item.policyId}</span>{' '}
+              <li key={item.policyId} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                <span className="min-w-0 break-all">
+                  {item.scope === 'root' ? m['admin.roles.scope_root']() : (item.scope.path ?? m['admin.roles.path_hidden']())}
+                </span>
                 {item.health === 'healthy' ? (
-                  <span>{m['admin.roles.usage_level']({ level: item.level })}</span>
+                  <span className="shrink-0">{levelLabel(item.level)}</span>
                 ) : (
-                  <span className="text-destructive">{m['admin.roles.usage_unhealthy']({ code: item.code })}</span>
-                )}{' '}
-                <span>{item.scope === 'root' ? m['admin.roles.scope_root']() : (item.scope.path ?? m['admin.roles.path_hidden']())}</span>
+                  <span className="text-destructive shrink-0">{m['admin.roles.usage_unreadable']()}</span>
+                )}
               </li>
             ))}
           </ul>
+          {usage.data.items.some((item) => item.health === 'unhealthy') && (
+            <Alert variant="destructive" data-testid="usage-unreadable">
+              <AlertDescription>{m['admin.roles.usage_unreadable_note']()}</AlertDescription>
+            </Alert>
+          )}
           {usage.data.next && (
             <Button type="button" size="sm" variant="outline" onClick={() => setAfter(usage.data?.next ?? undefined)}>
               {m['admin.roles.next_page']()}
             </Button>
           )}
         </>
-      )}
-    </section>
-  );
-}
-
-function ExternalKeysSection({ role, runner }: { role: Role; runner: Runner }) {
-  const providerId = useId();
-  const externalIdFieldId = useId();
-  // Cursors of the pages walked so far; the last one is the page shown. Every mapping of the Role is reachable page by page.
-  const [cursors, setCursors] = useState<string[]>([]);
-  const keys = useAdminRoleExternalKeys(role.id, { after: cursors[cursors.length - 1], limit: 100 });
-  const [provider, setProvider] = useState('');
-  const [externalId, setExternalId] = useState('');
-  const [lookup, setLookup] = useState<{ provider: string; externalId: string } | null>(null);
-  const owner = useAdminExternalKeyLookup(lookup);
-
-  const afterRefusal = (pair: { provider: string; externalId: string }, outcome: AdminMutationOutcome) => {
-    // A refusal says the pair is not what this request assumed: show who holds it now.
-    if (outcome.kind === 'failed') setLookup(pair);
-  };
-
-  const set = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const pair = { provider, externalId };
-    afterRefusal(pair, await runner.run({ kind: 'external-key.set', roleId: role.id, pair }));
-  };
-
-  const unset = async (pair: { provider: string; externalId: string }) => {
-    afterRefusal(pair, await runner.run({ kind: 'external-key.unset', roleId: role.id, pair }));
-  };
-
-  return (
-    <section className="space-y-3">
-      <h2 className="text-lg font-semibold">{m['admin.roles.external_keys_heading']()}</h2>
-      {keys.data && (
-        <ul className="divide-y rounded-md border" aria-label={m['admin.roles.external_keys_heading']()}>
-          {keys.data.items.map((key) => (
-            <li key={key.id} className="flex items-center justify-between px-3 py-2 text-sm">
-              <span className="font-mono text-xs">
-                {key.provider} / {key.externalId}
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={runner.isPending}
-                onClick={() => void unset({ provider: key.provider, externalId: key.externalId })}
-              >
-                {m['admin.roles.unset_external_key']()}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="flex gap-2">
-        {cursors.length > 0 && (
-          <Button type="button" size="sm" variant="outline" onClick={() => setCursors([])}>
-            {m['admin.roles.first_page']()}
-          </Button>
-        )}
-        {keys.data?.next && (
-          <Button type="button" size="sm" variant="outline" onClick={() => setCursors([...cursors, keys.data?.next as string])}>
-            {m['admin.roles.next_page']()}
-          </Button>
-        )}
-      </div>
-      <form onSubmit={set} className="grid gap-2 sm:grid-cols-3">
-        <div className="space-y-1">
-          <Label htmlFor={providerId}>{m['admin.roles.field_provider']()}</Label>
-          <Input id={providerId} value={provider} onChange={(e) => setProvider(e.target.value)} />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor={externalIdFieldId}>{m['admin.roles.field_external_id']()}</Label>
-          <Input id={externalIdFieldId} value={externalId} onChange={(e) => setExternalId(e.target.value)} />
-        </div>
-        <div className="flex items-end gap-2">
-          <Button type="submit" disabled={runner.isPending}>
-            {m['admin.roles.set_external_key']()}
-          </Button>
-          <Button type="button" variant="outline" onClick={() => setLookup({ provider, externalId })}>
-            {m['admin.roles.lookup_external_key']()}
-          </Button>
-        </div>
-      </form>
-      {lookup && owner.data && (
-        <p className="text-sm" data-testid="external-key-owner">
-          {owner.data.item ? m['admin.roles.external_key_owner']({ roleId: owner.data.item.roleId }) : m['admin.roles.external_key_unmapped']()}
-        </p>
       )}
     </section>
   );
