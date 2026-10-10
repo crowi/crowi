@@ -172,10 +172,6 @@ async function sendAttempt<R extends ResponseLike>(
   return response;
 }
 
-/** `TOP_PAGE_GRANT_PUBLIC_ONLY` is local to the page routes, not a shared `ErrorCode`, so it is localized here. */
-const pageErrorMessage = (code: string, fallback?: string): string =>
-  code === 'TOP_PAGE_GRANT_PUBLIC_ONLY' ? m['errors.top_page_move_public_only']() : errorMessage(code, fallback);
-
 const errorCodeOf = (body: unknown): string | undefined => (body as { error?: { code?: unknown } } | null)?.error?.code as string | undefined;
 
 /** The 409 / 403 answers every path operation shares, from the body already read, after the route's own were handled. */
@@ -183,7 +179,7 @@ function throwHierarchyConflictOf(status: number, body: unknown, fallback: () =>
   const code = errorCodeOf(body);
   if (isReviewCode(code)) throw new HierarchyReviewRequiredError(code);
   if (status === 403) throw new Error(errorMessage('PAGE_NOT_GRANTED'));
-  throw new Error(code ? pageErrorMessage(code) : fallback());
+  throw new Error(code ? errorMessage(code) : fallback());
 }
 
 async function throwHierarchyConflict(response: ResponseLike, fallback: () => string): Promise<never> {
@@ -222,7 +218,7 @@ async function readPreview(response: ResponseLike, fallback: () => string): Prom
     const body = await response.json().catch(() => null);
     throwIfRenameTreeConflict(body);
     const code = (body as { error?: { code?: string; message?: string } } | null)?.error;
-    throw new Error(code?.code ? pageErrorMessage(code.code, code.message) : fallback());
+    throw new Error(code?.code ? errorMessage(code.code, code.message) : fallback());
   }
   return throwHierarchyConflict(response, fallback);
 }

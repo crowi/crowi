@@ -529,3 +529,28 @@ describe('a move refused because it would make the top page non-public', () => {
     expect((caught as Error).message).toBe(m['errors.top_page_move_public_only']());
   });
 });
+
+describe('a move refused because the page would keep its own permissions at the top page', () => {
+  it('shows the localized reason for the 409', async () => {
+    const { m } = await import('@paraglide/messages.js');
+    movePreview.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({
+        error: { code: 'ROOT_PAGE_FOLLOWS_DEFAULT', message: 'The top page follows the wiki-wide default and cannot hold its own policy' },
+      }),
+    });
+    const { wrapper } = makeMutationContext();
+    const { result } = renderHook(() => useMovePreview(), { wrapper });
+
+    let caught: unknown;
+    await act(async () => {
+      try {
+        await result.current.mutateAsync({ page_id: 'p1', new_path: '/' } as never);
+      } catch (err) {
+        caught = err;
+      }
+    });
+    expect((caught as Error).message).toBe(m['edit.page_access.root_refused']());
+  });
+});

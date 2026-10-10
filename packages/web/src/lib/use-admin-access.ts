@@ -5,7 +5,6 @@ import type {
   AuthorizationSweepCursor,
   AuthorizationSweepReport,
   DestructiveReason,
-  ListAdminUsersResponse,
   ListAuthorizationAuditResponse,
   ListRoleMembersResponse,
   ListRolesResponse,
@@ -17,6 +16,7 @@ import type {
 import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 import { apiClient } from './api-client';
+import { fetchAdminUsers } from './use-admin-users';
 
 /**
  * Role and access administration. Every mutation is an idempotent operation on the server, keyed by the
@@ -317,8 +317,7 @@ export function useAdminSweep() {
 export async function recheckUserInAdminList(userId: string): Promise<{ found: true; status: number | undefined } | { found: false }> {
   let page = 1;
   for (;;) {
-    const response = await apiClient.admin.users.$get({ query: { page: String(page), limit: '100' } as never });
-    const body = await readOrThrow<ListAdminUsersResponse>(response);
+    const body = await fetchAdminUsers({ page, limit: 100 });
     const hit = body.users.find((user) => user._id === userId);
     if (hit) return { found: true, status: hit.status };
     if (!body.pager.next) return { found: false };
