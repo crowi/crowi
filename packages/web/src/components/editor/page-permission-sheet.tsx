@@ -34,7 +34,7 @@ export function PagePermissionSheet({ pageId, pagePath, forceClose = false }: Pa
           <ShieldCheck className="h-4 w-4" />
         </Button>
       </SheetTrigger>
-      <SheetContent side="right" className="w-full max-w-md overflow-y-auto sm:max-w-md" data-testid="page-permission-sheet">
+      <SheetContent side="right" className="w-full max-w-full overflow-y-auto sm:max-w-2xl" data-testid="page-permission-sheet">
         <SheetHeader>
           <SheetTitle>{m['edit.page_access.title']()}</SheetTitle>
           <SheetDescription>{m['edit.page_access.description']()}</SheetDescription>

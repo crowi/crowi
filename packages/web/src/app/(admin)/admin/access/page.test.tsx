@@ -246,8 +246,12 @@ describe('AdminAccessPage', () => {
     await waitFor(() => expect(api.rootPut).toHaveBeenCalledTimes(1));
     expect(putBody(0)).toEqual({ expectedRevision: startedAt, bindings: [{ principalType: 'role', principalId: EVERYONE, level: 'edit' }] });
 
-    // Discarding the edit shows the current root, and a save from there is published over the revision it shows.
-    fireEvent.click(screen.getByRole('button', { name: m['admin.access.discard_draft']() }));
+    // Discarding is a small text link right under Save; it shows the current root, and a save from there is
+    // published over the revision it shows.
+    const discard = screen.getByRole('button', { name: m['admin.access.discard_draft']() });
+    expect(discard).not.toHaveAttribute('data-slot', 'button');
+    expect(screen.getByRole('button', { name: m['admin.access.save_root']() }).nextElementSibling).toBe(discard);
+    fireEvent.click(discard);
     expect(levelTrigger(0)).toHaveTextContent(levelLabel('manage'));
     api.rootPut.mockImplementationOnce(() =>
       respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', policyId: 'p'.repeat(24), policyRevision: '3'.repeat(24) }),
@@ -452,10 +456,10 @@ describe('AdminAccessPage', () => {
       // Choosing again searches the admin list; a user already listed is marked and cannot be picked twice.
       fireEvent.click(within(rows()[2]).getByRole('button', { name: m['user_picker.change']() }));
       fireEvent.change(within(rows()[2]).getByLabelText(m['user_picker.search_label']()), { target: { value: 'b' } });
-      const results = await screen.findByRole('list', { name: m['user_picker.results']() });
+      const results = await screen.findByRole('listbox', { name: m['user_picker.results']() });
       expect(api.userSearch.mock.calls[0][0]).toMatchObject({ query: { q: 'b' } });
-      expect(within(results).getByRole('button', { name: /Uma/ })).toBeDisabled();
-      fireEvent.click(within(results).getByRole('button', { name: /Bob/ }));
+      expect(within(results).getByRole('option', { name: /Uma/ })).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(within(results).getByRole('option', { name: /Bob/ }));
       expect(await within(rows()[2]).findByText('Bob')).toBeInTheDocument();
 
       api.rootPut.mockImplementationOnce(() =>

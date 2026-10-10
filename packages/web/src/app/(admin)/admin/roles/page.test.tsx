@@ -90,8 +90,8 @@ const searchField = () => screen.getByLabelText(m['user_picker.search_label']())
 /** Search for a user by text and pick them from the results. */
 const chooseUser = async (text = 'bob', email = 'bob@example.com') => {
   fireEvent.change(await screen.findByLabelText(m['user_picker.search_label']()), { target: { value: text } });
-  const results = await screen.findByRole('list', { name: m['user_picker.results']() });
-  fireEvent.click(within(results).getByRole('button', { name: new RegExp(email.replace('.', '\\.')) }));
+  const results = await screen.findByRole('listbox', { name: m['user_picker.results']() });
+  fireEvent.click(within(results).getByRole('option', { name: new RegExp(email.replace('.', '\\.')) }));
   await screen.findByTestId('user-picker-chosen');
 };
 
@@ -573,15 +573,15 @@ describe('AdminRolesPage', () => {
     fireEvent.change(searchField(), { target: { value: 'b' } });
     fireEvent.change(searchField(), { target: { value: 'bo' } });
     fireEvent.change(searchField(), { target: { value: 'bob' } });
-    const results = await screen.findByRole('list', { name: m['user_picker.results']() });
+    const results = await screen.findByRole('listbox', { name: m['user_picker.results']() });
     expect(api.userSearch).toHaveBeenCalledTimes(1);
     expect(api.userSearch.mock.calls[0][0]).toMatchObject({ query: { q: 'bob' } });
     // Each result names the user, the username and the email; a member already in the Role cannot be picked again.
-    const bob = within(results).getByRole('button', { name: /Bob/ });
+    const bob = within(results).getByRole('option', { name: /Bob/ });
     expect(bob).toHaveTextContent('@bob');
     expect(bob).toHaveTextContent('bob@example.com');
-    const alice = within(results).getByRole('button', { name: /Alice/ });
-    expect(alice).toBeDisabled();
+    const alice = within(results).getByRole('option', { name: /Alice/ });
+    expect(alice).toHaveAttribute('aria-disabled', 'true');
     expect(alice).toHaveTextContent(m['user_picker.taken']());
 
     // Picking sends that user's id through the usual add.

@@ -181,7 +181,7 @@ function RootPolicySection() {
           <form onSubmit={save} className="space-y-3">
             {rows.map((row, index) =>
               index === 0 ? (
-                <div key="everyone" className="grid gap-2 sm:grid-cols-[10rem_1fr_9rem_auto]" data-testid="root-policy-row">
+                <div key="everyone" className="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)_9rem_auto]" data-testid="root-policy-row">
                   <FixedCell>{principalTypeLabel('role')}</FixedCell>
                   <FixedCell>{m['edit.page_access.principal_everyone']()}</FixedCell>
                   <LevelSelect levels={levelsFor('role')} value={row.level} onChange={(level) => update(index, { level })} />
@@ -191,7 +191,7 @@ function RootPolicySection() {
                   </Button>
                 </div>
               ) : (
-                <div key={`${index}-${row.principalType}`} className="grid gap-2 sm:grid-cols-[10rem_1fr_9rem_auto]" data-testid="root-policy-row">
+                <div key={`${index}-${row.principalType}`} className="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)_9rem_auto]" data-testid="root-policy-row">
                   <Select value={row.principalType} onValueChange={(value) => changeType(index, value)}>
                     <SelectTrigger className="w-full" aria-label={m['admin.access.principal_type']()}>
                       <SelectValue />
@@ -233,25 +233,27 @@ function RootPolicySection() {
                 </div>
               ),
             )}
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <Button type="button" variant="outline" onClick={() => edit([...rows, { principalType: 'role', principalId: '', level: 'read' }])}>
                 {m['admin.access.add_binding']()}
               </Button>
-              {draft && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setDraft(null);
-                    setConfirmation(null);
-                  }}
-                >
-                  {m['admin.access.discard_draft']()}
+              <div className="flex flex-col items-end gap-1">
+                <Button type="submit" disabled={runner.isPending}>
+                  {m['admin.access.save_root']()}
                 </Button>
-              )}
-              <Button type="submit" disabled={runner.isPending}>
-                {m['admin.access.save_root']()}
-              </Button>
+                {draft && (
+                  <button
+                    type="button"
+                    className="text-muted-foreground hover:text-foreground cursor-pointer text-xs underline-offset-4 hover:underline"
+                    onClick={() => {
+                      setDraft(null);
+                      setConfirmation(null);
+                    }}
+                  >
+                    {m['admin.access.discard_draft']()}
+                  </button>
+                )}
+              </div>
             </div>
           </form>
         )}

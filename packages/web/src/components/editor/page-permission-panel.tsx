@@ -9,8 +9,9 @@ import type {
   PageAccessPolicy,
 } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
+import { X } from 'lucide-react';
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -21,14 +22,15 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { type ResolvedUser, UserPicker, useKnownUsers, userText } from '@/components/user-picker';
 import { levelLabel, levelsFor, principalText, principalTypeLabel } from '@/lib/page-access-labels';
 import type { HeldPageAccessOperation, PageAccessOutcome, PageAccessRequest } from '@/lib/page-access-operation-store';
 import { useAuth } from '@/lib/use-auth';
+import { useMyRoles } from '@/lib/use-my-roles';
 import { usePageAccessCycle, usePageAccessOperationRunner } from '@/lib/use-page-access';
 import { memberDirectorySource } from '@/lib/user-picker-sources';
+import { cn } from '@/lib/utils';
 import { PageAccessOperationRecovery } from './page-access-operation-recovery';
 
 type Row = { principalType: string; principalId: string; level: string };
@@ -392,13 +394,15 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
   // Page managers are not administrators: users are found and named through the member directory every signed-in user reads.
   const storedUserIds = useMemo(() => [...userIdsOf(policy.bindings), ...userIdsOf(policy.inheritedPolicy?.bindings ?? [])], [policy]);
   const knownUsers = useKnownUsers(memberDirectorySource, storedUserIds);
+  // A manager binds a Role by name from the Roles they belong to; a bound Role they do not belong to keeps its row.
+  const myRoles = useMyRoles({ enabled: draft !== null });
 
   if (removal) {
     return (
       <section className="space-y-3" aria-label={m['edit.page_access.revert_preview_title']()} data-testid="page-access-removal-preview">
         <p className="text-sm font-medium">{m['edit.page_access.revert_preview_title']()}</p>
         <p className="text-sm">{inheritedFromText(removal.preview.inheritedFrom)}</p>
-        <BindingList bindings={removal.preview.bindings} everyoneRoleId={everyoneRoleId} resolveUser={knownUsers.resolve} />
+        <BindingList bindings={removal.preview.bindings} everyoneRoleId={everyoneRoleId} roleNames={policy.roleNames} resolveUser={knownUsers.resolve} />
         <div className="flex gap-2">
           <Button type="button" size="sm" variant="destructive" disabled={locked} onClick={onRemove}>
             {m['edit.page_access.revert_confirm']()}
@@ -414,7 +418,7 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
   if (!draft) {
     return (
       <section className="space-y-3">
-        <BindingList bindings={policy.bindings} everyoneRoleId={everyoneRoleId} resolveUser={knownUsers.resolve} />
+        <BindingList bindings={policy.bindings} everyoneRoleId={everyoneRoleId} roleNames={policy.roleNames} resolveUser={knownUsers.resolve} />
         <div className="flex flex-wrap gap-2">
           {policy.policyState === 'inherited' ? (
             policy.ownPolicyAllowed && (
@@ -483,6 +487,7 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
   const empty = !rows.some(isSent);
   const linkError = errorFor(linkIndex);
   const listedUserIds = new Set(rows.filter((row) => row.principalType === 'user').map((row) => row.principalId));
+  const listedRoleIds = new Set(rows.filter((row) => row.principalType === 'role').map((row) => row.principalId));
 
   return (
     <form
@@ -499,43 +504,53 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
         const error = errorFor(index);
         return (
           <div key={`${index}-${row.principalType}`} className="space-y-1" data-testid="page-access-row">
-            <div className="grid gap-2 sm:grid-cols-[7rem_1fr_7rem_auto]">
+            {/* Narrow: type, level and remove on one line, the target under them. Wider: one line in that order. */}
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[7rem_minmax(0,1fr)_7rem_auto]">
               <select
                 aria-label={m['edit.page_access.principal_type']()}
-                className="rounded-md border px-2 py-1 text-sm"
+                className={SELECT_CLASS}
                 value={row.principalType}
                 disabled={isEveryone}
                 onChange={(e) =>
-                  update(index, { principalType: e.target.value, level: e.target.value === 'role' && row.level === 'none' ? 'read' : row.level })
+                  update(index, {
+                    principalType: e.target.value,
+                    principalId: '',
+                    level: e.target.value === 'role' && row.level === 'none' ? 'read' : row.level,
+                  })
                 }
               >
                 <option value="role">{principalTypeLabel('role')}</option>
                 <option value="user">{principalTypeLabel('user')}</option>
               </select>
-              {isEveryone ? (
-                <span className="self-center text-sm">{m['edit.page_access.principal_everyone']()}</span>
-              ) : row.principalType === 'user' ? (
-                <UserPicker
-                  source={memberDirectorySource}
-                  value={row.principalId}
-                  resolve={knownUsers.resolve}
-                  takenIds={listedUserIds}
-                  ariaLabel={m['user_picker.search_label']()}
-                  onChange={(user) => {
-                    if (user) knownUsers.remember(user);
-                    update(index, { principalId: user?._id ?? '' });
-                  }}
-                />
-              ) : (
-                <Input
-                  aria-label={m['edit.page_access.principal_id']()}
-                  value={row.principalId}
-                  onChange={(e) => update(index, { principalId: e.target.value })}
-                />
-              )}
+              <div className="order-last col-span-3 min-w-0 sm:order-none sm:col-span-1">
+                {isEveryone ? (
+                  <FixedCell>{m['edit.page_access.principal_everyone']()}</FixedCell>
+                ) : row.principalType === 'user' ? (
+                  <UserPicker
+                    source={memberDirectorySource}
+                    value={row.principalId}
+                    resolve={knownUsers.resolve}
+                    takenIds={listedUserIds}
+                    ariaLabel={m['user_picker.search_label']()}
+                    onChange={(user) => {
+                      if (user) knownUsers.remember(user);
+                      update(index, { principalId: user?._id ?? '' });
+                    }}
+                  />
+                ) : (
+                  <RoleTarget
+                    value={row.principalId}
+                    myRoles={myRoles}
+                    boundNames={policy.roleNames}
+                    takenIds={listedRoleIds}
+                    everyoneRoleId={everyoneRoleId}
+                    onChange={(principalId) => update(index, { principalId })}
+                  />
+                )}
+              </div>
               <select
                 aria-label={m['edit.page_access.level']()}
-                className="rounded-md border px-2 py-1 text-sm"
+                className={SELECT_CLASS}
                 value={row.level}
                 onChange={(e) => update(index, { level: e.target.value })}
               >
@@ -547,12 +562,18 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
               </select>
               {isEveryone ? (
                 // Holds the remove column's width so every row lines up.
-                <Button type="button" variant="outline" size="sm" className="invisible" aria-hidden tabIndex={-1} disabled>
-                  {m['edit.page_access.remove_row']()}
-                </Button>
+                <span className="size-9" aria-hidden />
               ) : (
-                <Button type="button" variant="outline" size="sm" onClick={() => setRows(rows.filter((_, i) => i !== index))}>
-                  {m['edit.page_access.remove_row']()}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={m['edit.page_access.remove_row']()}
+                  title={m['edit.page_access.remove_row']()}
+                  className="text-muted-foreground hover:text-foreground"
+                  onClick={() => setRows(rows.filter((_, i) => i !== index))}
+                >
+                  <X />
                 </Button>
               )}
             </div>
@@ -580,7 +601,7 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
           <>
             <select
               aria-label={m['edit.page_access.principal_link_holder']()}
-              className="rounded-md border px-2 py-1 text-sm"
+              className={cn(SELECT_CLASS, 'w-auto')}
               value={rows[linkIndex].level}
               onChange={(e) => update(linkIndex, { level: e.target.value })}
             >
@@ -595,19 +616,21 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
         )}
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => setRows([...rows, { principalType: 'role', principalId: '', level: 'read' }])}>
-          {m['edit.page_access.add_role']()}
-        </Button>
-        <Button type="button" variant="outline" size="sm" onClick={() => setRows([...rows, { principalType: 'user', principalId: '', level: 'read' }])}>
-          {m['edit.page_access.add_user']()}
-        </Button>
-        <Button type="button" variant="outline" size="sm" onClick={() => onDraft(null)}>
-          {m['edit.page_access.discard']()}
-        </Button>
-        <Button type="submit" size="sm" disabled={locked || empty}>
-          {m['edit.page_access.save']()}
-        </Button>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => setRows([...rows, { principalType: 'role', principalId: '', level: 'read' }])}>
+            {m['edit.page_access.add_role']()}
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => setRows([...rows, { principalType: 'user', principalId: '', level: 'read' }])}>
+            {m['edit.page_access.add_user']()}
+          </Button>
+        </div>
+        <div className="flex flex-col items-end gap-1">
+          <Button type="submit" size="sm" disabled={locked || empty}>
+            {m['edit.page_access.save']()}
+          </Button>
+          <DiscardLink onClick={() => onDraft(null)}>{m['edit.page_access.discard']()}</DiscardLink>
+        </div>
       </div>
       {empty && <p className="text-muted-foreground text-xs">{m['edit.page_access.empty_policy_note']()}</p>}
     </form>
@@ -617,10 +640,12 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
 function BindingList({
   bindings,
   everyoneRoleId,
+  roleNames,
   resolveUser,
 }: {
   bindings: readonly PageAccessBinding[];
   everyoneRoleId: string;
+  roleNames: Readonly<Record<string, string>>;
   resolveUser: (id: string) => ResolvedUser;
 }) {
   return (
@@ -630,11 +655,87 @@ function BindingList({
           <span className="truncate">
             {binding.principalType === 'user'
               ? `${principalTypeLabel('user')} ${userText(resolveUser(binding.principalId), binding.principalId)}`
-              : principalText(binding, everyoneRoleId)}
+              : principalText(binding, everyoneRoleId, roleNames)}
           </span>
           <span>{levelLabel(binding.level)}</span>
         </li>
       ))}
     </ul>
+  );
+}
+
+const SELECT_CLASS = 'border-input h-9 w-full min-w-0 rounded-md border bg-transparent px-2 text-sm shadow-xs disabled:opacity-70';
+
+/** A cell that shows a target which cannot be changed here, as tall as the controls beside it. */
+function FixedCell({ children, muted = false }: { children: ReactNode; muted?: boolean }) {
+  return (
+    <span
+      className={cn('border-input bg-muted/40 flex h-9 min-w-0 items-center rounded-md border px-3 text-sm', muted && 'text-muted-foreground')}
+      data-testid="page-access-fixed-target"
+    >
+      <span className="truncate">{children}</span>
+    </span>
+  );
+}
+
+/** A small text link under the button it backs out of. */
+function DiscardLink({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" className="text-muted-foreground hover:text-foreground cursor-pointer text-xs underline-offset-4 hover:underline" onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
+/**
+ * A Role row's target. A new row, or one bound to a Role the user belongs to, chooses among the user's own Roles
+ * by name. A bound Role the user does not belong to stays as it is, shown by the name the policy read gave it, or
+ * as an unknown Role when it has none (inactive or deleted); its level can still be changed and the row removed.
+ */
+function RoleTarget({
+  value,
+  myRoles,
+  boundNames,
+  takenIds,
+  everyoneRoleId,
+  onChange,
+}: {
+  value: string;
+  myRoles: ReturnType<typeof useMyRoles>;
+  boundNames: Readonly<Record<string, string>>;
+  takenIds: ReadonlySet<string>;
+  everyoneRoleId: string;
+  onChange: (roleId: string) => void;
+}) {
+  const own = (myRoles.data ?? []).filter((role) => role.id !== everyoneRoleId);
+  const isOwn = own.some((role) => role.id === value);
+  if (value !== '' && !isOwn && !myRoles.isPending) {
+    const name = boundNames[value];
+    return <FixedCell muted={name === undefined}>{name ?? m['edit.page_access.role_unknown']({ id: value })}</FixedCell>;
+  }
+  const placeholder = myRoles.isPending
+    ? m['common.loading']()
+    : myRoles.isError
+      ? m['edit.page_access.own_roles_failed']()
+      : own.length === 0
+        ? m['edit.page_access.no_own_roles']()
+        : m['edit.page_access.role_placeholder']();
+  return (
+    <select
+      aria-label={m['edit.page_access.principal_id']()}
+      className={cn(SELECT_CLASS, value === '' && 'text-muted-foreground')}
+      value={value}
+      disabled={myRoles.isPending}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value="" disabled>
+        {placeholder}
+      </option>
+      {own.map((role) => (
+        <option key={role.id} value={role.id} disabled={role.id !== value && takenIds.has(role.id)}>
+          {role.name}
+        </option>
+      ))}
+    </select>
   );
 }

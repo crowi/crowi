@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   del: vi.fn(),
   admin: vi.fn(),
   users: vi.fn(),
+  myRoles: vi.fn(),
 }));
 const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
 
@@ -22,6 +23,7 @@ vi.mock('@/lib/api-client', () => ({
     },
     admin: new Proxy({}, { get: () => api.admin }),
     users: { $get: api.users },
+    me: { roles: { $get: api.myRoles } },
   },
 }));
 vi.mock('@/lib/use-auth', () => ({ useAuth }));
@@ -64,6 +66,7 @@ const inheritedPolicy = (overrides: Record<string, unknown> = {}) => ({
   expectedRevision: null,
   inheritedPolicy: null,
   ownPolicyAllowed: true,
+  roleNames: {},
   ...overrides,
 });
 const explicitPolicy = (overrides: Record<string, unknown> = {}) => ({
@@ -85,6 +88,7 @@ const explicitPolicy = (overrides: Record<string, unknown> = {}) => ({
     ],
   },
   ownPolicyAllowed: true,
+  roleNames: {},
   ...overrides,
 });
 
@@ -93,6 +97,10 @@ const member = (c: string, name: string) => ({ _id: id(c), name, username: name.
 const DIRECTORY = [member('2', 'Ken'), member('4', 'Mio')];
 const directoryPage = (users: unknown[]) =>
   Promise.resolve({ ok: true, status: 200, json: async () => ({ users, pager: { prev: null, next: null, offset: 0 }, total: users.length }) });
+
+/** The Roles the signed-in manager belongs to (GET /me/roles). */
+const WRITERS = { id: id('3'), name: 'Writers' };
+const MY_ROLES = [WRITERS, { id: id('5'), name: 'Editors' }];
 
 const SUCCESS = { operationId: id('9'), outcome: 'applied', action: 'put', policyId: OWN_POLICY, policyRevision: OWN_HEAD };
 const confirmRefusal = { error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'x', details: { digest: DIGEST, reason: 'no-actionable-manager' } } };
@@ -125,6 +133,7 @@ beforeEach(() => {
   useAuth.mockReturnValue({ user: { id: 'u1', admin: false }, isAuthenticated: true });
   api.summary.mockImplementation(() => respond(200, summary()));
   api.policy.mockImplementation(() => respond(200, inheritedPolicy()));
+  api.myRoles.mockImplementation(() => respond(200, { roles: MY_ROLES }));
   api.users.mockImplementation(({ query }: { query: { q?: string } }) =>
     directoryPage(query.q ? DIRECTORY.filter((user) => user.name.toLowerCase().includes((query.q as string).toLowerCase())) : DIRECTORY),
   );
@@ -259,12 +268,14 @@ describe('U-3 の everyoneRoleId、Role/user、none、admin API を呼ばない'
     expect(screen.getAllByText(m['edit.page_access.principal_everyone']()).length).toBeGreaterThan(0);
     fireEvent.click(button(m['edit.page_access.add_role']()));
     fireEvent.click(button(m['edit.page_access.add_user']()));
-    fireEvent.change(screen.getByLabelText(m['edit.page_access.principal_id']()), { target: { value: id('3') } });
+    // A Role row offers the Roles the manager belongs to, by name.
+    await screen.findByRole('option', { name: WRITERS.name });
+    fireEvent.change(screen.getByLabelText(m['edit.page_access.principal_id']()), { target: { value: WRITERS.id } });
     // A user row is chosen by searching the member directory, never the admin user list.
     fireEvent.change(screen.getByLabelText(m['user_picker.search_label']()), { target: { value: 'mi' } });
-    const results = await screen.findByRole('list', { name: m['user_picker.results']() });
+    const results = await screen.findByRole('listbox', { name: m['user_picker.results']() });
     expect(api.users.mock.calls.at(-1)?.[0]).toMatchObject({ query: { q: 'mi' } });
-    fireEvent.click(within(results).getByRole('button', { name: /Mio/ }));
+    fireEvent.click(within(results).getByRole('option', { name: /Mio/ }));
     expect(await within(screen.getByTestId('user-picker-chosen')).findByText('Mio')).toBeTruthy();
     const levels = screen.getAllByLabelText(m['edit.page_access.level']()) as HTMLSelectElement[];
     // Role rows offer no `none`; user rows do.
@@ -588,8 +599,8 @@ describe('ユーザーの binding は名前で示し、メンバー一覧で名�
     // A user already in the policy is marked in the results and cannot be added twice.
     fireEvent.click(within(rows[1]).getByRole('button', { name: m['user_picker.change']() }));
     fireEvent.change(within(rows[1]).getByLabelText(m['user_picker.search_label']()), { target: { value: 'k' } });
-    const results = await screen.findByRole('list', { name: m['user_picker.results']() });
-    expect(within(results).getByRole('button', { name: /Ken/ })).toBeDisabled();
+    const results = await screen.findByRole('listbox', { name: m['user_picker.results']() });
+    expect(within(results).getByRole('option', { name: /Ken/ })).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(within(rows[1]).getByRole('button', { name: m['edit.page_access.remove_row']() }));
     expect(screen.getAllByTestId('page-access-row')).toHaveLength(2);
   });
@@ -700,7 +711,9 @@ describe('everyone is the fixed first row of a page policy; none means the polic
 
     // Bindings are indexed as sent: with everyone left out, index 1 is the role row (row 2 on screen).
     fireEvent.click(button(m['edit.page_access.add_role']()));
-    fireEvent.change(screen.getByLabelText(m['edit.page_access.principal_id']()), { target: { value: id('3') } });
+    // A Role row offers the Roles the manager belongs to, by name.
+    await screen.findByRole('option', { name: WRITERS.name });
+    fireEvent.change(screen.getByLabelText(m['edit.page_access.principal_id']()), { target: { value: WRITERS.id } });
     api.put.mockImplementationOnce(() =>
       respond(400, { error: { code: 'VALIDATION_ERROR', message: 'x', details: { bindingErrors: [{ index: 1, code: 'inactive-principal' }] } } }),
     );
@@ -727,5 +740,140 @@ describe('everyone is the fixed first row of a page policy; none means the polic
     fireEvent.change(levelOf(rows()[0]), { target: { value: 'read' } });
     expect((button(m['edit.page_access.save']()) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByText(m['edit.page_access.empty_policy_note']())).toBeNull();
+  });
+});
+
+describe('the access sheet is wide enough for a row, and roles are chosen by name', () => {
+  const explicitWith = (bindings: unknown[], roleNames: Record<string, string> = {}) => {
+    api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
+    api.policy.mockImplementation(() => respond(200, explicitPolicy({ bindings, roleNames })));
+  };
+  const rows = () => screen.getAllByTestId('page-access-row');
+  const OUTSIDER = id('6');
+  const GONE = id('7');
+
+  it('opens the page header sheet full width on a phone and wider than the default sheet from sm up', async () => {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <PagePermissionSheet pageId="page1" pagePath="/docs" />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: m['edit.page_access.open']() }));
+    await ready();
+    const sheet = screen.getByTestId('page-permission-sheet');
+    expect(sheet).toHaveClass('w-full', 'sm:max-w-2xl');
+    expect(sheet).not.toHaveClass('max-w-sm', 'sm:max-w-md');
+  });
+
+  it("offers a new role row the manager's own roles by name, never everyone, and does not offer a role already listed twice", async () => {
+    api.myRoles.mockImplementation(() => respond(200, { roles: [...MY_ROLES, { id: EVERYONE, name: 'everyone' }] }));
+    explicitWith([
+      { principalType: 'user', principalId: id('2'), level: 'manage' },
+      { principalType: 'role', principalId: WRITERS.id, level: 'read' },
+    ]);
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
+    fireEvent.click(button(m['edit.page_access.add_role']()));
+    await screen.findAllByRole('option', { name: WRITERS.name });
+    const select = within(rows()[3]).getByLabelText(m['edit.page_access.principal_id']()) as HTMLSelectElement;
+    expect([...select.options].map((o) => [o.textContent, o.disabled])).toEqual([
+      [m['edit.page_access.role_placeholder'](), true],
+      ['Writers', true],
+      ['Editors', false],
+    ]);
+    // The row already bound to Writers chooses among the same roles, with its own one selected.
+    expect((within(rows()[2]).getByLabelText(m['edit.page_access.principal_id']()) as HTMLSelectElement).value).toBe(WRITERS.id);
+
+    fireEvent.change(select, { target: { value: id('5') } });
+    api.put.mockImplementation(() => respond(200, SUCCESS));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(callArg(api.put, 0).json.bindings).toContainEqual({ principalType: 'role', principalId: id('5'), level: 'read' });
+    expect(api.admin).not.toHaveBeenCalled();
+  });
+
+  it('says so when the manager belongs to no role', async () => {
+    api.myRoles.mockImplementation(() => respond(200, { roles: [] }));
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    fireEvent.click(button(m['edit.page_access.add_role']()));
+    expect(await screen.findByRole('option', { name: m['edit.page_access.no_own_roles']() })).toBeInTheDocument();
+  });
+
+  it('keeps a bound role the manager is not in by its name, and an unnamed one as an unknown role, both with an editable level and removable', async () => {
+    explicitWith(
+      [
+        { principalType: 'user', principalId: id('2'), level: 'manage' },
+        { principalType: 'role', principalId: OUTSIDER, level: 'comment' },
+        { principalType: 'role', principalId: GONE, level: 'read' },
+      ],
+      { [OUTSIDER]: 'Auditors' },
+    );
+    renderPanel();
+    await ready();
+    const list = await screen.findByTestId('page-access-bindings');
+    expect(list).toHaveTextContent(`${m['edit.page_access.principal_role']()} Auditors`);
+    expect(list).toHaveTextContent(m['edit.page_access.role_unknown']({ id: GONE }));
+
+    fireEvent.click(button(m['edit.page_access.edit_own']()));
+    await waitFor(() => expect(within(rows()[2]).getByTestId('page-access-fixed-target')).toHaveTextContent('Auditors'));
+    const [, , outsider, gone] = rows();
+    expect(within(outsider).queryByLabelText(m['edit.page_access.principal_id']())).toBeNull();
+    expect(within(gone).getByTestId('page-access-fixed-target')).toHaveTextContent(m['edit.page_access.role_unknown']({ id: GONE }));
+
+    fireEvent.change(within(outsider).getByLabelText(m['edit.page_access.level']()), { target: { value: 'edit' } });
+    fireEvent.click(within(gone).getByRole('button', { name: m['edit.page_access.remove_row']() }));
+    api.put.mockImplementation(() => respond(200, SUCCESS));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(callArg(api.put, 0).json.bindings).toEqual([
+      { principalType: 'user', principalId: id('2'), level: 'manage' },
+      { principalType: 'role', principalId: OUTSIDER, level: 'edit' },
+    ]);
+  });
+
+  it('names the roles of the removal preview from the policy read too', async () => {
+    api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
+    api.policy.mockImplementation(() =>
+      respond(
+        200,
+        explicitPolicy({
+          roleNames: { [OUTSIDER]: 'Auditors' },
+          inheritedPolicy: {
+            policyId: ROOT_POLICY,
+            headRevision: ROOT_HEAD,
+            authorizationEpoch: 1,
+            inheritedFrom: { kind: 'root', path: null },
+            bindings: [
+              { principalType: 'role', principalId: EVERYONE, level: 'read' },
+              { principalType: 'role', principalId: OUTSIDER, level: 'edit' },
+            ],
+          },
+        }),
+      ),
+    );
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.revert']() }));
+    expect(screen.getByTestId('page-access-removal-preview')).toHaveTextContent(`${m['edit.page_access.principal_role']()} Auditors`);
+  });
+
+  it('offers discarding the edit as a small text link under Save', async () => {
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
+    const save = button(m['edit.page_access.save']());
+    const discard = button(m['edit.page_access.discard']());
+    // A plain text button, not one of the outlined buttons, directly after Save in the same column.
+    expect(discard).not.toHaveAttribute('data-slot', 'button');
+    expect(discard).toHaveClass('text-xs');
+    expect(save.nextElementSibling).toBe(discard);
+    expect(save.parentElement).toHaveClass('flex-col');
+
+    fireEvent.click(discard);
+    expect(screen.queryByRole('button', { name: m['edit.page_access.save']() })).toBeNull();
+    expect(button(m['edit.page_access.create_own']())).toBeTruthy();
   });
 });
