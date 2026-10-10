@@ -45,7 +45,7 @@ import {
   readPageAccessPolicyState,
   writePageAccessPolicyCommand,
 } from 'src/service/page-access/anchor-ops';
-import { readVerifiedBindings } from 'src/service/page-access/anchor-resolver';
+import { isTopPagePath, readVerifiedBindings } from 'src/service/page-access/anchor-resolver';
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
 import { createLogger } from 'src/util/logger';
 import type { CrowiHonoBindings } from '../app';
@@ -175,6 +175,7 @@ async function buildSummary(crowi: Crowi, pageId: Types.ObjectId, actorId: Types
     policyState: state.kind,
     inheritedFrom,
     linkClaimantEnabled: bindings.some((binding) => binding.principalType === 'linkClaimant' && compareLevel(binding.level, 'read') >= 0),
+    ownPolicyAllowed: !isTopPagePath(state.page.path),
   };
 }
 
@@ -219,6 +220,7 @@ async function buildPolicy(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.
     everyoneRoleId: objectIdHex(everyone._id),
     expectedRevision: state.kind === 'explicit' ? view.head.headRevision : null,
     inheritedPolicy,
+    ownPolicyAllowed: !isTopPagePath(state.page.path),
   };
 }
 

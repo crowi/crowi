@@ -39,6 +39,13 @@ export type AnchorResolution =
 /** The path a segment comparison works on: no trailing slash, the root as the empty string. */
 export const segmentBase = (path: string): string => (path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path === '/' ? '' : path);
 
+/**
+ * The top page `/`: it never holds a page-scope policy of its own, its access is the root policy. Every path that
+ * could leave a page-scope pointer on it refuses with `ROOT_PAGE_FOLLOWS_DEFAULT`.
+ */
+export const isTopPagePath = (path: string): boolean => segmentBase(path) === '';
+export const ROOT_PAGE_FOLLOWS_DEFAULT = 'root-page-follows-default';
+
 /** Whether `path` is `base`, its portal twin, or below it at a segment boundary (`/a/b`, `/a/b/`, `/a/b/x`; never `/a/bc`). */
 export function isWithinSegment(path: string, root: string): boolean {
   const base = segmentBase(root);

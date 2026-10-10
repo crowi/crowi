@@ -47,6 +47,7 @@ const MESSAGES: Record<string, string> = {
   IDEMPOTENCY_KEY_CONFLICT: 'This Idempotency-Key was already used for a different request',
   EXTERNAL_KEY_STALE: 'The external key changed since it was read',
   EXTERNAL_KEY_TAKEN: 'The external key belongs to another Role',
+  ROOT_PAGE_FOLLOWS_DEFAULT: 'The top page follows the wiki-wide default and cannot hold its own policy',
   CONFLICT: 'The change could not be applied',
 };
 

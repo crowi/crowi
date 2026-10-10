@@ -198,6 +198,7 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
           policyState: 'inherited',
           inheritedFrom: { kind: 'root', path: null },
           linkClaimantEnabled: false,
+          ownPolicyAllowed: true,
         },
       });
     });
@@ -901,6 +902,7 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
         everyoneRoleId: hexOf(((await roleModel.readEveryoneRole(crowi)) as { _id: Types.ObjectId })._id),
         expectedRevision: null,
         inheritedPolicy: null,
+        ownPolicyAllowed: true,
       });
       expect(bindingsSpy).toHaveBeenCalled();
       expect(everyoneSpy.mock.calls.length).toBeGreaterThan(everyoneCallsAfterRefusals);
@@ -1126,6 +1128,74 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       const currentOuter = await headOf(outer.head._id);
       await manifests().deleteMany({ policyId: currentOuter._id });
       expect(await policy(alice, inner.pageId)).toEqual({ status: 404, body: NOT_FOUND });
+    });
+  });
+
+  describe('the top page `/` follows the wiki-wide default: no own policy, reported as such, refused with 409 ROOT_PAGE_FOLLOWS_DEFAULT, a stored one still removable', () => {
+    afterEach(async () => {
+      await pages().deleteMany({ path: '/' });
+    });
+
+    it('reports `/` as following the root with own policies not allowed, while another Page allows one', async () => {
+      const alice = await makeActor('top');
+      const top = await pageUnder(root, { path: '/', authorizationPath: '/' });
+      const other = await pageUnder(root, { path: `${PREFIX}top-other` });
+      expect(await summary(alice, top)).toEqual({
+        status: 200,
+        body: {
+          authorityMode: 'model',
+          effectiveLevel: 'manage',
+          canManage: true,
+          policyState: 'inherited',
+          inheritedFrom: { kind: 'root', path: null },
+          linkClaimantEnabled: false,
+          ownPolicyAllowed: false,
+        },
+      });
+      expect((await policy(alice, top)).body).toMatchObject({
+        policyState: 'inherited',
+        policyId: hexOf(root._id),
+        ownPolicyAllowed: false,
+        inheritedPolicy: null,
+      });
+      expect((await summary(alice, other)).body).toMatchObject({ ownPolicyAllowed: true });
+      expect((await policy(alice, other)).body).toMatchObject({ ownPolicyAllowed: true });
+    });
+
+    it('refuses an install on `/` with 409 ROOT_PAGE_FOLLOWS_DEFAULT and writes nothing', async () => {
+      const alice = await makeActor('top');
+      const top = await pageUnder(root, { path: '/', authorizationPath: '/' });
+      const other = await pageUnder(root, { path: `${PREFIX}top-install` });
+      const before = await durableCounts();
+      const res = await install(alice, top, [binding('user', alice._id, 'manage')]);
+      expect(res).toEqual({
+        status: 409,
+        body: { error: { code: 'ROOT_PAGE_FOLLOWS_DEFAULT', message: 'The top page follows the wiki-wide default and cannot hold its own policy' } },
+      });
+      expect(await durableCounts()).toEqual(before);
+      expect(await pointerOf(top)).toBe(hexOf(root._id));
+      expect(await pointerOf(other)).toBe(hexOf(root._id));
+    });
+
+    it('reports a stored `/` policy as explicit and not allowed, refuses replacing it, and removes it back onto the root', async () => {
+      const alice = await makeActor('top');
+      const top = await anchorFixture('/', [binding('user', alice._id, 'manage')]);
+      expect((await summary(alice, top.pageId)).body).toMatchObject({ policyState: 'explicit', inheritedFrom: null, ownPolicyAllowed: false });
+      expect((await policy(alice, top.pageId)).body).toMatchObject({
+        policyState: 'explicit',
+        ownPolicyAllowed: false,
+        inheritedPolicy: { policyId: hexOf(root._id), inheritedFrom: { kind: 'root', path: null } },
+      });
+
+      const before = await durableCounts();
+      const replaced = await put(alice, top.pageId, { expectedRevision: await ownRevision(top.pageId), bindings: [binding('user', alice._id, 'manage')] });
+      expect([replaced.status, replaced.body.error?.code]).toEqual([409, 'ROOT_PAGE_FOLLOWS_DEFAULT']);
+      expect(await durableCounts()).toEqual(before);
+
+      const removed = await remove(alice, top.pageId);
+      expect(removed.status).toBe(200);
+      expect(removed.body).toMatchObject({ action: 'delete', policyId: hexOf(root._id) });
+      expect(await pointerOf(top.pageId)).toBe(hexOf(root._id));
     });
   });
 });

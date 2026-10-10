@@ -804,3 +804,81 @@ describe('D-5: the maintenance finalizer of a finished coordinator operation', (
     });
   });
 });
+
+describe('the coordinator refuses an install anchored at `/`', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const pointer = require('./pointer-operation') as typeof import('./pointer-operation');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+
+  afterEach(async () => {
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections('pages', 'authorizationoperations');
+    await gates().deleteMany({});
+    await resetNonRootPolicies();
+  });
+
+  it('fails a stored install of a `/` anchor before any snapshot or marker and leaves every pointer as it was', async () => {
+    const alice = await makeUser(crowi);
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    const root = await rootHead();
+    const top = await pageUnder(root, { path: '/', authorizationPath: '/', creator: alice._id });
+    const other = await pageUnder(root, { path: '/coordinator-other', creator: alice._id });
+    const policyId = newId();
+    const policyRevision = hexOf(newId());
+    // The intent the page policy command built for an install before it refused `/`.
+    const begun = await operationsModule.beginAuthorizationOperation(crowi, {
+      kind: 'page-transition',
+      actorKey: hexOf(alice._id),
+      command: 'pages.access.policy.put',
+      idempotencyKey: `top-${newId().toHexString()}`,
+      requestFingerprint: 'b'.repeat(64),
+      intent: {
+        version: 1,
+        mode: 'install',
+        transition: {
+          kind: 'pointer',
+          targetDigest: pointer.pointerTargetDigest({ mode: 'install', anchorPageId: top, anchorPath: '/', targetPolicyId: policyId }),
+          region: { kind: 'path-prefix', prefix: '/' },
+        },
+        pointer: {
+          anchorPageId: hexOf(top),
+          anchorPath: '/',
+          targetPolicyId: hexOf(policyId),
+          targetHeadRevision: policyRevision,
+          newPolicy: true,
+          expected: { anchorPolicyId: null, anchorHeadRevision: null, inheritedPolicyId: hexOf(root._id), inheritedHeadRevision: root.headRevision },
+          removalDigest: null,
+          actorId: hexOf(alice._id),
+          source: 'web',
+          historyAction: 'install',
+        },
+        policy: { policyId: hexOf(policyId), policyRevision, expectedHeadRevision: null },
+        bindings: [binding('user', alice._id, 'manage')],
+        confirmation: { destructive: false },
+        audit: null,
+        invalidation: { kind: 'policy', policyId: hexOf(policyId) },
+      },
+      owner: 'top-test',
+    });
+    if (begun.kind !== 'created') throw new Error(`not created: ${begun.kind}`);
+    const context = {
+      ports: { ...operationsModule.createDefaultAuthorizationPorts(), invalidationPublisher: async () => undefined },
+      portNotRegistered: () => undefined,
+    };
+
+    const executed = await pointer.beginPointerOperation(crowi, begun.operation, begun.token, begun.freshStartPermit, context);
+    expect(executed.outcome).toBe('failed');
+    expect(await operations().findOne({ _id: begun.operation._id })).toMatchObject({
+      state: 'failed',
+      result: { failure: { code: 'root-page-follows-default' } },
+    });
+    expect(await markerCount()).toBe(0);
+    expect(await collectionOf('pageaccesssnapshotmanifests').countDocuments({ policyId })).toBe(0);
+    expect(await collectionOf('pageaccesspolicies').countDocuments({ _id: policyId })).toBe(0);
+    expect(String((await pages().findOne({ _id: top }))?.effectiveAccessPolicyId)).toBe(hexOf(root._id));
+    expect(String((await pages().findOne({ _id: other }))?.effectiveAccessPolicyId)).toBe(hexOf(root._id));
+    expect((await readPointerOperationGate(crowi)).operationId).toBeNull();
+  });
+});

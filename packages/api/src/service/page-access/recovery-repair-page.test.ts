@@ -2,7 +2,7 @@ import type { RecoveryRepairCommand } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import { beginAuthorizationOperationRow, claimOperationForRepair, readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
 import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
-import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import { loadRawPageVersionEvidence, setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import {
   binding,
   clearCollections,
@@ -800,5 +800,17 @@ describe('recovery page repair', () => {
       expect(Object.keys(projection)).not.toEqual(expect.arrayContaining(['body']));
       expect(Object.keys(projection).some((key) => ['body', 'title'].includes(key))).toBe(false);
     });
+  });
+});
+
+describe('the recovery re-point never aims `/` at a page-scope policy', () => {
+  it('resolves the canonical target of `/` to the root even when `/` holds its own policy', async () => {
+    const root = (await readPolicyByScope(crowi, { kind: 'root' })) as PolicySnapshotHead;
+    const top = newId();
+    const own = await publishPolicy(crowi, [binding('user', admin._id, 'manage')], { kind: 'page', anchorPageId: top });
+    await pageUnder(own, { _id: top, path: '/', authorizationPath: '/' });
+    const evidence = await loadRawPageVersionEvidence(crowi, top);
+    if (!evidence) throw new Error('no evidence');
+    expect(await pageModule.readCanonicalTarget(crowi, evidence)).toMatchObject({ kind: 'ok', policyId: root._id, headRevision: root.headRevision });
   });
 });

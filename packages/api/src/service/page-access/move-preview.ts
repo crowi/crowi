@@ -17,6 +17,7 @@ import { authorizePagesRead } from '../page-authorization-read';
 import { authorizePageMutation } from '../page-authorization-write';
 import {
   authorizeStructuralPolicy,
+  isTopPagePath,
   isWithinSegment,
   type ResolvedAnchor,
   readOwnAnchorPolicy,
@@ -836,6 +837,18 @@ async function buildModelPlan(
       if (anchor) anchorHeads.set(objectIdHex(head._id), head);
     }
     pages.push(planPage(mover, mapMovedPath(mover.path, { rootFrom, rootTo, fromBase, toBase }), 'mover', anchor));
+  }
+  // `/` follows the root policy: a Page landing there may not keep (or be given) its own policy, because its region
+  // would be the whole wiki. Adopting the destination is the move that stays open.
+  for (const page of pages) {
+    if (!isTopPagePath(page.toPath)) continue;
+    const keepsOwn = page.anchor && (rule.movedTarget ?? page.pointer) === page.pointer;
+    const getsOwn = publish !== null && root !== null && page.pageId.equals(root.page._id);
+    if (keepsOwn || getsOwn) {
+      return command === 'restore'
+        ? badRequest('PAGE_REVERT_FAILED', 'The top page follows the wiki-wide default and cannot be restored with its own page permissions.')
+        : badRequest('PAGE_INVALID_NAME', 'The top page follows the wiki-wide default and cannot keep its own page permissions.');
+    }
   }
   if (rule.remainderFrom && root) {
     const ids = await scanPointerMembers(crowi, {

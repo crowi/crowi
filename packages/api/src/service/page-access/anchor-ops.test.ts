@@ -452,3 +452,68 @@ describe('page policy commands — link claims (AC-5)', () => {
     expect(await durableCounts()).toEqual(before);
   });
 });
+
+describe('page policy commands — the top page follows the wiki-wide default', () => {
+  let alice: { _id: Types.ObjectId };
+  let root: PolicySnapshotHead;
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    root = await rootHead();
+  });
+
+  afterEach(async () => {
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections('pages', 'authorizationoperations');
+    await historyEvents().deleteMany({});
+    await collectionOf('pointeroperationgates' as never).deleteMany({});
+    await resetNonRootPolicies();
+  });
+
+  /** A `/` that already holds its own policy, as a database written before the rule may have one. */
+  async function strayTopAnchor(): Promise<{ top: Types.ObjectId; own: PolicySnapshotHead }> {
+    const top = await pageUnder(root, { path: '/', authorizationPath: '/', creator: alice._id });
+    const own = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: top });
+    await pages().updateOne({ _id: top }, { $set: { effectiveAccessPolicyId: own._id } });
+    return { top, own };
+  }
+
+  it('refuses an install on `/` before anything durable, leaving every pointer in the wiki where it was', async () => {
+    const top = await pageUnder(root, { path: '/', authorizationPath: '/', creator: alice._id });
+    const other = await pageUnder(root, { path: '/elsewhere', creator: alice._id });
+    const before = await durableCounts();
+    const outcome = await install(alice._id, top, [binding('user', alice._id, 'manage')]);
+    expect(outcome).toEqual({ outcome: 'failed', code: 'root-page-follows-default', replay: false });
+    expect(await durableCounts()).toEqual(before);
+    expect(await collectionOf('pageaccesspolicies').countDocuments({ scopeKey: `page:${hexOf(top)}` })).toBe(0);
+    expect(await pointerOf(top)).toBe(hexOf(root._id));
+    expect(await pointerOf(other)).toBe(hexOf(root._id));
+  });
+
+  it('refuses replacing the bindings of a `/` that already holds its own policy, writing nothing', async () => {
+    const { top, own } = await strayTopAnchor();
+    const before = await durableCounts();
+    const outcome = await command(alice._id, top, {
+      kind: 'put',
+      bindings: [binding('user', alice._id, 'manage')],
+      expectedRevision: own.headRevision as string,
+    });
+    expect(outcome).toEqual({ outcome: 'failed', code: 'root-page-follows-default', replay: false });
+    expect(await durableCounts()).toEqual(before);
+    expect((await headOf(own._id)).headRevision).toBe(own.headRevision);
+  });
+
+  it('still removes a policy `/` already holds, landing the top page and every Page it re-pointed back on the root policy', async () => {
+    const { top, own } = await strayTopAnchor();
+    // What an install on `/` left behind: a Page elsewhere in the wiki re-pointed to the `/` policy.
+    const other = await pageUnder(own, { path: '/elsewhere', creator: alice._id });
+    const outcome = await remove(alice._id, top);
+    expect(outcome).toMatchObject({ outcome: 'applied', action: 'delete', policyId: hexOf(root._id) });
+    expect(await pointerOf(top)).toBe(hexOf(root._id));
+    expect(await pointerOf(other)).toBe(hexOf(root._id));
+    expect(await pages().countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(0);
+  });
+});

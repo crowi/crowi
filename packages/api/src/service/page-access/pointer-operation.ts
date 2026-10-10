@@ -21,7 +21,9 @@ import { runPageEventCommand, toPageHistoryEventSource } from 'src/service/page-
 import { indexPageInSearchByIdStrict } from 'src/util/page-search-index';
 import {
   authorizeStructuralPolicy,
+  isTopPagePath,
   isWithinSegment,
+  ROOT_PAGE_FOLLOWS_DEFAULT,
   type RegionMember,
   readVerifiedBindings,
   resolveNearestAnchor,
@@ -598,6 +600,9 @@ async function recheckExpected(exec: Execution): Promise<Step> {
     // The extension sealed what it was accepted on under the gate; a resume never seals again.
     return (await advanceOperationProgress(handle, { extensionSealed: true })) === 'recorded' ? CONTINUE : stop('lease-lost');
   }
+  // An install stored before the command refused `/` (or written by any other caller) must not reach its region,
+  // which is the whole wiki. Only before any marker: one already marking finishes, and a removal undoes it.
+  if (intent.mode === 'install' && isTopPagePath(intent.anchorPath)) return failBeforeMarkers(exec, ROOT_PAGE_FOLLOWS_DEFAULT);
   if (intent.authorization === RECOVERY_POINTER_AUTHORIZATION) return recheckRecoveryPointer(exec, 'before-mark');
   let page: PageVersionEvidence | null;
   try {

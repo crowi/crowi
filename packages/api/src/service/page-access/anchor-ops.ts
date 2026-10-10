@@ -17,6 +17,8 @@ import { runPageEventCommand, toPageHistoryEventSource } from '../page-history/p
 import {
   authorizeStructuralPolicy,
   listPolicyReferences,
+  isTopPagePath,
+  ROOT_PAGE_FOLLOWS_DEFAULT,
   type ResolvedAnchor,
   readOwnAnchorPolicy,
   readVerifiedBindings,
@@ -354,6 +356,10 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
   const authorized = await authorizeManage(crowi, { page, actorId: input.actorId });
   if (!authorized.ok) return { outcome: authorized.outcome };
   const evidence = page as PageVersionEvidence;
+
+  // `/` follows the root policy. Its region is the whole wiki, so an install would re-point every Page while
+  // Pages created later still resolve to the root. A removal stays open so a `/` anchor already stored can be undone.
+  if (action.kind === 'put' && isTopPagePath(evidence.path)) return { outcome: 'failed', code: ROOT_PAGE_FOLLOWS_DEFAULT, replay: false };
 
   // PUT validates its bindings before anything else is compared.
   let validated: Awaited<ReturnType<typeof validatePageAccessBindings>> | null = null;

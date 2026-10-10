@@ -1,5 +1,5 @@
 import type { Types } from 'mongoose';
-import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
+import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { binding, clearCollections, collectionOf, makeUser, newId, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
 import { armOff, armOn, confirmationOf, loadUser, planFor, randomTag, rawStub, readyPage, runHierarchyCommand } from 'src/test/hierarchy-fixtures';
 import { crowi } from 'src/test/setup';
@@ -443,5 +443,73 @@ describe('move preview token (M-6 / M-7) — AC-3', () => {
     });
     expect(again).toMatchObject({ kind: 'completed' });
     expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/mt-${tag}/b`, accessPolicyTransition: null });
+  });
+});
+
+describe('move preview (M) — the top page follows the wiki-wide default', () => {
+  let alice: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+  });
+
+  afterEach(async () => {
+    await armOff();
+    await clearCollections('pages', 'authorizationoperations', 'pagehistoryoperations');
+    await resetNonRootPolicies();
+  });
+
+  /** A Page at `path` that holds its own page-scope policy. */
+  async function anchorAt(path: string, status = 'published'): Promise<Types.ObjectId> {
+    const id = newId();
+    const own = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: id });
+    await collectionOf('pages').insertOne({
+      _id: id,
+      path,
+      status,
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: own._id,
+      accessGeneration: 1,
+      creator: alice._id,
+    });
+    return id;
+  }
+
+  const request = (pageId: Types.ObjectId, newPath: string, strategy: 'adopt-destination' | 'keep-original' | null = null) => ({
+    command: 'rename' as const,
+    actor: alice,
+    pageId,
+    oldPath: null,
+    newPath,
+    includeDescendants: false,
+    createRedirect: false,
+    strategy,
+  });
+
+  it('refuses renaming a Page that holds its own policy to `/`, which would make its region the whole wiki', async () => {
+    await armOn('model');
+    const anchor = await anchorAt(`/mp-top-${randomTag()}/a`);
+    const refused = await plan(request(anchor, '/'));
+    expect(refused).toMatchObject({ ok: false, refusal: { status: 400, body: { error: { code: 'PAGE_INVALID_NAME' } } } });
+  });
+
+  it('refuses keeping the original grants as an own policy on `/`, and lets the same move adopt the default', async () => {
+    await armOn('model');
+    const tag = randomTag();
+    const parent = await anchorAt(`/mp-top-${tag}/scope`);
+    const parentPolicy = (await collectionOf('pages').findOne({ _id: parent }))?.effectiveAccessPolicyId as Types.ObjectId;
+    const child = await readyPage(`/mp-top-${tag}/scope/child`, alice, { head: await readCurrentPolicy(crowi, parentPolicy) });
+    const kept = await plan(request(child._id, '/', 'keep-original'));
+    expect(kept).toMatchObject({ ok: false, refusal: { status: 400, body: { error: { code: 'PAGE_INVALID_NAME' } } } });
+    const adopted = await plan(request(child._id, '/', 'adopt-destination'));
+    expect(adopted).toMatchObject({ ok: true, plan: { publish: null } });
+  });
+
+  it('refuses restoring a trashed `/` that still holds its own policy', async () => {
+    await armOn('model');
+    const trashed = await anchorAt('/trash/', 'deleted');
+    const refused = await plan({ ...request(trashed, ''), command: 'restore', newPath: null });
+    expect(refused).toMatchObject({ ok: false, refusal: { status: 400, body: { error: { code: 'PAGE_REVERT_FAILED' } } } });
   });
 });
