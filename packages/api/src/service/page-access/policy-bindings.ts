@@ -15,7 +15,7 @@ import { countGrantsForHead, readCurrentPolicyGrants, readSnapshotGrants, Snapsh
 import { type PolicyScopeInput, type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { claimSnapshotManifest, completeSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import { compareLevel, isPagePermissionLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
-import { readActiveRoles, readEveryoneRole } from 'src/models/role';
+import { readActiveRoles, readAllActiveRoles, readEveryoneRole } from 'src/models/role';
 import { findActiveUserIdsPrimary } from 'src/models/user';
 import { readActivationAndCutover } from 'src/models/authorization-activation-state';
 import { readRawPageRowForAuthorization } from 'src/models/page';
@@ -177,13 +177,8 @@ async function inactiveRoleErrors(
 ): Promise<Array<{ index: number; code: BindingValidationErrorCode }>> {
   const roleCandidates = candidates.filter((c) => c.binding.principalType === 'role');
   if (roleCandidates.length === 0) return [];
-  const activeRoles = new Set<string>();
-  let after: Types.ObjectId | undefined;
-  do {
-    const page = await readActiveRoles(crowi, { ids: roleCandidates.map((c) => new Types.ObjectId(c.binding.principalId)), after });
-    for (const role of page.items) activeRoles.add(hex(role._id));
-    after = page.next ?? undefined;
-  } while (after);
+  const ids = roleCandidates.map((c) => new Types.ObjectId(c.binding.principalId));
+  const activeRoles = new Set((await readAllActiveRoles(crowi, ids)).map((role) => hex(role._id)));
   return roleCandidates.filter((c) => !activeRoles.has(c.binding.principalId)).map((c) => ({ index: c.index, code: 'inactive-principal' as const }));
 }
 
@@ -209,13 +204,13 @@ async function acceptedBindings(
  * the caller's indexes in its errors and nothing else — never a name, id or path — and only on success
  * sorts the bindings into canonical order and computes the digest. Role and user principals must be
  * active, `none` is a user-override level only, `linkClaimant` is spelled `*` and reaches at most `edit`, and
- * `everyone` must be the protected implicit-all Role. With `requireEveryone` (the root policy) the set must
- * also bind `everyone`; a missing one is reported at index 0, as it belongs to no input binding.
+ * `everyone` must be the protected implicit-all Role. A set bound for the root scope must also bind `everyone`; a
+ * missing one is reported at index 0, as it belongs to no input binding.
  */
 export async function validatePageAccessBindings(
   crowi: Crowi,
   input: readonly UnvalidatedBinding[],
-  options: { requireEveryone?: boolean } = {},
+  options: { scope?: PolicyScopeInput } = {},
 ): Promise<ValidateBindingsResult> {
   const shapes = checkBindingShapes(input);
   if (shapes.kind !== 'ok') return shapes;
@@ -225,7 +220,7 @@ export async function validatePageAccessBindings(
   if (!everyone || !isUsableEveryone(everyone)) return { kind: 'invalid', errors: [{ index: 0, code: 'everyone-invalid' }] };
 
   const errors: Array<{ index: number; code: BindingValidationErrorCode }> = [];
-  if (options.requireEveryone) {
+  if (options.scope?.kind === 'root') {
     const everyoneHex = hex(everyone._id);
     if (!candidates.some((c) => c.binding.principalType === 'role' && c.binding.principalId === everyoneHex)) {
       errors.push({ index: 0, code: 'everyone-required' });

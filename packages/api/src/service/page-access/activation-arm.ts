@@ -10,6 +10,7 @@ import {
   type ActivationClosure,
   type ActivationReadiness,
   type ActivationReadinessGate,
+  type LoadedPluginCapability,
   readLoadedPluginCapabilities,
 } from './model-authority-readiness';
 import { areUserPinnedWritersInterlocked, isMutationWriteClosureReady } from './mutation-write-readiness';
@@ -21,8 +22,14 @@ import { isRecoveryRepairReady } from './recovery-repair-maintenance';
  * readiness verdict, and the per-closure prerequisite checks the activation migrations evaluate.
  */
 
+/**
+ * What a check may be handed instead of reading it from the process: the plugin inventory, for a caller that runs
+ * before the plugins are loaded.
+ */
+export type ActivationClosureInputs = { plugins?: readonly LoadedPluginCapability[] | null };
+
 /** Resolves whether one closure holds for this process's own build and loaded plugins. Never throws. */
-export type ActivationClosureCheck = (crowi: Crowi) => Promise<boolean>;
+export type ActivationClosureCheck = (crowi: Crowi, inputs?: ActivationClosureInputs) => Promise<boolean>;
 
 /**
  * One check per closure. A leaf that lands the mechanism a closure stands for replaces its entry; until then the
@@ -36,8 +43,8 @@ export const ACTIVATION_CLOSURE_CHECKS: Record<ActivationClosure, ActivationClos
   // cannot ship without passing; whether each reader actually landed is `revision-reader-closure`'s question.
   'revision-read-source-gate': async () => true,
   'revision-reader-closure': async () => REVISION_READ_SITES.every((site) => site.landed),
-  'plugin-inventory': async (crowi) => {
-    const plugins = readLoadedPluginCapabilities(crowi);
+  'plugin-inventory': async (crowi, inputs = {}) => {
+    const plugins = inputs.plugins !== undefined ? inputs.plugins : readLoadedPluginCapabilities(crowi);
     // No plugin manager is an unknown inventory, not an empty one.
     if (plugins === null) return false;
     return assertPluginModelAccessReady(plugins).ok;
@@ -63,9 +70,9 @@ export const ACTIVATION_CLOSURE_CHECKS: Record<ActivationClosure, ActivationClos
 };
 
 /** Evaluate one closure through the table at call time, mapping a throwing check to "does not hold". */
-export async function runActivationClosureCheck(crowi: Crowi, closure: ActivationClosure): Promise<boolean> {
+export async function runActivationClosureCheck(crowi: Crowi, closure: ActivationClosure, inputs?: ActivationClosureInputs): Promise<boolean> {
   try {
-    return (await ACTIVATION_CLOSURE_CHECKS[closure](crowi)) === true;
+    return (await ACTIVATION_CLOSURE_CHECKS[closure](crowi, inputs)) === true;
   } catch {
     return false;
   }

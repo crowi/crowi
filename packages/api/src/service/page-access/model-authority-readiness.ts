@@ -79,13 +79,16 @@ export interface LoadedPluginCapability extends LoadedPluginCapabilityInput {
   readonly modelAccess: string[];
 }
 
-/**
- * The loaded-plugin inventory, or null when there is no plugin manager (a Crowi that has not booted
- * plugins). Only the package name and the sorted `modelAccess` names are read.
- */
+/** One plugin as the readiness check sees it: only its package name and its sorted `modelAccess` names are read. */
+export const toPluginCapability = (plugin: { name: string; modelAccess?: readonly string[] }): LoadedPluginCapability => ({
+  packageName: plugin.name,
+  modelAccess: [...(plugin.modelAccess ?? [])].sort(),
+});
+
+/** The loaded-plugin inventory, or null when there is no plugin manager (a Crowi that has not booted plugins). */
 export function readLoadedPluginCapabilities(crowi: Crowi): LoadedPluginCapability[] | null {
   if (crowi.pluginManager === null) return null;
-  return crowi.pluginManager.getLoadedPlugins().map((plugin) => ({ packageName: plugin.name, modelAccess: [...(plugin.modelAccess ?? [])].sort() }));
+  return crowi.pluginManager.getLoadedPlugins().map(toPluginCapability);
 }
 
 export type ModelAuthorityWriteReadiness =
@@ -133,11 +136,15 @@ export function evaluateModelAuthorityWriteReadiness(inputs: ModelAuthorityReadi
  * Whether the model authority can take over Page writes: every registered writer and reader is on its
  * final protocol, no unknown plugin holds Page or Revision access, and `crowi.model('Page')` is the
  * installed boundary view. It reads typed registry state and the runtime interposition only — it does
- * not parse source, and it does not require the boundary to be closed.
+ * not parse source, and it does not require the boundary to be closed. A caller that runs before the
+ * plugins are loaded passes the inventory it read itself.
  */
-export function assertModelAuthorityWriteReady(crowi: Crowi): ModelAuthorityWriteReadiness {
+export function assertModelAuthorityWriteReady(
+  crowi: Crowi,
+  options: { plugins?: readonly LoadedPluginCapability[] | null } = {},
+): ModelAuthorityWriteReadiness {
   return evaluateModelAuthorityWriteReadiness({
-    plugins: readLoadedPluginCapabilities(crowi),
+    plugins: options.plugins !== undefined ? options.plugins : readLoadedPluginCapabilities(crowi),
     sites: PAGE_WRITE_SITES,
     commands: PAGE_WRITE_COMMANDS,
     readers: REVISION_READ_SITES,

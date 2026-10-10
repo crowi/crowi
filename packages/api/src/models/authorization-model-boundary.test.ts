@@ -229,6 +229,7 @@ describe('authorization model boundary', () => {
         'normalizeRoleName',
         'preflightRoleDeactivation',
         'readActiveRoles',
+        'readAllActiveRoles',
         'readEveryoneRole',
         'readRoleAdminWriteEvidence',
         'readRoleDeactivationState',

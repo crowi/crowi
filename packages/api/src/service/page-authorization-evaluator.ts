@@ -17,7 +17,7 @@ import {
   normalizeDecisionPageEvidence,
 } from 'src/models/page-read-evidence';
 import { isDraftStatusHiddenFrom, isTransitionalPageStatus } from 'src/models/page-visibility';
-import { readActiveRoles, readEveryoneRole } from 'src/models/role';
+import { readAllActiveRoles, readEveryoneRole } from 'src/models/role';
 import { readUserAuthorizationState, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
 import type { AccessScope, Decision, PageDecisionOptions, ReadLifecycle } from './page-authorization';
 import { getCutoverSnapshot } from './page-access/cutover-state';
@@ -488,15 +488,7 @@ async function gather(input: GatherInput): Promise<HandleData | 'inactive'> {
   const broken = !everyone || everyone.membership !== 'implicit-all' || !everyone.protected || everyone.normalizedName !== 'everyone';
   const state: UserAuthorizationSnapshot = await readUserAuthorizationState(crowi, actorId);
 
-  const activeRoleHexes = new Set<string>();
-  if (state.roleIds.length > 0) {
-    let after: Types.ObjectId | undefined;
-    do {
-      const page = await readActiveRoles(crowi, { ids: state.roleIds, after });
-      for (const role of page.items) activeRoleHexes.add(hex(role._id));
-      after = page.next ?? undefined;
-    } while (after);
-  }
+  const activeRoleHexes = new Set((await readAllActiveRoles(crowi, state.roleIds)).map((role) => hex(role._id)));
   const roleHexes = new Set(activeRoleHexes);
   if (everyone && !broken) roleHexes.add(hex(everyone._id));
   const claimHexes = new Set(state.claims.map((c) => hex(c.pageId)));

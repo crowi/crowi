@@ -3,18 +3,17 @@ import mongoose from 'mongoose';
 import type Crowi from 'src/crowi';
 import { ensureActivationRow, ensureBornModelActivationRow, hasActivationRow } from 'src/models/authorization-activation-state';
 import { guarded } from 'src/models/authorization-model-support';
-import { isPageWriteBoundaryViewInstalled } from 'src/models/page-write-boundary';
 import { createLogger } from 'src/util/logger';
 import { runActivationClosureCheck } from './activation-arm';
 import {
   ACTIVATION_REQUIRED_CLOSURES,
   type ActivationClosure,
   ARM_ORDER,
-  evaluateModelAuthorityWriteReadiness,
+  assertModelAuthorityWriteReady,
   type LoadedPluginCapability,
   type ModelAuthorityWriteReadiness,
+  toPluginCapability,
 } from './model-authority-readiness';
-import { assertPluginModelAccessReady, PAGE_WRITE_COMMANDS, PAGE_WRITE_SITES, REVISION_READ_SITES } from './page-write-registry';
 
 /**
  * A wiki installed on an empty database starts under the model authority: the legacy ACL migration and the cutover
@@ -35,7 +34,7 @@ export type FreshInstallOutcome = 'row-exists' | 'not-pristine' | 'born-model' |
 export const FRESH_INSTALL_PLUGIN_INVENTORY = {
   read: async (_crowi: Crowi): Promise<LoadedPluginCapability[]> => {
     const { plugins } = await resolvePlugins(process.cwd());
-    return plugins.map((plugin) => ({ packageName: plugin.name, modelAccess: [...(plugin.modelAccess ?? [])].sort() }));
+    return plugins.map(toPluginCapability);
   },
 };
 
@@ -72,20 +71,10 @@ async function firstUnreadyPrerequisite(crowi: Crowi): Promise<UnreadyPrerequisi
   const plugins = await readPluginInventory(crowi);
   const closures = new Set(ARM_ORDER.flatMap((arm) => ACTIVATION_REQUIRED_CLOSURES[arm]));
   for (const closure of closures) {
-    // The table's own check reads the loaded plugins, which do not exist yet at this point of the boot.
-    if (closure === 'plugin-inventory') {
-      if (plugins === null || !assertPluginModelAccessReady(plugins).ok) return closure;
-      continue;
-    }
-    if (!(await runActivationClosureCheck(crowi, closure))) return closure;
+    // The plugins are not loaded at this point of the boot: every check is handed the inventory read above.
+    if (!(await runActivationClosureCheck(crowi, closure, { plugins }))) return closure;
   }
-  const write = evaluateModelAuthorityWriteReadiness({
-    plugins,
-    sites: PAGE_WRITE_SITES,
-    commands: PAGE_WRITE_COMMANDS,
-    readers: REVISION_READ_SITES,
-    boundaryViewInstalled: isPageWriteBoundaryViewInstalled(crowi),
-  });
+  const write = assertModelAuthorityWriteReady(crowi, { plugins });
   return write.ok ? null : write.reason;
 }
 

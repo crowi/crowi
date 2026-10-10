@@ -1147,7 +1147,7 @@ async function executePolicyEdit(exec: Exec): Promise<ExecOutcome> {
   const evidence = await initialEvidence(exec);
   if (evidence.kind === 'applied-current' || evidence.kind === 'applied-superseded') return finish(exec, policyResults(exec, policy));
 
-  const validation = await validatePageAccessBindings(crowi, policy.bindings, { requireEveryone: true });
+  const validation = await validatePageAccessBindings(crowi, policy.bindings, { scope: { kind: 'root' } });
   if (validation.kind === 'invalid') return fail(exec, 'validation-error', { bindingErrors: validation.errors.map((e) => ({ index: e.index, code: e.code })) });
   if (validation.kind === 'limit-exceeded') return fail(exec, 'validation-error');
 
@@ -1534,7 +1534,7 @@ export async function runRootPolicyEdit(crowi: Crowi, context: AdminOperationCon
     throw err;
   }
   if (!root) return { kind: 'root-missing' };
-  const validation = await validatePageAccessBindings(crowi, request.bindings, { requireEveryone: true });
+  const validation = await validatePageAccessBindings(crowi, request.bindings, { scope: { kind: 'root' } });
   if (validation.kind === 'invalid') return { kind: 'invalid-bindings', errors: validation.errors.map((e) => ({ index: e.index, code: e.code })) };
   if (validation.kind === 'limit-exceeded') return { kind: 'invalid-bindings', errors: [{ index: validation.limit, code: 'limit-exceeded' }] };
 
