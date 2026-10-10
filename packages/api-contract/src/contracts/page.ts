@@ -150,7 +150,8 @@ const previewResponses = {
     content: { 'application/json': { schema: PageNotFoundErrorSchema } },
   },
   409: {
-    description: 'AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE',
+    description:
+      'AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE / ROOT_PAGE_FOLLOWS_DEFAULT (a page keeping its own permissions cannot land at the top page `/`)',
     content: { 'application/json': { schema: HierarchyBeforeOperationConflictSchema } },
   },
   500: {

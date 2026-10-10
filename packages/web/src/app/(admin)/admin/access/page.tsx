@@ -11,7 +11,7 @@ import type {
   RootPolicy,
 } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { AdminOperationPanel } from '@/components/admin/admin-operation-status';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -19,9 +19,20 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { Label } from '@/components/ui/label';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import {
+  DiscardLink,
+  FixedCell,
+  levelOptions,
+  OptionSelect,
+  principalTypeOptions,
+  RemoveColumnSpacer,
+  RemoveRowButton,
+  RoleSelect,
+} from '@/components/page-access/binding-row-parts';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { UserPicker, useKnownUsers } from '@/components/user-picker';
-import { levelLabel, levelsFor, principalTypeLabel } from '@/lib/page-access-labels';
+import { type NamedUsers, UserPicker, useKnownUsers } from '@/components/user-picker';
+import { type BindingRow, userIdsOf, withEveryoneFirst } from '@/lib/page-access-bindings';
+import { levelsFor, principalTypeLabel } from '@/lib/page-access-labels';
 import {
   type AdminAuthorizationRequest,
   type AdminMutationOutcome,
@@ -38,12 +49,12 @@ import {
 import { useAppInfo } from '@/lib/use-app-info';
 import { adminUserSource } from '@/lib/user-picker-sources';
 
-type BindingRow = { principalType: string; principalId: string; level: string };
 /** An edit of the root: the rows being edited and the head revision they were read from, kept together until published or discarded. */
 type Draft = { rows: BindingRow[]; baseRevision: string | null };
 type Confirmation = { digest: string; reason: DestructiveReason; bindings: BindingRow[]; baseRevision: string | null } | null;
 
 const PRINCIPAL_TYPES = ['role', 'user', 'linkClaimant'] as const;
+const NO_NAMES: NamedUsers = {};
 const ALL_ROLES = '__all__';
 
 /** Every Role by id, with the everyone Role under the name readers see for it. Empty until the list loads or when it fails. */
@@ -88,16 +99,15 @@ function RootPolicySection() {
   const current: RootPolicy | undefined = root.data;
   // An unedited form shows the current root and publishes over its revision; an edit keeps the revision it started
   // from, so a change another administrator published meanwhile is refused as stale instead of being overwritten.
-  const rows: BindingRow[] = draft?.rows ?? (current ? withEveryoneFirst(current.health === 'healthy' ? current.bindings : [], current.everyoneRoleId) : []);
+  const rows: BindingRow[] =
+    draft?.rows ?? (current ? withEveryoneFirst(current.health === 'healthy' ? current.bindings : [], current.everyoneRoleId, 'read') : []);
   const baseRevision: string | null = draft ? draft.baseRevision : (current?.headRevision ?? null);
-  const storedUserIds = useMemo(
-    () => (current?.health === 'healthy' ? current.bindings.filter((b) => b.principalType === 'user').map((b) => b.principalId) : []),
-    [current],
-  );
-  const knownUsers = useKnownUsers(adminUserSource, storedUserIds);
+  const knownUsers = useKnownUsers(current?.userNames ?? NO_NAMES);
   const everyoneRequired =
     runner.outcome?.kind === 'failed' && (runner.outcome.details?.bindingErrors ?? []).some((error) => error.code === 'everyone-required');
-  const listedUserIds = new Set(rows.filter((row) => row.principalType === 'user').map((row) => row.principalId));
+  const listedUserIds = new Set(userIdsOf(rows));
+  const listedRoleIds = new Set(rows.filter((row) => row.principalType === 'role').map((row) => row.principalId));
+  const bindableRoles = roleNames.roles.filter((role) => role.membership !== 'implicit-all').map((role) => ({ id: role.id, name: role.displayName }));
   const edit = (next: BindingRow[]) => setDraft({ rows: next, baseRevision });
 
   const askForConfirmation = (bindings: BindingRow[], expectedRevision: string | null, outcome: AdminMutationOutcome): boolean => {
@@ -127,9 +137,7 @@ function RootPolicySection() {
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     setConfirmation(null);
-    const bindings = rows;
-    const expectedRevision = baseRevision;
-    await followUp(bindings, expectedRevision, await publish(bindings, expectedRevision));
+    await followUp(rows, baseRevision, await publish(rows, baseRevision));
   };
 
   const followUpRecheck = async (request: AdminAuthorizationRequest, outcome: AdminMutationOutcome) => {
@@ -142,7 +150,7 @@ function RootPolicySection() {
     const { bindings, digest, reason, baseRevision: expectedRevision } = confirmation;
     setConfirmation(null);
     const outcome = await publish(bindings, expectedRevision, { confirmDestructive: true, confirmationDigest: digest, confirmationReason: reason });
-    if (!askForConfirmation(bindings, expectedRevision, outcome) && outcome.kind === 'succeeded') setDraft(null);
+    await followUp(bindings, expectedRevision, outcome);
   };
 
   const update = (index: number, patch: Partial<BindingRow>) => edit(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
@@ -184,30 +192,22 @@ function RootPolicySection() {
                   <FixedCell>{principalTypeLabel('role')}</FixedCell>
                   <FixedCell>{m['edit.page_access.principal_everyone']()}</FixedCell>
                   <LevelSelect levels={levelsFor('role')} value={row.level} onChange={(level) => update(index, { level })} />
-                  {/* Holds the delete column's width so every row lines up. */}
-                  <Button type="button" variant="outline" className="invisible" aria-hidden tabIndex={-1} disabled>
-                    {m['common.delete']()}
-                  </Button>
+                  <RemoveColumnSpacer />
                 </div>
               ) : (
                 <div key={`${index}-${row.principalType}`} className="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)_9rem_auto]" data-testid="root-policy-row">
-                  <Select value={row.principalType} onValueChange={(value) => changeType(index, value)}>
-                    <SelectTrigger className="w-full" aria-label={m['admin.access.principal_type']()}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {PRINCIPAL_TYPES.map((type) => (
-                        <SelectItem key={type} value={type}>
-                          {principalTypeLabel(type)}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <OptionSelect
+                    label={m['edit.page_access.principal_type']()}
+                    value={row.principalType}
+                    options={principalTypeOptions(PRINCIPAL_TYPES)}
+                    onChange={(value) => changeType(index, value)}
+                  />
                   {row.principalType === 'role' ? (
-                    <RolePicker
+                    <RoleSelect
+                      roles={bindableRoles}
                       value={row.principalId}
-                      roleNames={roleNames}
-                      exclude={current?.everyoneRoleId}
+                      unlistedLabel={current.roleNames[row.principalId] ?? m['edit.page_access.role_unknown']({ id: row.principalId })}
+                      takenIds={listedRoleIds}
                       onChange={(principalId) => update(index, { principalId })}
                     />
                   ) : row.principalType === 'user' ? (
@@ -226,9 +226,7 @@ function RootPolicySection() {
                     <span className="text-muted-foreground self-center text-sm">{principalTypeLabel(row.principalType)}</span>
                   )}
                   <LevelSelect levels={levelsFor(row.principalType)} value={row.level} onChange={(level) => update(index, { level })} />
-                  <Button type="button" variant="outline" onClick={() => edit(rows.filter((_, i) => i !== index))}>
-                    {m['common.delete']()}
-                  </Button>
+                  <RemoveRowButton onClick={() => edit(rows.filter((_, i) => i !== index))} />
                 </div>
               ),
             )}
@@ -241,16 +239,14 @@ function RootPolicySection() {
                   {m['admin.access.save_root']()}
                 </Button>
                 {draft && (
-                  <button
-                    type="button"
-                    className="text-muted-foreground hover:text-foreground cursor-pointer text-xs underline-offset-4 hover:underline"
+                  <DiscardLink
                     onClick={() => {
                       setDraft(null);
                       setConfirmation(null);
                     }}
                   >
                     {m['admin.access.discard_draft']()}
-                  </button>
+                  </DiscardLink>
                 )}
               </div>
             </div>
@@ -276,77 +272,8 @@ function RootPolicySection() {
   );
 }
 
-/**
- * The rows of the root, with everyone first. The root always binds everyone; one missing from what is stored is shown
- * at read, so saving puts it back.
- */
-const withEveryoneFirst = (bindings: readonly BindingRow[], everyoneRoleId: string): BindingRow[] => {
-  const isEveryone = (b: BindingRow) => b.principalType === 'role' && b.principalId === everyoneRoleId;
-  const everyone = bindings.find(isEveryone) ?? { principalType: 'role', principalId: everyoneRoleId, level: 'read' };
-  return [{ ...everyone }, ...bindings.filter((b) => !isEveryone(b)).map((b) => ({ ...b }))];
-};
-
-/** A cell of the fixed everyone row, as tall as the controls of the editable rows. */
-function FixedCell({ children }: { children: React.ReactNode }) {
-  return (
-    <span className="border-input bg-muted/40 flex h-9 items-center rounded-md border px-3 text-sm" data-testid="root-policy-fixed-cell">
-      {children}
-    </span>
-  );
-}
-
 function LevelSelect({ levels, value, onChange }: { levels: readonly string[]; value: string; onChange: (level: string) => void }) {
-  return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger className="w-full" aria-label={m['admin.access.level']()}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {withCurrent(levels, value).map((level) => (
-          <SelectItem key={level} value={level}>
-            {levelLabel(level)}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
-/** The offered choices, plus the stored value when it is not one of them, so opening a row never silently changes it. */
-const withCurrent = (choices: readonly string[], current: string): readonly string[] =>
-  current === '' || choices.includes(current) ? choices : [...choices, current];
-
-/** A Role chosen by name. An id the list does not hold (not loaded, failed, or deleted) stays selectable under its id. */
-function RolePicker({
-  value,
-  roleNames,
-  exclude,
-  onChange,
-}: {
-  value: string;
-  roleNames: ReturnType<typeof useRoleNames>;
-  /** A Role that has its own fixed row and so cannot be picked again. */
-  exclude?: string;
-  onChange: (roleId: string) => void;
-}) {
-  const unlisted = value !== '' && roleNames.nameOf(value) === null;
-  return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger className="w-full" aria-label={m['admin.access.principal_id']()}>
-        <SelectValue placeholder={m['admin.access.role_placeholder']()} />
-      </SelectTrigger>
-      <SelectContent>
-        {roleNames.roles
-          .filter((role) => role.id !== exclude)
-          .map((role) => (
-            <SelectItem key={role.id} value={role.id}>
-              {roleNames.nameOf(role.id)}
-            </SelectItem>
-          ))}
-        {unlisted && <SelectItem value={value}>{m['admin.access.role_unlisted']({ id: value })}</SelectItem>}
-      </SelectContent>
-    </Select>
-  );
+  return <OptionSelect label={m['edit.page_access.level']()} value={value} options={levelOptions(levels, value)} onChange={onChange} />;
 }
 
 const reasonText = (reason: DestructiveReason): string => {

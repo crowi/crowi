@@ -150,6 +150,8 @@ export const ERROR_MESSAGE_KEYS = {
   CREATION_NOT_CANCELLABLE: m['errors.creation_not_cancellable'],
   PATH_CONFLICT: m['errors.path_conflict'],
   HOME_PATH_OCCUPIED: m['errors.home_path_occupied'],
+  ROOT_PAGE_FOLLOWS_DEFAULT: m['edit.page_access.root_refused'],
+  TOP_PAGE_GRANT_PUBLIC_ONLY: m['errors.top_page_move_public_only'],
   // authority cutover (RFC-0026 §14)
   AUTHORIZATION_FROZEN: m['errors.authorization_frozen'],
   // artifact (RFC-0020) — the primary UI path (`use-admin-artifact.ts`'s

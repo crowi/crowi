@@ -1,13 +1,13 @@
 import { z } from '@hono/zod-openapi';
-import { DestructiveReasonSchema, PageAccessBindingSchema, UpdateRootPolicyRequestSchema } from './admin/access';
+import { BoundRoleNamesSchema, BoundUserNamesSchema, DestructiveReasonSchema, PageAccessBindingSchema, UpdateRootPolicyRequestSchema } from './admin/access';
 import { ADMIN_AUTHORIZATION_ERROR_CODES, AdminRoleErrorSchema, ConfirmationDigestSchema, PagePermissionLevelSchema } from './admin/roles';
 
 /**
  * Wire shapes of a Page's access policy (`/pages/{pageId}/access/*`): the summary every reader may see, the
  * policy a manager edits, and the requests that set or remove the Page's own policy. Ids and revisions are
- * lowercase ObjectId hex. No user's name or email appears here. Role names appear only in a policy read, and only for
- * the Roles that policy binds, to a caller who manages the Page. An ancestor is named only by a path the caller may
- * read (`path: null` otherwise), never by its id.
+ * lowercase ObjectId hex. No user's email appears here. Role and user names appear only in a policy read, and only for
+ * the principals that policy binds, to a caller who manages the Page. An ancestor is named only by a path the caller
+ * may read (`path: null` otherwise), never by its id.
  */
 
 const ObjectIdHexSchema = z.string().regex(/^[0-9a-f]{24}$/);
@@ -18,13 +18,6 @@ export const PageAccessInheritedFromSchema = z.object({
   path: z.string().nullable(),
 });
 export type PageAccessInheritedFrom = z.infer<typeof PageAccessInheritedFromSchema>;
-
-/**
- * Whether the Page may hold a policy of its own. `false` only for the top page `/`, whose access is always the
- * wiki-wide default (the root policy): it always reads as inherited from the root, and a PUT or DELETE there answers
- * `409 ROOT_PAGE_FOLLOWS_DEFAULT`.
- */
-const OwnPolicyAllowedSchema = z.boolean();
 
 /**
  * What the caller may know about a Page's access. Under legacy authority every RBAC field is `null`: the legacy
@@ -38,7 +31,12 @@ export const PageAccessSummarySchema = z.discriminatedUnion('authorityMode', [
     policyState: z.enum(['explicit', 'inherited']),
     inheritedFrom: PageAccessInheritedFromSchema.nullable(),
     linkClaimantEnabled: z.boolean(),
-    ownPolicyAllowed: OwnPolicyAllowedSchema,
+    /**
+     * Whether the Page may hold a policy of its own. `false` only for the top page `/`, whose access is always the
+     * wiki-wide default (the root policy): it always reads as inherited from the root, and a PUT or DELETE there
+     * answers `409 ROOT_PAGE_FOLLOWS_DEFAULT`.
+     */
+    ownPolicyAllowed: z.boolean(),
   }),
   z.object({
     authorityMode: z.literal('legacy'),
@@ -83,12 +81,10 @@ export const PageAccessPolicySchema = z.object({
   everyoneRoleId: ObjectIdHexSchema,
   expectedRevision: ObjectIdHexSchema.nullable(),
   inheritedPolicy: PageAccessInheritedPolicySchema.nullable(),
-  ownPolicyAllowed: OwnPolicyAllowedSchema,
-  /**
-   * Display names of the active Roles bound in `bindings` or `inheritedPolicy.bindings`, keyed by Role id. A bound
-   * Role missing here is inactive or deleted. `everyone` is named by `everyoneRoleId` instead.
-   */
-  roleNames: z.record(ObjectIdHexSchema, z.string()),
+  /** The active Roles bound in `bindings` or `inheritedPolicy.bindings`, by name. */
+  roleNames: BoundRoleNamesSchema,
+  /** The users bound in `bindings` or `inheritedPolicy.bindings`, by name and username. */
+  userNames: BoundUserNamesSchema,
 });
 export type PageAccessPolicy = z.infer<typeof PageAccessPolicySchema>;
 

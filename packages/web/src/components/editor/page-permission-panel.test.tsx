@@ -66,8 +66,8 @@ const inheritedPolicy = (overrides: Record<string, unknown> = {}) => ({
   everyoneRoleId: EVERYONE,
   expectedRevision: null,
   inheritedPolicy: null,
-  ownPolicyAllowed: true,
   roleNames: {},
+  userNames: {},
   ...overrides,
 });
 const explicitPolicy = (overrides: Record<string, unknown> = {}) => ({
@@ -88,8 +88,8 @@ const explicitPolicy = (overrides: Record<string, unknown> = {}) => ({
       { principalType: 'user', principalId: id('2'), level: 'edit' },
     ],
   },
-  ownPolicyAllowed: true,
   roleNames: {},
+  userNames: { [id('2')]: { name: 'Ken', username: 'ken' } },
   ...overrides,
 });
 
@@ -99,7 +99,7 @@ const DIRECTORY = [member('2', 'Ken'), member('4', 'Mio')];
 const directoryPage = (users: unknown[]) =>
   Promise.resolve({ ok: true, status: 200, json: async () => ({ users, pager: { prev: null, next: null, offset: 0 }, total: users.length }) });
 
-/** The Roles the signed-in manager belongs to (GET /me/roles). */
+/** The Roles the signed-in manager belongs to (GET /me/roles): never everyone, whose membership is implicit. */
 const WRITERS = { id: id('3'), name: 'Writers' };
 const MY_ROLES = [WRITERS, { id: id('5'), name: 'Editors' }];
 const adminRole = (roleId: string, displayName: string, membership: 'explicit' | 'implicit-all' = 'explicit') => ({
@@ -620,8 +620,8 @@ describe('U-4/Q-4: Sheet/drawer と panel を組み合わせ、Esc/外側クリ�
   });
 });
 
-describe('ユーザーの binding は名前で示し、メンバー一覧で名前を引けない ID は不明なユーザーとして残す', () => {
-  it('names users from the member directory and keeps an unknown id visible and editable', async () => {
+describe('ユーザーの binding は policy read が返した名前で示し、名前のない ID は不明なユーザーとして残す', () => {
+  it('names users from the policy read and keeps an unknown id visible and editable', async () => {
     api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
     api.policy.mockImplementation(() =>
       respond(
@@ -631,6 +631,7 @@ describe('ユーザーの binding は名前で示し、メンバー一覧で名�
             { principalType: 'user', principalId: id('1'), level: 'manage' },
             { principalType: 'user', principalId: id('2'), level: 'read' },
           ],
+          userNames: { [id('2')]: { name: 'Ken', username: 'ken' } },
         }),
       ),
     );
@@ -641,8 +642,8 @@ describe('ユーザーの binding は名前で示し、メンバー一覧で名�
     expect(within(list).getByText(`${m['edit.page_access.principal_user']()} ${m['user_picker.unknown_user']({ id: id('1') })}`)).toBeTruthy();
     expect(api.admin).not.toHaveBeenCalled();
     expect(api.adminRoles).not.toHaveBeenCalled();
-    // The lookup walks the directory itself, not a search by text.
-    expect(api.users.mock.calls[0][0]).toEqual({ query: { limit: '100', offset: '0' } });
+    // The names come with the policy read; nothing is looked up in the member directory.
+    expect(api.users).not.toHaveBeenCalled();
 
     // Editing keeps the unknown user's row, by id, and lets it be removed or chosen again.
     fireEvent.click(button(m['edit.page_access.edit_own']()));
@@ -667,7 +668,7 @@ describe('the top page follows the wiki-wide default and holds no policy of its 
 
   it('shows the default entries read-only, with no own-policy action, and links only an administrator to the default', async () => {
     api.summary.mockImplementation(() => respond(200, rootSummary()));
-    api.policy.mockImplementation(() => respond(200, inheritedPolicy({ ownPolicyAllowed: false })));
+    api.policy.mockImplementation(() => respond(200, inheritedPolicy()));
     renderPanel();
     await waitFor(() => expect(screen.getByTestId('page-access-bindings')).toBeTruthy());
     expect(screen.getByText(followsDefault())).toBeTruthy();
@@ -819,8 +820,7 @@ describe('the access sheet is wide enough for a row, and roles are chosen by nam
     expect(sheet).not.toHaveClass('max-w-sm', 'sm:max-w-md');
   });
 
-  it("offers a new role row the manager's own roles by name, never everyone, and does not offer a role already listed twice", async () => {
-    api.myRoles.mockImplementation(() => respond(200, { roles: [...MY_ROLES, { id: EVERYONE, name: 'everyone' }] }));
+  it("offers a new role row the manager's own roles by name as /me/roles serves them, and does not offer a role already listed twice", async () => {
     explicitWith([
       { principalType: 'user', principalId: id('2'), level: 'manage' },
       { principalType: 'role', principalId: WRITERS.id, level: 'read' },

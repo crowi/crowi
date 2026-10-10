@@ -26,13 +26,12 @@ describe('page access labels', () => {
     expect(levelsFor('linkClaimant')).toEqual(['read', 'comment', 'edit']);
   });
 
-  it('reads everyone and the link holder by name, and any other principal by kind and id', () => {
+  it('reads everyone and the link holder by name, and any other Role by the name the policy read gave it', () => {
     const everyone = 'e'.repeat(24);
-    expect(principalText({ principalType: 'role', principalId: everyone }, everyone)).toBe(m['edit.page_access.principal_everyone']());
-    expect(principalText({ principalType: 'linkClaimant', principalId: '*' }, everyone)).toBe(m['edit.page_access.principal_link_holder']());
-    expect(principalText({ principalType: 'user', principalId: 'u1' }, everyone)).toBe(`${m['edit.page_access.principal_user']()} u1`);
-    expect(principalText({ principalType: 'role', principalId: 'r1' }, null, { r1: 'Writers' })).toBe(`${m['edit.page_access.principal_role']()} Writers`);
+    expect(principalText({ principalType: 'role', principalId: everyone }, everyone, {})).toBe(m['edit.page_access.principal_everyone']());
+    expect(principalText({ principalType: 'linkClaimant', principalId: '*' }, everyone, {})).toBe(m['edit.page_access.principal_link_holder']());
+    expect(principalText({ principalType: 'role', principalId: 'r1' }, everyone, { r1: 'Writers' })).toBe(`${m['edit.page_access.principal_role']()} Writers`);
     // A Role the policy read could not name (inactive or deleted) is shown as unknown, by id.
-    expect(principalText({ principalType: 'role', principalId: 'r2' }, null, { r1: 'Writers' })).toBe(m['edit.page_access.role_unknown']({ id: 'r2' }));
+    expect(principalText({ principalType: 'role', principalId: 'r2' }, everyone, { r1: 'Writers' })).toBe(m['edit.page_access.role_unknown']({ id: 'r2' }));
   });
 });

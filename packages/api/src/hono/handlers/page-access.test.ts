@@ -79,6 +79,12 @@ async function makeActor(tag: string): Promise<Actor> {
   return { _id: created.user._id as Types.ObjectId, token: created.accessToken };
 }
 
+/** A user's name and username as the policy read names them. */
+async function userNameOf(id: Types.ObjectId): Promise<{ name: string; username: string }> {
+  const user = (await collectionOf('users').findOne({ _id: id })) as { name: string; username: string };
+  return { name: user.name, username: user.username };
+}
+
 /** Make a Page an anchor of its own policy directly, as a fixture (no operation, no marker). */
 async function anchorFixture(path: string, bindings: ReturnType<typeof binding>[], under: PolicySnapshotHead | null = null) {
   const pageId = newId();
@@ -902,8 +908,8 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
         everyoneRoleId: hexOf(((await roleModel.readEveryoneRole(crowi)) as { _id: Types.ObjectId })._id),
         expectedRevision: null,
         inheritedPolicy: null,
-        ownPolicyAllowed: true,
         roleNames: {},
+        userNames: { [hexOf(alice._id)]: await userNameOf(alice._id), [hexOf(bob._id)]: await userNameOf(bob._id) },
       });
       expect(bindingsSpy).toHaveBeenCalled();
       expect(everyoneSpy.mock.calls.length).toBeGreaterThan(everyoneCallsAfterRefusals);
@@ -1153,14 +1159,11 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
           ownPolicyAllowed: false,
         },
       });
-      expect((await policy(alice, top)).body).toMatchObject({
-        policyState: 'inherited',
-        policyId: hexOf(root._id),
-        ownPolicyAllowed: false,
-        inheritedPolicy: null,
-      });
+      const topPolicy = (await policy(alice, top)).body;
+      expect(topPolicy).toMatchObject({ policyState: 'inherited', policyId: hexOf(root._id), inheritedPolicy: null });
+      // Whether an own policy is allowed is the summary's to say; the policy read does not repeat it.
+      expect(topPolicy).not.toHaveProperty('ownPolicyAllowed');
       expect((await summary(alice, other)).body).toMatchObject({ ownPolicyAllowed: true });
-      expect((await policy(alice, other)).body).toMatchObject({ ownPolicyAllowed: true });
     });
 
     it('refuses an install on `/` with 409 ROOT_PAGE_FOLLOWS_DEFAULT and writes nothing', async () => {
@@ -1223,6 +1226,36 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       const page = await pageUnder(root, { path: `${PREFIX}names-none` });
       expect((await install(alice, page, [binding('user', alice._id, 'manage')])).status).toBe(200);
       expect((await policy(alice, page)).body.roleNames).toEqual({});
+    });
+  });
+
+  describe('policy GET の userNames は自身と解除先に bind された user の名前 (inactive を含む) だけ', () => {
+    it('names the users bound on the Page and on its removal target, a suspended one included, and no one deleted or unbound', async () => {
+      const alice = await makeActor('unames');
+      const outer = await makeActor('unames');
+      const suspended = await makeActor('unames');
+      const unbound = await makeActor('unames');
+      const deleted = await makeActor('unames');
+      await anchorFixture(`${PREFIX}unames`, [binding('user', alice._id, 'manage'), binding('user', outer._id, 'read')]);
+      const inner = await anchorFixture(`${PREFIX}unames/inner`, [
+        binding('user', alice._id, 'manage'),
+        binding('user', suspended._id, 'edit'),
+        binding('user', deleted._id, 'read'),
+      ]);
+      await suspend(suspended._id);
+      // A deleted user keeps only a tombstone identity: it is left out rather than named by it.
+      await collectionOf('users').updateOne({ _id: deleted._id }, { $set: { status: crowi.model('User').STATUS_DELETED } });
+
+      const res = await policy(alice, inner.pageId);
+      expect(res.status).toBe(200);
+      expect(res.body.userNames).toEqual({
+        [hexOf(alice._id)]: await userNameOf(alice._id),
+        [hexOf(outer._id)]: await userNameOf(outer._id),
+        [hexOf(suspended._id)]: await userNameOf(suspended._id),
+      });
+      expect(res.body.userNames).not.toHaveProperty(hexOf(unbound._id));
+      expect(res.body.userNames).not.toHaveProperty(hexOf(deleted._id));
+      expect(JSON.stringify(res.body.userNames)).not.toContain('@example.com');
     });
   });
 });

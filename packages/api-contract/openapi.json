@@ -135,6 +135,8 @@
           "CREATION_NOT_CANCELLABLE",
           "PATH_CONFLICT",
           "HOME_PATH_OCCUPIED",
+          "ROOT_PAGE_FOLLOWS_DEFAULT",
+          "TOP_PAGE_GRANT_PUBLIC_ONLY",
           "AUTHORIZATION_FROZEN",
           "ARTIFACT_SETTINGS_REJECTED",
           "ARTIFACT_WRITE_REJECTED",
@@ -8429,6 +8431,30 @@
               "everyoneRoleId": {
                 "type": "string",
                 "pattern": "^[0-9a-f]{24}$"
+              },
+              "roleNames": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "userNames": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "username"
+                  ]
+                }
               }
             },
             "required": [
@@ -8437,7 +8463,9 @@
               "headRevision",
               "authorizationEpoch",
               "bindings",
-              "everyoneRoleId"
+              "everyoneRoleId",
+              "roleNames",
+              "userNames"
             ]
           },
           {
@@ -8472,6 +8500,30 @@
               "everyoneRoleId": {
                 "type": "string",
                 "pattern": "^[0-9a-f]{24}$"
+              },
+              "roleNames": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "userNames": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "username"
+                  ]
+                }
               }
             },
             "required": [
@@ -8481,7 +8533,9 @@
               "headRevision",
               "authorizationEpoch",
               "bindings",
-              "everyoneRoleId"
+              "everyoneRoleId",
+              "roleNames",
+              "userNames"
             ]
           }
         ]
@@ -11098,13 +11152,28 @@
               "bindings"
             ]
           },
-          "ownPolicyAllowed": {
-            "type": "boolean"
-          },
           "roleNames": {
             "type": "object",
             "additionalProperties": {
               "type": "string"
+            }
+          },
+          "userNames": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "username": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "username"
+              ]
             }
           }
         },
@@ -11117,8 +11186,8 @@
           "everyoneRoleId",
           "expectedRevision",
           "inheritedPolicy",
-          "ownPolicyAllowed",
-          "roleNames"
+          "roleNames",
+          "userNames"
         ]
       },
       "ReplacePageAccessPolicyRequest": {
@@ -30934,6 +31003,37 @@
                             "code": {
                               "type": "string",
                               "enum": [
+                                "ROOT_PAGE_FOLLOWS_DEFAULT"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "The top page follows the wiki-wide default and cannot hold its own policy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
                                 "OPERATION_IDENTITY_CONFLICT"
                               ]
                             },
@@ -31130,6 +31230,37 @@
                               "type": "string",
                               "enum": [
                                 "Hierarchy policy is unavailable"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "ROOT_PAGE_FOLLOWS_DEFAULT"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "The top page follows the wiki-wide default and cannot hold its own policy"
                               ]
                             }
                           },
@@ -37882,6 +38013,37 @@
                             "code": {
                               "type": "string",
                               "enum": [
+                                "ROOT_PAGE_FOLLOWS_DEFAULT"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "The top page follows the wiki-wide default and cannot hold its own policy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
                                 "OPERATION_IDENTITY_CONFLICT"
                               ]
                             },
@@ -39307,7 +39469,7 @@
             }
           },
           "409": {
-            "description": "AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE",
+            "description": "AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE / ROOT_PAGE_FOLLOWS_DEFAULT (a page keeping its own permissions cannot land at the top page `/`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -39359,6 +39521,37 @@
                               "type": "string",
                               "enum": [
                                 "Hierarchy policy is unavailable"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "ROOT_PAGE_FOLLOWS_DEFAULT"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "The top page follows the wiki-wide default and cannot hold its own policy"
                               ]
                             }
                           },
@@ -39772,7 +39965,7 @@
             }
           },
           "409": {
-            "description": "AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE",
+            "description": "AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE / ROOT_PAGE_FOLLOWS_DEFAULT (a page keeping its own permissions cannot land at the top page `/`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -39824,6 +40017,37 @@
                               "type": "string",
                               "enum": [
                                 "Hierarchy policy is unavailable"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "ROOT_PAGE_FOLLOWS_DEFAULT"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "The top page follows the wiki-wide default and cannot hold its own policy"
                               ]
                             }
                           },
@@ -40237,7 +40461,7 @@
             }
           },
           "409": {
-            "description": "AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE",
+            "description": "AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE / ROOT_PAGE_FOLLOWS_DEFAULT (a page keeping its own permissions cannot land at the top page `/`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -40289,6 +40513,37 @@
                               "type": "string",
                               "enum": [
                                 "Hierarchy policy is unavailable"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "ROOT_PAGE_FOLLOWS_DEFAULT"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "The top page follows the wiki-wide default and cannot hold its own policy"
                               ]
                             }
                           },
@@ -41432,6 +41687,37 @@
                             "code": {
                               "type": "string",
                               "enum": [
+                                "ROOT_PAGE_FOLLOWS_DEFAULT"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "The top page follows the wiki-wide default and cannot hold its own policy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
                                 "OPERATION_IDENTITY_CONFLICT"
                               ]
                             },
@@ -42149,6 +42435,37 @@
                               "type": "string",
                               "enum": [
                                 "Hierarchy policy is unavailable"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "ROOT_PAGE_FOLLOWS_DEFAULT"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "The top page follows the wiki-wide default and cannot hold its own policy"
                               ]
                             }
                           },
@@ -43191,13 +43508,28 @@
                         "bindings"
                       ]
                     },
-                    "ownPolicyAllowed": {
-                      "type": "boolean"
-                    },
                     "roleNames": {
                       "type": "object",
                       "additionalProperties": {
                         "type": "string"
+                      }
+                    },
+                    "userNames": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "username": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "username"
+                        ]
                       }
                     }
                   },
@@ -43210,8 +43542,8 @@
                     "everyoneRoleId",
                     "expectedRevision",
                     "inheritedPolicy",
-                    "ownPolicyAllowed",
-                    "roleNames"
+                    "roleNames",
+                    "userNames"
                   ]
                 }
               }
@@ -67728,6 +68060,30 @@
                         "everyoneRoleId": {
                           "type": "string",
                           "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "roleNames": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "userNames": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "username": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "username"
+                            ]
+                          }
                         }
                       },
                       "required": [
@@ -67736,7 +68092,9 @@
                         "headRevision",
                         "authorizationEpoch",
                         "bindings",
-                        "everyoneRoleId"
+                        "everyoneRoleId",
+                        "roleNames",
+                        "userNames"
                       ]
                     },
                     {
@@ -67771,6 +68129,30 @@
                         "everyoneRoleId": {
                           "type": "string",
                           "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "roleNames": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "userNames": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "username": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "username"
+                            ]
+                          }
                         }
                       },
                       "required": [
@@ -67780,7 +68162,9 @@
                         "headRevision",
                         "authorizationEpoch",
                         "bindings",
-                        "everyoneRoleId"
+                        "everyoneRoleId",
+                        "roleNames",
+                        "userNames"
                       ]
                     }
                   ]

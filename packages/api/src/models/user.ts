@@ -227,6 +227,23 @@ export async function findActiveUserIdsPrimary(
   });
 }
 
+/**
+ * The name and username of each user among `ids` who still exists, active or not, so a binding of a suspended user can
+ * still be named. A deleted user (its identity is a tombstone) or a missing row is left out; a field the row lacks (an
+ * invited user has no username yet) reads as ''.
+ */
+export async function findUserNamesByIds(crowi: Crowi, ids: readonly Types.ObjectId[]): Promise<{ id: Types.ObjectId; name: string; username: string }[]> {
+  if (ids.length === 0) return [];
+  return guarded('user', async () => {
+    const User = crowi.model('User');
+    const rows = await User.find({ _id: { $in: [...ids] }, status: { $ne: User.STATUS_DELETED } })
+      .select('_id name username')
+      .lean<{ _id: Types.ObjectId; name?: string | null; username?: string | null }[]>()
+      .exec();
+    return rows.map((row) => ({ id: row._id, name: row.name ?? '', username: row.username ?? '' }));
+  });
+}
+
 export default (crowi: Crowi) => {
   const debug = Debug('crowi:models:user');
 

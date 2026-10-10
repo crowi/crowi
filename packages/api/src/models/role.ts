@@ -170,6 +170,19 @@ export async function readActiveRoles(
   });
 }
 
+/** Every active Role among `ids`, read page by page from the primary until the cursor ends. */
+export async function readAllActiveRoles(crowi: Crowi, ids: readonly Types.ObjectId[]): Promise<RoleSnapshot[]> {
+  if (ids.length === 0) return [];
+  const roles: RoleSnapshot[] = [];
+  let after: Types.ObjectId | undefined;
+  do {
+    const page = await readActiveRoles(crowi, { ids, after });
+    roles.push(...page.items);
+    after = page.next ?? undefined;
+  } while (after);
+  return roles;
+}
+
 export interface CreateRoleInput {
   displayName: string;
   description?: string;

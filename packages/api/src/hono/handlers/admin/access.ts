@@ -22,6 +22,7 @@ import { objectIdHex } from 'src/models/page-access-canonical';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { readPolicyByScope } from 'src/models/page-access-policy';
 import { readEveryoneRole } from 'src/models/role';
+import { readBoundRoleNames, readBoundUserNames } from 'src/service/page-access/active-roles';
 import { createAdminAuthorizationDispatcher, runRootPolicyEdit } from 'src/service/page-access/admin-operations';
 import { runAdminAuthorizationSweep } from 'src/service/page-access/admin-sweep';
 import { type AuthorizationOperationDispatcher, AuthorizationSweepCursorError } from 'src/service/page-access/authorization-operations';
@@ -94,11 +95,12 @@ export const registerAdminAccessRoutes = <E extends OpenAPIHono<CrowiHonoBinding
         const base = { policyId: objectIdHex(head._id), authorizationEpoch: head.authorizationEpoch, everyoneRoleId: objectIdHex(everyone._id) };
         try {
           const bindings = await readCurrentPolicyGrants(crowi, head);
-          return reply(c, { health: 'healthy', ...base, headRevision: head.headRevision, bindings: bindings.map((b) => ({ ...b })) }, 200);
+          const names = { roleNames: await readBoundRoleNames(crowi, bindings), userNames: await readBoundUserNames(crowi, bindings) };
+          return reply(c, { health: 'healthy', ...base, headRevision: head.headRevision, bindings: bindings.map((b) => ({ ...b })), ...names }, 200);
         } catch (err) {
           if (!(err instanceof SnapshotIntegrityError) || isScopeMismatch(err)) throw err;
           // The captured head stays addressable: its revision is what a replacement is published over.
-          return reply(c, { health: 'unhealthy', code: err.code, ...base, headRevision: head.headRevision, bindings: null }, 200);
+          return reply(c, { health: 'unhealthy', code: err.code, ...base, headRevision: head.headRevision, bindings: null, roleNames: {}, userNames: {} }, 200);
         }
       }),
     )

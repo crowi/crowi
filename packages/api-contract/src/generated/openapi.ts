@@ -7541,6 +7541,13 @@ export interface paths {
                         } | {
                             error: {
                                 /** @enum {string} */
+                                code: "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                /** @enum {string} */
+                                message: "The top page follows the wiki-wide default and cannot hold its own policy";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
                                 code: "OPERATION_IDENTITY_CONFLICT";
                                 /** @enum {string} */
                                 message: "Operation identity is ambiguous";
@@ -7587,6 +7594,13 @@ export interface paths {
                                 code: "POLICY_UNUSABLE";
                                 /** @enum {string} */
                                 message: "Hierarchy policy is unavailable";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                /** @enum {string} */
+                                message: "The top page follows the wiki-wide default and cannot hold its own policy";
                             };
                         } | {
                             error: {
@@ -9877,6 +9891,13 @@ export interface paths {
                         } | {
                             error: {
                                 /** @enum {string} */
+                                code: "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                /** @enum {string} */
+                                message: "The top page follows the wiki-wide default and cannot hold its own policy";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
                                 code: "OPERATION_IDENTITY_CONFLICT";
                                 /** @enum {string} */
                                 message: "Operation identity is ambiguous";
@@ -10334,7 +10355,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE */
+                /** @description AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE / ROOT_PAGE_FOLLOWS_DEFAULT (a page keeping its own permissions cannot land at the top page `/`) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -10353,6 +10374,13 @@ export interface paths {
                                 code: "POLICY_UNUSABLE";
                                 /** @enum {string} */
                                 message: "Hierarchy policy is unavailable";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                /** @enum {string} */
+                                message: "The top page follows the wiki-wide default and cannot hold its own policy";
                             };
                         };
                     };
@@ -10516,7 +10544,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE */
+                /** @description AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE / ROOT_PAGE_FOLLOWS_DEFAULT (a page keeping its own permissions cannot land at the top page `/`) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -10535,6 +10563,13 @@ export interface paths {
                                 code: "POLICY_UNUSABLE";
                                 /** @enum {string} */
                                 message: "Hierarchy policy is unavailable";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                /** @enum {string} */
+                                message: "The top page follows the wiki-wide default and cannot hold its own policy";
                             };
                         };
                     };
@@ -10698,7 +10733,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE */
+                /** @description AUTHORIZATION_OPERATION_IN_PROGRESS / POLICY_UNUSABLE / ROOT_PAGE_FOLLOWS_DEFAULT (a page keeping its own permissions cannot land at the top page `/`) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -10717,6 +10752,13 @@ export interface paths {
                                 code: "POLICY_UNUSABLE";
                                 /** @enum {string} */
                                 message: "Hierarchy policy is unavailable";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                /** @enum {string} */
+                                message: "The top page follows the wiki-wide default and cannot hold its own policy";
                             };
                         };
                     };
@@ -11061,6 +11103,13 @@ export interface paths {
                         } | {
                             error: {
                                 /** @enum {string} */
+                                code: "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                /** @enum {string} */
+                                message: "The top page follows the wiki-wide default and cannot hold its own policy";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
                                 code: "OPERATION_IDENTITY_CONFLICT";
                                 /** @enum {string} */
                                 message: "Operation identity is ambiguous";
@@ -11310,6 +11359,13 @@ export interface paths {
                                 code: "POLICY_UNUSABLE";
                                 /** @enum {string} */
                                 message: "Hierarchy policy is unavailable";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                /** @enum {string} */
+                                message: "The top page follows the wiki-wide default and cannot hold its own policy";
                             };
                         } | {
                             error: {
@@ -11651,9 +11707,14 @@ export interface paths {
                                     level: "none" | "read" | "comment" | "edit" | "manage";
                                 }[];
                             } | null;
-                            ownPolicyAllowed: boolean;
                             roleNames: {
                                 [key: string]: string;
+                            };
+                            userNames: {
+                                [key: string]: {
+                                    name: string;
+                                    username: string;
+                                };
                             };
                         };
                     };
@@ -21765,6 +21826,15 @@ export interface paths {
                                 level: "none" | "read" | "comment" | "edit" | "manage";
                             }[];
                             everyoneRoleId: string;
+                            roleNames: {
+                                [key: string]: string;
+                            };
+                            userNames: {
+                                [key: string]: {
+                                    name: string;
+                                    username: string;
+                                };
+                            };
                         } | {
                             /** @enum {string} */
                             health: "unhealthy";
@@ -21774,6 +21844,15 @@ export interface paths {
                             authorizationEpoch: number;
                             bindings: null;
                             everyoneRoleId: string;
+                            roleNames: {
+                                [key: string]: string;
+                            };
+                            userNames: {
+                                [key: string]: {
+                                    name: string;
+                                    username: string;
+                                };
+                            };
                         };
                     };
                 };
@@ -23767,7 +23846,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "POLICY_MODEL_REQUIRED" | "POINTER_OPERATION_BUSY" | "PREVIEW_STALE" | "POLICY_CHOICE_REQUIRED" | "HIERARCHY_CONFIRMATION_REQUIRED" | "POLICY_IN_USE" | "OPERATION_IDENTITY_CONFLICT" | "CREATION_SCOPE_CHANGED" | "CREATION_CANCELLED" | "CREATION_NOT_CANCELLABLE" | "PATH_CONFLICT" | "HOME_PATH_OCCUPIED" | "AUTHORIZATION_FROZEN" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
+        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "POLICY_MODEL_REQUIRED" | "POINTER_OPERATION_BUSY" | "PREVIEW_STALE" | "POLICY_CHOICE_REQUIRED" | "HIERARCHY_CONFIRMATION_REQUIRED" | "POLICY_IN_USE" | "OPERATION_IDENTITY_CONFLICT" | "CREATION_SCOPE_CHANGED" | "CREATION_CANCELLED" | "CREATION_NOT_CANCELLABLE" | "PATH_CONFLICT" | "HOME_PATH_OCCUPIED" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "TOP_PAGE_GRANT_PUBLIC_ONLY" | "AUTHORIZATION_FROZEN" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
         ApplicationNotInstalledError: {
             error: {
                 /** @enum {string} */
@@ -25754,6 +25833,15 @@ export interface components {
                 level: "none" | "read" | "comment" | "edit" | "manage";
             }[];
             everyoneRoleId: string;
+            roleNames: {
+                [key: string]: string;
+            };
+            userNames: {
+                [key: string]: {
+                    name: string;
+                    username: string;
+                };
+            };
         } | {
             /** @enum {string} */
             health: "unhealthy";
@@ -25763,6 +25851,15 @@ export interface components {
             authorizationEpoch: number;
             bindings: null;
             everyoneRoleId: string;
+            roleNames: {
+                [key: string]: string;
+            };
+            userNames: {
+                [key: string]: {
+                    name: string;
+                    username: string;
+                };
+            };
         };
         AdminRootPolicyResult: {
             operationId: string;
@@ -26295,9 +26392,14 @@ export interface components {
                     level: "none" | "read" | "comment" | "edit" | "manage";
                 }[];
             } | null;
-            ownPolicyAllowed: boolean;
             roleNames: {
                 [key: string]: string;
+            };
+            userNames: {
+                [key: string]: {
+                    name: string;
+                    username: string;
+                };
             };
         };
         ReplacePageAccessPolicyRequest: {

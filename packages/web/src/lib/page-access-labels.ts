@@ -1,4 +1,3 @@
-import type { PageAccessBinding } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 
 const ROLE_LEVELS = ['read', 'comment', 'edit', 'manage'] as const;
@@ -43,19 +42,16 @@ export const principalTypeLabel = (principalType: string): string => {
 };
 
 /**
- * One binding's principal as a reader sees it: the link holder and everyone by name, a Role by the name in
- * `roleNames` or as an unknown Role, any other principal by kind and id.
+ * A Role or the link holder as a reader sees it: the link holder and everyone by name, any other Role by the name in
+ * `roleNames` or as an unknown Role. A user binding is named from the user it binds instead.
  */
 export const principalText = (
-  row: Pick<PageAccessBinding, 'principalType' | 'principalId'>,
-  everyoneRoleId: string | null,
-  roleNames: Readonly<Record<string, string>> = {},
+  row: { principalType: string; principalId: string },
+  everyoneRoleId: string,
+  roleNames: Readonly<Record<string, string>>,
 ): string => {
   if (row.principalType === 'linkClaimant') return principalTypeLabel('linkClaimant');
-  if (row.principalType === 'role' && row.principalId === everyoneRoleId) return m['edit.page_access.principal_everyone']();
-  if (row.principalType === 'role') {
-    const name = roleNames[row.principalId];
-    return name === undefined ? m['edit.page_access.role_unknown']({ id: row.principalId }) : `${principalTypeLabel('role')} ${name}`;
-  }
-  return `${principalTypeLabel(row.principalType)} ${row.principalId}`;
+  if (row.principalId === everyoneRoleId) return m['edit.page_access.principal_everyone']();
+  const name = roleNames[row.principalId];
+  return name === undefined ? m['edit.page_access.role_unknown']({ id: row.principalId }) : `${principalTypeLabel('role')} ${name}`;
 };

@@ -28,7 +28,7 @@ import { type CanonicalPageAccessBinding, objectIdHex } from 'src/models/page-ac
 import type { PolicySnapshotHead } from 'src/models/page-access-policy';
 import { compareLevel } from 'src/models/page-permission-level';
 import { readEveryoneRole } from 'src/models/role';
-import { readActiveRoleNames } from 'src/service/page-access/active-roles';
+import { readBoundRoleNames, readBoundUserNames } from 'src/service/page-access/active-roles';
 import { snapshotOfEvidence } from 'src/service/page-authorization';
 import {
   decisionEvidenceKey,
@@ -205,14 +205,10 @@ async function buildPolicy(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.
     };
   }
 
-  // Only the Roles this policy (or its removal target) binds are named, and only to its manager.
-  const boundRoleIds = new Map<string, Types.ObjectId>();
-  for (const binding of [...bindings, ...(inheritedPolicy?.bindings ?? [])]) {
-    if (binding.principalType === 'role' && Types.ObjectId.isValid(binding.principalId)) {
-      boundRoleIds.set(binding.principalId, new Types.ObjectId(binding.principalId));
-    }
-  }
-  const roleNames = Object.fromEntries((await readActiveRoleNames(crowi, [...boundRoleIds.values()])).map((role) => [role.id, role.name]));
+  // Only the principals this policy (or its removal target) binds are named, and only to its manager.
+  const named = [...bindings, ...(inheritedPolicy?.bindings ?? [])];
+  const roleNames = await readBoundRoleNames(crowi, named);
+  const userNames = await readBoundUserNames(crowi, named);
 
   const final = await readRestingState(crowi, pageId, view);
   if (state.kind === 'explicit') {
@@ -230,8 +226,8 @@ async function buildPolicy(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.
     everyoneRoleId: objectIdHex(everyone._id),
     expectedRevision: state.kind === 'explicit' ? view.head.headRevision : null,
     inheritedPolicy,
-    ownPolicyAllowed: !isTopPagePath(state.page.path),
     roleNames,
+    userNames,
   };
 }
 

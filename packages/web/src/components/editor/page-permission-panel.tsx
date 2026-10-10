@@ -1,17 +1,9 @@
 'use client';
 
-import type {
-  DestructiveReason,
-  PageAccessBinding,
-  PageAccessInheritedFrom,
-  PageAccessInheritedPolicy,
-  PageAccessInheritedSource,
-  PageAccessPolicy,
-} from '@crowi/api-contract';
+import type { DestructiveReason, PageAccessInheritedFrom, PageAccessInheritedPolicy, PageAccessInheritedSource, PageAccessPolicy } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { X } from 'lucide-react';
 import Link from 'next/link';
-import { type ReactNode, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -21,10 +13,20 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import {
+  DiscardLink,
+  FixedCell,
+  levelOptions,
+  OptionSelect,
+  principalTypeOptions,
+  RemoveColumnSpacer,
+  RemoveRowButton,
+  RoleSelect,
+} from '@/components/page-access/binding-row-parts';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { type ResolvedUser, UserPicker, useKnownUsers, userText } from '@/components/user-picker';
+import { type BindingRow, withEveryoneFirst } from '@/lib/page-access-bindings';
 import { levelLabel, levelsFor, principalText, principalTypeLabel } from '@/lib/page-access-labels';
 import type { HeldPageAccessOperation, PageAccessOutcome, PageAccessRequest } from '@/lib/page-access-operation-store';
 import { useAuth } from '@/lib/use-auth';
@@ -32,10 +34,9 @@ import { ADMIN_ROLE_LIST_LIMIT, useAdminRoles } from '@/lib/use-admin-access';
 import { useMyRoles } from '@/lib/use-my-roles';
 import { usePageAccessCycle, usePageAccessOperationRunner } from '@/lib/use-page-access';
 import { memberDirectorySource } from '@/lib/user-picker-sources';
-import { cn } from '@/lib/utils';
 import { PageAccessOperationRecovery } from './page-access-operation-recovery';
 
-type Row = { principalType: string; principalId: string; level: string };
+type Row = BindingRow;
 
 /**
  * An edit and the state it was started from, fixed together: an install carries the inherited source it
@@ -49,9 +50,27 @@ type Removal = { expectedRevision: string; preview: PageAccessInheritedPolicy };
 /** A refusal that asked for a destructive confirmation, bound to the exact request, digest and reason it named. */
 type Confirmation = { request: PageAccessRequest; digest: string; reason: DestructiveReason };
 
-type Notice =
-  | { kind: 'saved' | 'stale' | 'forbidden' | 'not-found' | 'model-required' | 'root-follows-default' | 'held' | 'blocked' }
-  | { kind: 'failed'; code: string };
+type NoticeKind = 'saved' | 'stale' | 'forbidden' | 'not-found' | 'model-required' | 'root-follows-default' | 'held' | 'blocked';
+type Notice = { kind: NoticeKind } | { kind: 'failed'; code: string };
+
+/** The refusals that end the edit: what was not sent is dropped, the notice says why, and the Page is read again. */
+const SETTLING_REFUSALS: Readonly<Partial<Record<string, NoticeKind>>> = {
+  PAGE_NOT_FOUND: 'not-found',
+  PAGE_NOT_GRANTED: 'forbidden',
+  POLICY_MODEL_REQUIRED: 'model-required',
+  ROOT_PAGE_FOLLOWS_DEFAULT: 'root-follows-default',
+};
+
+const NOTICE_TEXT: Record<NoticeKind, () => string> = {
+  saved: () => m['edit.page_access.saved'](),
+  stale: () => m['edit.page_access.stale'](),
+  forbidden: () => m['edit.page_access.forbidden'](),
+  'not-found': () => m['edit.page_access.not_found'](),
+  'model-required': () => m['edit.page_access.model_required'](),
+  'root-follows-default': () => m['edit.page_access.root_refused'](),
+  held: () => m['edit.page_access.held_pending'](),
+  blocked: () => m['edit.page_access.held_blocked'](),
+};
 
 const inheritedFromText = (from: PageAccessInheritedFrom | null): string | null => {
   if (!from) return null;
@@ -63,11 +82,7 @@ const inheritedFromText = (from: PageAccessInheritedFrom | null): string | null 
  * The bindings with everyone first. A policy that leaves everyone out shows it at `none`: a Role at `none` takes no
  * part in a policy, which is how the API stores it (it refuses a Role binding at `none`).
  */
-const withEveryoneFirst = <T extends Row>(bindings: readonly T[], everyoneRoleId: string, missing: T): T[] => {
-  const isEveryone = (b: T) => b.principalType === 'role' && b.principalId === everyoneRoleId;
-  return [bindings.find(isEveryone) ?? missing, ...bindings.filter((b) => !isEveryone(b))].map((b) => ({ ...b }));
-};
-const everyoneAtNone = (everyoneRoleId: string): PageAccessBinding => ({ principalType: 'role', principalId: everyoneRoleId, level: 'none' });
+const withEveryoneAtNone = (bindings: readonly Row[], everyoneRoleId: string): Row[] => withEveryoneFirst(bindings, everyoneRoleId, 'none');
 
 /** The everyone row may be `none`; only a user row can be sent at `none`. */
 const EVERYONE_LEVELS = ['none', ...levelsFor('role')] as const;
@@ -132,7 +147,10 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
     setBindingErrors([]);
   };
 
-  const manageable = cycle.status === 'ready' && cycle.summary.authorityMode === 'model' && cycle.summary.canManage && cycle.policy !== null;
+  const ready = cycle.status === 'ready' ? cycle : null;
+  const modelSummary = ready?.summary.authorityMode === 'model' ? ready.summary : null;
+  const policy = modelSummary?.canManage ? (ready?.policy ?? null) : null;
+  const manageable = policy !== null;
 
   // Adjusted during render: closing (Esc, outside click, the drawer, a forced close) drops what was not sent, and a
   // cycle that can no longer manage drops every edit and confirmation it held. Sent requests stay in the store.
@@ -198,28 +216,16 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
         setBindingErrors(outcome.details?.bindingErrors ?? []);
         setNotice({ kind: 'failed', code: outcome.code });
         return;
-      case 'PAGE_NOT_FOUND':
+      default: {
+        const settled = SETTLING_REFUSALS[outcome.code];
+        if (!settled) {
+          setNotice({ kind: 'failed', code: outcome.code });
+          return;
+        }
         discardLocal();
-        setNotice({ kind: 'not-found' });
+        setNotice({ kind: settled });
         reload();
-        return;
-      case 'PAGE_NOT_GRANTED':
-        discardLocal();
-        setNotice({ kind: 'forbidden' });
-        reload();
-        return;
-      case 'POLICY_MODEL_REQUIRED':
-        discardLocal();
-        setNotice({ kind: 'model-required' });
-        reload();
-        return;
-      case 'ROOT_PAGE_FOLLOWS_DEFAULT':
-        discardLocal();
-        setNotice({ kind: 'root-follows-default' });
-        reload();
-        return;
-      default:
-        setNotice({ kind: 'failed', code: outcome.code });
+      }
     }
   };
 
@@ -252,13 +258,13 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
           {cycle.error.status === 404 && <RecoveryGuidance admin={user?.admin === true} />}
         </div>
       )}
-      {cycle.status === 'ready' && cycle.summary.authorityMode === 'model' && (
+      {modelSummary && (
         <div className="space-y-1 text-sm" data-testid="page-access-summary">
-          <p>{m['edit.page_access.your_level']({ level: levelLabel(cycle.summary.effectiveLevel) })}</p>
-          {cycle.summary.ownPolicyAllowed ? (
+          <p>{m['edit.page_access.your_level']({ level: levelLabel(modelSummary.effectiveLevel) })}</p>
+          {modelSummary.ownPolicyAllowed ? (
             <>
-              <p>{cycle.summary.policyState === 'explicit' ? m['edit.page_access.state_explicit']() : m['edit.page_access.state_inherited']()}</p>
-              {cycle.summary.inheritedFrom && <p>{inheritedFromText(cycle.summary.inheritedFrom)}</p>}
+              <p>{modelSummary.policyState === 'explicit' ? m['edit.page_access.state_explicit']() : m['edit.page_access.state_inherited']()}</p>
+              {modelSummary.inheritedFrom && <p>{inheritedFromText(modelSummary.inheritedFrom)}</p>}
             </>
           ) : (
             <>
@@ -272,15 +278,16 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
           )}
         </div>
       )}
-      {cycle.status === 'ready' && cycle.summary.authorityMode === 'model' && cycle.summary.canManage && cycle.policyError && (
+      {modelSummary?.canManage && ready?.policyError && (
         <p className="text-sm" role="alert">
-          {cycle.policyError.status === 404 ? m['edit.page_access.not_found']() : m['edit.page_access.load_failed']()}
+          {ready.policyError.status === 404 ? m['edit.page_access.not_found']() : m['edit.page_access.load_failed']()}
         </p>
       )}
 
-      {manageable && cycle.status === 'ready' && cycle.policy && (
+      {modelSummary && policy && (
         <PolicyEditor
-          policy={cycle.policy}
+          policy={policy}
+          ownPolicyAllowed={modelSummary.ownPolicyAllowed}
           draft={draft}
           removal={removal}
           bindingErrors={bindingErrors}
@@ -342,28 +349,7 @@ function RecoveryGuidance({ admin }: { admin: boolean }) {
 }
 
 function NoticeLine({ notice, onReview }: { notice: Notice; onReview: () => void }) {
-  const text = (() => {
-    switch (notice.kind) {
-      case 'saved':
-        return m['edit.page_access.saved']();
-      case 'stale':
-        return m['edit.page_access.stale']();
-      case 'forbidden':
-        return m['edit.page_access.forbidden']();
-      case 'not-found':
-        return m['edit.page_access.not_found']();
-      case 'model-required':
-        return m['edit.page_access.model_required']();
-      case 'root-follows-default':
-        return m['edit.page_access.root_refused']();
-      case 'held':
-        return m['edit.page_access.held_pending']();
-      case 'blocked':
-        return m['edit.page_access.held_blocked']();
-      case 'failed':
-        return m['edit.page_access.failed']({ code: notice.code });
-    }
-  })();
+  const text = notice.kind === 'failed' ? m['edit.page_access.failed']({ code: notice.code }) : NOTICE_TEXT[notice.kind]();
   return (
     <div className="space-y-2 text-sm" role={notice.kind === 'saved' ? 'status' : 'alert'}>
       <p>{text}</p>
@@ -378,6 +364,8 @@ function NoticeLine({ notice, onReview }: { notice: Notice; onReview: () => void
 
 interface PolicyEditorProps {
   policy: PageAccessPolicy;
+  /** From the summary: whether this Page may hold a policy of its own. */
+  ownPolicyAllowed: boolean;
   draft: Draft | null;
   removal: Removal | null;
   bindingErrors: { index: number; code: string }[];
@@ -388,22 +376,24 @@ interface PolicyEditorProps {
   onRemove: () => void;
 }
 
-const userIdsOf = (bindings: readonly PageAccessBinding[]): string[] =>
-  bindings.filter((binding) => binding.principalType === 'user').map((binding) => binding.principalId);
-
-function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, onRemoval, onSave, onRemove }: PolicyEditorProps) {
+function PolicyEditor({ policy, ownPolicyAllowed, draft, removal, bindingErrors, locked, onDraft, onRemoval, onSave, onRemove }: PolicyEditorProps) {
   const everyoneRoleId = policy.everyoneRoleId;
-  // Page managers are not administrators: users are found and named through the member directory every signed-in user reads.
-  const storedUserIds = useMemo(() => [...userIdsOf(policy.bindings), ...userIdsOf(policy.inheritedPolicy?.bindings ?? [])], [policy]);
-  const knownUsers = useKnownUsers(memberDirectorySource, storedUserIds);
-  const bindableRoles = useBindableRoles(draft !== null, everyoneRoleId);
+  // The policy read names every user it binds; users picked since are found through the member directory every signed-in user reads.
+  const knownUsers = useKnownUsers(policy.userNames);
+  const bindableRoles = useBindableRoles(draft !== null);
+  const startingRows = useMemo(() => withEveryoneAtNone(policy.bindings, everyoneRoleId), [policy.bindings, everyoneRoleId]);
 
   if (removal) {
     return (
       <section className="space-y-3" aria-label={m['edit.page_access.revert_preview_title']()} data-testid="page-access-removal-preview">
         <p className="text-sm font-medium">{m['edit.page_access.revert_preview_title']()}</p>
         <p className="text-sm">{inheritedFromText(removal.preview.inheritedFrom)}</p>
-        <BindingList bindings={removal.preview.bindings} everyoneRoleId={everyoneRoleId} roleNames={policy.roleNames} resolveUser={knownUsers.resolve} />
+        <BindingList
+          rows={withEveryoneAtNone(removal.preview.bindings, everyoneRoleId)}
+          everyoneRoleId={everyoneRoleId}
+          roleNames={policy.roleNames}
+          resolveUser={knownUsers.resolve}
+        />
         <div className="flex gap-2">
           <Button type="button" size="sm" variant="destructive" disabled={locked} onClick={onRemove}>
             {m['edit.page_access.revert_confirm']()}
@@ -419,10 +409,10 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
   if (!draft) {
     return (
       <section className="space-y-3">
-        <BindingList bindings={policy.bindings} everyoneRoleId={everyoneRoleId} roleNames={policy.roleNames} resolveUser={knownUsers.resolve} />
+        <BindingList rows={startingRows} everyoneRoleId={everyoneRoleId} roleNames={policy.roleNames} resolveUser={knownUsers.resolve} />
         <div className="flex flex-wrap gap-2">
           {policy.policyState === 'inherited' ? (
-            policy.ownPolicyAllowed && (
+            ownPolicyAllowed && (
               <Button
                 type="button"
                 size="sm"
@@ -430,7 +420,7 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
                 onClick={() =>
                   onDraft({
                     kind: 'install',
-                    rows: withEveryoneFirst<Row>(policy.bindings, everyoneRoleId, everyoneAtNone(everyoneRoleId)),
+                    rows: startingRows.map((row) => ({ ...row })),
                     source: { policyId: policy.policyId, headRevision: policy.headRevision },
                   })
                 }
@@ -448,7 +438,7 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
                   policy.expectedRevision &&
                   onDraft({
                     kind: 'replace',
-                    rows: withEveryoneFirst<Row>(policy.bindings, everyoneRoleId, everyoneAtNone(everyoneRoleId)),
+                    rows: startingRows.map((row) => ({ ...row })),
                     expectedRevision: policy.expectedRevision,
                   })
                 }
@@ -511,7 +501,7 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
                 label={m['edit.page_access.principal_type']()}
                 value={row.principalType}
                 disabled={isEveryone}
-                options={principalTypeOptions()}
+                options={principalTypeOptions(ROW_PRINCIPAL_TYPES)}
                 onChange={(principalType) =>
                   update(index, {
                     principalType,
@@ -548,25 +538,10 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
               <OptionSelect
                 label={m['edit.page_access.level']()}
                 value={row.level}
-                options={levelOptions(levels)}
+                options={levelOptions(levels, row.level)}
                 onChange={(level) => update(index, { level })}
               />
-              {isEveryone ? (
-                // Holds the remove column's width so every row lines up.
-                <span className="size-9" aria-hidden />
-              ) : (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={m['edit.page_access.remove_row']()}
-                  title={m['edit.page_access.remove_row']()}
-                  className="text-muted-foreground hover:text-foreground"
-                  onClick={() => setRows(rows.filter((_, i) => i !== index))}
-                >
-                  <X />
-                </Button>
-              )}
+              {isEveryone ? <RemoveColumnSpacer /> : <RemoveRowButton onClick={() => setRows(rows.filter((_, i) => i !== index))} />}
             </div>
             {error && <p className="text-destructive text-xs">{m['edit.page_access.binding_error']({ code: error.code })}</p>}
           </div>
@@ -594,7 +569,7 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
               label={m['edit.page_access.principal_link_holder']()}
               className="w-fit"
               value={rows[linkIndex].level}
-              options={levelOptions(levelsFor('linkClaimant'))}
+              options={levelOptions(levelsFor('linkClaimant'), rows[linkIndex].level)}
               onChange={(level) => update(linkIndex, { level })}
             />
             {linkError && <p className="text-destructive text-xs">{m['edit.page_access.binding_error']({ code: linkError.code })}</p>}
@@ -624,19 +599,19 @@ function PolicyEditor({ policy, draft, removal, bindingErrors, locked, onDraft, 
 }
 
 function BindingList({
-  bindings,
+  rows,
   everyoneRoleId,
   roleNames,
   resolveUser,
 }: {
-  bindings: readonly PageAccessBinding[];
+  rows: readonly Row[];
   everyoneRoleId: string;
   roleNames: Readonly<Record<string, string>>;
   resolveUser: (id: string) => ResolvedUser;
 }) {
   return (
     <ul className="divide-y rounded-md border text-sm" data-testid="page-access-bindings">
-      {withEveryoneFirst(bindings, everyoneRoleId, everyoneAtNone(everyoneRoleId)).map((binding) => (
+      {rows.map((binding) => (
         <li key={`${binding.principalType}:${binding.principalId}`} className="flex justify-between gap-2 px-3 py-1.5">
           <span className="truncate">
             {binding.principalType === 'user'
@@ -650,66 +625,8 @@ function BindingList({
   );
 }
 
-type Option = { value: string; label: string; disabled?: boolean };
-
-const principalTypeOptions = (): Option[] => ['role', 'user'].map((type) => ({ value: type, label: principalTypeLabel(type) }));
-
-const levelOptions = (levels: readonly string[]): Option[] => levels.map((level) => ({ value: level, label: levelLabel(level) }));
-
-/** A select as tall as the inputs beside it, filling its cell unless a class says otherwise. */
-function OptionSelect({
-  label,
-  value,
-  options,
-  onChange,
-  disabled = false,
-  placeholder,
-  className,
-}: {
-  label: string;
-  value: string;
-  options: readonly Option[];
-  onChange: (value: string) => void;
-  disabled?: boolean;
-  placeholder?: string;
-  className?: string;
-}) {
-  return (
-    <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger aria-label={label} className={cn('w-full min-w-0 disabled:opacity-70', className)}>
-        <SelectValue placeholder={placeholder} />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map((option) => (
-          <SelectItem key={option.value} value={option.value} disabled={option.disabled}>
-            {option.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
-/** A cell that shows a target which cannot be changed here, as tall as the controls beside it. */
-function FixedCell({ children, muted = false }: { children: ReactNode; muted?: boolean }) {
-  return (
-    <span
-      className={cn('border-input bg-muted/40 flex h-9 min-w-0 items-center rounded-md border px-3 text-sm', muted && 'text-muted-foreground')}
-      data-testid="page-access-fixed-target"
-    >
-      <span className="truncate">{children}</span>
-    </span>
-  );
-}
-
-/** A small text link under the button it backs out of. */
-function DiscardLink({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  return (
-    <button type="button" className="text-muted-foreground hover:text-foreground cursor-pointer text-xs underline-offset-4 hover:underline" onClick={onClick}>
-      {children}
-    </button>
-  );
-}
+/** The kinds a row can be switched between; the link holder has its own toggle. */
+const ROW_PRINCIPAL_TYPES = ['role', 'user'] as const;
 
 type BindableRoles = { roles: { id: string; name: string }[]; isPending: boolean; isError: boolean; anyRole: boolean };
 
@@ -717,16 +634,17 @@ type BindableRoles = { roles: { id: string; name: string }[]; isPending: boolean
  * The Roles a manager may bind by name, never everyone (it has its own row). An administrator may bind any active
  * Role, read from the admin Role list; anyone else only the Roles they belong to, and never reads the admin list.
  */
-function useBindableRoles(enabled: boolean, everyoneRoleId: string): BindableRoles {
+function useBindableRoles(enabled: boolean): BindableRoles {
   const { user } = useAuth();
   const admin = user?.admin === true;
   const mine = useMyRoles({ enabled: enabled && !admin });
   const all = useAdminRoles({ limit: ADMIN_ROLE_LIST_LIMIT }, { enabled: enabled && admin });
   const source = admin ? all : mine;
+  // A user's own Roles never include everyone: membership of it is implicit, so it is never listed as theirs.
   const roles = admin
     ? (all.data?.items ?? []).filter((role) => role.membership !== 'implicit-all').map((role) => ({ id: role.id, name: role.displayName }))
     : (mine.data ?? []);
-  return { roles: roles.filter((role) => role.id !== everyoneRoleId), isPending: source.isPending, isError: source.isError, anyRole: admin };
+  return { roles, isPending: source.isPending, isError: source.isError, anyRole: admin };
 }
 
 /**
@@ -752,23 +670,23 @@ function RoleTarget({
   const unlisted = value !== '' && !listed && !bindable.isPending;
   const unlistedName = boundNames[value] ?? m['edit.page_access.role_unknown']({ id: value });
   if (unlisted && !bindable.anyRole) return <FixedCell muted={boundNames[value] === undefined}>{unlistedName}</FixedCell>;
-  const options = bindable.roles.map((role) => ({ value: role.id, label: role.name, disabled: role.id !== value && takenIds.has(role.id) }));
-  if (unlisted) options.push({ value, label: unlistedName, disabled: false });
+  const choices = bindable.roles.length + (unlisted ? 1 : 0);
   const placeholder = bindable.isPending
     ? m['common.loading']()
     : bindable.isError
       ? m['edit.page_access.own_roles_failed']()
-      : options.length === 0
+      : choices === 0
         ? m['edit.page_access.no_own_roles']()
         : m['edit.page_access.role_placeholder']();
   return (
-    <OptionSelect
-      label={m['edit.page_access.principal_id']()}
+    <RoleSelect
+      roles={bindable.roles}
       value={value}
+      unlistedLabel={unlisted ? unlistedName : null}
+      takenIds={takenIds}
       placeholder={placeholder}
       // With no Role to offer, the placeholder says why and there is nothing to open.
-      disabled={options.length === 0}
-      options={options}
+      disabled={choices === 0}
       onChange={onChange}
     />
   );

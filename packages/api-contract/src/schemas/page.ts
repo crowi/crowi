@@ -598,6 +598,11 @@ export const HierarchyPolicyUnusableErrorSchema = fixedConflict('POLICY_UNUSABLE
 export const PreviewStaleErrorSchema = fixedConflict('PREVIEW_STALE', 'Move preview is stale');
 export const PolicyChoiceRequiredErrorSchema = fixedConflict('POLICY_CHOICE_REQUIRED', 'A permitted move strategy is required');
 export const HierarchyPolicyInUseErrorSchema = fixedConflict('POLICY_IN_USE', 'Page policy is still in use');
+/** A Page would land at the top page `/` keeping (or being given) a policy of its own; `/` always follows the root policy. */
+export const RootPageFollowsDefaultErrorSchema = fixedConflict(
+  'ROOT_PAGE_FOLLOWS_DEFAULT',
+  'The top page follows the wiki-wide default and cannot hold its own policy',
+);
 export const OperationIdentityConflictErrorSchema = fixedConflict('OPERATION_IDENTITY_CONFLICT', 'Operation identity is ambiguous');
 
 export const HierarchyConfirmationRequiredErrorSchema = z
@@ -637,11 +642,16 @@ export const HIERARCHY_CONFLICT_MESSAGES = {
   DESTRUCTIVE_CONFIRMATION_REQUIRED: 'Destructive confirmation is required',
   POLICY_IN_USE: 'Page policy is still in use',
   OPERATION_IDENTITY_CONFLICT: 'Operation identity is ambiguous',
+  ROOT_PAGE_FOLLOWS_DEFAULT: 'The top page follows the wiki-wide default and cannot hold its own policy',
 } as const;
 export type HierarchyConflictCode = keyof typeof HIERARCHY_CONFLICT_MESSAGES;
 
 /** B: refusals before any operation exists. */
-export const HierarchyBeforeOperationConflictSchema = z.union([HierarchyBusyErrorSchema, HierarchyPolicyUnusableErrorSchema]);
+export const HierarchyBeforeOperationConflictSchema = z.union([
+  HierarchyBusyErrorSchema,
+  HierarchyPolicyUnusableErrorSchema,
+  RootPageFollowsDefaultErrorSchema,
+]);
 /** X: B, or a key that names both an old history operation and an authorization operation. */
 export const HierarchyIdentityConflictSchema = z.union([HierarchyBeforeOperationConflictSchema, OperationIdentityConflictErrorSchema]);
 /** L: X, or a stale preview or a missing scope confirmation. */

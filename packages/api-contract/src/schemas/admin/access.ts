@@ -4,7 +4,8 @@ import { ConfirmationDigestSchema, PagePermissionLevelSchema } from './roles';
 /**
  * Wire shapes of the access administration routes (`/admin/access`): the root policy, the administrators'
  * audit trail, the recovery listing and the explicit sweep. Ids are lowercase ObjectId hex, dates ISO
- * strings. None of these carries an operation intent, a User's email, or a Page's path, title or body.
+ * strings. None of these carries an operation intent, a User's email, or a Page's path, title or body; a User is named
+ * (name and username) only where the root policy binds them.
  */
 
 const ObjectIdHexSchema = z.string().regex(/^[0-9a-f]{24}$/);
@@ -15,6 +16,18 @@ export const PageAccessBindingSchema = z.object({
   level: PagePermissionLevelSchema,
 });
 export type PageAccessBinding = z.infer<typeof PageAccessBindingSchema>;
+
+/**
+ * Display names of the active Roles a policy binds, keyed by Role id. A bound Role missing here is inactive or deleted;
+ * `everyone` is named by `everyoneRoleId` instead.
+ */
+export const BoundRoleNamesSchema = z.record(ObjectIdHexSchema, z.string());
+
+/**
+ * Name and username of every user a policy binds, keyed by user id, whether or not the user is still active. A bound
+ * user missing here no longer exists. Never an email.
+ */
+export const BoundUserNamesSchema = z.record(ObjectIdHexSchema, z.object({ name: z.string(), username: z.string() }));
 
 /**
  * The root policy's current head. `healthy` only says its grant rows and manifest verify — not that every
@@ -29,6 +42,8 @@ export const RootPolicySchema = z.discriminatedUnion('health', [
     authorizationEpoch: z.number().int(),
     bindings: z.array(PageAccessBindingSchema),
     everyoneRoleId: ObjectIdHexSchema,
+    roleNames: BoundRoleNamesSchema,
+    userNames: BoundUserNamesSchema,
   }),
   z.object({
     health: z.literal('unhealthy'),
@@ -38,6 +53,9 @@ export const RootPolicySchema = z.discriminatedUnion('health', [
     authorizationEpoch: z.number().int(),
     bindings: z.null(),
     everyoneRoleId: ObjectIdHexSchema,
+    /** Always empty: no binding could be read to name. */
+    roleNames: BoundRoleNamesSchema,
+    userNames: BoundUserNamesSchema,
   }),
 ]);
 export type RootPolicy = z.infer<typeof RootPolicySchema>;

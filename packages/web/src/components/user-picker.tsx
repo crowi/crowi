@@ -15,45 +15,26 @@ import { cn } from '@/lib/utils';
 
 const SEARCH_DEBOUNCE_MS = 300;
 const SEARCH_LIMIT = 10;
-/** A wiki this tool is built for has a few hundred users; the walk stops here rather than reading an unbounded list. */
-const MAX_RESOLVE_PAGES = 20;
 
-export type ResolvedUser = { state: 'loading' } | { state: 'found'; user: PickerUser } | { state: 'unknown' };
+export type ResolvedUser = { state: 'found'; user: PickerUser } | { state: 'unknown' };
 
-const resolveIds = async (source: UserSource, ids: readonly string[]): Promise<Map<string, PickerUser>> => {
-  const wanted = new Set(ids);
-  const found = new Map<string, PickerUser>();
-  let cursor: number | null = source.firstCursor;
-  for (let page = 0; cursor !== null && page < MAX_RESOLVE_PAGES && found.size < wanted.size; page++) {
-    const body = await source.listPage(cursor);
-    for (const user of body.users) if (wanted.has(user._id)) found.set(user._id, user);
-    cursor = body.next;
-  }
-  return found;
-};
+/** Users the server named for the ids it returned, keyed by id. */
+export type NamedUsers = Readonly<Record<string, { name: string; username: string }>>;
 
 /**
- * Names for user ids. `ids` are the ids already stored (read from the server), resolved once by walking the
- * source's list; users picked since are remembered here, so a pick never starts another walk.
+ * Names for user ids: the ids the server returned are named from the map it sent with them, and users picked since are
+ * remembered here.
  */
-export function useKnownUsers(source: UserSource, ids: readonly string[]) {
+export function useKnownUsers(named: NamedUsers) {
   const [remembered, setRemembered] = useState<ReadonlyMap<string, PickerUser>>(() => new Map());
-  const wanted = useMemo(() => [...new Set(ids.filter((id) => id !== ''))].sort(), [ids]);
-  const walk = useQuery({
-    queryKey: ['user-picker', source.key, 'resolve', wanted],
-    queryFn: () => resolveIds(source, wanted),
-    enabled: wanted.length > 0,
-    staleTime: 60 * 1000,
-    refetchOnWindowFocus: false,
-  });
   const resolve = useCallback(
     (id: string): ResolvedUser => {
-      const user = remembered.get(id) ?? walk.data?.get(id);
-      if (user) return { state: 'found', user };
-      if (id === '' || walk.data || walk.isError || !wanted.includes(id)) return { state: 'unknown' };
-      return { state: 'loading' };
+      const picked = remembered.get(id);
+      if (picked) return { state: 'found', user: picked };
+      const known = named[id];
+      return known ? { state: 'found', user: { _id: id, name: known.name, username: known.username } } : { state: 'unknown' };
     },
-    [remembered, walk.data, walk.isError, wanted],
+    [remembered, named],
   );
   const remember = useCallback((user: PickerUser) => setRemembered((current) => new Map(current).set(user._id, user)), []);
   return { resolve, remember };
@@ -62,11 +43,11 @@ export function useKnownUsers(source: UserSource, ids: readonly string[]) {
 /** A user in one line of text: name and @username, or the id under 「不明なユーザー」 when it cannot be resolved. */
 export function userText(resolved: ResolvedUser, id: string): string {
   if (resolved.state === 'found') return `${resolved.user.name || resolved.user.username} (@${resolved.user.username})`;
-  if (resolved.state === 'loading') return m['common.loading']();
   return m['user_picker.unknown_user']({ id });
 }
 
-function UserLine({ user }: { user: PickerUser }) {
+/** A user as a list shows one: avatar, name, and @username (with the email where the source exposes it). */
+export function UserLine({ user }: { user: PickerUser }) {
   return (
     <span className="flex min-w-0 items-center gap-3">
       <UserAvatar user={{ name: user.name, username: user.username, image: user.image ?? null }} size="sm" />
@@ -97,7 +78,6 @@ interface UserPickerProps {
   /** Visible label of the search field; without it the field is labelled for assistive technology only. */
   label?: string;
   ariaLabel?: string;
-  disabled?: boolean;
 }
 
 /**
@@ -106,7 +86,7 @@ interface UserPickerProps {
  * user is chosen it shows who it is in one line, with a way to choose again; an id that cannot be resolved is still
  * shown, by id, and stays changeable.
  */
-export function UserPicker({ source, value, onChange, resolve, takenIds, label, ariaLabel, disabled }: UserPickerProps) {
+export function UserPicker({ source, value, onChange, resolve, takenIds, label, ariaLabel }: UserPickerProps) {
   const searchId = useId();
   const listId = useId();
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -147,7 +127,7 @@ export function UserPicker({ source, value, onChange, resolve, takenIds, label, 
     }
   }, [value]);
 
-  const showList = open && searching && !disabled;
+  const showList = open && searching;
   const optionId = (index: number) => `${listId}-option-${index}`;
 
   const pick = (user: PickerUser | null) => {
@@ -203,14 +183,13 @@ export function UserPicker({ source, value, onChange, resolve, takenIds, label, 
             <span className="text-muted-foreground hidden truncate text-xs sm:inline">@{resolved.user.username}</span>
           </span>
         ) : (
-          <span className={cn('min-w-0 flex-1 truncate text-sm', resolved.state === 'unknown' && 'text-muted-foreground')}>{userText(resolved, value)}</span>
+          <span className="text-muted-foreground min-w-0 flex-1 truncate text-sm">{userText(resolved, value)}</span>
         )}
         <Button
           type="button"
           size="sm"
           variant="ghost"
           className="h-7 shrink-0 px-2 text-xs"
-          disabled={disabled}
           onClick={() => {
             focusSearch.current = true;
             pick(null);
@@ -241,7 +220,6 @@ export function UserPicker({ source, value, onChange, resolve, takenIds, label, 
               aria-activedescendant={showList && active >= 0 ? optionId(active) : undefined}
               placeholder={source.matchesEmail ? m['user_picker.placeholder_with_email']() : m['user_picker.placeholder']()}
               value={text}
-              disabled={disabled}
               onChange={(e) => {
                 setText(e.target.value);
                 setOpen(true);

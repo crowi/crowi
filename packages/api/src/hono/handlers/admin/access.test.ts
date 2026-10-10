@@ -126,7 +126,14 @@ describe('Routes /api/admin/access (Hono)', () => {
     const healthy = await rootGet();
     expect(healthy).toMatchObject({
       status: 200,
-      body: { health: 'healthy', headRevision: expect.stringMatching(/^[0-9a-f]{24}$/), authorizationEpoch: 1, everyoneRoleId: await everyoneHex() },
+      body: {
+        health: 'healthy',
+        headRevision: expect.stringMatching(/^[0-9a-f]{24}$/),
+        authorizationEpoch: 1,
+        everyoneRoleId: await everyoneHex(),
+        roleNames: {},
+        userNames: {},
+      },
     });
     expect(healthy.body.bindings).toEqual([{ principalType: 'role', principalId: await everyoneHex(), level: 'manage' }]);
 
@@ -152,6 +159,8 @@ describe('Routes /api/admin/access (Hono)', () => {
     });
     expect(confirmed).toMatchObject({ status: 200, body: { outcome: 'applied' } });
     expect(await rootRevision()).toBe(confirmed.body.policyRevision);
+    // A bound user is named for the editor; everyone is named by its id, not in the map.
+    expect((await rootGet()).body).toMatchObject({ roleNames: {}, userNames: { [hexOf(admin._id)]: { name: 'Access Admin', username: 'accessAdmin' } } });
 
     // A stale expected revision fails, and replays as a code-only 409.
     const staleKey = key();
@@ -189,7 +198,15 @@ describe('Routes /api/admin/access (Hono)', () => {
     await collectionOf('pageaccessgrants').deleteMany({ policyId: root._id, policyRevision: root.headRevision });
     expect(await rootGet()).toMatchObject({
       status: 200,
-      body: { health: 'unhealthy', code: 'count-mismatch', headRevision: root.headRevision, bindings: null, everyoneRoleId: await everyoneHex() },
+      body: {
+        health: 'unhealthy',
+        code: 'count-mismatch',
+        headRevision: root.headRevision,
+        bindings: null,
+        everyoneRoleId: await everyoneHex(),
+        roleNames: {},
+        userNames: {},
+      },
     });
     await collectionOf('pageaccesspolicies').updateOne({ _id: root._id }, { $set: { headRevision: null } });
     expect(await rootGet()).toMatchObject({ status: 200, body: { health: 'unhealthy', code: 'null-head', headRevision: null, bindings: null } });

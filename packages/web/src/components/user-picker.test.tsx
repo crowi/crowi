@@ -1,11 +1,11 @@
 import { m } from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import type { PickerUser, UserSource } from '@/lib/user-picker-sources';
-import { type ResolvedUser, UserPicker } from './user-picker';
+import { type ResolvedUser, UserPicker, useKnownUsers, userText } from './user-picker';
 
 const user = (id: string, name: string): PickerUser => ({ _id: id.repeat(24), name, username: name.toLowerCase(), image: null });
 const ANN = user('1', 'Ann');
@@ -14,7 +14,7 @@ const CAT = user('3', 'Cat');
 const USERS = [ANN, BEN, CAT];
 
 const search = vi.fn(async (q: string) => USERS.filter((u) => u.name.toLowerCase().includes(q.toLowerCase())));
-const source: UserSource = { key: 'test', matchesEmail: false, search, firstCursor: 0, listPage: async () => ({ users: USERS, next: null }) };
+const source: UserSource = { key: 'test', matchesEmail: false, search };
 const resolve = (id: string): ResolvedUser => {
   const found = USERS.find((u) => u._id === id);
   return found ? { state: 'found', user: found } : { state: 'unknown' };
@@ -162,5 +162,19 @@ describe('UserPicker as a combobox', () => {
     expect(screen.getByTestId('value')).toBeEmptyDOMElement();
     expect(field()).toHaveFocus();
     expect(field()).toHaveValue('');
+  });
+});
+
+describe('useKnownUsers', () => {
+  it('names an id from the map the server sent, remembers a pick, and leaves any other id unknown', () => {
+    const named = { [ANN._id]: { name: 'Ann', username: 'ann' } };
+    const { result } = renderHook(() => useKnownUsers(named));
+    expect(result.current.resolve(ANN._id)).toEqual({ state: 'found', user: { _id: ANN._id, name: 'Ann', username: 'ann' } });
+    expect(result.current.resolve(BEN._id)).toEqual({ state: 'unknown' });
+    expect(userText(result.current.resolve(BEN._id), BEN._id)).toBe(m['user_picker.unknown_user']({ id: BEN._id }));
+
+    act(() => result.current.remember(BEN));
+    expect(result.current.resolve(BEN._id)).toEqual({ state: 'found', user: BEN });
+    expect(userText(result.current.resolve(BEN._id), BEN._id)).toBe('Ben (@ben)');
   });
 });

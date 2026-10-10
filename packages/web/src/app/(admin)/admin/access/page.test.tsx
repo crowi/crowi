@@ -13,7 +13,6 @@ const api = vi.hoisted(() => ({
   repairResume: vi.fn(),
   rolesGet: vi.fn(),
   appInfoGet: vi.fn(),
-  usersGet: vi.fn(),
   userSearch: vi.fn(),
   calls: [] as string[],
 }));
@@ -23,7 +22,7 @@ vi.mock('@/lib/api-client', () => ({
     app: { info: { $get: api.appInfoGet } },
     admin: {
       roles: { $get: api.rolesGet },
-      users: { $get: (args: { query: { q?: string } }) => (args.query.q !== undefined ? api.userSearch(args) : api.usersGet(args)) },
+      users: { $get: api.userSearch },
       access: {
         'root-policy': { $get: api.rootGet, $put: api.rootPut },
         audit: { $get: api.auditGet },
@@ -86,7 +85,7 @@ const putBody = (index: number) => (api.rootPut.mock.calls[index][0] as { json: 
 const status = () => screen.getByTestId('admin-operation-status');
 const rootRows = () => screen.findAllByTestId('root-policy-row');
 const rows = () => screen.getAllByTestId('root-policy-row');
-const levelTrigger = (index: number) => screen.getAllByRole('combobox', { name: m['admin.access.level']() })[index];
+const levelTrigger = (index: number) => screen.getAllByRole('combobox', { name: m['edit.page_access.level']() })[index];
 
 /** Opens a Radix Select by its trigger and picks the option with this visible text. */
 const pick = (trigger: HTMLElement, option: string) => {
@@ -117,11 +116,9 @@ beforeEach(() => {
     api.repairResume,
     api.rolesGet,
     api.appInfoGet,
-    api.usersGet,
     api.userSearch,
   ])
     fn.mockReset();
-  api.usersGet.mockImplementation(() => respond(200, { users: [listedUser(UMA, 'Uma', 'uma')], pager: { next: null } }));
   api.userSearch.mockImplementation(() => respond(200, { users: [listedUser(UMA, 'Uma', 'uma'), listedUser(BOB, 'Bob', 'bob')], pager: { next: null } }));
   api.rolesGet.mockImplementation(() => respond(200, { items: [role(EVERYONE, 'everyone', 'implicit-all'), role(EDITORS, 'Editors')], next: null }));
   api.appInfoGet.mockImplementation(() => Promise.resolve({ ok: true, status: 200, json: async () => ({ authorityMode: 'model' }) }));
@@ -135,6 +132,8 @@ beforeEach(() => {
       headRevision: revision,
       authorizationEpoch: 3,
       everyoneRoleId: EVERYONE,
+      roleNames: {},
+      userNames: {},
       bindings: [{ principalType: 'role', principalId: EVERYONE, level: 'manage' }],
     });
   });
@@ -367,8 +366,8 @@ describe('AdminAccessPage', () => {
   });
 
   describe('既定の権限・変更履歴・対応が必要な権限データを平易な表示で出す', () => {
-    const typeTrigger = (index: number) => screen.getAllByRole('combobox', { name: m['admin.access.principal_type']() })[index];
-    const whoTrigger = (index: number) => screen.getAllByRole('combobox', { name: m['admin.access.principal_id']() })[index];
+    const typeTrigger = (index: number) => screen.getAllByRole('combobox', { name: m['edit.page_access.principal_type']() })[index];
+    const whoTrigger = (index: number) => screen.getAllByRole('combobox', { name: m['edit.page_access.principal_id']() })[index];
     const allClear = () =>
       respond(200, {
         categories: Object.fromEntries(
@@ -397,6 +396,8 @@ describe('AdminAccessPage', () => {
           headRevision: revision,
           authorizationEpoch: 3,
           everyoneRoleId: EVERYONE,
+          roleNames: {},
+          userNames: { [UMA]: { name: 'Uma', username: 'uma' } },
           bindings: [
             { principalType: 'role', principalId: EVERYONE, level: 'read' },
             { principalType: 'role', principalId: 'f'.repeat(24), level: 'edit' },
@@ -416,8 +417,8 @@ describe('AdminAccessPage', () => {
       expect(levelTrigger(0)).toHaveTextContent(levelLabel('read'));
       expect(levelTrigger(2)).toHaveTextContent(levelLabel('none'));
       // A Role the list does not hold keeps its id rather than reading as another Role.
-      await waitFor(() => expect(whoTrigger(0)).toHaveTextContent(m['admin.access.role_unlisted']({ id: 'f'.repeat(24) })));
-      // A user entry is shown by name, looked up in the admin user list.
+      await waitFor(() => expect(whoTrigger(0)).toHaveTextContent(m['edit.page_access.role_unknown']({ id: 'f'.repeat(24) })));
+      // A user entry is shown by the name the default's read gave it.
       expect(await within(rows()[2]).findByText('Uma')).toBeInTheDocument();
       expect(rows()[2]).toHaveTextContent('@uma');
       expect(rows()[2]).not.toHaveTextContent(UMA);
@@ -432,6 +433,32 @@ describe('AdminAccessPage', () => {
       expect((putBody(0).bindings as unknown[])[0]).toEqual({ principalType: 'role', principalId: EVERYONE, level: 'read' });
     });
 
+    it('lists a Role another row already binds without letting it be chosen again', async () => {
+      api.rootGet.mockImplementation(() =>
+        respond(200, {
+          health: 'healthy',
+          policyId: 'p'.repeat(24),
+          headRevision: revision,
+          authorizationEpoch: 3,
+          everyoneRoleId: EVERYONE,
+          roleNames: { [EDITORS]: 'Editors' },
+          userNames: {},
+          bindings: [
+            { principalType: 'role', principalId: EVERYONE, level: 'read' },
+            { principalType: 'role', principalId: EDITORS, level: 'edit' },
+          ],
+        }),
+      );
+      renderPage();
+      await rootRows();
+      await waitFor(() => expect(whoTrigger(0)).toHaveTextContent('Editors'));
+      fireEvent.click(screen.getByRole('button', { name: m['admin.access.add_binding']() }));
+      act(() => whoTrigger(1).click());
+      expect(screen.getByRole('option', { name: 'Editors' })).toHaveAttribute('aria-disabled', 'true');
+      // everyone has its own row and is never offered here.
+      expect(screen.queryByRole('option', { name: m['edit.page_access.principal_everyone']() })).toBeNull();
+    });
+
     it('picks a user entry by searching the admin user list, and keeps an id it cannot name as an unknown user', async () => {
       api.rootGet.mockImplementation(() =>
         respond(200, {
@@ -440,6 +467,8 @@ describe('AdminAccessPage', () => {
           headRevision: revision,
           authorizationEpoch: 3,
           everyoneRoleId: EVERYONE,
+          roleNames: {},
+          userNames: { [UMA]: { name: 'Uma', username: 'uma' } },
           bindings: [
             { principalType: 'role', principalId: EVERYONE, level: 'read' },
             { principalType: 'user', principalId: UMA, level: 'edit' },
@@ -451,7 +480,7 @@ describe('AdminAccessPage', () => {
       await within((await rootRows())[1]).findByText('Uma');
       // An id the user list does not hold is still shown, by id, and the row can still be removed.
       expect(rows()[2]).toHaveTextContent(m['user_picker.unknown_user']({ id: 'c'.repeat(24) }));
-      expect(within(rows()[2]).getByRole('button', { name: m['common.delete']() })).toBeEnabled();
+      expect(within(rows()[2]).getByRole('button', { name: m['edit.page_access.remove_row']() })).toBeEnabled();
 
       // Choosing again searches the admin list; a user already listed is marked and cannot be picked twice.
       fireEvent.click(within(rows()[2]).getByRole('button', { name: m['user_picker.change']() }));
@@ -479,6 +508,8 @@ describe('AdminAccessPage', () => {
           headRevision: revision,
           authorizationEpoch: 3,
           everyoneRoleId: EVERYONE,
+          roleNames: {},
+          userNames: {},
           bindings: [
             { principalType: 'user', principalId: UMA, level: 'edit' },
             { principalType: 'role', principalId: EVERYONE, level: 'comment' },
@@ -489,9 +520,9 @@ describe('AdminAccessPage', () => {
       const [fixed, other] = await rootRows();
       expect(fixed).toHaveTextContent(principalTypeLabel('role'));
       expect(fixed).toHaveTextContent(m['edit.page_access.principal_everyone']());
-      expect(within(fixed).queryByRole('button', { name: m['common.delete']() })).toBeNull();
+      expect(within(fixed).queryByRole('button', { name: m['edit.page_access.remove_row']() })).toBeNull();
       expect(within(fixed).getAllByRole('combobox')).toHaveLength(1);
-      expect(within(other).getByRole('button', { name: m['common.delete']() })).toBeEnabled();
+      expect(within(other).getByRole('button', { name: m['edit.page_access.remove_row']() })).toBeEnabled();
       expect(typeTrigger(0)).toHaveTextContent(principalTypeLabel('user'));
 
       expect(levelTrigger(0)).toHaveTextContent(levelLabel('comment'));
@@ -518,6 +549,8 @@ describe('AdminAccessPage', () => {
           headRevision: revision,
           authorizationEpoch: 3,
           everyoneRoleId: EVERYONE,
+          roleNames: {},
+          userNames: {},
           bindings: [
             { principalType: 'role', principalId: EVERYONE, level: 'read' },
             { principalType: 'user', principalId: UMA, level: 'manage' },
@@ -526,7 +559,7 @@ describe('AdminAccessPage', () => {
       );
       renderPage();
       const [, other] = await rootRows();
-      fireEvent.click(within(other).getByRole('button', { name: m['common.delete']() }));
+      fireEvent.click(within(other).getByRole('button', { name: m['edit.page_access.remove_row']() }));
       expect(rows()).toHaveLength(1);
       api.rootPut.mockImplementationOnce(() =>
         respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', policyId: 'p'.repeat(24), policyRevision: '2'.repeat(24) }),
@@ -544,6 +577,8 @@ describe('AdminAccessPage', () => {
           headRevision: revision,
           authorizationEpoch: 3,
           everyoneRoleId: EVERYONE,
+          roleNames: {},
+          userNames: {},
           bindings: [{ principalType: 'user', principalId: UMA, level: 'manage' }],
         }),
       );
@@ -578,9 +613,9 @@ describe('AdminAccessPage', () => {
       fireEvent.click(screen.getByRole('button', { name: m['admin.access.add_binding']() }));
       const row = rows()[1];
       for (const control of within(row).getAllByRole('combobox')) expect(control).toHaveAttribute('data-size', 'default');
-      expect(within(row).getByRole('button', { name: m['common.delete']() })).toHaveAttribute('data-size', 'default');
+      expect(within(row).getByRole('button', { name: m['edit.page_access.remove_row']() })).toHaveClass('size-9');
       // The fixed everyone row keeps the same columns: its static cells match the controls' height.
-      for (const cell of within(fixed).getAllByTestId('root-policy-fixed-cell')) expect(cell).toHaveClass('h-9');
+      for (const cell of within(fixed).getAllByTestId('page-access-fixed-target')) expect(cell).toHaveClass('h-9');
       expect(within(fixed).getByRole('combobox')).toHaveAttribute('data-size', 'default');
       for (const name of [m['admin.access.add_binding'](), m['admin.access.save_root']()])
         expect(screen.getByRole('button', { name })).toHaveAttribute('data-size', 'default');
@@ -596,6 +631,8 @@ describe('AdminAccessPage', () => {
           authorizationEpoch: 3,
           bindings: null,
           everyoneRoleId: EVERYONE,
+          roleNames: {},
+          userNames: {},
         }),
       );
       api.appInfoGet.mockImplementation(() => Promise.resolve({ ok: true, status: 200, json: async () => ({ authorityMode: 'legacy' }) }));

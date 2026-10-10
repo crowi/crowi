@@ -13,7 +13,7 @@ import { ErrorAlert } from '@/components/ui/error-alert';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import { UserPicker, useKnownUsers } from '@/components/user-picker';
+import { type ResolvedUser, UserLine, UserPicker } from '@/components/user-picker';
 import { errorMessage } from '@/lib/error-message';
 import { levelLabel } from '@/lib/page-access-labels';
 import {
@@ -35,7 +35,7 @@ type Runner = ReturnType<typeof useAdminOperationRunner>;
 /**
  * /admin/roles
  *
- * Roles, their members, where each Role is used, and its external identity keys. Every change goes through
+ * Roles, their members, and where each Role is used. Every change goes through
  * the idempotent admin operations; the status panel says whether a change finished, is waiting for its
  * invalidation, is still running, or was refused. Authorization (admin only) is enforced by the surrounding
  * (admin) layout.
@@ -371,7 +371,6 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
   const members = useAdminRoleMembers(role.membership === 'implicit-all' ? null : role.id, { after, limit: 100 });
   const [picked, setPicked] = useState<PickerUser | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
-  const known = useKnownUsers(adminUserSource, []);
 
   if (role.membership === 'implicit-all') {
     return (
@@ -387,8 +386,10 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
 
   const memberIds = new Set(members.data?.items.map((member) => member.userId));
 
+  // The only chosen user is the one just picked, so the picker is told who that is from the pick itself.
+  const resolve = (id: string): ResolvedUser => (picked?._id === id ? { state: 'found', user: picked } : { state: 'unknown' });
+
   const pick = (user: PickerUser | null) => {
-    if (user) known.remember(user);
     setPicked(user);
     setAddError(null);
   };
@@ -411,10 +412,7 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
           {members.data.items.map((member) => (
             <li key={member.userId} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
               {member.user ? (
-                <span className="min-w-0">
-                  <span className="font-medium">{member.user.name || member.user.username}</span>{' '}
-                  <span className="text-muted-foreground">@{member.user.username}</span>
-                </span>
+                <UserLine user={member.user} />
               ) : (
                 <span className="min-w-0">
                   {m['admin.roles.member_user_deleted']()} <span className="text-muted-foreground font-mono text-xs">{member.userId}</span>
@@ -471,7 +469,7 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
           source={adminUserSource}
           value={picked?._id ?? ''}
           onChange={pick}
-          resolve={known.resolve}
+          resolve={resolve}
           takenIds={memberIds}
           label={m['user_picker.search_label']()}
         />
