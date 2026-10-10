@@ -731,7 +731,7 @@
   "edit.page_access.level_manage": "管理",
   "edit.page_access.state_inherited": "上位の設定を継承しています",
   "edit.page_access.state_explicit": "このページ専用の設定があります",
-  "edit.page_access.inherited_from_root": "継承元: サイト全体の既定",
+  "edit.page_access.inherited_from_root": "継承元: wiki 全体の既定の権限",
   "edit.page_access.inherited_from_page": "継承元: {path}",
   "edit.page_access.inherited_from_hidden": "継承元: 閲覧できないページ",
   "edit.page_access.create_own": "このページ専用の設定を作る",

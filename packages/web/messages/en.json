@@ -731,7 +731,7 @@
   "edit.page_access.level_manage": "Manage",
   "edit.page_access.state_inherited": "Inherits its settings from above",
   "edit.page_access.state_explicit": "Has settings of its own",
-  "edit.page_access.inherited_from_root": "Inherited from: the site-wide default",
+  "edit.page_access.inherited_from_root": "Inherited from: the wiki-wide default permissions",
   "edit.page_access.inherited_from_page": "Inherited from: {path}",
   "edit.page_access.inherited_from_hidden": "Inherited from: a page you cannot view",
   "edit.page_access.create_own": "Create settings for this page",
