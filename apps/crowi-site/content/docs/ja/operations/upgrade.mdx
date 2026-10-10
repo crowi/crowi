@@ -288,7 +288,7 @@ CLI の終了コードは、0 が修復済み (または実行できる preview)
    crowi-admin access backfill --dry-run --json
    ```
 
-7. `crowi-admin migrate apply --id authorization-backfill` を実行する。差分が残るときは失敗し、件数と最大 20 件の ID を表示します。
+7. `crowi-admin migrate apply --id authorization-backfill` を実行する。差分が残るときは失敗し、件数と最大 20 件の ID を表示します。トップページ `/` の公開範囲が公開以外だと `top-page-not-public:<ページの ID>` を表示して止まるので、先に `/` を公開に戻してから再実行してください。
 8. `crowi-admin migrate apply --id authorization-compare` を実行する。移行を照合し、検索を再構築し、もう一度照合してから `compare` に進みます。
 9. 同じビルドで全レプリカを起動し、自動再起動を戻す。
 
@@ -314,7 +314,7 @@ CLI の終了コードは、0 が修復済み (または実行できる preview)
 1. [バックアップ](./backup)を取る。このバックアップが、切り替えを中断したときの戻り先になります。
 2. 全 api レプリカ・ワーカーと自動再起動を止める。
 3. `crowi-admin access sweep --json` を、終了コードが 0 になるまで繰り返す。
-4. `crowi-admin migrate apply --id authorization-freeze` を実行する。読めない公開範囲、上限を超えるデータ、残っている作業、確認されていない管理者のいないページがあると、状態を変えずに失敗します。
+4. `crowi-admin migrate apply --id authorization-freeze` を実行する。読めない公開範囲、上限を超えるデータ、残っている作業、公開でないトップページ、確認されていない管理者のいないページがあると、状態を変えずに失敗します。
 5. `crowi-admin migrate apply --id authorization-prepare-cutover` を実行する。移行・照合・検索の再構築・再照合を行い、前後の照合が一致したときだけ切り替えの証跡を記録します。
 6. `crowi-admin migrate apply --id authorization-enable-model-authority` を実行する。
 7. 別の CLI プロセスで `crowi-admin migrate apply --id authorization-cutover` を実行する。証跡と照合をもう一度確かめてから `model` に進みます。

@@ -288,7 +288,7 @@ After the switch, being an administrator or the creator alone gives no access to
    crowi-admin access backfill --dry-run --json
    ```
 
-7. Run `crowi-admin migrate apply --id authorization-backfill`. It fails while differences remain, and shows their counts and up to 20 IDs.
+7. Run `crowi-admin migrate apply --id authorization-backfill`. It fails while differences remain, and shows their counts and up to 20 IDs. A top page `/` that is not public stops it with `top-page-not-public:<page ID>`; make `/` public first, then run it again.
 8. Run `crowi-admin migrate apply --id authorization-compare`. It reconciles the migration, rebuilds search and reconciles again before moving to `compare`.
 9. Start every replica with the same build, and restore automatic restarts.
 
@@ -314,7 +314,7 @@ Pages added or visibility changed after the comparison started, and search updat
 1. Take a [backup](./backup). This backup is what you restore if the switch is interrupted.
 2. Stop every api replica and worker, and automatic restarts.
 3. Repeat `crowi-admin access sweep --json` until the exit code is 0.
-4. Run `crowi-admin migrate apply --id authorization-freeze`. It fails without changing the state while visibility cannot be read, data is over a limit, work is left or a page without a manager has not been confirmed.
+4. Run `crowi-admin migrate apply --id authorization-freeze`. It fails without changing the state while visibility cannot be read, data is over a limit, work is left, the top page `/` is not public, or a page without a manager has not been confirmed.
 5. Run `crowi-admin migrate apply --id authorization-prepare-cutover`. It migrates, reconciles, rebuilds search and reconciles again, and records the cutover evidence only when both reconciliations agree.
 6. Run `crowi-admin migrate apply --id authorization-enable-model-authority`.
 7. In a separate CLI process, run `crowi-admin migrate apply --id authorization-cutover`. It checks the evidence and the reconciliation again before moving to `model`.
