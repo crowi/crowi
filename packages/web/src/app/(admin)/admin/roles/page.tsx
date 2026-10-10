@@ -1,19 +1,21 @@
 'use client';
 
-import type { Role } from '@crowi/api-contract';
+import { type Role, UserStatusEnum } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { useQueryClient } from '@tanstack/react-query';
-import { ChevronRight } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronRight, Search, Users, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { AdminOperationPanel } from '@/components/admin/admin-operation-status';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import { type ResolvedUser, UserLine, UserPicker } from '@/components/user-picker';
+import { UserAvatar } from '@/components/user-avatar';
+import { UserLine } from '@/components/user-picker';
 import { errorMessage } from '@/lib/error-message';
 import { levelLabel } from '@/lib/page-access-labels';
 import {
@@ -27,7 +29,8 @@ import {
   useAdminRoles,
   useAdminRoleUsage,
 } from '@/lib/use-admin-access';
-import { adminUserSource, type PickerUser } from '@/lib/user-picker-sources';
+import { fetchAdminUsers } from '@/lib/use-admin-users';
+import type { PickerUser } from '@/lib/user-picker-sources';
 import { cn } from '@/lib/utils';
 
 type Runner = ReturnType<typeof useAdminOperationRunner>;
@@ -341,7 +344,7 @@ function useMemberChangeFlow(runner: Runner, open: (role: Role) => void) {
   };
 }
 
-/** Why an add was refused, at the add form. Codes not specific to adding a member read as everywhere else. */
+/** Why an add was refused, in the add dialog. Codes not specific to adding a member read as everywhere else. */
 const memberAddErrorText = (code: string): string => {
   switch (code) {
     case 'VALIDATION_ERROR':
@@ -366,11 +369,19 @@ const memberAddErrorText = (code: string): string => {
   }
 };
 
+type RoleMemberRow = NonNullable<ReturnType<typeof useAdminRoleMembers>['data']>['items'][number];
+
+const matchesText = (query: string, ...fields: (string | null | undefined)[]): boolean => {
+  const needle = query.trim().toLowerCase();
+  return needle.length === 0 || fields.some((field) => field?.toLowerCase().includes(needle));
+};
+
 function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; flow: MemberChangeFlow }) {
+  const filterId = useId();
   const [after, setAfter] = useState<string | undefined>(undefined);
   const members = useAdminRoleMembers(role.membership === 'implicit-all' ? null : role.id, { after, limit: 100 });
-  const [picked, setPicked] = useState<PickerUser | null>(null);
-  const [addError, setAddError] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+  const [adding, setAdding] = useState(false);
 
   if (role.membership === 'implicit-all') {
     return (
@@ -383,45 +394,59 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
 
   const confirmation = flow.confirmation?.roleId === role.id ? flow.confirmation : null;
   const userCheck = flow.userCheck?.roleId === role.id ? flow.userCheck : null;
-
-  const memberIds = new Set(members.data?.items.map((member) => member.userId));
-
-  // The only chosen user is the one just picked, so the picker is told who that is from the pick itself.
-  const resolve = (id: string): ResolvedUser => (picked?._id === id ? { state: 'found', user: picked } : { state: 'unknown' });
-
-  const pick = (user: PickerUser | null) => {
-    setPicked(user);
-    setAddError(null);
-  };
-
-  const add = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!picked) return;
-    setAddError(null);
-    const outcome = await flow.add(role, picked._id);
-    if (outcome.kind === 'succeeded') setPicked(null);
-    if (outcome.kind === 'failed') setAddError(memberAddErrorText(outcome.code));
-  };
+  const items = members.data?.items ?? [];
+  const shown = items.filter((member) => (member.user ? matchesText(filter, member.user.name, member.user.username) : matchesText(filter, member.userId)));
+  const memberIds = new Set(items.map((member) => member.userId));
 
   return (
     <section className="space-y-3">
       <h2 className="text-lg font-semibold">{m['admin.roles.members_heading']()}</h2>
+      <div className="flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 h-4 w-4 -translate-y-1/2" aria-hidden="true" />
+          <Input
+            id={filterId}
+            type="text"
+            className="pr-8 pl-8"
+            aria-label={m['admin.roles.member_filter_label']()}
+            placeholder={m['admin.roles.member_filter_placeholder']()}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {filter.length > 0 && (
+            <button
+              type="button"
+              className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2 -translate-y-1/2 rounded-full p-0.5"
+              aria-label={m['admin.roles.member_filter_clear']()}
+              onClick={() => setFilter('')}
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        <Button type="button" onClick={() => setAdding(true)}>
+          {m['admin.roles.add_member']()}
+        </Button>
+      </div>
+
       {members.isLoading && <LoadingSpinner />}
-      {members.data && (
+      {members.error && <ErrorAlert message={members.error instanceof Error ? members.error.message : m['admin.roles.failed_to_load']()} />}
+      {members.data && items.length === 0 && filter.trim().length === 0 && (
+        <p className="text-muted-foreground rounded-md border px-3 py-6 text-center text-sm">{m['admin.roles.members_empty']()}</p>
+      )}
+      {members.data && shown.length === 0 && filter.trim().length > 0 && (
+        <div className="flex flex-col items-center gap-2 rounded-md border px-3 py-8 text-center text-sm" data-testid="members-no-match">
+          <Users className="text-muted-foreground h-8 w-8" aria-hidden="true" />
+          <p>{m['admin.roles.members_no_match']()}</p>
+          <Button type="button" variant="link" className="h-auto p-0" onClick={() => setAdding(true)}>
+            {m['admin.roles.members_no_match_add']()}
+          </Button>
+        </div>
+      )}
+      {shown.length > 0 && (
         <ul className="divide-y rounded-md border" aria-label={m['admin.roles.members_heading']()}>
-          {members.data.items.map((member) => (
-            <li key={member.userId} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
-              {member.user ? (
-                <UserLine user={member.user} />
-              ) : (
-                <span className="min-w-0">
-                  {m['admin.roles.member_user_deleted']()} <span className="text-muted-foreground font-mono text-xs">{member.userId}</span>
-                </span>
-              )}
-              <Button type="button" size="sm" variant="outline" disabled={runner.isPending} onClick={() => void flow.remove(role, member.userId)}>
-                {m['admin.roles.remove_member']()}
-              </Button>
-            </li>
+          {shown.map((member) => (
+            <MemberRow key={member.userId} member={member} disabled={runner.isPending} onRemove={() => void flow.remove(role, member.userId)} />
           ))}
         </ul>
       )}
@@ -456,35 +481,290 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
 
       {userCheck && (
         <p className="text-sm" data-testid="user-recheck">
-          {userCheck.result.kind === 'found'
-            ? m['admin.roles.user_recheck_found']({ userId: userCheck.userId, status: String(userCheck.result.status ?? '') })
-            : userCheck.result.kind === 'missing'
-              ? m['admin.roles.user_recheck_missing']({ userId: userCheck.userId })
-              : m['admin.roles.user_recheck_failed']({ userId: userCheck.userId })}
+          {userCheckText(userCheck.userId, userCheck.result)}
         </p>
       )}
 
-      <form onSubmit={add} className="space-y-2">
-        <UserPicker
-          source={adminUserSource}
-          value={picked?._id ?? ''}
-          onChange={pick}
-          resolve={resolve}
-          takenIds={memberIds}
-          label={m['user_picker.search_label']()}
-        />
-        {addError && (
-          <p className="text-destructive text-sm" role="alert" data-testid="member-add-error">
-            {addError}
-          </p>
-        )}
-        <Button type="submit" disabled={runner.isPending || picked === null}>
-          {m['admin.roles.add_member']()}
-        </Button>
-      </form>
+      <AddMembersDialog open={adding} onOpenChange={setAdding} role={role} memberIds={memberIds} flow={flow} />
     </section>
   );
 }
+
+const userCheckText = (userId: string, result: UserCheckResult): string =>
+  result.kind === 'found'
+    ? m['admin.roles.user_recheck_found']({ userId, status: String(result.status ?? '') })
+    : result.kind === 'missing'
+      ? m['admin.roles.user_recheck_missing']({ userId })
+      : m['admin.roles.user_recheck_failed']({ userId });
+
+function MemberRow({ member, disabled, onRemove }: { member: RoleMemberRow; disabled: boolean; onRemove: () => void }) {
+  const label = member.user ? member.user.name || member.user.username : member.userId;
+  return (
+    <li className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+      {member.user ? (
+        <UserLine user={member.user} />
+      ) : (
+        <span className="min-w-0">
+          {m['admin.roles.member_user_deleted']()} <span className="text-muted-foreground font-mono text-xs">{member.userId}</span>
+        </span>
+      )}
+      <Button
+        type="button"
+        size="icon"
+        variant="outline"
+        className="h-8 w-8 shrink-0 rounded-full"
+        aria-label={m['admin.roles.remove_member_named']({ name: label })}
+        disabled={disabled}
+        onClick={onRemove}
+      >
+        <X className="h-4 w-4" aria-hidden="true" />
+      </Button>
+    </li>
+  );
+}
+
+/** At most this many users are added in one go. */
+const MAX_SELECTION = 30;
+/** Up to this many active users are listed as soon as the dialog opens; a larger wiki is searched instead. */
+const LIST_ALL_LIMIT = 200;
+const CANDIDATE_PAGE_SIZE = 100;
+const SEARCH_DEBOUNCE_MS = 300;
+
+type Candidates = { mode: 'all'; users: PickerUser[] } | { mode: 'search' };
+
+/** Every active user when there are few enough of them; otherwise only that the wiki is to be searched. */
+async function loadAllCandidates(): Promise<Candidates> {
+  const users: PickerUser[] = [];
+  let page: number | null = 1;
+  while (page !== null) {
+    const body = await fetchAdminUsers({ status: UserStatusEnum.ACTIVE, page, limit: CANDIDATE_PAGE_SIZE });
+    if (body.pager.total > LIST_ALL_LIMIT) return { mode: 'search' };
+    users.push(...body.users);
+    page = body.pager.next;
+  }
+  return { mode: 'all', users };
+}
+
+function AddMembersDialog({
+  open,
+  onOpenChange,
+  role,
+  memberIds,
+  flow,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  role: Role;
+  memberIds: ReadonlySet<string>;
+  flow: MemberChangeFlow;
+}) {
+  const [submitting, setSubmitting] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{m['admin.roles.add_member']()}</DialogTitle>
+          <DialogDescription>{m['admin.roles.add_dialog_lead']({ max: MAX_SELECTION, name: role.displayName })}</DialogDescription>
+        </DialogHeader>
+        {open && (
+          <AddMembersForm
+            role={role}
+            memberIds={memberIds}
+            flow={flow}
+            submitting={submitting}
+            setSubmitting={setSubmitting}
+            onDone={() => onOpenChange(false)}
+            onCancel={() => onOpenChange(false)}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AddMembersForm({
+  role,
+  memberIds,
+  flow,
+  submitting,
+  setSubmitting,
+  onDone,
+  onCancel,
+}: {
+  role: Role;
+  memberIds: ReadonlySet<string>;
+  flow: MemberChangeFlow;
+  submitting: boolean;
+  setSubmitting: (value: boolean) => void;
+  onDone: () => void;
+  onCancel: () => void;
+}) {
+  const searchId = useId();
+  const listHeadingId = useId();
+  const [text, setText] = useState('');
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<ReadonlyMap<string, PickerUser>>(() => new Map());
+  const [failures, setFailures] = useState<ReadonlyMap<string, string>>(() => new Map());
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(text.trim()), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [text]);
+
+  const all = useQuery({
+    queryKey: ['admin', 'role-member-candidates', 'all'],
+    queryFn: loadAllCandidates,
+    staleTime: 30 * 1000,
+    refetchOnWindowFocus: false,
+  });
+  const searchMode = all.data?.mode === 'search';
+  const searched = useQuery({
+    queryKey: ['admin', 'role-member-candidates', 'search', query],
+    queryFn: async () => (await fetchAdminUsers({ q: query, status: UserStatusEnum.ACTIVE, limit: CANDIDATE_PAGE_SIZE })).users as PickerUser[],
+    enabled: searchMode && query.length > 0,
+    staleTime: 30 * 1000,
+    refetchOnWindowFocus: false,
+  });
+
+  const source: PickerUser[] | undefined =
+    all.data?.mode === 'all' ? all.data.users.filter((user) => matchesText(text, user.name, user.username, user.email)) : searched.data;
+  const candidates = (searchMode && query.length === 0 ? [] : (source ?? [])).filter((user) => !memberIds.has(user._id));
+  const full = selected.size >= MAX_SELECTION;
+  const userCheck = flow.userCheck?.roleId === role.id ? flow.userCheck : null;
+
+  const toggle = (user: PickerUser) => {
+    setSelected((current) => {
+      const next = new Map(current);
+      if (next.has(user._id)) next.delete(user._id);
+      else if (next.size < MAX_SELECTION) next.set(user._id, user);
+      return next;
+    });
+  };
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (selected.size === 0 || submitting) return;
+    setSubmitting(true);
+    const failed = new Map<string, string>();
+    try {
+      // One add per user, in order: there is no bulk add, and each add carries its own idempotency key and follow-up.
+      for (const user of selected.values()) {
+        const outcome = await flow.add(role, user._id);
+        if (outcome.kind === 'failed') failed.set(user._id, memberAddErrorText(outcome.code));
+      }
+    } finally {
+      setSubmitting(false);
+    }
+    // A 202 or a lost answer is not a refusal: the status panel holds it for a status check, so it leaves the selection.
+    setSelected((current) => new Map([...current].filter(([id]) => failed.has(id))));
+    setFailures(failed);
+    if (failed.size === 0) onDone();
+  };
+
+  const chips = [...selected.values()];
+
+  return (
+    <form onSubmit={submit} className="min-w-0 space-y-3">
+      <div className="border-input focus-within:border-ring focus-within:ring-ring/50 flex min-h-9 flex-wrap items-center gap-1.5 rounded-md border px-2 py-1.5 focus-within:ring-[3px]">
+        <Search className="text-muted-foreground h-4 w-4 shrink-0" aria-hidden="true" />
+        {chips.map((user) => (
+          <span key={user._id} className="bg-secondary flex items-center gap-1 rounded-full py-0.5 pr-1 pl-0.5 text-xs" data-testid="selected-chip">
+            <UserAvatar user={{ name: user.name, username: user.username, image: user.image ?? null }} size="xs" />
+            <span className="max-w-32 truncate font-medium">{user.name || user.username}</span>
+            <button
+              type="button"
+              className="text-muted-foreground hover:text-foreground rounded-full p-0.5"
+              aria-label={m['admin.roles.add_dialog_unselect']({ name: user.name || user.username })}
+              onClick={() => toggle(user)}
+            >
+              <X className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </span>
+        ))}
+        <input
+          id={searchId}
+          type="text"
+          autoComplete="off"
+          className="placeholder:text-muted-foreground min-w-32 flex-1 bg-transparent py-0.5 text-sm outline-none"
+          aria-label={m['admin.roles.add_dialog_search_label']()}
+          placeholder={m['admin.roles.add_dialog_search_placeholder']()}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            // Enter in the search field never sends the add.
+            if (e.key === 'Enter') e.preventDefault();
+          }}
+        />
+      </div>
+
+      {failures.size > 0 && (
+        <div className="text-destructive space-y-1 text-sm" role="alert" data-testid="member-add-error">
+          <p>{m['admin.roles.add_dialog_failed_lead']({ count: failures.size })}</p>
+          <ul className="list-disc pl-5">
+            {[...failures].map(([id, reason]) => (
+              <li key={id}>
+                <span className="font-medium">{nameOf(selected.get(id), id)}</span>: {reason}
+                {userCheck?.userId === id && <span className="text-muted-foreground block">{userCheckText(id, userCheck.result)}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="space-y-1">
+        <h3 id={listHeadingId} className="text-muted-foreground text-xs font-semibold">
+          {m['admin.roles.add_dialog_candidates']()}
+        </h3>
+        <div className="max-h-72 overflow-y-auto rounded-md border">
+          {(all.isPending || (searchMode && query.length > 0 && searched.isPending)) && <LoadingSpinner size="sm" />}
+          {(all.isError || searched.isError) && <ErrorAlert message={m['admin.roles.add_dialog_load_failed']()} />}
+          {searchMode && query.length === 0 && (
+            <p className="text-muted-foreground px-3 py-6 text-center text-sm">{m['admin.roles.add_dialog_search_prompt']()}</p>
+          )}
+          {source !== undefined && !(searchMode && query.length === 0) && candidates.length === 0 && (
+            <p className="text-muted-foreground px-3 py-6 text-center text-sm">{m['admin.roles.add_dialog_no_users']()}</p>
+          )}
+          {candidates.length > 0 && (
+            <ul aria-labelledby={listHeadingId} className="divide-y">
+              {candidates.map((user) => {
+                const checked = selected.has(user._id);
+                const disabled = submitting || (full && !checked);
+                return (
+                  <li key={user._id}>
+                    <label
+                      className={cn(
+                        'flex cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-accent',
+                        disabled && 'cursor-not-allowed opacity-60 hover:bg-transparent',
+                      )}
+                    >
+                      <input type="checkbox" className="accent-primary h-4 w-4 shrink-0" checked={checked} disabled={disabled} onChange={() => toggle(user)} />
+                      <UserLine user={user} />
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+        {full && (
+          <p className="text-muted-foreground text-xs" data-testid="selection-limit">
+            {m['admin.roles.add_dialog_limit_reached']({ max: MAX_SELECTION })}
+          </p>
+        )}
+      </div>
+
+      <DialogFooter>
+        <Button type="button" variant="outline" disabled={submitting} onClick={onCancel}>
+          {m['common.cancel']()}
+        </Button>
+        <Button type="submit" disabled={submitting || selected.size === 0}>
+          {m['admin.roles.add_dialog_submit']()}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+const nameOf = (user: PickerUser | undefined, id: string): string => (user ? user.name || user.username : id);
 
 function UsageSection({ role }: { role: Role }) {
   const [after, setAfter] = useState<string | undefined>(undefined);

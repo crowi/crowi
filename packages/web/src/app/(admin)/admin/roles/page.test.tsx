@@ -16,14 +16,14 @@ const api = vi.hoisted(() => ({
   memberDelete: vi.fn(),
   usageGet: vi.fn(),
   usersGet: vi.fn(),
-  userSearch: vi.fn(),
+  candidatesGet: vi.fn(),
 }));
 
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
     admin: {
-      // A text search is the member picker; an unfiltered read is the user check after a refusal.
-      users: { $get: (args: { query: { q?: string } }) => (args.query.q !== undefined ? api.userSearch(args) : api.usersGet(args)) },
+      // A read of active users is the add dialog; an unfiltered read is the user check after a refusal.
+      users: { $get: (args: { query: { status?: string } }) => (args.query.status !== undefined ? api.candidatesGet(args) : api.usersGet(args)) },
       roles: {
         $get: api.rolesGet,
         $post: api.rolePost,
@@ -48,6 +48,7 @@ const EVERYONE = 'eeeeeeeeeeeeeeeeeeeeeeee';
 const USER = 'cccccccccccccccccccccccc';
 const GONE_USER = 'dddddddddddddddddddddddd';
 const NEW_USER = '999999999999999999999999';
+const THIRD_USER = '888888888888888888888888';
 const listedUser = (id: string, name: string, username: string) => ({
   _id: id,
   name,
@@ -85,15 +86,22 @@ const renderPage = () => {
 /** A Role row of the list: the whole row is the button, named by the Role first. */
 const roleRow = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 const findRoleRow = (name: string) => screen.findByRole('button', { name: new RegExp(`^${name}`) });
-const searchField = () => screen.getByLabelText(m['user_picker.search_label']());
+const removeButton = (name: string) => screen.getByRole('button', { name: m['admin.roles.remove_member_named']({ name }) });
+const candidatePage = (users: unknown[], total: number, next: number | null = null) => respond(200, { users, pager: { total, next } });
 
-/** Search for a user by text and pick them from the results. */
-const chooseUser = async (text = 'bob', email = 'bob@example.com') => {
-  fireEvent.change(await screen.findByLabelText(m['user_picker.search_label']()), { target: { value: text } });
-  const results = await screen.findByRole('listbox', { name: m['user_picker.results']() });
-  fireEvent.click(within(results).getByRole('option', { name: new RegExp(email.replace('.', '\\.')) }));
-  await screen.findByTestId('user-picker-chosen');
+/** Open the add dialog from the member section. */
+const openAddDialog = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: m['admin.roles.add_member']() }));
+  return screen.findByRole('dialog');
 };
+/** Open the add dialog, tick the named users, and send the add. */
+const addViaDialog = async (...names: string[]) => {
+  const dialog = await openAddDialog();
+  for (const name of names) fireEvent.click(await within(dialog).findByRole('checkbox', { name: new RegExp(name) }));
+  fireEvent.click(within(dialog).getByRole('button', { name: m['admin.roles.add_dialog_submit']() }));
+  return dialog;
+};
+const submitDialog = () => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: m['admin.roles.add_dialog_submit']() }));
 
 const keyOf = (call: unknown[]) => (call[0] as { header: { 'idempotency-key': string } }).header['idempotency-key'];
 const status = () => screen.getByTestId('admin-operation-status');
@@ -138,9 +146,7 @@ beforeEach(() => {
       members: true,
     }),
   );
-  api.userSearch.mockImplementation(() =>
-    respond(200, { users: [listedUser(USER, 'Alice', 'alice'), listedUser(NEW_USER, 'Bob', 'bob')], pager: { next: null } }),
-  );
+  api.candidatesGet.mockImplementation(() => candidatePage([listedUser(USER, 'Alice', 'alice'), listedUser(NEW_USER, 'Bob', 'bob')], 2));
 });
 
 afterEach(() => {
@@ -175,10 +181,9 @@ describe('AdminRolesPage', () => {
     api.usersGet
       .mockImplementationOnce(() => respond(200, { users: [{ _id: 'x'.repeat(24), status: 2 }], pager: { next: 2 } }))
       .mockImplementationOnce(() => respond(200, { users: [{ _id: NEW_USER, status: 5 }], pager: { next: null } }));
-    await chooseUser();
     const membersBefore = api.membersGet.mock.calls.length;
     const usageBefore = api.usageGet.mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.add_member']() }));
+    await addViaDialog('Bob');
     expect(await screen.findByTestId('user-recheck')).toHaveTextContent(m['admin.roles.user_recheck_found']({ userId: NEW_USER, status: '5' }));
     expect(api.memberPost.mock.calls[0][0]).toMatchObject({ param: { id: EDITORS }, json: { userId: NEW_USER } });
     expect(api.usersGet.mock.calls.map((call) => (call[0] as { query: { page: string; limit: string } }).query)).toEqual([
@@ -192,12 +197,14 @@ describe('AdminRolesPage', () => {
     // Not in any page of the list: said so, without a search by text.
     api.memberPost.mockImplementationOnce(() => respond(409, { error: { code: 'ACTOR_GENERATION_STALE', message: 'stale' } }));
     api.usersGet.mockImplementationOnce(() => respond(200, { users: [], pager: { next: null } }));
-    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.add_member']() }));
+    // A refused user stays selected in the open dialog, so the add is sent again from there.
+    submitDialog();
     await waitFor(() => expect(screen.getByTestId('user-recheck')).toHaveTextContent(m['admin.roles.user_recheck_missing']({ userId: NEW_USER })));
 
     // A 202 is shown as applied-but-waiting, and the status check resends the very same key.
     api.memberPost.mockImplementation(() => respond(202, { operationId: 'o'.repeat(24), outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' }));
-    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.add_member']() }));
+    submitDialog();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_pending']({ operationId: 'o'.repeat(24) })));
     const pendingKey = keyOf(api.memberPost.mock.calls[api.memberPost.mock.calls.length - 1]);
     fireEvent.click(screen.getByRole('button', { name: m['admin.authorization.recheck']() }));
@@ -250,11 +257,11 @@ describe('AdminRolesPage', () => {
   it('E-1 の202・500・通信例外の要求はそれぞれ送信前から key を保持し、別要求の終端結果で置換・破棄されず、各自の状態確認が同じ key を再送する', async () => {
     renderPage();
     fireEvent.click(await findRoleRow('Editors'));
-    await chooseUser();
 
     // A 202 for one add, then a different request refused outright: the refusal is shown, the pending add stays held.
     api.memberPost.mockImplementationOnce(() => respond(202, { operationId: 'o'.repeat(24), outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' }));
-    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.add_member']() }));
+    await addViaDialog('Bob');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_pending']({ operationId: 'o'.repeat(24) })));
     const pendingKey = keyOf(api.memberPost.mock.calls[0]);
 
@@ -270,14 +277,17 @@ describe('AdminRolesPage', () => {
     // A 500 is no stored refusal: it says nothing about the user, so the user list is not walked.
     api.memberPost.mockImplementationOnce(() => respond(500, { error: { code: 'INTERNAL_ERROR', message: 'boom' } }));
     api.usersGet.mockImplementation(() => respond(200, { users: [], pager: { next: null } }));
-    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.add_member']() }));
+    await addViaDialog('Bob');
     await waitFor(() => expect(api.memberPost).toHaveBeenCalledTimes(2));
     const serverErrorKey = keyOf(api.memberPost.mock.calls[1]);
     await waitFor(() => expect(screen.getAllByTestId('admin-held-operation').length).toBeGreaterThan(0));
     expect(api.usersGet).not.toHaveBeenCalled();
     expect(screen.queryByTestId('user-recheck')).not.toBeInTheDocument();
+    // The 500 is a refusal the dialog shows; the user stays selected and is sent again, and the lost answer closes the dialog.
+    expect(await screen.findByTestId('member-add-error')).toBeInTheDocument();
     api.memberPost.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
-    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.add_member']() }));
+    submitDialog();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_unknown']()));
     const lostKey = keyOf(api.memberPost.mock.calls[2]);
     expect(new Set([pendingKey, serverErrorKey, lostKey]).size).toBe(3);
@@ -313,10 +323,10 @@ describe('AdminRolesPage', () => {
     // The removal of a member without a User: a replayed refusal, the lookup cannot find the User, and the removal is still offered.
     api.memberDelete.mockImplementationOnce(() => respond(409, { error: { code: 'ACTOR_GENERATION_STALE', message: 'stale' } }));
     api.usersGet.mockImplementation(() => respond(200, { users: [], pager: { next: null } }));
-    fireEvent.click(within(goneRow).getByRole('button', { name: m['admin.roles.remove_member']() }));
+    fireEvent.click(within(goneRow).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: GONE_USER }) }));
     await waitFor(() => expect(screen.getByTestId('user-recheck')).toHaveTextContent(m['admin.roles.user_recheck_missing']({ userId: GONE_USER })));
     expect(api.memberDelete.mock.calls[0][0]).toMatchObject({ param: { id: EDITORS, userId: GONE_USER } });
-    const button = within(goneRow).getByRole('button', { name: m['admin.roles.remove_member']() });
+    const button = within(goneRow).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: GONE_USER }) });
     expect(button).not.toBeDisabled();
 
     // Removing it again, under a new key, goes through.
@@ -333,7 +343,7 @@ describe('AdminRolesPage', () => {
 
     // The first removal gets no answer: its key is held for a status check.
     api.memberDelete.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
-    fireEvent.click(within(within(list).getByText(/Alice/).closest('li') as HTMLElement).getByRole('button', { name: m['admin.roles.remove_member']() }));
+    fireEvent.click(within(list).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice' }) }));
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_unknown']()));
     const heldKey = keyOf(api.memberDelete.mock.calls[0]);
 
@@ -387,7 +397,7 @@ describe('AdminRolesPage', () => {
     fireEvent.click(await findRoleRow('Editors'));
     const list = await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
     api.memberDelete.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
-    fireEvent.click(within(within(list).getByText(/Alice/).closest('li') as HTMLElement).getByRole('button', { name: m['admin.roles.remove_member']() }));
+    fireEvent.click(within(list).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice' }) }));
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_unknown']()));
     const heldKey = keyOf(api.memberDelete.mock.calls[0]);
 
@@ -450,7 +460,7 @@ describe('AdminRolesPage', () => {
     fireEvent.click(await findRoleRow('Editors'));
     const list = await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
     api.memberDelete.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
-    fireEvent.click(within(within(list).getByText(/Alice/).closest('li') as HTMLElement).getByRole('button', { name: m['admin.roles.remove_member']() }));
+    fireEvent.click(within(list).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice' }) }));
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_unknown']()));
 
     api.roleDelete.mockImplementationOnce(() => respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', roleIds: [EDITORS], generation: 4 }));
@@ -460,7 +470,7 @@ describe('AdminRolesPage', () => {
     // The held removal belonged to the deleted Role: no status check is left that could bring the Role back.
     expect(screen.queryByRole('button', { name: m['admin.authorization.recheck']() })).not.toBeInTheDocument();
     expect(screen.queryByTestId('admin-held-operation')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(m['user_picker.search_label']())).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(m['admin.roles.member_filter_label']())).not.toBeInTheDocument();
   });
 
   it('所属の追加・削除の初回応答を待つ間に別頁の Role に切り替えても、応答が来た要求の Role を開いて確認ダイアログや User 再確認を表示する', async () => {
@@ -478,7 +488,7 @@ describe('AdminRolesPage', () => {
 
     let answerRemoval: (value: unknown) => void = () => {};
     api.memberDelete.mockImplementationOnce(() => new Promise((resolve) => (answerRemoval = resolve)));
-    fireEvent.click(within(within(list).getByText(/Alice/).closest('li') as HTMLElement).getByRole('button', { name: m['admin.roles.remove_member']() }));
+    fireEvent.click(within(list).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice' }) }));
     await waitFor(() => expect(api.memberDelete).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole('button', { name: m['admin.roles.next_page']() }));
     fireEvent.click(await findRoleRow('everyone'));
@@ -498,27 +508,26 @@ describe('AdminRolesPage', () => {
     expect(dialog).toHaveTextContent('2'.repeat(24));
     fireEvent.click(within(dialog).getByRole('button', { name: m['common.cancel']() }));
 
-    // The same for an add whose refusal leads to the user check.
-    let answerAdd: (value: unknown) => void = () => {};
-    api.memberPost.mockImplementationOnce(() => new Promise((resolve) => (answerAdd = resolve)));
-    api.usersGet.mockImplementationOnce(() => respond(200, { users: [], pager: { next: null } }));
-    await chooseUser();
-    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.add_member']() }));
-    await waitFor(() => expect(api.memberPost).toHaveBeenCalledTimes(1));
+    // The same for an add whose answer was lost: the dialog closes, another Role is opened, and the status check's
+    // refusal leads to the user check on the add's Role.
+    api.memberPost.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
+    await addViaDialog('Bob');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     fireEvent.click(roleRow('everyone'));
-    await waitFor(() => expect(screen.queryByTestId('user-picker-chosen')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: m['admin.roles.add_member']() })).not.toBeInTheDocument());
 
-    answerAdd({ status: 409, json: async () => ({ error: { code: 'NOT_FOUND', message: 'Not found' } }) });
+    api.memberPost.mockImplementationOnce(() => respond(409, { error: { code: 'NOT_FOUND', message: 'Not found' } }));
+    api.usersGet.mockImplementationOnce(() => respond(200, { users: [], pager: { next: null } }));
+    fireEvent.click(within(status()).getByRole('button', { name: m['admin.authorization.recheck']() }));
     expect(await screen.findByTestId('user-recheck')).toHaveTextContent(m['admin.roles.user_recheck_missing']({ userId: NEW_USER }));
   });
 
   it('E-1 の User 再確認で GET /admin/users が失敗しても例外を漏らさず、確認できなかったことを表示する', async () => {
     renderPage();
     fireEvent.click(await findRoleRow('Editors'));
-    await chooseUser();
     api.memberPost.mockImplementationOnce(() => respond(409, { error: { code: 'NOT_FOUND', message: 'Not found' } }));
     api.usersGet.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
-    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.add_member']() }));
+    await addViaDialog('Bob');
     expect(await screen.findByTestId('user-recheck')).toHaveTextContent(m['admin.roles.user_recheck_failed']({ userId: NEW_USER }));
 
     // A later page failing to load is the same: shown, not thrown.
@@ -526,7 +535,7 @@ describe('AdminRolesPage', () => {
     api.usersGet
       .mockImplementationOnce(() => respond(200, { users: [], pager: { next: 2 } }))
       .mockImplementationOnce(() => respond(500, { error: { code: 'INTERNAL_ERROR', message: 'boom' } }));
-    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.add_member']() }));
+    submitDialog();
     await waitFor(() => expect(api.usersGet).toHaveBeenCalledTimes(3));
     expect(screen.getByTestId('user-recheck')).toHaveTextContent(m['admin.roles.user_recheck_failed']({ userId: NEW_USER }));
   });
@@ -557,50 +566,176 @@ describe('AdminRolesPage', () => {
     const alice = within(list).getByText('Alice').closest('li') as HTMLElement;
     expect(alice).toHaveTextContent('@alice');
     expect(alice).not.toHaveTextContent(USER);
+    expect(within(alice).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice' }) })).toBeInTheDocument();
     const gone = within(list).getByText(m['admin.roles.member_user_deleted']()).closest('li') as HTMLElement;
     expect(gone).toHaveTextContent(GONE_USER);
   });
 
-  it('メンバー追加はユーザーを検索して選ぶ。入力を待ってから検索し、結果・該当なし・失敗を示し、既存メンバーは選べない', async () => {
+  it('メンバー一覧は名前とユーザー名で絞り込め、該当なしでは追加ダイアログへのリンクを出し、メンバーがいなければ空の表示にする', async () => {
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    const list = await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
+    const filter = screen.getByLabelText(m['admin.roles.member_filter_label']());
+
+    // Case-insensitive, on the username as well as the name.
+    fireEvent.change(filter, { target: { value: 'ALI' } });
+    expect(within(list).getByText('Alice')).toBeInTheDocument();
+    expect(within(list).queryByText(m['admin.roles.member_user_deleted']())).not.toBeInTheDocument();
+    fireEvent.change(filter, { target: { value: '@nobody' } });
+    expect(screen.getByTestId('members-no-match')).toHaveTextContent(m['admin.roles.members_no_match']());
+    expect(screen.queryByRole('list', { name: m['admin.roles.members_heading']() })).not.toBeInTheDocument();
+
+    // The clear button empties the field and brings every member back.
+    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.member_filter_clear']() }));
+    expect(filter).toHaveValue('');
+    expect(screen.getByRole('list', { name: m['admin.roles.members_heading']() })).toHaveTextContent(GONE_USER);
+
+    // The link of the no-match state opens the add dialog.
+    fireEvent.change(filter, { target: { value: 'zzz' } });
+    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.members_no_match_add']() }));
+    expect(await screen.findByRole('dialog')).toHaveTextContent(m['admin.roles.add_dialog_lead']({ max: 30, name: 'Editors' }));
+  });
+
+  it('メンバーのいないロールは空の表示にする', async () => {
+    api.membersGet.mockImplementation(() => respond(200, { items: [], next: null }));
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    expect(await screen.findByText(m['admin.roles.members_empty']())).toBeInTheDocument();
+    expect(screen.queryByTestId('members-no-match')).not.toBeInTheDocument();
+  });
+
+  it('各メンバーの丸い × ボタンはそのメンバーを外す', async () => {
     renderPage();
     fireEvent.click(await findRoleRow('Editors'));
     await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
-    // Nothing chosen yet: the add button waits for a pick, and an empty field searches nothing.
-    expect(screen.getByRole('button', { name: m['admin.roles.add_member']() })).toBeDisabled();
-    expect(api.userSearch).not.toHaveBeenCalled();
-
-    // Typing is debounced: one search for the settled text, sent as the admin list's `q`.
-    fireEvent.change(searchField(), { target: { value: 'b' } });
-    fireEvent.change(searchField(), { target: { value: 'bo' } });
-    fireEvent.change(searchField(), { target: { value: 'bob' } });
-    const results = await screen.findByRole('listbox', { name: m['user_picker.results']() });
-    expect(api.userSearch).toHaveBeenCalledTimes(1);
-    expect(api.userSearch.mock.calls[0][0]).toMatchObject({ query: { q: 'bob' } });
-    // Each result names the user, the username and the email; a member already in the Role cannot be picked again.
-    const bob = within(results).getByRole('option', { name: /Bob/ });
-    expect(bob).toHaveTextContent('@bob');
-    expect(bob).toHaveTextContent('bob@example.com');
-    const alice = within(results).getByRole('option', { name: /Alice/ });
-    expect(alice).toHaveAttribute('aria-disabled', 'true');
-    expect(alice).toHaveTextContent(m['user_picker.taken']());
-
-    // Picking sends that user's id through the usual add.
-    fireEvent.click(bob);
-    expect(await screen.findByTestId('user-picker-chosen')).toHaveTextContent('Bob');
-    api.memberPost.mockImplementationOnce(() => respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', roleIds: [EDITORS], generation: 2 }));
-    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.add_member']() }));
+    api.memberDelete.mockImplementationOnce(() => respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', roleIds: [], generation: 3 }));
+    fireEvent.click(removeButton('Alice'));
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_succeeded']()));
-    expect(api.memberPost.mock.calls[0][0]).toMatchObject({ param: { id: EDITORS }, json: { userId: NEW_USER } });
-    // A finished add clears the choice for the next one.
-    expect(await screen.findByLabelText(m['user_picker.search_label']())).toHaveValue('');
+    expect(api.memberDelete.mock.calls[0][0]).toMatchObject({ param: { id: EDITORS, userId: USER } });
+  });
 
-    // No match, then a failed search.
-    api.userSearch.mockImplementationOnce(() => respond(200, { users: [], pager: { next: null } }));
-    fireEvent.change(searchField(), { target: { value: 'nobody' } });
-    expect(await screen.findByText(m['user_picker.no_users']())).toBeInTheDocument();
-    api.userSearch.mockImplementationOnce(() => respond(500, { error: { code: 'INTERNAL_ERROR', message: 'boom' } }));
-    fireEvent.change(searchField(), { target: { value: 'broken' } });
-    expect(await screen.findByText(m['user_picker.search_failed']())).toBeInTheDocument();
+  it('追加ダイアログは有効なユーザーを全頁読み込み、メンバーでない人だけをチェックボックス付きで並べ、検索欄で絞り込む', async () => {
+    api.candidatesGet.mockImplementation(({ query }: { query: { page: string } }) =>
+      query.page === '1'
+        ? candidatePage([listedUser(USER, 'Alice', 'alice'), listedUser(NEW_USER, 'Bob', 'bob')], 3, 2)
+        : candidatePage([listedUser(THIRD_USER, 'Carol', 'carol')], 3),
+    );
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
+    const dialog = await openAddDialog();
+    expect(dialog).toHaveTextContent(m['admin.roles.add_dialog_lead']({ max: 30, name: 'Editors' }));
+    await within(dialog).findByRole('checkbox', { name: /Carol/ });
+    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(2);
+    expect(within(dialog).queryByRole('checkbox', { name: /Alice/ })).not.toBeInTheDocument();
+    expect(api.candidatesGet.mock.calls.map((call) => (call[0] as { query: Record<string, string> }).query)).toEqual([
+      { q: undefined, status: '2', page: '1', limit: '100' },
+      { q: undefined, status: '2', page: '2', limit: '100' },
+    ]);
+    // Nothing is selected yet, so nothing can be added.
+    expect(within(dialog).getByRole('button', { name: m['admin.roles.add_dialog_submit']() })).toBeDisabled();
+
+    // Typing filters the loaded list on name, username and email without asking the server again.
+    fireEvent.change(within(dialog).getByLabelText(m['admin.roles.add_dialog_search_label']()), { target: { value: 'CAROL@' } });
+    expect(within(dialog).getAllByRole('checkbox')).toHaveLength(1);
+    expect(within(dialog).getByRole('checkbox', { name: /Carol/ })).toBeInTheDocument();
+    expect(api.candidatesGet).toHaveBeenCalledTimes(2);
+  });
+
+  it('選んだユーザーは検索欄にチップで出て、行のクリックとチップの × で選択を切り替えられる', async () => {
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    const dialog = await openAddDialog();
+    const bob = await within(dialog).findByRole('checkbox', { name: /Bob/ });
+    // Clicking anywhere on the row toggles it.
+    fireEvent.click(within(dialog).getByText('bob@example.com'));
+    expect(bob).toBeChecked();
+    const chip = within(dialog).getByTestId('selected-chip');
+    expect(chip).toHaveTextContent('Bob');
+    expect(within(dialog).getByRole('button', { name: m['admin.roles.add_dialog_submit']() })).toBeEnabled();
+
+    fireEvent.click(within(chip).getByRole('button', { name: m['admin.roles.add_dialog_unselect']({ name: 'Bob' }) }));
+    expect(within(dialog).queryByTestId('selected-chip')).not.toBeInTheDocument();
+    expect(bob).not.toBeChecked();
+    expect(within(dialog).getByRole('button', { name: m['admin.roles.add_dialog_submit']() })).toBeDisabled();
+  });
+
+  it('選べるのは 30 人までで、上限に達すると未選択の行を無効にして理由を出す', async () => {
+    const many = Array.from({ length: 35 }, (_, i) => listedUser(String(i).padStart(24, 'a'), `Person ${i}`, `person${i}`));
+    api.candidatesGet.mockImplementation(() => candidatePage(many, many.length));
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    const dialog = await openAddDialog();
+    await within(dialog).findAllByRole('checkbox');
+    const boxes = within(dialog).getAllByRole('checkbox');
+    expect(boxes).toHaveLength(35);
+    for (const box of boxes.slice(0, 30)) fireEvent.click(box);
+    expect(within(dialog).getAllByTestId('selected-chip')).toHaveLength(30);
+    expect(within(dialog).getByTestId('selection-limit')).toHaveTextContent(m['admin.roles.add_dialog_limit_reached']({ max: 30 }));
+    for (const box of boxes.slice(30)) expect(box).toBeDisabled();
+    expect(boxes[0]).toBeEnabled();
+
+    // Deselecting one frees a place again.
+    fireEvent.click(boxes[0]);
+    expect(within(dialog).queryByTestId('selection-limit')).not.toBeInTheDocument();
+    expect(boxes[34]).toBeEnabled();
+  });
+
+  it('有効なユーザーが 200 人を超える wiki では、検索するまで誰も並べず、入力を待ってサーバーで検索する', async () => {
+    api.candidatesGet.mockImplementation(({ query }: { query: { q?: string } }) =>
+      query.q === undefined ? candidatePage([listedUser(USER, 'Alice', 'alice')], 201, 2) : candidatePage([listedUser(NEW_USER, 'Bob', 'bob')], 1),
+    );
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    const dialog = await openAddDialog();
+    expect(await within(dialog).findByText(m['admin.roles.add_dialog_search_prompt']())).toBeInTheDocument();
+    expect(within(dialog).queryAllByRole('checkbox')).toHaveLength(0);
+    // The first page told the total: no further page is read.
+    expect(api.candidatesGet).toHaveBeenCalledTimes(1);
+
+    const field = within(dialog).getByLabelText(m['admin.roles.add_dialog_search_label']());
+    fireEvent.change(field, { target: { value: 'b' } });
+    fireEvent.change(field, { target: { value: 'bo' } });
+    expect(await within(dialog).findByRole('checkbox', { name: /Bob/ })).toBeInTheDocument();
+    expect(api.candidatesGet).toHaveBeenCalledTimes(2);
+    expect(api.candidatesGet.mock.calls[1][0]).toMatchObject({ query: { q: 'bo', status: '2' } });
+  });
+
+  it('全員の追加に成功するとダイアログを閉じてメンバー一覧を読み直す', async () => {
+    api.candidatesGet.mockImplementation(() => candidatePage([listedUser(NEW_USER, 'Bob', 'bob'), listedUser(THIRD_USER, 'Carol', 'carol')], 2));
+    api.memberPost.mockImplementation(() => respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', roleIds: [EDITORS], generation: 2 }));
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
+    const membersBefore = api.membersGet.mock.calls.length;
+    await addViaDialog('Bob', 'Carol');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(api.memberPost.mock.calls.map((call) => (call[0] as { json: { userId: string } }).json.userId)).toEqual([NEW_USER, THIRD_USER]);
+    expect(new Set(api.memberPost.mock.calls.map(keyOf)).size).toBe(2);
+    await waitFor(() => expect(api.membersGet.mock.calls.length).toBeGreaterThan(membersBefore));
+  });
+
+  it('一部の追加が拒否されると、成功分を読み直し、ダイアログを開いたまま拒否されたユーザーだけを選択に残して理由を出す', async () => {
+    api.candidatesGet.mockImplementation(() => candidatePage([listedUser(NEW_USER, 'Bob', 'bob'), listedUser(THIRD_USER, 'Carol', 'carol')], 2));
+    api.memberPost.mockImplementation(({ json }: { json: { userId: string } }) =>
+      json.userId === NEW_USER
+        ? respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', roleIds: [EDITORS], generation: 2 })
+        : respond(409, { error: { code: 'ROLE_LIMIT_EXCEEDED', message: 'limit', details: {} } }),
+    );
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
+    const membersBefore = api.membersGet.mock.calls.length;
+    const dialog = await addViaDialog('Bob', 'Carol');
+    const error = await within(dialog).findByTestId('member-add-error');
+    expect(error).toHaveTextContent(m['admin.roles.add_dialog_failed_lead']({ count: 1 }));
+    expect(error).toHaveTextContent('Carol');
+    expect(error).toHaveTextContent(m['admin.roles.add_error_user_role_limit']());
+    expect(error).not.toHaveTextContent('Bob');
+    const chips = within(dialog).getAllByTestId('selected-chip');
+    expect(chips).toHaveLength(1);
+    expect(chips[0]).toHaveTextContent('Carol');
+    await waitFor(() => expect(api.membersGet.mock.calls.length).toBeGreaterThan(membersBefore));
   });
 
   it.each([
@@ -612,29 +747,27 @@ describe('AdminRolesPage', () => {
     [409, 'ROLE_LIMIT_EXCEEDED', () => m['admin.roles.add_error_user_role_limit']()],
     [409, 'ACTOR_GENERATION_STALE', () => m['admin.roles.add_error_user_changed']()],
     [409, 'AUTHORIZATION_OPERATION_IN_PROGRESS', () => m['admin.roles.add_error_in_progress']()],
-  ])('追加の失敗 %i %s は追加フォームにその理由を出し、選び直すと消える', async (statusCode, code, message) => {
+  ])('追加の失敗 %i %s はダイアログにその理由を出し、そのユーザーを選んだままにする', async (statusCode, code, message) => {
     api.usersGet.mockImplementation(() => respond(200, { users: [], pager: { next: null } }));
     renderPage();
     fireEvent.click(await findRoleRow('Editors'));
-    await chooseUser();
     api.memberPost.mockImplementationOnce(() => respond(statusCode, { error: { code, message: 'refused', details: {} } }));
-    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.add_member']() }));
-    expect(await screen.findByTestId('member-add-error')).toHaveTextContent(message());
-    // The choice stays for another try; choosing again clears the reason.
-    fireEvent.click(within(screen.getByTestId('user-picker-chosen')).getByRole('button', { name: m['user_picker.change']() }));
-    expect(screen.queryByTestId('member-add-error')).not.toBeInTheDocument();
+    const dialog = await addViaDialog('Bob');
+    expect(await within(dialog).findByTestId('member-add-error')).toHaveTextContent(message());
+    expect(within(dialog).getByRole('checkbox', { name: /Bob/ })).toBeChecked();
   });
 
-  it('コード単体の再送拒否でも追加フォームに理由を出し、未知のコードは一般的な文言にする', async () => {
+  it('コード単体の再送拒否でもダイアログに理由とユーザーの再確認を出し、未知のコードは一般的な文言にする', async () => {
     api.usersGet.mockImplementation(() => respond(200, { users: [], pager: { next: null } }));
     renderPage();
     fireEvent.click(await findRoleRow('Editors'));
-    await chooseUser();
     api.memberPost.mockImplementationOnce(() => respond(409, { error: { code: 'NOT_FOUND', message: 'Not found' } }));
-    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.add_member']() }));
-    expect(await screen.findByTestId('member-add-error')).toHaveTextContent(m['admin.roles.add_error_not_found']());
+    const dialog = await addViaDialog('Bob');
+    const error = await within(dialog).findByTestId('member-add-error');
+    expect(error).toHaveTextContent(m['admin.roles.add_error_not_found']());
+    await waitFor(() => expect(error).toHaveTextContent(m['admin.roles.user_recheck_missing']({ userId: NEW_USER })));
     api.memberPost.mockImplementationOnce(() => respond(409, { error: { code: 'IDEMPOTENCY_KEY_CONFLICT', message: 'conflict' } }));
-    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.add_member']() }));
-    await waitFor(() => expect(screen.getByTestId('member-add-error')).toHaveTextContent(m['errors.idempotency_key_conflict']()));
+    submitDialog();
+    await waitFor(() => expect(within(dialog).getByTestId('member-add-error')).toHaveTextContent(m['errors.idempotency_key_conflict']()));
   });
 });
