@@ -1477,6 +1477,8 @@
   "page_list.empty_default": "No pages found.",
   "page_list.empty_trash": "No deleted pages.",
   "page_list.failed_to_load": "Failed to load pages. Please try again later.",
+  "page_list.folder_access_body": "This folder has no page, so there is no access to set here. Once you create a portal, every page below it that has no access of its own follows the portal's access.",
+  "page_list.folder_access_title": "Access is set on a page",
   "page_list.load_more": "Load more",
   "page_list.loading": "Loading pages...",
   "page_list.loading_more": "Loading…",

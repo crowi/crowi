@@ -1,6 +1,6 @@
 import type { ListPagesResponse } from '@crowi/api-contract';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makePage } from '@/lib/test-utils/factories';
 import { nextLinkMockModule } from '@/lib/test-utils/mocks';
@@ -8,7 +8,9 @@ import { nextLinkMockModule } from '@/lib/test-utils/mocks';
 const { usePageList, listGet } = vi.hoisted(() => ({ usePageList: vi.fn(), listGet: vi.fn() }));
 vi.mock('@/lib/use-page-list', () => ({ usePageList }));
 vi.mock('@/lib/api-client', () => ({ apiClient: { pages: { list: { $get: listGet } } } }));
-vi.mock('@/lib/use-auth', () => ({ useAuth: () => ({ user: null }) }));
+const { useAuth, useAppInfo } = vi.hoisted(() => ({ useAuth: vi.fn(() => ({ user: null })), useAppInfo: vi.fn(() => ({ data: undefined })) }));
+vi.mock('@/lib/use-auth', () => ({ useAuth }));
+vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('next/link', () => nextLinkMockModule());
 // The header / banner / body pieces pull in the renderer and the api client.
@@ -41,6 +43,8 @@ afterEach(() => {
   cleanup();
   usePageList.mockReset();
   listGet.mockReset();
+  useAuth.mockReset().mockImplementation(() => ({ user: null }));
+  useAppInfo.mockReset().mockImplementation(() => ({ data: undefined }));
 });
 
 describe('PageList of a folder whose path is also a page', () => {
@@ -180,5 +184,39 @@ describe('D-4(6)の単一ページ404cache→別session rename→30秒以内の�
         await waitFor(() => expect(createPortal()).not.toBeNull());
       });
     });
+  });
+});
+
+describe('PageList of a folder with no page, under model authority', () => {
+  const accessButton = () => screen.queryByRole('button', { name: m['edit.page_access.open']() });
+  const signedInUnder = (authorityMode: 'model' | 'legacy') => {
+    useAuth.mockImplementation(() => ({ user: { id: 'u1', username: 'alice' }, isAuthenticated: true }) as never);
+    useAppInfo.mockImplementation(() => ({ data: { authorityMode } }) as never);
+  };
+
+  it('explains that access is set on a page and offers to create the portal', () => {
+    signedInUnder('model');
+    serve({ pages: [pageAt('/hr/recruiting/a')], total: 1, portalPathOccupied: false });
+    render(<PageList initialParams={{ path: '/hr/recruiting/' }} />);
+
+    fireEvent.click(accessButton() as HTMLElement);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(m['page_list.folder_access_title']());
+    expect(dialog).toHaveTextContent(m['page_list.folder_access_body']());
+    expect(within(dialog).getByRole('button', { name: m['page_list.create_portal']() })).toBeInTheDocument();
+  });
+
+  it('offers no access entry under legacy authority', () => {
+    signedInUnder('legacy');
+    serve({ pages: [pageAt('/hr/recruiting/a')], total: 1, portalPathOccupied: false });
+    render(<PageList initialParams={{ path: '/hr/recruiting/' }} />);
+    expect(accessButton()).toBeNull();
+  });
+
+  it('offers no access entry on the root list, whose access is the wiki-wide default', () => {
+    signedInUnder('model');
+    serve({ pages: [pageAt('/a')], total: 1, portalPathOccupied: true });
+    render(<PageList initialParams={{ path: '/' }} />);
+    expect(accessButton()).toBeNull();
   });
 });

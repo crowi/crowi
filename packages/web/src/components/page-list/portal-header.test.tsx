@@ -115,4 +115,30 @@ describe('PortalHeader', () => {
     openFoldedMenu(makePage({ isLiked: true }));
     expect(screen.getByRole('menuitem', { name: m['page.like_label_done']() })).toBeInTheDocument();
   });
+
+  describe('access', () => {
+    const accessButton = () => screen.queryByRole('button', { name: m['edit.page_access.open']() });
+
+    it('offers the access sheet in the header row under model authority, as the page header does', () => {
+      useAppInfo.mockReturnValue({ data: { title: 'Crowi', authorityMode: 'model' } });
+      const { container } = render(<PortalHeader page={makePage({ grant: 2 })} onEdit={vi.fn()} />);
+      expect(accessButton()).toBeInTheDocument();
+      // The legacy grant describes nothing true under model authority.
+      expect(container.querySelector('[data-page-grant]')).toBeNull();
+    });
+
+    it('offers no access sheet under legacy authority, where the grant chip still shows', () => {
+      useAppInfo.mockReturnValue({ data: { title: 'Crowi', authorityMode: 'legacy' } });
+      const { container } = render(<PortalHeader page={makePage({ grant: 2 })} onEdit={vi.fn()} />);
+      expect(accessButton()).toBeNull();
+      expect(container.querySelector('[data-page-grant="2"]')).not.toBeNull();
+    });
+
+    it('offers no access sheet to an anonymous reader', () => {
+      useAuth.mockReturnValue({ user: null, isAuthenticated: false });
+      useAppInfo.mockReturnValue({ data: { title: 'Crowi', authorityMode: 'model' } });
+      render(<PortalHeader page={makePage()} onEdit={vi.fn()} />);
+      expect(accessButton()).toBeNull();
+    });
+  });
 });

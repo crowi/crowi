@@ -2,7 +2,7 @@
 
 import { type ListPagesRequest, PageStatusEnum, type PageWithRevision, type TocEntryResponse, unwrapRenderedAst } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { Compass, Folder, HelpCircle, MoreHorizontal, MoveRight, Pencil, Plus } from 'lucide-react';
+import { Compass, Folder, HelpCircle, MoreHorizontal, MoveRight, Pencil, Plus, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -22,6 +22,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { pageDisplayName, pagePathToHref } from '@/lib/page-path';
 import { isStalePageRevision } from '@/lib/page-revision';
+import { useAppInfo } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import { draftEditHref } from '@/lib/use-drafts';
 import { usePageList } from '@/lib/use-page-list';
@@ -204,7 +205,7 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
       {/* --- Header block --- */}
       {portalPage ? (
         // Portal document — its own body + page-level actions (rename /
-        // delete / like / bookmark / watch) come from the shared PageHeader,
+        // delete / like / bookmark / watch / access) come from PortalHeader,
         // so the portal can be operated exactly like a normal page.
         <div>
           {isStalePortalRevision && portalPage.revision?._id && (
@@ -253,6 +254,8 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
             // subtree). Same gating as the create-page button: own, non-root,
             // non-trash, non-reserved namespace.
             renamable={showCreateButton}
+            // A policy anchors on a Page, so a folder with no page of its own has nothing to set access on.
+            explainAccess={!isTrash && portalPath !== '/'}
           />
         )
       )}
@@ -342,13 +345,18 @@ function PortalFallbackHeader({
   showCreatePortal = false,
   draftPortalId,
   renamable = false,
+  explainAccess = false,
 }: {
   path: string;
   showCreatePortal?: boolean;
   draftPortalId?: string;
   renamable?: boolean;
+  explainAccess?: boolean;
 }) {
   const router = useRouter();
+  const { isAuthenticated } = useAuth();
+  const { data: appInfo } = useAppInfo();
+  const showAccessNotice = explainAccess && isAuthenticated && appInfo?.authorityMode === 'model';
   const title = getPortalTitle(path);
   // Trailing slash + folder icon mark this view as "the children of a
   // folder", separating it visually from a real page view (which has
@@ -384,6 +392,7 @@ function PortalFallbackHeader({
           <div className="flex shrink-0 items-center gap-1">
             {showCreatePortal && <PortalHelpButton />}
             {showCreatePortal && <CreatePortalButton path={path} />}
+            {showAccessNotice && <FolderAccessNoticeButton path={path} showCreatePortal={showCreatePortal} />}
             {renamable && <FolderActionsMenu path={path} />}
           </div>
         )}
@@ -409,6 +418,37 @@ function CreatePortalButton({ path }: { path: string }) {
       <Plus className="mr-1 h-4 w-4" />
       {m['page_list.create_portal']()}
     </Button>
+  );
+}
+
+/**
+ * The access entry of a folder with no page: it sits where a page's access button sits, and says why there is
+ * nothing to set here. The portal at the folder path is the page whose policy its subtree would inherit.
+ */
+function FolderAccessNoticeButton({ path, showCreatePortal }: { path: string; showCreatePortal: boolean }) {
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button variant="ghost" size="icon" aria-label={m['edit.page_access.open']()} title={m['edit.page_access.open']()}>
+          <ShieldCheck className="h-4 w-4 text-muted-foreground" />
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <ShieldCheck className="h-5 w-5 text-primary" />
+            {m['page_list.folder_access_title']()}
+          </DialogTitle>
+          <DialogDescription>{m['page_list.folder_access_body']()}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="outline">{m['page_list.portal_help_close']()}</Button>
+          </DialogClose>
+          {showCreatePortal && <CreatePortalButton path={path} />}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
