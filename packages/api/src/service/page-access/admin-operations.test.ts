@@ -1224,7 +1224,7 @@ describe('admin operations', () => {
       // Reason priority: nobody left to manage outranks lowering everyone, and a confirmation for the lower one does not cover it.
       await collectionOf('users').updateMany({ _id: { $ne: admin._id } }, { $set: { status: 3 } });
       const { roleId: empty } = await createRoleOp();
-      const noManager = [binding('role', empty, 'manage')];
+      const noManager = [binding('role', everyone, 'read'), binding('role', empty, 'manage')];
       const asked = failed(await edit(key(), noManager));
       expect(asked).toMatchObject({ code: 'destructive-confirmation-required', details: { reason: 'no-actionable-manager' } });
       expect(
@@ -1321,7 +1321,7 @@ describe('admin operations', () => {
       await collectionOf('users').updateMany({ _id: { $nin: [member._id] } }, { $set: { status: 3 } });
       // The root edit validates while the member still manages through the Role; before its publication the member leaves the Role,
       // judged against the old root that does not mention the Role.
-      const onlyRole = [binding('role', roleId, 'manage')];
+      const onlyRole = [binding('role', await everyoneId(), 'read'), binding('role', roleId, 'manage')];
       const asked = failed(await runRootPolicyEdit(crowi, contextOf(), { expectedRevision: (await rootHead()).headRevision, bindings: onlyRole }));
       expect(asked.details?.reason).toBe('root-everyone-lowered');
       const realStep = opsModule.runPolicyHeadStep;

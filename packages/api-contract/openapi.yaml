@@ -5753,12 +5753,16 @@ components:
                   - principalType
                   - principalId
                   - level
+            everyoneRoleId:
+              type: string
+              pattern: ^[0-9a-f]{24}$
           required:
             - health
             - policyId
             - headRevision
             - authorizationEpoch
             - bindings
+            - everyoneRoleId
         - type: object
           properties:
             health:
@@ -5779,6 +5783,9 @@ components:
               type: integer
             bindings:
               type: 'null'
+            everyoneRoleId:
+              type: string
+              pattern: ^[0-9a-f]{24}$
           required:
             - health
             - code
@@ -5786,6 +5793,7 @@ components:
             - headRevision
             - authorizationEpoch
             - bindings
+            - everyoneRoleId
     AdminRootPolicyResult:
       type: object
       properties:
@@ -45156,12 +45164,16 @@ paths:
                             - principalType
                             - principalId
                             - level
+                      everyoneRoleId:
+                        type: string
+                        pattern: ^[0-9a-f]{24}$
                     required:
                       - health
                       - policyId
                       - headRevision
                       - authorizationEpoch
                       - bindings
+                      - everyoneRoleId
                   - type: object
                     properties:
                       health:
@@ -45182,6 +45194,9 @@ paths:
                         type: integer
                       bindings:
                         type: 'null'
+                      everyoneRoleId:
+                        type: string
+                        pattern: ^[0-9a-f]{24}$
                     required:
                       - health
                       - code
@@ -45189,6 +45204,7 @@ paths:
                       - headRevision
                       - authorizationEpoch
                       - bindings
+                      - everyoneRoleId
         '401':
           description: Authentication required
           content:

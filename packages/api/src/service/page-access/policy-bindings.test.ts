@@ -180,6 +180,29 @@ describe('policy bindings', () => {
       });
     });
 
+    it('requires the everyone binding only where the caller asks for it (the root), with a fixed code at index 0', async () => {
+      const user = await makeUser(crowi);
+      const everyone = await everyoneId();
+      const withoutEveryone = [binding('user', user._id, 'manage')];
+      const withEveryone = [binding('user', user._id, 'manage'), binding('role', everyone, 'read')];
+
+      expect(await validatePageAccessBindings(crowi, withoutEveryone, { requireEveryone: true })).toEqual({
+        kind: 'invalid',
+        errors: [{ index: 0, code: 'everyone-required' }],
+      });
+      expect(await validatePageAccessBindings(crowi, withEveryone, { requireEveryone: true })).toMatchObject({ kind: 'ok' });
+      // A page policy may leave everyone out.
+      expect(await validatePageAccessBindings(crowi, withoutEveryone)).toMatchObject({ kind: 'ok' });
+      // The missing everyone is reported alongside the per-binding errors, in index order.
+      expect(await validatePageAccessBindings(crowi, [...withoutEveryone, binding('role', newId(), 'read')], { requireEveryone: true })).toEqual({
+        kind: 'invalid',
+        errors: [
+          { index: 0, code: 'everyone-required' },
+          { index: 1, code: 'inactive-principal' },
+        ],
+      });
+    });
+
     it('requires an effective manage witness after exact-user overrides for actionable managers', async () => {
       const [u1, u2] = [await makeUser(crowi), await makeUser(crowi)];
       const role = await makeRole();

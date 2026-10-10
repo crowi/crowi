@@ -21700,6 +21700,7 @@ export interface paths {
                                 /** @enum {string} */
                                 level: "none" | "read" | "comment" | "edit" | "manage";
                             }[];
+                            everyoneRoleId: string;
                         } | {
                             /** @enum {string} */
                             health: "unhealthy";
@@ -21708,6 +21709,7 @@ export interface paths {
                             headRevision: string | null;
                             authorizationEpoch: number;
                             bindings: null;
+                            everyoneRoleId: string;
                         };
                     };
                 };
@@ -25687,6 +25689,7 @@ export interface components {
                 /** @enum {string} */
                 level: "none" | "read" | "comment" | "edit" | "manage";
             }[];
+            everyoneRoleId: string;
         } | {
             /** @enum {string} */
             health: "unhealthy";
@@ -25695,6 +25698,7 @@ export interface components {
             headRevision: string | null;
             authorizationEpoch: number;
             bindings: null;
+            everyoneRoleId: string;
         };
         AdminRootPolicyResult: {
             operationId: string;

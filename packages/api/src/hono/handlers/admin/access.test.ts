@@ -124,25 +124,28 @@ describe('Routes /api/admin/access (Hono)', () => {
 
   it('D-6 の health / headRevision・null head・scope-mismatch、PUT 確認 / stale / snapshot 拒否、E-1 の各 failed code 保存と同一 key 再送409 code-only・付帯データなし', async () => {
     const healthy = await rootGet();
-    expect(healthy).toMatchObject({ status: 200, body: { health: 'healthy', headRevision: expect.stringMatching(/^[0-9a-f]{24}$/), authorizationEpoch: 1 } });
+    expect(healthy).toMatchObject({
+      status: 200,
+      body: { health: 'healthy', headRevision: expect.stringMatching(/^[0-9a-f]{24}$/), authorizationEpoch: 1, everyoneRoleId: await everyoneHex() },
+    });
     expect(healthy.body.bindings).toEqual([{ principalType: 'role', principalId: await everyoneHex(), level: 'manage' }]);
 
     // A replacement that lowers everyone needs a confirmation of exactly this digest and reason.
-    const lowering = [binding('user', admin._id, 'manage')];
+    const lowered = [binding('role', newIdFrom(await everyoneHex()), 'read'), binding('user', admin._id, 'manage')];
     const confirmKey = key();
-    const asked = await rootPut({ expectedRevision: healthy.body.headRevision, bindings: lowering }, confirmKey);
+    const asked = await rootPut({ expectedRevision: healthy.body.headRevision, bindings: lowered }, confirmKey);
     expect(asked).toMatchObject({
       status: 409,
       body: { error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', details: { reason: 'root-everyone-lowered', digest: expect.any(String) } } },
     });
     // The same key replays the refusal, code only.
-    expect(await rootPut({ expectedRevision: healthy.body.headRevision, bindings: lowering }, confirmKey)).toEqual({
+    expect(await rootPut({ expectedRevision: healthy.body.headRevision, bindings: lowered }, confirmKey)).toEqual({
       status: 409,
       body: { error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: expect.any(String) } },
     });
     const confirmed = await rootPut({
       expectedRevision: healthy.body.headRevision,
-      bindings: lowering,
+      bindings: lowered,
       confirmDestructive: true,
       confirmationDigest: asked.body.error?.details?.digest,
       confirmationReason: 'root-everyone-lowered',
@@ -152,7 +155,7 @@ describe('Routes /api/admin/access (Hono)', () => {
 
     // A stale expected revision fails, and replays as a code-only 409.
     const staleKey = key();
-    const staleBody = { expectedRevision: healthy.body.headRevision, bindings: [binding('role', newId(), 'read'), ...lowering] };
+    const staleBody = { expectedRevision: healthy.body.headRevision, bindings: [binding('role', newId(), 'read'), ...lowered] };
     // (an inactive principal is a validation refusal before anything is begun)
     expect(await rootPut(staleBody, staleKey)).toMatchObject({
       status: 400,
@@ -160,14 +163,20 @@ describe('Routes /api/admin/access (Hono)', () => {
     });
     expect(await operations().countDocuments({ idempotencyKey: staleKey })).toBe(0);
     const staleKey2 = key();
-    const stale = { expectedRevision: healthy.body.headRevision, bindings: [binding('role', newIdFrom(await everyoneHex()), 'manage'), ...lowering] };
+    const stale = {
+      expectedRevision: healthy.body.headRevision,
+      bindings: [binding('role', newIdFrom(await everyoneHex()), 'manage'), binding('user', admin._id, 'manage')],
+    };
     expect(await rootPut(stale, staleKey2)).toMatchObject({ status: 409, body: { error: { code: 'POLICY_REVISION_STALE' } } });
     expect(await rootPut(stale, staleKey2)).toEqual({ status: 409, body: { error: { code: 'POLICY_REVISION_STALE', message: expect.any(String) } } });
 
     // A snapshot the publication refuses is a stored failure too.
     jest.spyOn(policyModel, 'swapHead').mockResolvedValueOnce('invalid-snapshot');
     const invalidKey = key();
-    const invalid = { expectedRevision: await rootRevision(), bindings: [binding('role', newIdFrom(await everyoneHex()), 'manage'), ...lowering] };
+    const invalid = {
+      expectedRevision: await rootRevision(),
+      bindings: [binding('role', newIdFrom(await everyoneHex()), 'manage'), binding('user', admin._id, 'manage')],
+    };
     expect(await rootPut(invalid, invalidKey)).toMatchObject({ status: 409, body: { error: { code: 'POLICY_SNAPSHOT_INVALID' } } });
     expect(await rootPut(invalid, invalidKey)).toEqual({ status: 409, body: { error: { code: 'POLICY_SNAPSHOT_INVALID', message: expect.any(String) } } });
     expect(await operations().findOne({ idempotencyKey: invalidKey })).toMatchObject({
@@ -180,7 +189,7 @@ describe('Routes /api/admin/access (Hono)', () => {
     await collectionOf('pageaccessgrants').deleteMany({ policyId: root._id, policyRevision: root.headRevision });
     expect(await rootGet()).toMatchObject({
       status: 200,
-      body: { health: 'unhealthy', code: 'count-mismatch', headRevision: root.headRevision, bindings: null },
+      body: { health: 'unhealthy', code: 'count-mismatch', headRevision: root.headRevision, bindings: null, everyoneRoleId: await everyoneHex() },
     });
     await collectionOf('pageaccesspolicies').updateOne({ _id: root._id }, { $set: { headRevision: null } });
     expect(await rootGet()).toMatchObject({ status: 200, body: { health: 'unhealthy', code: 'null-head', headRevision: null, bindings: null } });
@@ -504,6 +513,37 @@ describe('Routes /api/admin/access (Hono)', () => {
       expect(res).toMatchObject({ status: 400, body: { error: { code: 'VALIDATION_ERROR' } } });
     }
     expect(await operations().countDocuments({})).toBe(before);
+  });
+
+  describe('root の everyone は外せない: everyone を含まない root 置換は確認の有無によらず everyone-required、operation/snapshot 増分ゼロで root head 不変', () => {
+    it('refuses a root replacement without everyone, confirmed or not, and writes nothing', async () => {
+      const bindings = [binding('user', admin._id, 'manage')];
+      const revision = await rootRevision();
+      const counts = async () => ({
+        operations: await operations().countDocuments({}),
+        manifests: await collectionOf('pageaccesssnapshotmanifests').countDocuments({}),
+        grants: await collectionOf('pageaccessgrants').countDocuments({}),
+      });
+      const before = await counts();
+      for (const extra of [{}, { confirmDestructive: true, confirmationDigest: TARGET, confirmationReason: 'root-everyone-lowered' }]) {
+        const res = await rootPut({ expectedRevision: revision, bindings, ...extra });
+        expect(res.status).toBe(400);
+        expect(res.body.error?.code).toBe('VALIDATION_ERROR');
+        expect(res.body.error?.details?.bindingErrors).toEqual([{ index: 0, code: 'everyone-required' }]);
+      }
+      expect(await counts()).toEqual(before);
+      expect(await rootRevision()).toBe(revision);
+    });
+
+    it('accepts a root replacement that keeps everyone and only changes the others', async () => {
+      const everyone = newIdFrom(await everyoneHex());
+      const res = await rootPut({
+        expectedRevision: await rootRevision(),
+        bindings: [binding('role', everyone, 'manage'), binding('user', admin._id, 'manage')],
+      });
+      expect(res).toMatchObject({ status: 200, body: { outcome: 'applied' } });
+      expect((await rootGet()).body.bindings).toEqual(expect.arrayContaining([{ principalType: 'role', principalId: await everyoneHex(), level: 'manage' }]));
+    });
   });
 
   describe('R-5: rootPut に linkClaimant:manage を送ると確認の有無によらず bindingErrors の index/code、operation/snapshot/marker 増分ゼロで root head 不変', () => {

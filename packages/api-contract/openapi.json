@@ -8425,6 +8425,10 @@
                     "level"
                   ]
                 }
+              },
+              "everyoneRoleId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$"
               }
             },
             "required": [
@@ -8432,7 +8436,8 @@
               "policyId",
               "headRevision",
               "authorizationEpoch",
-              "bindings"
+              "bindings",
+              "everyoneRoleId"
             ]
           },
           {
@@ -8463,6 +8468,10 @@
               },
               "bindings": {
                 "type": "null"
+              },
+              "everyoneRoleId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$"
               }
             },
             "required": [
@@ -8471,7 +8480,8 @@
               "policyId",
               "headRevision",
               "authorizationEpoch",
-              "bindings"
+              "bindings",
+              "everyoneRoleId"
             ]
           }
         ]
@@ -67611,6 +67621,10 @@
                               "level"
                             ]
                           }
+                        },
+                        "everyoneRoleId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
                         }
                       },
                       "required": [
@@ -67618,7 +67632,8 @@
                         "policyId",
                         "headRevision",
                         "authorizationEpoch",
-                        "bindings"
+                        "bindings",
+                        "everyoneRoleId"
                       ]
                     },
                     {
@@ -67649,6 +67664,10 @@
                         },
                         "bindings": {
                           "type": "null"
+                        },
+                        "everyoneRoleId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
                         }
                       },
                       "required": [
@@ -67657,7 +67676,8 @@
                         "policyId",
                         "headRevision",
                         "authorizationEpoch",
-                        "bindings"
+                        "bindings",
+                        "everyoneRoleId"
                       ]
                     }
                   ]

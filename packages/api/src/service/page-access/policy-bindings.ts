@@ -36,7 +36,8 @@ export type BindingValidationErrorCode =
   | 'link-claimant-manage-not-allowed'
   | 'duplicate-principal'
   | 'inactive-principal'
-  | 'everyone-invalid';
+  | 'everyone-invalid'
+  | 'everyone-required';
 
 /**
  * A destructive confirmation is bound to both the exact bindings (their canonical digest) and the reason
@@ -208,16 +209,29 @@ async function acceptedBindings(
  * the caller's indexes in its errors and nothing else — never a name, id or path — and only on success
  * sorts the bindings into canonical order and computes the digest. Role and user principals must be
  * active, `none` is a user-override level only, `linkClaimant` is spelled `*` and reaches at most `edit`, and
- * `everyone` must be the protected implicit-all Role.
+ * `everyone` must be the protected implicit-all Role. With `requireEveryone` (the root policy) the set must
+ * also bind `everyone`; a missing one is reported at index 0, as it belongs to no input binding.
  */
-export async function validatePageAccessBindings(crowi: Crowi, input: readonly UnvalidatedBinding[]): Promise<ValidateBindingsResult> {
+export async function validatePageAccessBindings(
+  crowi: Crowi,
+  input: readonly UnvalidatedBinding[],
+  options: { requireEveryone?: boolean } = {},
+): Promise<ValidateBindingsResult> {
   const shapes = checkBindingShapes(input);
   if (shapes.kind !== 'ok') return shapes;
   const { candidates } = shapes;
 
-  if (!isUsableEveryone(await readEveryoneRole(crowi))) return { kind: 'invalid', errors: [{ index: 0, code: 'everyone-invalid' }] };
+  const everyone = await readEveryoneRole(crowi);
+  if (!everyone || !isUsableEveryone(everyone)) return { kind: 'invalid', errors: [{ index: 0, code: 'everyone-invalid' }] };
 
-  const errors = await inactiveRoleErrors(crowi, candidates);
+  const errors: Array<{ index: number; code: BindingValidationErrorCode }> = [];
+  if (options.requireEveryone) {
+    const everyoneHex = hex(everyone._id);
+    if (!candidates.some((c) => c.binding.principalType === 'role' && c.binding.principalId === everyoneHex)) {
+      errors.push({ index: 0, code: 'everyone-required' });
+    }
+  }
+  errors.push(...(await inactiveRoleErrors(crowi, candidates)));
   const userCandidates = candidates.filter((c) => c.binding.principalType === 'user');
   if (userCandidates.length > 0) {
     const ids = userCandidates.map((c) => new Types.ObjectId(c.binding.principalId));

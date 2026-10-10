@@ -19,7 +19,7 @@ export type PageAccessBinding = z.infer<typeof PageAccessBindingSchema>;
 /**
  * The root policy's current head. `healthy` only says its grant rows and manifest verify — not that every
  * principal it names is active. An unhealthy head still reports the revision that was captured, so a
- * replacement can be published over it.
+ * replacement can be published over it. `everyoneRoleId` names the Role every replacement must bind.
  */
 export const RootPolicySchema = z.discriminatedUnion('health', [
   z.object({
@@ -28,6 +28,7 @@ export const RootPolicySchema = z.discriminatedUnion('health', [
     headRevision: ObjectIdHexSchema,
     authorizationEpoch: z.number().int(),
     bindings: z.array(PageAccessBindingSchema),
+    everyoneRoleId: ObjectIdHexSchema,
   }),
   z.object({
     health: z.literal('unhealthy'),
@@ -36,6 +37,7 @@ export const RootPolicySchema = z.discriminatedUnion('health', [
     headRevision: ObjectIdHexSchema.nullable(),
     authorizationEpoch: z.number().int(),
     bindings: z.null(),
+    everyoneRoleId: ObjectIdHexSchema,
   }),
 ]);
 export type RootPolicy = z.infer<typeof RootPolicySchema>;

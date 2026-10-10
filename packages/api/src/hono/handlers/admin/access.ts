@@ -21,6 +21,7 @@ import { AuthorizationModelValidationError, SnapshotIntegrityError } from 'src/m
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { readPolicyByScope } from 'src/models/page-access-policy';
+import { readEveryoneRole } from 'src/models/role';
 import { createAdminAuthorizationDispatcher, runRootPolicyEdit } from 'src/service/page-access/admin-operations';
 import { runAdminAuthorizationSweep } from 'src/service/page-access/admin-sweep';
 import { type AuthorizationOperationDispatcher, AuthorizationSweepCursorError } from 'src/service/page-access/authorization-operations';
@@ -88,7 +89,9 @@ export const registerAdminAccessRoutes = <E extends OpenAPIHono<CrowiHonoBinding
           throw err;
         }
         if (!head) return reply(c, errorBody('NOT_FOUND'), 404);
-        const base = { policyId: objectIdHex(head._id), authorizationEpoch: head.authorizationEpoch };
+        const everyone = await readEveryoneRole(crowi);
+        if (!everyone) return reply(c, errorBody('NOT_FOUND'), 404);
+        const base = { policyId: objectIdHex(head._id), authorizationEpoch: head.authorizationEpoch, everyoneRoleId: objectIdHex(everyone._id) };
         try {
           const bindings = await readCurrentPolicyGrants(crowi, head);
           return reply(c, { health: 'healthy', ...base, headRevision: head.headRevision, bindings: bindings.map((b) => ({ ...b })) }, 200);

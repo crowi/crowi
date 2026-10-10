@@ -942,7 +942,7 @@ const adminAuthorizationContractApp = new OpenAPIHono()
   .openapi(adminRolesRoutes.setRoleExternalKeyRoute, (c) => c.json(stubAdminExternalKey, 200))
   .openapi(adminRolesRoutes.unsetRoleExternalKeyRoute, (c) => c.json(stubAdminExternalKey, 200))
   .openapi(adminAccessRoutes.getRootPolicyRoute, (c) =>
-    c.json({ health: 'healthy' as const, policyId: '', headRevision: '', authorizationEpoch: 0, bindings: [] }, 200),
+    c.json({ health: 'healthy' as const, policyId: '', headRevision: '', authorizationEpoch: 0, bindings: [], everyoneRoleId: '' }, 200),
   )
   .openapi(adminAccessRoutes.updateRootPolicyRoute, (c) => c.json({ operationId: '', outcome: 'applied' as const, policyId: '', policyRevision: '' }, 200))
   .openapi(adminAccessRoutes.listAuthorizationAuditRoute, (c) => c.json({ items: [], next: null }, 200))

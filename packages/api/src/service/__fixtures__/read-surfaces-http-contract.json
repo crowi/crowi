@@ -18,7 +18,7 @@
   "GET /.well-known/oauth-authorization-server": "f8b4df6f49ed2236e31ca03d6f0259410397a7c4f22f6993160199a349c65fe0",
   "GET /admin/access/audit": "1d71b8b50b3d825aa7021d64a413a930af9ca94b5bfb231743d24f90b5c21047",
   "GET /admin/access/recovery": "672d56a9af22aea05e751113df00798be869699708dd18bcf45d20fe86eddb37",
-  "GET /admin/access/root-policy": "bf0960df32b9add223df19da25525e50184ea3cd572b2b770c79f0d1e8f6cd8f",
+  "GET /admin/access/root-policy": "ecd6cb4024ee8dd7176aa66bdf813f8afd73d43bb3671b33bdb0d005b61fc011",
   "GET /admin/app": "bc422a0cc5d1cd9baf708fb9b320ec9b6f33c29ff21559db6afc9bab71a2d090",
   "GET /admin/artifact": "af10df7216ab93937b7f55b9238a78c25f7471bdf7ba33d19737ac5eda089147",
   "GET /admin/auth": "96c520707f55e723b6d448522546782ac3149752563c042afcea2499a8d2d828",
