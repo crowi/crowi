@@ -1258,4 +1258,74 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       expect(JSON.stringify(res.body.userNames)).not.toContain('@example.com');
     });
   });
+
+  describe('affected GET: the Pages a portal governs, the deeper own-policy Pages apart, unreadable ones counted only, authorized like the policy read', () => {
+    const affected = (actor: Actor | string | null, pageId: Types.ObjectId | string) => call(actor, 'GET', `/pages/${String(pageId)}/access/affected`);
+
+    it('lists the governed descendants and the twin, leaves a child anchor and its subtree out, and names only readable Pages', async () => {
+      const alice = await makeActor('aff');
+      const bob = await makeActor('aff');
+      const portal = await pageUnder(root, { path: `${PREFIX}aff/` });
+      const twin = await pageUnder(root, { path: `${PREFIX}aff` });
+      const child = await pageUnder(root, { path: `${PREFIX}aff/a` });
+      const grandchild = await pageUnder(root, { path: `${PREFIX}aff/a/deep` });
+      await pageUnder(root, { path: `${PREFIX}affx/outside` });
+      await pageUnder(root, { path: `${PREFIX}aff/stub`, redirectTo: `${PREFIX}aff/a` });
+      // Bob's alone: a Page of the region alice cannot read.
+      const bobsOnly = await publishPolicy(crowi, [binding('user', bob._id, 'manage')]);
+      await pageUnder(bobsOnly, { path: `${PREFIX}aff/secret` });
+      const mine = await anchorFixture(`${PREFIX}aff/mine`, [binding('user', alice._id, 'manage')]);
+      await pageUnder(mine.head, { path: `${PREFIX}aff/mine/below` });
+      const theirs = await anchorFixture(`${PREFIX}aff/theirs`, [binding('user', bob._id, 'manage')]);
+      await pageUnder(theirs.head, { path: `${PREFIX}aff/theirs/below` });
+      // An anchor inside another anchor's subtree is out of the portal's reach already.
+      await anchorFixture(`${PREFIX}aff/mine/nested`, [binding('user', alice._id, 'manage')]);
+
+      const res = await affected(alice, portal);
+      expect(res).toEqual({
+        status: 200,
+        body: {
+          affected: {
+            pages: [
+              { pageId: hexOf(twin), path: `${PREFIX}aff` },
+              { pageId: hexOf(child), path: `${PREFIX}aff/a` },
+              { pageId: hexOf(grandchild), path: `${PREFIX}aff/a/deep` },
+            ],
+            total: 4,
+            hiddenCount: 1,
+          },
+          ownPolicy: { pages: [{ pageId: hexOf(mine.pageId), path: `${PREFIX}aff/mine` }], total: 2, hiddenCount: 1 },
+          limit: 50,
+          truncated: false,
+        },
+      });
+      expect(JSON.stringify(res.body)).not.toContain('secret');
+      expect(JSON.stringify(res.body)).not.toContain('theirs');
+    });
+
+    it('is the same region once the portal holds its own policy', async () => {
+      const alice = await makeActor('aff-own');
+      const portal = await anchorFixture(`${PREFIX}affown/`, [binding('user', alice._id, 'manage')]);
+      const child = await pageUnder(portal.head, { path: `${PREFIX}affown/a` });
+      const res = await affected(alice, portal.pageId);
+      expect(res.status).toBe(200);
+      expect(res.body.affected).toEqual({ pages: [{ pageId: hexOf(child), path: `${PREFIX}affown/a` }], total: 1, hiddenCount: 0 });
+    });
+
+    it('answers 404 to a reader who cannot see the Page, 403 to one who cannot manage it, and 409 under legacy authority', async () => {
+      const alice = await makeActor('aff-auth');
+      const bob = await makeActor('aff-auth');
+      const carol = await makeActor('aff-auth');
+      const restricted = await publishPolicy(crowi, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
+      const portal = await pageUnder(restricted, { path: `${PREFIX}affauth/` });
+      await pageUnder(restricted, { path: `${PREFIX}affauth/a` });
+      expect(await affected(null, portal)).toMatchObject({ status: 401 });
+      expect(await affected(carol, portal)).toEqual({ status: 404, body: NOT_FOUND });
+      expect(await affected(bob, portal)).toEqual({ status: 403, body: NOT_GRANTED });
+      expect((await affected(alice, portal)).status).toBe(200);
+      setRequestAuthorityForTests(crowi, null);
+      const legacy = await affected(alice, portal);
+      expect([legacy.status, legacy.body.error?.code]).toEqual([409, 'POLICY_MODEL_REQUIRED']);
+    });
+  });
 });

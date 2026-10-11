@@ -201,7 +201,7 @@ type RegionRow = {
 };
 
 /** The anchor Pages inside a region (other than its own root), so the scan can leave their subtrees alone. */
-async function nestedAnchorPaths(crowi: Crowi, rootPath: string, rootPageId: Types.ObjectId | null): Promise<string[]> {
+export async function nestedAnchors(crowi: Crowi, rootPath: string, rootPageId: Types.ObjectId | null): Promise<{ _id: Types.ObjectId; path: string }[]> {
   const rows = (await guarded('page', () =>
     crowi
       .model('Page')
@@ -218,7 +218,9 @@ async function nestedAnchorPaths(crowi: Crowi, rootPath: string, rootPageId: Typ
     candidates.map((row) => row._id),
   );
   const anchored = new Set(policies.map((head) => `${objectIdHex(head.anchorPageId as Types.ObjectId)}:${objectIdHex(head._id)}`));
-  return candidates.filter((row) => anchored.has(`${objectIdHex(row._id)}:${objectIdHex(row.effectiveAccessPolicyId)}`)).map((row) => row.path);
+  return candidates
+    .filter((row) => anchored.has(`${objectIdHex(row._id)}:${objectIdHex(row.effectiveAccessPolicyId)}`))
+    .map((row) => ({ _id: row._id, path: row.path }));
 }
 
 /**
@@ -260,7 +262,7 @@ export async function scanRegion(
       .toArray(),
   )) as unknown as RegionRow[];
   const batch = rows.slice(0, limit);
-  const nested = input.excludeNestedAnchors ? await nestedAnchorPaths(crowi, input.rootPath, input.rootPageId ?? null) : [];
+  const nested = input.excludeNestedAnchors ? (await nestedAnchors(crowi, input.rootPath, input.rootPageId ?? null)).map((anchor) => anchor.path) : [];
 
   const members: RegionMember[] = [];
   for (const row of batch) {

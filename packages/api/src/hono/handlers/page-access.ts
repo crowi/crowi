@@ -1,6 +1,6 @@
 /**
- * `page.access` — a Page's access policy over HTTP: the summary, the policy read, and the two writes that set or
- * remove the Page's own policy.
+ * `page.access` — a Page's access policy over HTTP: the summary, the policy read, the Pages that follow it, and the
+ * two writes that set or remove the Page's own policy.
  *
  * Auth rides on the `/pages/*` JWT apply the revision handler installs; scopes are attached per route. The writes
  * are one call into `writePageAccessPolicyCommand`, which owns authorization, validation, the comparison against
@@ -13,6 +13,7 @@
  * head.
  */
 import {
+  getPageAccessAffectedPagesRoute,
   getPageAccessPolicyRoute,
   getPageAccessSummaryRoute,
   type PageAccessInheritedFrom,
@@ -39,6 +40,7 @@ import {
 } from 'src/service/page-authorization-evaluator';
 import { authorizePageAccessView, authorizePageRead, type PageAccessViewAuthorization } from 'src/service/page-authorization-read';
 import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
+import { readAffectedPages } from 'src/service/page-access/affected-pages';
 import {
   type PageAccessPolicyAction,
   type PageAccessPolicyCommandOutcome,
@@ -284,6 +286,7 @@ function respondToCommand(c: Context, outcome: PageAccessPolicyCommandOutcome): 
 export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
   applyScope(app, getPageAccessSummaryRoute, 'pages:read');
   applyScope(app, getPageAccessPolicyRoute, 'pages:read');
+  applyScope(app, getPageAccessAffectedPagesRoute, 'pages:read');
   applyScope(app, replacePageAccessPolicyRoute, 'pages:write');
   applyScope(app, removePageAccessPolicyRoute, 'pages:write');
 
@@ -339,6 +342,19 @@ export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         const policy = await buildPolicy(crowi, new Types.ObjectId(pageId), c.get('user')._id as Types.ObjectId);
         if (policy === 'forbidden') return c.json(PAGE_NOT_GRANTED_BODY, 403) as never;
         return reply(c, policy, 200);
+      });
+    })
+    .openapi(getPageAccessAffectedPagesRoute, async (c) => {
+      const { pageId } = c.req.valid('param');
+      return guard(c, pageId, async () => {
+        if (readRequestAuthority(crowi).mode !== 'model') return c.json(POLICY_MODEL_REQUIRED_BODY, 409) as never;
+        const actorId = c.get('user')._id as Types.ObjectId;
+        // Authorized exactly like the policy read: hidden is 404, readable without MANAGE is 403.
+        const view = await readPageAccessView(crowi, new Types.ObjectId(pageId), actorId);
+        if (view === 'forbidden' || !view.canManage) return c.json(PAGE_NOT_GRANTED_BODY, 403) as never;
+        const page = await loadPage(crowi, view.pageEvidence.pageId);
+        if (!page) return notFound();
+        return reply(c, await readAffectedPages(crowi, { _id: page.pageId, path: page.path }, actorId), 200);
       });
     })
     .openapi(replacePageAccessPolicyRoute, async (c) => {
