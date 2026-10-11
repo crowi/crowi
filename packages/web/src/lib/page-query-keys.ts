@@ -62,6 +62,7 @@ export const pageAccessKeys = {
   all: ['page-access'] as const,
   summary: (pageId: string) => ['page-access', 'summary', pageId] as const,
   policy: (pageId: string) => ['page-access', 'policy', pageId] as const,
+  affected: (pageId: string) => ['page-access', 'affected', pageId] as const,
 };
 
 /**

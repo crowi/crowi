@@ -1,6 +1,12 @@
 'use client';
 
-import type { PageAccessPolicy, PageAccessSummary, RemovePageAccessPolicyRequest, ReplacePageAccessPolicyRequest } from '@crowi/api-contract';
+import type {
+  PageAccessAffectedPages,
+  PageAccessPolicy,
+  PageAccessSummary,
+  RemovePageAccessPolicyRequest,
+  ReplacePageAccessPolicyRequest,
+} from '@crowi/api-contract';
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { apiClient } from './api-client';
@@ -50,6 +56,25 @@ export const fetchPageAccessSummary = async (pageId: string): Promise<PageAccess
 
 export const fetchPageAccessPolicy = async (pageId: string): Promise<PageAccessPolicy> =>
   readOrThrow<PageAccessPolicy>(await apiClient.pages[':pageId'].access.policy.$get({ param: { pageId } }));
+
+export const fetchPageAccessAffectedPages = async (pageId: string): Promise<PageAccessAffectedPages> =>
+  readOrThrow<PageAccessAffectedPages>(await apiClient.pages[':pageId'].access.affected.$get({ param: { pageId } }));
+
+/** The top page `/` is excluded: it always follows the wiki-wide default and holds no policy of its own. */
+export const isPortalPagePath = (path: string): boolean => path.length > 1 && path.endsWith('/');
+
+/** The Pages below a portal that follow its policy, for its manager; every mount reads the region afresh. */
+export function usePageAccessAffectedPages(pageId: string | null, options: { enabled: boolean }) {
+  return useQuery({
+    queryKey: pageAccessKeys.affected(pageId ?? ''),
+    queryFn: () => fetchPageAccessAffectedPages(pageId as string),
+    enabled: options.enabled && pageId !== null,
+    retry: false,
+    refetchOnMount: 'always',
+    // A remount never shows an earlier open's list while the new read is on its way.
+    gcTime: 0,
+  });
+}
 
 /** The summary through the shared query (the share banner). The panel reads through `usePageAccessCycle` instead. */
 export function usePageAccessSummary(pageId: string | null, options: { enabled: boolean }) {

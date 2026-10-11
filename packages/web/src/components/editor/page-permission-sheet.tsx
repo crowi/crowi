@@ -5,6 +5,7 @@ import { ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { useForceCloseable } from '@/lib/use-force-closeable';
+import { isPortalPagePath } from '@/lib/use-page-access';
 import { PagePermissionPanel } from './page-permission-panel';
 
 interface PagePermissionSheetProps {
@@ -37,7 +38,7 @@ export function PagePermissionSheet({ pageId, pagePath, forceClose = false }: Pa
       <SheetContent side="right" className="w-full max-w-full overflow-y-auto sm:max-w-2xl" data-testid="page-permission-sheet">
         <SheetHeader>
           <SheetTitle>{m['edit.page_access.title']()}</SheetTitle>
-          <SheetDescription>{m['edit.page_access.description']()}</SheetDescription>
+          <SheetDescription>{isPortalPagePath(pagePath) ? m['edit.page_access.description_portal']() : m['edit.page_access.description']()}</SheetDescription>
         </SheetHeader>
         <PagePermissionPanel pageId={pageId} pagePath={pagePath} open={open} />
       </SheetContent>

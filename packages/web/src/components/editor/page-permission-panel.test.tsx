@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const api = vi.hoisted(() => ({
   summary: vi.fn(),
   policy: vi.fn(),
+  affected: vi.fn(),
   put: vi.fn(),
   del: vi.fn(),
   admin: vi.fn(),
@@ -20,7 +21,9 @@ const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
     pages: {
-      ':pageId': { access: { summary: { $get: api.summary }, policy: { $get: api.policy, $put: api.put, $delete: api.del } } },
+      ':pageId': {
+        access: { summary: { $get: api.summary }, policy: { $get: api.policy, $put: api.put, $delete: api.del }, affected: { $get: api.affected } },
+      },
     },
     admin: new Proxy({}, { get: (_target, key) => (key === 'roles' ? { $get: api.adminRoles } : api.admin) }),
     users: { $get: api.users },
@@ -129,11 +132,11 @@ const staleRefusal = { error: { code: 'POLICY_REVISION_STALE', message: 'x' } };
 const callArg = (fn: ReturnType<typeof vi.fn>, index: number) => fn.mock.calls[index][0] as { header: Record<string, string>; json: Record<string, unknown> };
 const keyOf = (fn: ReturnType<typeof vi.fn>, index: number) => callArg(fn, index).header['idempotency-key'];
 
-function renderPanel(props: { pageId?: string | null; open?: boolean } = {}) {
+function renderPanel(props: { pageId?: string | null; open?: boolean; pagePath?: string } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
   const utils = render(
     <QueryClientProvider client={client}>
-      <PagePermissionPanel pageId={props.pageId === undefined ? 'page1' : props.pageId} pagePath="/docs" open={props.open ?? true} />
+      <PagePermissionPanel pageId={props.pageId === undefined ? 'page1' : props.pageId} pagePath={props.pagePath ?? '/docs'} open={props.open ?? true} />
     </QueryClientProvider>,
   );
   const reopen = (open: boolean) =>
@@ -993,5 +996,81 @@ describe('the access sheet is wide enough for a row, and roles are chosen by nam
     fireEvent.click(discard);
     expect(screen.queryByRole('button', { name: m['edit.page_access.save']() })).toBeNull();
     expect(button(m['edit.page_access.create_own']())).toBeTruthy();
+  });
+});
+
+describe('a portal lists the Pages below that follow its settings; a normal page lists none', () => {
+  const group = (pages: { pageId: string; path: string }[], total: number, hiddenCount = 0) => ({ pages, total, hiddenCount });
+
+  it('says the settings reach the pages below and lists them with counts, the own-policy Pages apart', async () => {
+    api.affected.mockImplementation(() =>
+      respond(200, {
+        affected: group(
+          [
+            { pageId: id('1'), path: '/hr/a' },
+            { pageId: id('2'), path: '/hr/b' },
+          ],
+          5,
+          1,
+        ),
+        ownPolicy: group([{ pageId: id('3'), path: '/hr/secret' }], 1),
+        limit: 50,
+        truncated: false,
+      }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PagePermissionSheet pageId="page1" pagePath="/hr/" />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: m['edit.page_access.open']() }));
+    expect(await screen.findByText(m['edit.page_access.description_portal']())).toBeTruthy();
+
+    const list = await screen.findByTestId('page-access-affected-pages');
+    expect(within(list).getByText(m['edit.page_access.affected_title']({ count: 5 }))).toBeTruthy();
+    expect(
+      within(list)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href')),
+    ).toEqual(['/hr/a', '/hr/b']);
+    expect(within(list).getByText(m['edit.page_access.affected_more']({ count: 2 }))).toBeTruthy();
+    expect(within(list).getByText(m['edit.page_access.affected_hidden']({ count: 1 }))).toBeTruthy();
+    const own = screen.getByTestId('page-access-own-policy-pages');
+    expect(within(own).getByText(m['edit.page_access.own_policy_title']({ count: 1 }))).toBeTruthy();
+    expect(within(own).getByRole('link').getAttribute('href')).toBe('/hr/secret');
+    expect(api.affected).toHaveBeenCalledWith({ param: { pageId: 'page1' } });
+    expect(screen.getByRole('button', { name: m['edit.page_access.create_own_portal']() })).toBeTruthy();
+  });
+
+  it('says so when nothing below follows the settings', async () => {
+    api.affected.mockImplementation(() => respond(200, { affected: group([], 0), ownPolicy: group([], 0), limit: 50, truncated: false }));
+    renderPanel({ pagePath: '/hr/' });
+    expect(await screen.findByText(m['edit.page_access.affected_none']())).toBeTruthy();
+    expect(screen.queryByTestId('page-access-own-policy-pages')).toBeNull();
+  });
+
+  it('keeps the page wording and reads no list on a normal page, the top page, or for a reader who cannot manage', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <PagePermissionSheet pageId="page1" pagePath="/hr/a" />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: m['edit.page_access.open']() }));
+    expect(await screen.findByText(m['edit.page_access.description']())).toBeTruthy();
+    await screen.findByRole('button', { name: m['edit.page_access.create_own']() });
+    cleanup();
+
+    renderPanel({ pagePath: '/' });
+    await ready();
+    await waitFor(() => expect(api.policy).toHaveBeenCalled());
+    cleanup();
+
+    api.summary.mockImplementation(() => respond(200, summary({ effectiveLevel: 'read', canManage: false })));
+    renderPanel({ pagePath: '/hr/' });
+    await ready();
+    expect(screen.queryByTestId('page-access-affected')).toBeNull();
+    expect(api.affected).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,13 @@
 'use client';
 
-import type { DestructiveReason, PageAccessInheritedFrom, PageAccessInheritedPolicy, PageAccessInheritedSource, PageAccessPolicy } from '@crowi/api-contract';
+import type {
+  DestructiveReason,
+  PageAccessAffectedGroup,
+  PageAccessInheritedFrom,
+  PageAccessInheritedPolicy,
+  PageAccessInheritedSource,
+  PageAccessPolicy,
+} from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
@@ -32,7 +39,8 @@ import type { HeldPageAccessOperation, PageAccessOutcome, PageAccessRequest } fr
 import { useAuth } from '@/lib/use-auth';
 import { ADMIN_ROLE_LIST_LIMIT, useAdminRoles } from '@/lib/use-admin-access';
 import { useMyRoles } from '@/lib/use-my-roles';
-import { usePageAccessCycle, usePageAccessOperationRunner } from '@/lib/use-page-access';
+import { pageBasename, pagePathToHref } from '@/lib/page-path';
+import { isPortalPagePath, usePageAccessAffectedPages, usePageAccessCycle, usePageAccessOperationRunner } from '@/lib/use-page-access';
 import { memberDirectorySource } from '@/lib/user-picker-sources';
 import { PageAccessOperationRecovery } from './page-access-operation-recovery';
 
@@ -151,6 +159,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
   const modelSummary = ready?.summary.authorityMode === 'model' ? ready.summary : null;
   const policy = modelSummary?.canManage ? (ready?.policy ?? null) : null;
   const manageable = policy !== null;
+  const portal = isPortalPagePath(pagePath);
 
   // Adjusted during render: closing (Esc, outside click, the drawer, a forced close) drops what was not sent, and a
   // cycle that can no longer manage drops every edit and confirmation it held. Sent requests stay in the store.
@@ -263,7 +272,13 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
           <p>{m['edit.page_access.your_level']({ level: levelLabel(modelSummary.effectiveLevel) })}</p>
           {modelSummary.ownPolicyAllowed ? (
             <>
-              <p>{modelSummary.policyState === 'explicit' ? m['edit.page_access.state_explicit']() : m['edit.page_access.state_inherited']()}</p>
+              <p>
+                {modelSummary.policyState !== 'explicit'
+                  ? m['edit.page_access.state_inherited']()
+                  : portal
+                    ? m['edit.page_access.state_explicit_portal']()
+                    : m['edit.page_access.state_explicit']()}
+              </p>
               {modelSummary.inheritedFrom && <p>{inheritedFromText(modelSummary.inheritedFrom)}</p>}
             </>
           ) : (
@@ -284,10 +299,13 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
         </p>
       )}
 
+      {modelSummary && policy && portal && <AffectedPages pageId={pageId} />}
+
       {modelSummary && policy && (
         <PolicyEditor
           policy={policy}
           ownPolicyAllowed={modelSummary.ownPolicyAllowed}
+          portal={portal}
           draft={draft}
           removal={removal}
           bindingErrors={bindingErrors}
@@ -334,6 +352,65 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
   );
 }
 
+/**
+ * A portal's reach: the Pages below it that follow its policy, and apart from them the deeper Pages that keep their
+ * own. Mounted only while a cycle holds the policy, so every open and every reload reads the region anew.
+ */
+function AffectedPages({ pageId }: { pageId: string }) {
+  const query = usePageAccessAffectedPages(pageId, { enabled: true });
+  if (query.isPending) return <LoadingSpinner message={m['common.loading']()} />;
+  if (query.isError) {
+    return (
+      <p className="text-sm" role="alert">
+        {m['edit.page_access.affected_load_failed']()}
+      </p>
+    );
+  }
+  const { affected, ownPolicy, truncated } = query.data;
+  return (
+    <section className="space-y-3 text-sm" data-testid="page-access-affected">
+      {affected.total === 0 ? (
+        <p className="text-muted-foreground">{m['edit.page_access.affected_none']()}</p>
+      ) : (
+        <AffectedGroup title={m['edit.page_access.affected_title']({ count: affected.total })} group={affected} testId="page-access-affected-pages" />
+      )}
+      {ownPolicy.total > 0 && (
+        <AffectedGroup
+          title={m['edit.page_access.own_policy_title']({ count: ownPolicy.total })}
+          note={m['edit.page_access.own_policy_note']()}
+          group={ownPolicy}
+          testId="page-access-own-policy-pages"
+        />
+      )}
+      {truncated && <p className="text-muted-foreground text-xs">{m['edit.page_access.affected_truncated']()}</p>}
+    </section>
+  );
+}
+
+function AffectedGroup({ title, note, group, testId }: { title: string; note?: string; group: PageAccessAffectedGroup; testId: string }) {
+  const more = group.total - group.hiddenCount - group.pages.length;
+  return (
+    <div className="space-y-1" data-testid={testId}>
+      <p className="font-medium">{title}</p>
+      {note && <p className="text-muted-foreground text-xs">{note}</p>}
+      {group.pages.length > 0 && (
+        <ul className="divide-y rounded-md border">
+          {group.pages.map((page) => (
+            <li key={page.pageId} className="min-w-0 px-3 py-1.5">
+              <Link href={pagePathToHref(page.path)} className="block truncate hover:underline">
+                <span className="font-medium">{pageBasename(page.path) || page.path}</span>
+                <span className="text-muted-foreground ml-2 text-xs">{page.path}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      {more > 0 && <p className="text-muted-foreground text-xs">{m['edit.page_access.affected_more']({ count: more })}</p>}
+      {group.hiddenCount > 0 && <p className="text-muted-foreground text-xs">{m['edit.page_access.affected_hidden']({ count: group.hiddenCount })}</p>}
+    </div>
+  );
+}
+
 /** C-4: who repairs a Page nobody can manage — the operator, through the recovery listing. No repair action is promised. */
 function RecoveryGuidance({ admin }: { admin: boolean }) {
   return (
@@ -366,6 +443,8 @@ interface PolicyEditorProps {
   policy: PageAccessPolicy;
   /** From the summary: whether this Page may hold a policy of its own. */
   ownPolicyAllowed: boolean;
+  /** A portal's own policy also reaches the pages below it that have none. */
+  portal: boolean;
   draft: Draft | null;
   removal: Removal | null;
   bindingErrors: { index: number; code: string }[];
@@ -376,7 +455,7 @@ interface PolicyEditorProps {
   onRemove: () => void;
 }
 
-function PolicyEditor({ policy, ownPolicyAllowed, draft, removal, bindingErrors, locked, onDraft, onRemoval, onSave, onRemove }: PolicyEditorProps) {
+function PolicyEditor({ policy, ownPolicyAllowed, portal, draft, removal, bindingErrors, locked, onDraft, onRemoval, onSave, onRemove }: PolicyEditorProps) {
   const everyoneRoleId = policy.everyoneRoleId;
   // The policy read names every user it binds; users picked since are found through the member directory every signed-in user reads.
   const knownUsers = useKnownUsers(policy.userNames);
@@ -425,7 +504,7 @@ function PolicyEditor({ policy, ownPolicyAllowed, draft, removal, bindingErrors,
                   })
                 }
               >
-                {m['edit.page_access.create_own']()}
+                {portal ? m['edit.page_access.create_own_portal']() : m['edit.page_access.create_own']()}
               </Button>
             )
           ) : (
