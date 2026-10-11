@@ -1,9 +1,9 @@
 /**
- * `page.access` — a Page's access policy: the summary any reader may see, the policy a manager edits, and the
- * requests that set or remove the Page's own policy.
+ * `page.access` — a Page's access policy: the summary any reader may see, the policy a manager edits, the Pages
+ * below that follow it, and the requests that set or remove the Page's own policy.
  *
- * Auth: these routes ride on the `/pages/*` JWT apply the revision handler installs. The summary and the policy
- * read need `pages:read`, the writes `pages:write`. Reading the policy and both writes answer
+ * Auth: these routes ride on the `/pages/*` JWT apply the revision handler installs. The reads need `pages:read`,
+ * the writes `pages:write`. Every read but the summary, and both writes, answer
  * `409 POLICY_MODEL_REQUIRED` while the deployment runs legacy authority. A write needs an `Idempotency-Key`; a
  * resend with the same key answers from the operation it already started.
  */
@@ -14,6 +14,7 @@ import { AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '..
 import { InsufficientScopeErrorSchema } from '../schemas/oauth';
 import { PageNotFoundErrorSchema, PageNotGrantedErrorSchema } from '../schemas/page';
 import {
+  PageAccessAffectedPagesSchema,
   PageAccessErrorSchema,
   PageAccessMutationResultSchema,
   PageAccessPolicySchema,
@@ -86,6 +87,24 @@ export const getPageAccessPolicyRoute = createRoute({
   },
 });
 
+export const getPageAccessAffectedPagesRoute = createRoute({
+  method: 'get',
+  path: '/pages/{pageId}/access/affected',
+  tags: ['page.access'],
+  security: [{ bearerAuth: [] }],
+  summary: "The Pages below a Page whose access follows the Page's policy, and the deeper Pages that hold their own",
+  request: { params: PageAccessParamSchema },
+  responses: {
+    200: { description: 'The affected Pages the caller may read, with counts of every affected Page', content: json(PageAccessAffectedPagesSchema) },
+    403: {
+      description: 'PAGE_NOT_GRANTED (readable, not manageable) / INSUFFICIENT_SCOPE',
+      content: json(z.union([PageNotGrantedErrorSchema, InsufficientScopeErrorSchema])),
+    },
+    409: { description: 'POLICY_MODEL_REQUIRED', content: json(PageAccessErrorSchema) },
+    ...readResponses,
+  },
+});
+
 export const replacePageAccessPolicyRoute = createRoute({
   method: 'put',
   path: '/pages/{pageId}/access/policy',
@@ -123,6 +142,7 @@ export const removePageAccessPolicyRoute = createRoute({
 export const pageAccessRoutes = {
   getPageAccessSummaryRoute,
   getPageAccessPolicyRoute,
+  getPageAccessAffectedPagesRoute,
   replacePageAccessPolicyRoute,
   removePageAccessPolicyRoute,
 };

@@ -138,6 +138,37 @@ export const PageAccessMutationResultSchema = z.object({
 });
 export type PageAccessMutationResult = z.infer<typeof PageAccessMutationResultSchema>;
 
+/** A Page named in the affected-pages read: only Pages the caller may read are named. */
+export const PageAccessAffectedPageSchema = z.object({
+  pageId: ObjectIdHexSchema,
+  path: z.string(),
+});
+export type PageAccessAffectedPage = z.infer<typeof PageAccessAffectedPageSchema>;
+
+/** One group of the affected-pages read: up to `limit` readable Pages in path order, and how many there are in all. */
+export const PageAccessAffectedGroupSchema = z.object({
+  pages: z.array(PageAccessAffectedPageSchema),
+  /** Every Page of the group, readable or not. */
+  total: z.number().int(),
+  /** The Pages of the group the caller may not read: counted, never named. */
+  hiddenCount: z.number().int(),
+});
+export type PageAccessAffectedGroup = z.infer<typeof PageAccessAffectedGroupSchema>;
+
+/**
+ * The Pages below a Page whose access follows the Page's policy, as a manager reads them before changing it.
+ * `affected` are the Pages the Page governs (RFC-0026 R-2: below it, not under a deeper Page with its own policy),
+ * the Page itself excluded; `ownPolicy` are the deeper Pages with their own policy whose subtrees a change leaves
+ * alone. `truncated` is true when the region was larger than the read scans, so the counts are lower bounds.
+ */
+export const PageAccessAffectedPagesSchema = z.object({
+  affected: PageAccessAffectedGroupSchema,
+  ownPolicy: PageAccessAffectedGroupSchema,
+  limit: z.number().int(),
+  truncated: z.boolean(),
+});
+export type PageAccessAffectedPages = z.infer<typeof PageAccessAffectedPagesSchema>;
+
 export const PAGE_ACCESS_ERROR_CODES = [...ADMIN_AUTHORIZATION_ERROR_CODES, 'POLICY_MODEL_REQUIRED', 'ROOT_PAGE_FOLLOWS_DEFAULT'] as const;
 
 /**

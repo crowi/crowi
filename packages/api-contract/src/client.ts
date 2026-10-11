@@ -1017,6 +1017,9 @@ const pageAccessContractApp = new OpenAPIHono()
       200,
     ),
   )
+  .openapi(pageAccessRoutes.getPageAccessAffectedPagesRoute, (c) =>
+    c.json({ affected: { pages: [], total: 0, hiddenCount: 0 }, ownPolicy: { pages: [], total: 0, hiddenCount: 0 }, limit: 0, truncated: false }, 200),
+  )
   .openapi(pageAccessRoutes.replacePageAccessPolicyRoute, (c) => c.json(stubPageAccessResult, 200))
   .openapi(pageAccessRoutes.removePageAccessPolicyRoute, (c) => c.json({ ...stubPageAccessResult, action: 'delete' as const }, 200));
 
