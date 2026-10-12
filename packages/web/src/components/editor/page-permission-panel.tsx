@@ -154,7 +154,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
   const [removal, setRemoval] = useState<Removal | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   // Outlives `confirmation` so the dialog keeps its wording while it animates closed.
-  const [shownReason, setShownReason] = useState<PageAccessDestructiveReason | null>(null);
+  const [shownCopy, setShownCopy] = useState<{ reason: PageAccessDestructiveReason; removal: boolean } | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [bindingErrors, setBindingErrors] = useState<{ index: number; code: string }[]>([]);
   const [sending, setSending] = useState(false);
@@ -221,7 +221,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
         const reason = outcome.details?.reason as PageAccessDestructiveReason | undefined;
         if (digest && reason) {
           setConfirmation({ request: unconfirmed(request), digest, reason });
-          setShownReason(reason);
+          setShownCopy({ reason, removal: request.method === 'delete' });
           return;
         }
         // A replayed refusal names no digest: read again, then ask anew under a new key.
@@ -360,11 +360,13 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
 
       <AlertDialog open={confirmation !== null} onOpenChange={(next) => !next && setConfirmation(null)}>
         <AlertDialogContent>
-          {shownReason === 'caller-loses-manage' ? (
+          {shownCopy?.reason === 'caller-loses-manage' ? (
             // Someone else still manages the Page, so getting it back is a request to them, not an operator's recovery.
             <AlertDialogHeader>
               <AlertDialogTitle>{m['edit.page_access.confirm_self_title']()}</AlertDialogTitle>
-              <AlertDialogDescription>{m['edit.page_access.confirm_self_body']()}</AlertDialogDescription>
+              <AlertDialogDescription>
+                {shownCopy.removal ? m['edit.page_access.confirm_self_remove_body']() : m['edit.page_access.confirm_self_body']()}
+              </AlertDialogDescription>
             </AlertDialogHeader>
           ) : (
             <>
@@ -388,7 +390,11 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
                 void send(request);
               }}
             >
-              {shownReason === 'caller-loses-manage' ? m['edit.page_access.confirm_self_apply']() : m['edit.page_access.confirm_apply']()}
+              {shownCopy?.reason !== 'caller-loses-manage'
+                ? m['edit.page_access.confirm_apply']()
+                : shownCopy.removal
+                  ? m['edit.page_access.confirm_self_remove_apply']()
+                  : m['edit.page_access.confirm_self_apply']()}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

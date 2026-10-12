@@ -795,6 +795,8 @@
   "edit.page_access.confirm_self_title": "このページの権限を管理できなくなります",
   "edit.page_access.confirm_self_body": "この変更を保存すると、あなたはこのページの権限を管理できなくなります。元に戻すには、管理できる人に頼む必要があります。保存しますか?",
   "edit.page_access.confirm_self_apply": "保存する",
+  "edit.page_access.confirm_self_remove_body": "上位の設定に戻すと、あなたはこのページの権限を管理できなくなります。元に戻すには、管理できる人に頼む必要があります。上位の設定に戻しますか?",
+  "edit.page_access.confirm_self_remove_apply": "上位の設定に戻す",
   "edit.page_access.held_title": "結果を確認中の変更",
   "edit.page_access.held_put": "設定の保存",
   "edit.page_access.held_delete": "継承へ戻す操作",

@@ -795,6 +795,8 @@
   "edit.page_access.confirm_self_title": "You will no longer manage this page's access",
   "edit.page_access.confirm_self_body": "If you save this change, you will no longer be able to manage this page's access. To undo it, you will need to ask someone who can. Save anyway?",
   "edit.page_access.confirm_self_apply": "Save",
+  "edit.page_access.confirm_self_remove_body": "If you return to the inherited settings, you will no longer be able to manage this page's access. To undo it, you will need to ask someone who can. Return to the inherited settings anyway?",
+  "edit.page_access.confirm_self_remove_apply": "Return to inherited settings",
   "edit.page_access.held_title": "Changes awaiting a result",
   "edit.page_access.held_put": "Saving settings",
   "edit.page_access.held_delete": "Inheriting again",

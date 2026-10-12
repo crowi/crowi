@@ -492,6 +492,28 @@ describe('caller-loses-manage: a save that leaves the caller unable to manage th
     });
   });
 
+  it('words a removal as returning to the inherited settings, and resends the same DELETE confirmed', async () => {
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.revert']() }));
+    api.del.mockImplementationOnce(() => respond(409, selfRefusal));
+    fireEvent.click(within(screen.getByTestId('page-access-removal-preview')).getByRole('button', { name: m['edit.page_access.revert_confirm']() }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(m['edit.page_access.confirm_self_title']())).toBeTruthy();
+    expect(within(dialog).getByText(m['edit.page_access.confirm_self_remove_body']())).toBeTruthy();
+    expect(within(dialog).queryByText(m['edit.page_access.confirm_self_body']())).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: m['edit.page_access.confirm_self_apply']() })).toBeNull();
+    api.del.mockImplementationOnce(() => respond(200, { ...SUCCESS, action: 'delete' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: m['edit.page_access.confirm_self_remove_apply']() }));
+    await waitFor(() => expect(api.del).toHaveBeenCalledTimes(2));
+    expect(callArg(api.del, 1).json).toEqual({
+      ...callArg(api.del, 0).json,
+      confirmDestructive: true,
+      confirmationDigest: DIGEST,
+      confirmationReason: 'caller-loses-manage',
+    });
+  });
+
   it('keeps the draft when the caller cancels, sending nothing more', async () => {
     const dialog = await askToSave();
     fireEvent.click(within(dialog).getByRole('button', { name: m['common.cancel']() }));
