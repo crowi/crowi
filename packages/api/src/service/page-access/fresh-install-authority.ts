@@ -1,7 +1,7 @@
 import { resolvePlugins } from '@crowi/runner';
 import mongoose from 'mongoose';
 import type Crowi from 'src/crowi';
-import { ensureActivationRow, ensureBornModelActivationRow, hasActivationRow } from 'src/models/authorization-activation-state';
+import { ensureBornModelActivationRow, hasActivationRow } from 'src/models/authorization-activation-state';
 import { guarded } from 'src/models/authorization-model-support';
 import { createLogger } from 'src/util/logger';
 import { runActivationClosureCheck } from './activation-arm';
@@ -82,7 +82,7 @@ async function firstUnreadyPrerequisite(crowi: Crowi): Promise<UnreadyPrerequisi
  * Create the activation row of a fresh install, before the boot reads it. Does nothing when the row exists or the
  * database holds any user, Page or installed setting (an upgraded wiki keeps the legacy authority until its operator
  * runs the migration). On an empty database: every arm on and the cutover at model when every prerequisite holds,
- * otherwise the ordinary all-off row and a warning naming the prerequisite.
+ * otherwise no row (this boot reads legacy, and the next boot decides again) and a warning naming the prerequisite.
  */
 export async function establishFreshInstallAuthority(crowi: Crowi): Promise<FreshInstallOutcome> {
   if (await hasActivationRow(crowi)) return 'row-exists';
@@ -92,7 +92,8 @@ export async function establishFreshInstallAuthority(crowi: Crowi): Promise<Fres
     createLogger('crowi:authorization:fresh-install').warn('fresh install starts under the legacy authority: a prerequisite does not hold', {
       prerequisite: unready,
     });
-    await ensureActivationRow(crowi);
+    // No row: an absent row already reads as legacy, and writing one would pin a pristine database to legacy for good
+    // even when the prerequisite only failed transiently (an unreadable plugin inventory).
     return 'legacy-not-ready';
   }
   await ensureBornModelActivationRow(crowi);

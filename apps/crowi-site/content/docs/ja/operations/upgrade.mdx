@@ -70,7 +70,7 @@ crowi-admin rebuild rendered-ast
 <Callout type="info">
   **この節の手順は、既存の Wiki をバージョンアップするときだけのものです。** 新しくインストールした Wiki は、最初から新しいページ権限 (ページのアクセスポリシーによる判定) で動きます。ユーザーもページもなく、インストーラもまだ実行していない空のデータベースで api サーバーが起動すると、3 段階すべてを有効にし、判定を `model` にした状態で始めます。移す従来のデータがないので、下の migration を 1 つも適用する必要はありません。`crowi-admin migrate plan` では、どれも適用済みとして表示されます。
 
-  空のデータベースでも、ビルドや plugin 構成が前提を満たさないときは、従来の判定で起動し、`fresh install starts under the legacy authority: a prerequisite does not hold` という警告に満たさない前提の名前を添えてログに出します。この場合や、最初の起動より前に CLI で段階の migration を適用した場合は、この節の手順で切り替えます。
+  空のデータベースでも、ビルドや plugin 構成が前提を満たさないときは、従来の判定で起動し、`fresh install starts under the legacy authority: a prerequisite does not hold` という警告に満たさない前提の名前を添えてログに出します。この起動は何も記録しないので、前提が満たされたあと、データベースがまだ空のまま起動すれば `model` で始まります。それまでにインストーラを実行していた場合や、最初の起動より前に CLI で段階の migration を適用した場合は、この節の手順で切り替えます。
 </Callout>
 
 | 順 | migration ID | 有効にする段階 |

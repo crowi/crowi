@@ -148,14 +148,24 @@ describe('fresh-install authority', () => {
       'plugin-inventory',
       () => jest.spyOn(FRESH_INSTALL_PLUGIN_INVENTORY, 'read').mockResolvedValue([{ packageName: 'third-party-plugin', modelAccess: ['Page'] }]),
     ],
-  ])('creates the all-off row and warns naming the prerequisite when %s', async (_label, prerequisite, arrange) => {
+  ])('writes no row, so this boot reads legacy, and warns naming the prerequisite when %s', async (_label, prerequisite, arrange) => {
     arrange();
     const warnings = captureWarnings();
     expect(await establishFreshInstallAuthority(crowi)).toBe('legacy-not-ready');
-    expect(await rows().find({}).toArray()).toEqual([{ _id: 'global', arms: ALL_OFF }]);
+    expect(await rows().countDocuments({})).toBe(0);
+    expect(await readActivationAndCutover(crowi)).toMatchObject({ arms: ALL_OFF, cutover: { mode: 'legacy', version: 0 } });
     expect(warnings).toEqual([{ message: 'fresh install starts under the legacy authority: a prerequisite does not hold', data: { prerequisite } }]);
     expect(JSON.stringify(warnings)).not.toContain('secret');
     expect(JSON.stringify(warnings)).not.toContain('third-party-plugin');
+  });
+
+  it('starts under the model authority on the first ready boot after a boot that was not ready on the same empty database', async () => {
+    const unready = jest.spyOn(FRESH_INSTALL_PLUGIN_INVENTORY, 'read').mockRejectedValue(new Error('transient'));
+    captureWarnings();
+    expect(await establishFreshInstallAuthority(crowi)).toBe('legacy-not-ready');
+    unready.mockRestore();
+    expect(await establishFreshInstallAuthority(crowi)).toBe('born-model');
+    expect((await readActivationAndCutover(crowi)).cutover).toMatchObject({ mode: 'model', version: 0, evidence: null });
   });
 
   it('ends concurrent first boots with one row, the one the first of them inserted', async () => {
@@ -164,7 +174,7 @@ describe('fresh-install authority', () => {
     expect(await rows().countDocuments({})).toBe(1);
     expect((await readActivationAndCutover(crowi)).cutover).toMatchObject({ mode: 'model', version: 0 });
 
-    // A replica that judged its build not ready racing one that did: still one row, and every replica reads it.
+    // A replica that judged its build not ready racing one that did: the not-ready one writes nothing, so the only row is the model one.
     await makePristine();
     const inventory = FRESH_INSTALL_PLUGIN_INVENTORY.read;
     let calls = 0;
@@ -172,7 +182,7 @@ describe('fresh-install authority', () => {
     captureWarnings();
     await Promise.all(Array.from({ length: 6 }, () => establishFreshInstallAuthority(crowi)));
     expect(await rows().countDocuments({})).toBe(1);
-    await expect(readActivationAndCutover(crowi)).resolves.toBeDefined();
+    expect((await readActivationAndCutover(crowi)).cutover).toMatchObject({ mode: 'model', version: 0 });
   });
 
   it('reads a model row at version 0 that carries evidence as corrupt: only the operator path records evidence', async () => {

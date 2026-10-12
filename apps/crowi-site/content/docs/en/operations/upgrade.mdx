@@ -70,7 +70,7 @@ Page permission protection comes in three stages, each switched on by its own mi
 <Callout type="info">
   **The procedure in this section is only for upgrading an existing wiki.** A newly installed wiki runs under the new page permissions (the page access policies) from the start. When the api server starts on an empty database, with no user, no page and the installer not yet run, it starts with all three stages enabled and the authority already at `model`. There is no legacy data to move, so none of the migrations below needs to be applied, and `crowi-admin migrate plan` lists every one of them as already done.
 
-  If the build or the plugin set does not meet a prerequisite, a server on an empty database starts under the legacy authority instead and logs the warning `fresh install starts under the legacy authority: a prerequisite does not hold` with the name of the prerequisite. In that case, or when you applied a stage migration with the CLI before the first server start, switch over with the procedure in this section.
+  If the build or the plugin set does not meet a prerequisite, a server on an empty database starts under the legacy authority instead and logs the warning `fresh install starts under the legacy authority: a prerequisite does not hold` with the name of the prerequisite. That start records nothing, so once the prerequisite holds, the next start on a database that is still empty begins under `model`. If the installer has already run by then, or when you applied a stage migration with the CLI before the first server start, switch over with the procedure in this section.
 </Callout>
 
 | Order | Migration ID | Stage it enables |
