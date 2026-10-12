@@ -235,8 +235,35 @@ describe('PageEventRow access policy changes', () => {
     const lines = within(screen.getByTestId('access-policy-changes'))
       .getAllByRole('listitem')
       .map((item) => item.textContent);
-    expect(lines).toEqual(['全員 (everyone): 閲覧 → なし', 'ロール 経営会議: なし → 管理', 'リンクを知っている人: なし → 閲覧']);
+    // A Role or the link holder is never stored at none, so an absent one reads as none, as in the access panel. A user can
+    // be denied with an explicit none, so an absent user reads as not set.
+    expect(lines).toEqual([
+      '全員 (everyone): 閲覧 → なし',
+      'ロール 経営会議: なし → 管理',
+      'リンクを知っている人: なし → 閲覧',
+      `ユーザー 不明なユーザー (${gone}): 設定なし → なし`,
+    ]);
     expect(screen.getByTestId('event-detail')).toHaveTextContent('このページ専用の権限を設定');
+  });
+
+  it("shows removing a user's explicit none, and omits a user absent on both sides or unchanged", () => {
+    renderWithNames(
+      policyEvent({
+        before: {
+          inheritedFrom: null,
+          bindings: [
+            { principalType: 'user', principalId: gone, level: 'none' },
+            { principalType: 'user', principalId: yamada, level: 'none' },
+          ],
+        },
+        after: { inheritedFrom: null, bindings: [{ principalType: 'user', principalId: yamada, level: 'none' }] },
+      }),
+    );
+
+    const lines = within(screen.getByTestId('access-policy-changes'))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent);
+    expect(lines).toEqual([`ユーザー 不明なユーザー (${gone}): なし → 設定なし`]);
   });
 
   it('names a user by name and username, and a deleted user or Role as unknown with the id', () => {
@@ -261,7 +288,7 @@ describe('PageEventRow access policy changes', () => {
     // An unknown user reads as in the access panel: under the user kind, by id.
     expect(lines).toEqual([
       'ユーザー 山田 (@yamada): 閲覧 → 管理',
-      `ユーザー 不明なユーザー (${gone}): なし → コメント`,
+      `ユーザー 不明なユーザー (${gone}): 設定なし → コメント`,
       `不明なロール (${unknownRole}): なし → 編集`,
     ]);
   });

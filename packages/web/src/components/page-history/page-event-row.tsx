@@ -16,17 +16,30 @@ type Binding = PageHistoryAccessPolicyChange['before']['bindings'][number];
 
 const keyOf = (binding: Binding) => `${binding.principalType}:${binding.principalId}`;
 
-/** Each principal whose level differs between the two sides, in words. A principal a side does not bind holds none there. */
+/**
+ * A side's level in words. A user can be denied with an explicit none, so a user a side does not bind reads as not set;
+ * a Role or the link holder is never stored at none, so one a side does not bind holds none there, as in the access panel.
+ */
+const sideLabel = (binding: Binding | undefined, principalType: string): string =>
+  binding ? levelLabel(binding.level) : principalType === 'user' ? m['page_history.detail_access_absent']() : levelLabel('none');
+
+/** Each principal whose level or presence differs between the two sides, in words. */
 function accessChanges(change: PageHistoryAccessPolicyChange, names: PrincipalNames): string[] {
   const before = new Map(change.before.bindings.map((binding) => [keyOf(binding), binding]));
   const after = new Map(change.after.bindings.map((binding) => [keyOf(binding), binding]));
   const keys = [...new Set([...before.keys(), ...after.keys()])];
   return keys.flatMap((key) => {
-    const from = before.get(key)?.level ?? 'none';
-    const to = after.get(key)?.level ?? 'none';
-    if (from === to) return [];
-    const binding = (before.get(key) ?? after.get(key)) as Binding;
-    return [m['page_history.detail_access_change']({ principal: principalLabel(binding, names), from: levelLabel(from), to: levelLabel(to) })];
+    const from = before.get(key);
+    const to = after.get(key);
+    if (from && to && from.level === to.level) return [];
+    const binding = (from ?? to) as Binding;
+    return [
+      m['page_history.detail_access_change']({
+        principal: principalLabel(binding, names),
+        from: sideLabel(from, binding.principalType),
+        to: sideLabel(to, binding.principalType),
+      }),
+    ];
   });
 }
 
