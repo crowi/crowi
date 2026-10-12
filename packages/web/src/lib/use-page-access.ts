@@ -19,8 +19,9 @@ import { invalidatePageContentQueries } from './use-page-mutations';
  * A Page's access summary and policy, and the two writes that set or remove its own policy.
  *
  * - The panel reads in open cycles: every open fetches the summary again, and the policy again when the summary
- *   says the caller manages the Page under model authority. Nothing cached — not a fresh entry, not the banner's
- *   summary, not an answer from an earlier open — stands in for that cycle's own reads.
+ *   says the Page is under model authority. Any reader may read the policy; only a manager's copy carries what an
+ *   edit uses. Nothing cached — not a fresh entry, not the banner's summary, not an answer from an earlier open —
+ *   stands in for that cycle's own reads.
  * - A write is held by the QueryClient's store (`page-access-operation-store.ts`) from before it is sent until a
  *   final answer arrives, whatever happens to the components that sent it. Only a 200 is a success; a 202, a busy
  *   answer, a 5xx or no answer at all are shown as not finished, and the same key resends the same body.
@@ -103,7 +104,7 @@ export type PageAccessCycle =
   | {
       status: 'ready';
       summary: PageAccessSummary;
-      /** Only when the summary says model authority and MANAGE, and the policy read succeeded in this cycle. */
+      /** Only when the summary says model authority and the policy read succeeded in this cycle. */
       policy: PageAccessPolicy | null;
       policyError: PageAccessReadError | null;
     };
@@ -116,9 +117,9 @@ const toReadError = (err: unknown): PageAccessReadError => (err instanceof PageA
 
 /**
  * Q-3: the panel's reads. Each open (and each `reload`) is a new cycle: the summary is fetched from the network,
- * then — only under model authority with MANAGE — the policy. Until the cycle's reads succeed it is `loading`, so
- * an earlier cycle's bindings are never shown as current; an answer arriving for a cycle that has ended is dropped.
- * A cycle that cannot manage removes any cached policy for the Page.
+ * then — only under model authority — the policy. Until the cycle's reads succeed it is `loading`, so an earlier
+ * cycle's bindings are never shown as current; an answer arriving for a cycle that has ended is dropped. A cycle
+ * without a policy removes any cached policy for the Page.
  */
 export function usePageAccessCycle(pageId: string | null, open: boolean): { cycle: PageAccessCycle; reload: () => void } {
   const client = useQueryClient();
@@ -149,7 +150,7 @@ export function usePageAccessCycle(pageId: string | null, open: boolean): { cycl
       }
       if (latest.current !== cycleId) return;
       client.setQueryData(pageAccessKeys.summary(pageId), summary);
-      if (summary.authorityMode !== 'model' || !summary.canManage) {
+      if (summary.authorityMode !== 'model') {
         client.removeQueries({ queryKey: pageAccessKeys.policy(pageId) });
         settle({ status: 'ready', summary, policy: null, policyError: null });
         return;

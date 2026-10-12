@@ -500,8 +500,8 @@ describe('C-2/C-3/C-5: DELETE の preview 内容確認→manager 不在409→回
   });
 });
 
-describe('Q-3/R-4: 60秒内の再表示で旧 bindings を loading 中に出さず、summary の legacy/canManage:false/失敗で policy を取得しない。policy 拒否でも旧値を表示しない', () => {
-  it('shows no earlier bindings while a reopen loads, and reads no policy without model MANAGE', async () => {
+describe('Q-3/R-4: 60秒内の再表示で旧 bindings を loading 中に出さず、summary の legacy/失敗で policy を取得しない。policy 拒否でも旧値を表示しない', () => {
+  it('shows no earlier bindings while a reopen loads, and reads no policy without model authority', async () => {
     const { reopen } = renderPanel();
     await waitFor(() => expect(screen.getByTestId('page-access-bindings')).toBeTruthy());
     reopen(false);
@@ -513,7 +513,7 @@ describe('Q-3/R-4: 60秒内の再表示で旧 bindings を loading 中に出さ�
     await waitFor(() => expect(screen.getByTestId('page-access-bindings')).toBeTruthy());
     cleanup();
 
-    for (const answer of [respond(200, LEGACY), respond(200, summary({ canManage: false, effectiveLevel: 'read' })), respond(500, {})]) {
+    for (const answer of [respond(200, LEGACY), respond(500, {})]) {
       api.policy.mockClear();
       api.summary.mockImplementationOnce(() => answer);
       renderPanel();
@@ -699,11 +699,11 @@ describe('the top page follows the wiki-wide default and holds no policy of its 
     expect(screen.queryByRole('button', { name: m['edit.page_access.create_own']() })).toBeNull();
   });
 
-  it('tells a reader who cannot manage that the page follows the default', async () => {
+  it('tells a reader who cannot manage that the page follows the default, and shows them its entries', async () => {
     api.summary.mockImplementation(() => respond(200, rootSummary({ canManage: false, effectiveLevel: 'read' })));
     renderPanel();
     await waitFor(() => expect(screen.getByText(followsDefault())).toBeTruthy());
-    expect(api.policy).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByTestId('page-access-bindings')).toBeTruthy());
     expect(screen.queryByText(editDefault())).toBeNull();
   });
 
@@ -1110,5 +1110,54 @@ describe('a portal lists the Pages below that follow its settings; a normal page
     await ready();
     expect(screen.queryByTestId('page-access-affected')).toBeNull();
     expect(api.affected).not.toHaveBeenCalled();
+  });
+});
+
+describe('a reader who cannot manage sees who has access, read-only', () => {
+  const readerSummary = (overrides: Record<string, unknown> = {}) => summary({ canManage: false, effectiveLevel: 'read', ...overrides });
+  /** What the policy read gives a reader: no edit revision, no removal target, and only the bound principals named. */
+  const readerExplicit = () =>
+    explicitPolicy({
+      bindings: [
+        { principalType: 'user', principalId: id('1'), level: 'manage' },
+        { principalType: 'role', principalId: WRITERS.id, level: 'edit' },
+      ],
+      expectedRevision: null,
+      inheritedPolicy: null,
+      roleNames: { [WRITERS.id]: WRITERS.name },
+      userNames: { [id('1')]: { name: 'Aki', username: 'aki' } },
+    });
+  const editControls = () =>
+    [
+      m['edit.page_access.create_own'](),
+      m['edit.page_access.create_own_portal'](),
+      m['edit.page_access.edit_own'](),
+      m['edit.page_access.revert'](),
+      m['edit.page_access.save'](),
+    ].filter((name) => screen.queryByRole('button', { name }) !== null);
+
+  it("lists a page's own bindings by name under the access heading, with no edit, revert or affected-pages section", async () => {
+    api.summary.mockImplementation(() => respond(200, readerSummary({ policyState: 'explicit', inheritedFrom: null })));
+    api.policy.mockImplementation(() => respond(200, readerExplicit()));
+    renderPanel({ pagePath: '/hr/' });
+    const list = await screen.findByTestId('page-access-bindings');
+    expect(screen.getByRole('heading', { name: m['edit.page_access.settings_heading']() })).toBeTruthy();
+    expect(within(list).getByText(/Aki/)).toBeTruthy();
+    expect(within(list).getByText(new RegExp(WRITERS.name))).toBeTruthy();
+    expect(within(list).getByText(levelLabel('edit'))).toBeTruthy();
+    expect(editControls()).toEqual([]);
+    expect(screen.queryByText(m['edit.page_access.revert_preview_unavailable']())).toBeNull();
+    expect(screen.queryByTestId('page-access-affected')).toBeNull();
+    expect(api.affected).not.toHaveBeenCalled();
+    expect(api.myRoles).not.toHaveBeenCalled();
+    expect(api.adminRoles).not.toHaveBeenCalled();
+  });
+
+  it('lists an inherited policy read-only too', async () => {
+    api.summary.mockImplementation(() => respond(200, readerSummary()));
+    renderPanel();
+    const list = await screen.findByTestId('page-access-bindings');
+    expect(within(list).getByText(levelLabel('manage'))).toBeTruthy();
+    expect(editControls()).toEqual([]);
   });
 });

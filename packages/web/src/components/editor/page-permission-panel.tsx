@@ -140,8 +140,8 @@ interface PagePermissionPanelProps {
 }
 
 /**
- * A Page's access, shown outside the Page content: what the reader may do and where the settings come from, and —
- * for a manager under model authority — the policy and its edits. Each open reads afresh (Q-3); a sent change is
+ * A Page's access, shown outside the Page content: what the reader may do and where the settings come from and,
+ * under model authority, who holds which level — editable by a manager, read-only to anyone else. Each open reads afresh (Q-3); a sent change is
  * held by the client store until its result is final (Q-4), so closing this panel never loses it.
  */
 export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPanelProps) {
@@ -166,8 +166,8 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
 
   const ready = cycle.status === 'ready' ? cycle : null;
   const modelSummary = ready?.summary.authorityMode === 'model' ? ready.summary : null;
-  const policy = modelSummary?.canManage ? (ready?.policy ?? null) : null;
-  const manageable = policy !== null;
+  const policy = modelSummary ? (ready?.policy ?? null) : null;
+  const manageable = modelSummary?.canManage === true && policy !== null;
   const portal = isPortalPagePath(pagePath);
 
   // Adjusted during render: closing (Esc, outside click, the drawer, a forced close) drops what was not sent, and a
@@ -318,7 +318,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
           )}
         </dl>
       )}
-      {modelSummary?.canManage && ready?.policyError && (
+      {modelSummary && ready?.policyError && (
         <Alert variant="destructive">
           <AlertDescription>{ready.policyError.status === 404 ? m['edit.page_access.not_found']() : m['edit.page_access.load_failed']()}</AlertDescription>
         </Alert>
@@ -331,6 +331,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
           </h3>
           <PolicyEditor
             policy={policy}
+            canManage={manageable}
             ownPolicyAllowed={modelSummary.ownPolicyAllowed}
             portal={portal}
             draft={draft}
@@ -352,7 +353,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
       )}
 
       {/* Below the editor and apart from it, so a long list never pushes the settings out of view. */}
-      {modelSummary && policy && portal && <AffectedPages pageId={pageId} />}
+      {manageable && portal && <AffectedPages pageId={pageId} />}
 
       <AlertDialog open={confirmation !== null} onOpenChange={(next) => !next && setConfirmation(null)}>
         <AlertDialogContent>
@@ -497,6 +498,8 @@ function NoticeLine({ notice, onReview }: { notice: Notice; onReview: () => void
 
 interface PolicyEditorProps {
   policy: PageAccessPolicy;
+  /** A reader who cannot manage the Page sees the bindings only; their copy of the policy carries nothing an edit needs. */
+  canManage: boolean;
   /** From the summary: whether this Page may hold a policy of its own. */
   ownPolicyAllowed: boolean;
   /** A portal's own policy also reaches the pages below it that have none. */
@@ -511,13 +514,30 @@ interface PolicyEditorProps {
   onRemove: () => void;
 }
 
-function PolicyEditor({ policy, ownPolicyAllowed, portal, draft, removal, bindingErrors, locked, onDraft, onRemoval, onSave, onRemove }: PolicyEditorProps) {
+function PolicyEditor({
+  policy,
+  canManage,
+  ownPolicyAllowed,
+  portal,
+  draft,
+  removal,
+  bindingErrors,
+  locked,
+  onDraft,
+  onRemoval,
+  onSave,
+  onRemove,
+}: PolicyEditorProps) {
   const everyoneRoleId = policy.everyoneRoleId;
   // The policy read names every user it binds; users picked since are found through the member directory every signed-in user reads.
   const knownUsers = useKnownUsers(policy.userNames);
   const bindableRoles = useBindableRoles(draft !== null);
   const linkHelpId = useId();
   const startingRows = useMemo(() => withEveryoneAtNone(policy.bindings, everyoneRoleId), [policy.bindings, everyoneRoleId]);
+
+  if (!canManage) {
+    return <BindingList rows={startingRows} everyoneRoleId={everyoneRoleId} roleNames={policy.roleNames} resolveUser={knownUsers.resolve} />;
+  }
 
   if (removal) {
     return (
