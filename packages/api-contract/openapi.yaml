@@ -7771,6 +7771,7 @@ components:
                 - no-actionable-manager
                 - predecessor-unreadable
                 - root-everyone-lowered
+                - caller-loses-manage
           required:
             - expectedRevision
             - expectedInheritedSource
@@ -7807,6 +7808,7 @@ components:
                 - no-actionable-manager
                 - predecessor-unreadable
                 - root-everyone-lowered
+                - caller-loses-manage
           required:
             - expectedRevision
             - bindings
@@ -7840,6 +7842,7 @@ components:
             - no-actionable-manager
             - predecessor-unreadable
             - root-everyone-lowered
+            - caller-loses-manage
       required:
         - expectedRevision
         - expectedInheritedSource
@@ -29516,6 +29519,7 @@ paths:
                         - no-actionable-manager
                         - predecessor-unreadable
                         - root-everyone-lowered
+                        - caller-loses-manage
                   required:
                     - expectedRevision
                     - expectedInheritedSource
@@ -29552,6 +29556,7 @@ paths:
                         - no-actionable-manager
                         - predecessor-unreadable
                         - root-everyone-lowered
+                        - caller-loses-manage
                   required:
                     - expectedRevision
                     - bindings
@@ -30004,6 +30009,7 @@ paths:
                     - no-actionable-manager
                     - predecessor-unreadable
                     - root-everyone-lowered
+                    - caller-loses-manage
               required:
                 - expectedRevision
                 - expectedInheritedSource

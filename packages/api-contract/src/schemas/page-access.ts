@@ -88,10 +88,17 @@ export const PageAccessPolicySchema = z.object({
 });
 export type PageAccessPolicy = z.infer<typeof PageAccessPolicySchema>;
 
+/**
+ * Why a page policy write asks to be confirmed: the reasons every policy write shares, plus `caller-loses-manage`
+ * — the change leaves someone able to manage the Page, but no longer the person sending it.
+ */
+export const PageAccessDestructiveReasonSchema = z.enum([...DestructiveReasonSchema.options, 'caller-loses-manage']);
+export type PageAccessDestructiveReason = z.infer<typeof PageAccessDestructiveReasonSchema>;
+
 const confirmationFields = {
   confirmDestructive: z.boolean().optional(),
   confirmationDigest: ConfirmationDigestSchema.optional(),
-  confirmationReason: DestructiveReasonSchema.optional(),
+  confirmationReason: PageAccessDestructiveReasonSchema.optional(),
 };
 
 /**

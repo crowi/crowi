@@ -11894,7 +11894,7 @@ export interface paths {
                         confirmDestructive?: boolean;
                         confirmationDigest?: string;
                         /** @enum {string} */
-                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered";
+                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage";
                     } | {
                         expectedRevision: string;
                         bindings: {
@@ -11905,7 +11905,7 @@ export interface paths {
                         confirmDestructive?: boolean;
                         confirmationDigest?: string;
                         /** @enum {string} */
-                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered";
+                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage";
                     };
                 };
             };
@@ -12120,7 +12120,7 @@ export interface paths {
                         confirmDestructive?: boolean;
                         confirmationDigest?: string;
                         /** @enum {string} */
-                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered";
+                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage";
                     };
                 };
             };
@@ -26618,7 +26618,7 @@ export interface components {
             confirmDestructive?: boolean;
             confirmationDigest?: string;
             /** @enum {string} */
-            confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered";
+            confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage";
         } | {
             expectedRevision: string;
             bindings: {
@@ -26629,7 +26629,7 @@ export interface components {
             confirmDestructive?: boolean;
             confirmationDigest?: string;
             /** @enum {string} */
-            confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered";
+            confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage";
         };
         RemovePageAccessPolicyRequest: {
             expectedRevision: string;
@@ -26640,7 +26640,7 @@ export interface components {
             confirmDestructive?: boolean;
             confirmationDigest?: string;
             /** @enum {string} */
-            confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered";
+            confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage";
         };
         PageAccessMutationResult: {
             operationId: string;

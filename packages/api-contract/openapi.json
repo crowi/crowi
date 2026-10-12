@@ -11249,7 +11249,8 @@
                 "enum": [
                   "no-actionable-manager",
                   "predecessor-unreadable",
-                  "root-everyone-lowered"
+                  "root-everyone-lowered",
+                  "caller-loses-manage"
                 ]
               }
             },
@@ -11301,7 +11302,8 @@
                 "enum": [
                   "no-actionable-manager",
                   "predecessor-unreadable",
-                  "root-everyone-lowered"
+                  "root-everyone-lowered",
+                  "caller-loses-manage"
                 ]
               }
             },
@@ -11349,7 +11351,8 @@
             "enum": [
               "no-actionable-manager",
               "predecessor-unreadable",
-              "root-everyone-lowered"
+              "root-everyone-lowered",
+              "caller-loses-manage"
             ]
           }
         },
@@ -44093,7 +44096,8 @@
                         "enum": [
                           "no-actionable-manager",
                           "predecessor-unreadable",
-                          "root-everyone-lowered"
+                          "root-everyone-lowered",
+                          "caller-loses-manage"
                         ]
                       }
                     },
@@ -44145,7 +44149,8 @@
                         "enum": [
                           "no-actionable-manager",
                           "predecessor-unreadable",
-                          "root-everyone-lowered"
+                          "root-everyone-lowered",
+                          "caller-loses-manage"
                         ]
                       }
                     },
@@ -44793,7 +44798,8 @@
                     "enum": [
                       "no-actionable-manager",
                       "predecessor-unreadable",
-                      "root-everyone-lowered"
+                      "root-everyone-lowered",
+                      "caller-loses-manage"
                     ]
                   }
                 },
