@@ -614,6 +614,9 @@ describe('move preview (M) — portalizing an anchor keeps its region', () => {
     };
     const portalize = await planFor(request);
     expect(portalize.pages.find((page) => page.pageId.equals(child._id))?.class).not.toBe('remainder');
+    // Nothing changes anyone's access, so the dialog has no review to show.
+    expect(portalize.effects.every((effect) => effect.visiblePageCount === 0)).toBe(true);
+    expect(portalize.confirmation.scopeEffect).toBeUndefined();
     const outcome = await runHierarchyCommand({ ...request, ...confirmationOf(portalize) });
     expect(outcome).toMatchObject({ kind: 'completed' });
     const after = await collectionOf('pages').findOne({ _id: child._id });
