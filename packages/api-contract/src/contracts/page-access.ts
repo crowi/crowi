@@ -78,7 +78,8 @@ export const getPageAccessPolicyRoute = createRoute({
   request: { params: PageAccessParamSchema },
   responses: {
     200: {
-      description: 'The captured policy, to any reader of the Page; the fields only an edit uses are null unless the caller manages it',
+      description:
+        "The captured policy, to any reader of the Page. A manager gets the `view: 'manager'` variant, which adds the fields only an edit uses (`expectedRevision`, `inheritedPolicy`); every other reader gets the `view: 'reader'` variant, which omits them",
       content: json(PageAccessPolicySchema),
     },
     403: { description: 'INSUFFICIENT_SCOPE', content: json(InsufficientScopeErrorSchema) },
