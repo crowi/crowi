@@ -206,7 +206,7 @@ export async function nestedAnchors(crowi: Crowi, rootPath: string, rootPageId: 
     crowi
       .model('Page')
       .collection.find(
-        { path: { $regex: segmentRegex(rootPath) }, redirectTo: null, effectiveAccessPolicyId: { $type: 'objectId' } },
+        { path: { $regex: segmentRegex(rootPath) }, redirectTo: null, status: { $ne: STATUS_DELETED }, effectiveAccessPolicyId: { $type: 'objectId' } },
         { projection: { _id: 1, path: 1, effectiveAccessPolicyId: 1 }, readPreference: 'primary' },
       )
       .toArray(),

@@ -1370,6 +1370,17 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       expect(JSON.stringify(res.body)).not.toContain('theirs');
     });
 
+    it('does not count a trashed anchor inside the region as a Page that keeps its own policy', async () => {
+      const alice = await makeActor('aff-trash');
+      const portal = await pageUnder(root, { path: `${PREFIX}afftrash/` });
+      const kept = await anchorFixture(`${PREFIX}afftrash/kept`, [binding('user', alice._id, 'manage')]);
+      const trashed = await anchorFixture(`${PREFIX}afftrash/gone`, [binding('user', alice._id, 'manage')]);
+      await collectionOf('pages').updateOne({ _id: trashed.pageId }, { $set: { status: 'deleted' } });
+      const res = await affected(alice, portal);
+      expect(res.status).toBe(200);
+      expect(res.body.ownPolicy).toEqual({ pages: [{ pageId: hexOf(kept.pageId), path: `${PREFIX}afftrash/kept` }], total: 1, hiddenCount: 0 });
+    });
+
     it('is the same region once the portal holds its own policy', async () => {
       const alice = await makeActor('aff-own');
       const portal = await anchorFixture(`${PREFIX}affown/`, [binding('user', alice._id, 'manage')]);
