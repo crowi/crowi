@@ -214,6 +214,33 @@ describe('fresh-install authority', () => {
     expect(await rows().findOne({ _id: 'global' })).toEqual(before);
   });
 
+  it('refuses to boot a born-model deployment whose database holds a live Page without a policy pointer, as after restoring legacy data', async () => {
+    await bootAuthority();
+    // The operator restores a legacy dump after the first boot: its Pages carry a legacy grant and no pointer.
+    const restored = await db().collection('pages').insertOne({ path: '/restored/private', status: 'published', redirectTo: null, grant: 4, grantedUsers: [] });
+    const refused = bootAuthority();
+    await expect(refused).rejects.toMatchObject({ code: 'cutover-unmigrated-data' });
+    await expect(refused).rejects.toThrow(/delete the authorizationactivationstates row/);
+    for (const mode of ['server', 'cli'] as const) {
+      const step = ALL_BOOT_STEPS.find((candidate) => candidate.name === 'cutoverState');
+      await expect(step?.run(crowi, { mode })).rejects.toMatchObject({ code: 'cutover-unmigrated-data' });
+    }
+    await db().collection('pages').deleteOne({ _id: restored.insertedId });
+  });
+
+  it('boots a born-model deployment whose only Pages without a pointer are trashed, redirect stubs or unpublished creations', async () => {
+    await bootAuthority();
+    await db()
+      .collection('pages')
+      .insertMany([
+        { path: '/trash/gone', status: 'deleted', redirectTo: null },
+        { path: '/moved', status: 'published', redirectTo: '/elsewhere' },
+        { path: '/creating', status: 'published', redirectTo: null, effectiveAccessPolicyId: null, creationReceipt: { state: 'prepared' } },
+        { path: '/cancelled', status: 'published', redirectTo: null, effectiveAccessPolicyId: null, creationReceipt: { state: 'cancelled' } },
+      ]);
+    await expect(bootAuthority()).resolves.toBeUndefined();
+  });
+
   it('boots a fresh install under the model authority, and the installer creates an admin and Pages that read correctly under it', async () => {
     await bootAuthority();
     expect(getActivationSnapshot(crowi).arms).toEqual(ALL_ON);
@@ -259,5 +286,8 @@ describe('fresh-install authority', () => {
       expect(read.status).toBe(200);
       expect(read.body.page.revision.body).toBe('# Welcome');
     }
+
+    // Pages created under the model authority all carry a pointer: the next boot is not refused.
+    await expect(bootAuthority()).resolves.toBeUndefined();
   });
 });

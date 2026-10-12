@@ -331,6 +331,23 @@ describe('recovery page repair', () => {
       expect(['forbidden', 'hidden']).toContain(refused.outcome);
     });
 
+    it('refuses to re-point a Page with no pointer whose legacy grant is not public, rather than publish it under the root', async () => {
+      const root = await rootHead();
+      for (const grant of [2, 3, 4]) {
+        const restricted = await pageUnder(null, { path: uniquePath('legacy-private'), grant });
+        const command: RecoveryRepairCommand = { kind: 'repoint-page', pageId: hexOf(restricted), targetPolicyId: hexOf(root._id) };
+        expect(await previewRecoveryRepair(crowi, command)).toMatchObject({ executable: false, code: 'REPAIR_EVIDENCE_UNPROVEN' });
+        expect(await apply(command)).not.toMatchObject({ kind: 'result', result: { outcome: 'repaired' } });
+        expect(await pages().findOne({ _id: restricted })).toMatchObject({ grant });
+        expect((await pages().findOne({ _id: restricted }))?.effectiveAccessPolicyId ?? null).toBeNull();
+      }
+      // A public one is still re-pointed.
+      const open = await pageUnder(null, { path: uniquePath('legacy-public'), grant: 1 });
+      expect(await previewRecoveryRepair(crowi, { kind: 'repoint-page', pageId: hexOf(open), targetPolicyId: hexOf(root._id) })).toMatchObject({
+        executable: true,
+      });
+    });
+
     it('refuses a non-admin, a missing capability, a healthy pointer and a target that is not canonical', async () => {
       const root = await rootHead();
       const pageId = await pageUnder(root, { path: uniquePath('refuse'), effectiveAccessPolicyId: newId() });

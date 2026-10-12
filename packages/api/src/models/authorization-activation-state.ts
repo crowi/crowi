@@ -234,16 +234,25 @@ export type CutoverErrorCode =
   | 'backfill-arm-enabled'
   | 'authorization-frozen'
   | 'rbac-user-merge-unsupported'
-  | 'search-barrier-failed';
+  | 'search-barrier-failed'
+  | 'cutover-unmigrated-data';
 
 /**
  * The closed error family of the cutover. `detail` is a closed reason plus identifiers and counts only; a driver
  * message, a raw filter or a stored value never reaches it.
  */
-export class CutoverError extends AuthorizationModelError {
-  readonly detail: Readonly<{ reason?: string; ids?: readonly string[]; counts?: Readonly<Record<string, number>> }>;
+type CutoverErrorDetail = {
+  reason?: string;
+  ids?: readonly string[];
+  counts?: Readonly<Record<string, number>>;
+  /** A fixed sentence telling the operator what to do; never built from stored data. */
+  remedy?: string;
+};
 
-  constructor(code: CutoverErrorCode, detail: { reason?: string; ids?: readonly string[]; counts?: Readonly<Record<string, number>> } = {}) {
+export class CutoverError extends AuthorizationModelError {
+  readonly detail: Readonly<CutoverErrorDetail>;
+
+  constructor(code: CutoverErrorCode, detail: CutoverErrorDetail = {}) {
     const parts: string[] = [];
     if (detail.reason) parts.push(`reason=${detail.reason}`);
     if (detail.counts) {
@@ -251,7 +260,7 @@ export class CutoverError extends AuthorizationModelError {
       if (counted.length > 0) parts.push(`counts=${counted.map(([k, n]) => `${k}:${n}`).join(',')}`);
     }
     if (detail.ids && detail.ids.length > 0) parts.push(`ids=${detail.ids.slice(0, 20).join(',')}`);
-    super(code, `authorization cutover: ${code}${parts.length > 0 ? ` (${parts.join('; ')})` : ''}`);
+    super(code, `authorization cutover: ${code}${parts.length > 0 ? ` (${parts.join('; ')})` : ''}${detail.remedy ? `. ${detail.remedy}` : ''}`);
     this.detail = Object.freeze({ ...detail, ...(detail.ids ? { ids: Object.freeze(detail.ids.slice(0, 20)) } : {}) });
   }
 }

@@ -1,7 +1,9 @@
 import type Crowi from 'src/crowi';
 import type { AuthorizationActivationState } from 'src/models/authorization-activation-state';
-import { CutoverError, type CutoverState, readActivationAndCutover } from 'src/models/authorization-activation-state';
+import { CutoverError, type CutoverState, isBornModelCutover, readActivationAndCutover } from 'src/models/authorization-activation-state';
+import { guarded } from 'src/models/authorization-model-support';
 import { GRANT_PUBLIC } from 'src/models/page-grants';
+import { STATUS_DELETED } from 'src/models/page-visibility';
 
 export type { CutoverEvidence, CutoverIndexReceipt, CutoverMode, CutoverState } from 'src/models/authorization-activation-state';
 export { CutoverError };
@@ -49,6 +51,31 @@ export function assertCutoverBootConsistency(cutover: CutoverState, arms: Author
   if (isModel === armOn) return;
   if (process === 'cli' && cutover.mode === 'frozen' && armOn) return;
   throw new CutoverError('cutover-maintenance-required', { reason: isModel ? 'model-without-arm' : 'arm-without-model' });
+}
+
+/**
+ * A deployment born under the model authority never ran the migrations that give legacy Pages a policy pointer. Data
+ * restored into it afterwards (a legacy dump loaded after the first boot) would then be hidden from everyone, the
+ * cutover migration would report nothing to migrate, and only a recovery re-point under the root could reach it. One
+ * indexed probe for a live real Page without a pointer finds that state; Pages a creation has not published yet carry
+ * no pointer by design and are left out.
+ */
+export async function assertBornModelHoldsNoLegacyData(crowi: Crowi, cutover: CutoverState): Promise<void> {
+  if (!isBornModelCutover(cutover)) return;
+  const unmigrated = await guarded('page', () =>
+    crowi
+      .model('Page')
+      .collection.findOne(
+        { effectiveAccessPolicyId: null, status: { $ne: STATUS_DELETED }, redirectTo: null, 'creationReceipt.state': { $nin: ['prepared', 'cancelled'] } },
+        { projection: { _id: 1 }, readPreference: 'primary' },
+      ),
+  );
+  if (!unmigrated) return;
+  throw new CutoverError('cutover-unmigrated-data', {
+    reason: 'born-model-with-legacy-pages',
+    remedy:
+      'This wiki was installed under the model authority, then legacy data was loaded into it. Stop every replica, delete the authorizationactivationstates row, then apply the upgrade migrations',
+  });
 }
 
 export type LegacyAuthorizationWrite =

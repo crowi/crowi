@@ -75,7 +75,7 @@ import {
   readPointerOperationFinal,
   readPreparedPolicySnapshotRef,
 } from './pointer-operation';
-import { createSnapshot, type DestructiveReason, validateRecoveryManagerAddition } from './policy-bindings';
+import { createSnapshot, type DestructiveReason, isLegacyPublicGrant, validateRecoveryManagerAddition } from './policy-bindings';
 import {
   adoptionSourceOf,
   adoptOrphanPageMarker,
@@ -355,6 +355,10 @@ async function classifyRepoint(crowi: Crowi, command: Extract<RecoveryRepairComm
   const health = await readPointerHealth(crowi, evidence);
   if (health.kind === 'unknown') return notExecutable(command, consequence, 'REPAIR_RESOLVER_UNAVAILABLE', generation);
   if (health.kind !== 'broken') return notExecutable(command, consequence, 'REPAIR_EVIDENCE_UNPROVEN', generation);
+  // A Page that never had a pointer and whose legacy grant restricts it is unmigrated legacy data, not a broken
+  // pointer: re-pointing it under the canonical anchor would publish what its grant kept private.
+  if (health.reason === 'pointer-missing' && !isLegacyPublicGrant(evidence.grant))
+    return notExecutable(command, consequence, 'REPAIR_EVIDENCE_UNPROVEN', generation);
   const target = await readCanonicalTarget(crowi, evidence);
   if (target.kind !== 'ok') return notExecutable(command, consequence, 'REPAIR_RESOLVER_UNAVAILABLE', generation);
   const expected = { pageGeneration: evidence.accessGeneration, targetRevision: target.headRevision, targetEpoch: target.epoch };

@@ -2,7 +2,7 @@ import type Crowi from 'src/crowi';
 import { runBootMigrations } from 'src/migration/run-boot-migrations';
 import { setPageWriteBoundaryMode } from 'src/models/page-write-boundary';
 import { getActivationSnapshot, loadActivationSnapshot } from 'src/service/page-access/activation-arm';
-import { assertCutoverBootConsistency, loadCutoverSnapshot } from 'src/service/page-access/cutover-state';
+import { assertBornModelHoldsNoLegacyData, assertCutoverBootConsistency, loadCutoverSnapshot } from 'src/service/page-access/cutover-state';
 import { establishFreshInstallAuthority } from 'src/service/page-access/fresh-install-authority';
 import type { BootLayer } from 'src/util/boot-reporter';
 import { runOAuthClientSeed } from 'src/util/oauth-client-seed';
@@ -87,7 +87,8 @@ export const ALL_BOOT_STEPS: BootStep[] = [
     layer: 'core',
     // Right after the arms and before any migration or plugin: the authority and the Page write mode of this
     // process are fixed here for its lifetime. A server needs the cutover and the model-authority arm to agree;
-    // the CLI may also resume a frozen cutover whose arm is already on. With the arm on, the stable Page view is
+    // the CLI may also resume a frozen cutover whose arm is already on. A deployment born under the model authority
+    // that has since been loaded with legacy Pages is refused in both, so nothing reads them as migrated. With the arm on, the stable Page view is
     // closed before any plugin can take it. A failed or corrupt read stops boot rather than reading as legacy.
     after: ['models', 'activationState'],
     debugLabel: 'loadCutoverSnapshot',
@@ -95,6 +96,7 @@ export const ALL_BOOT_STEPS: BootStep[] = [
       const { cutover } = await loadCutoverSnapshot(crowi);
       const { arms } = getActivationSnapshot(crowi);
       assertCutoverBootConsistency(cutover, arms, ctx.mode);
+      await assertBornModelHoldsNoLegacyData(crowi, cutover);
       if (arms['model-authority']) setPageWriteBoundaryMode(crowi, 'closed');
     },
   },
