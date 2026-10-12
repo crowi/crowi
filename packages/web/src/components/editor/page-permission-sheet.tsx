@@ -36,7 +36,7 @@ export function PagePermissionSheet({ pageId, pagePath, forceClose = false }: Pa
         </Button>
       </SheetTrigger>
       <SheetContent side="right" className="w-full max-w-full overflow-y-auto sm:max-w-2xl" data-testid="page-permission-sheet">
-        <SheetHeader>
+        <SheetHeader className="pr-8">
           <SheetTitle>{m['edit.page_access.title']()}</SheetTitle>
           <SheetDescription>{isPortalPagePath(pagePath) ? m['edit.page_access.description_portal']() : m['edit.page_access.description']()}</SheetDescription>
         </SheetHeader>

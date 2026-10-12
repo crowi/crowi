@@ -31,7 +31,13 @@ vi.mock('@/lib/api-client', () => ({
   },
 }));
 vi.mock('@/lib/use-auth', () => ({ useAuth }));
-vi.mock('next/link', () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode } & React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
 
 import { CONTENT_BOUNDARY_CLASS } from '@/components/page-view/page-content-boundary';
 import { levelLabel } from '@/lib/page-access-labels';
@@ -202,20 +208,24 @@ describe('U-2 の inherited/explicit、root と null path、bindings と source 
   it('shows where the settings come from — the root, a readable path, or a page that cannot be named', async () => {
     renderPanel();
     await ready();
-    expect(screen.getByText(m['edit.page_access.state_inherited']())).toBeTruthy();
-    expect(screen.getByText(m['edit.page_access.inherited_from_root']())).toBeTruthy();
+    const status = () => screen.getByTestId('page-access-summary');
+    const source = () => screen.getByTestId('page-access-inherited-from');
+    expect(within(status()).getByText(m['edit.page_access.state_inherited']())).toBeTruthy();
+    expect(within(status()).getByText(m['edit.page_access.status_source']())).toBeTruthy();
+    expect(source()).toHaveTextContent(m['edit.page_access.source_root']());
     cleanup();
 
     api.summary.mockImplementation(() => respond(200, summary({ inheritedFrom: { kind: 'page', path: '/team' } })));
     renderPanel();
     await ready();
-    expect(screen.getByText(m['edit.page_access.inherited_from_page']({ path: '/team' }))).toBeTruthy();
+    expect(source()).toHaveTextContent('/team');
+    expect(source()).toHaveAttribute('title', '/team');
     cleanup();
 
     api.summary.mockImplementation(() => respond(200, summary({ inheritedFrom: { kind: 'page', path: null } })));
     renderPanel();
     await ready();
-    expect(screen.getByText(m['edit.page_access.inherited_from_hidden']())).toBeTruthy();
+    expect(source()).toHaveTextContent(m['edit.page_access.source_hidden']());
     cleanup();
 
     api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
@@ -1041,6 +1051,34 @@ describe('a portal lists the Pages below that follow its settings; a normal page
     expect(within(own).getByRole('link').getAttribute('href')).toBe('/hr/secret');
     expect(api.affected).toHaveBeenCalledWith({ param: { pageId: 'page1' } });
     expect(screen.getByRole('button', { name: m['edit.page_access.create_own_portal']() })).toBeTruthy();
+  });
+
+  it('lists the pages below after the settings, behind a separator, in a height-capped list', async () => {
+    api.affected.mockImplementation(() =>
+      respond(200, {
+        affected: group([{ pageId: id('1'), path: '/hr/a/very/long/path' }], 1),
+        ownPolicy: group([{ pageId: id('3'), path: '/hr/secret' }], 1),
+        limit: 50,
+        truncated: false,
+      }),
+    );
+    renderPanel({ pagePath: '/hr/' });
+    const list = await screen.findByTestId('page-access-affected-pages');
+    const follows = (earlier: Node, later: Node) => expect(earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // The read-only settings and the action that opens the editor come first.
+    const create = button(m['edit.page_access.create_own_portal']());
+    follows(screen.getByTestId('page-access-bindings'), list);
+    follows(create, list);
+    follows(list, screen.getByTestId('page-access-own-policy-pages'));
+    expect(screen.getByTestId('page-access-affected')).toHaveClass('border-t');
+    expect(within(list).getByRole('list')).toHaveClass('max-h-60', 'overflow-y-auto');
+    expect(within(list).getByRole('link')).toHaveAttribute('title', '/hr/a/very/long/path');
+
+    // The editor, with its Save, stays above the list while it is open.
+    fireEvent.click(create);
+    follows(button(m['edit.page_access.save']()), screen.getByTestId('page-access-affected-pages'));
+    follows(screen.getAllByTestId('page-access-row')[0], screen.getByTestId('page-access-affected-pages'));
   });
 
   it('says so when nothing below follows the settings', async () => {
