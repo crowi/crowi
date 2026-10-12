@@ -1,6 +1,6 @@
 /**
- * `page.access` — a Page's access policy: the summary any reader may see, the policy a manager edits, the Pages
- * below that follow it, and the requests that set or remove the Page's own policy.
+ * `page.access` — a Page's access policy: the summary and the policy any reader may see (a manager edits the
+ * policy), the Pages below that follow it, and the requests that set or remove the Page's own policy.
  *
  * Auth: these routes ride on the `/pages/*` JWT apply the revision handler installs. The reads need `pages:read`,
  * the writes `pages:write`. Every read but the summary, and both writes, answer
@@ -74,14 +74,14 @@ export const getPageAccessPolicyRoute = createRoute({
   path: '/pages/{pageId}/access/policy',
   tags: ['page.access'],
   security: [{ bearerAuth: [] }],
-  summary: 'The policy in effect for a Page and, for its own policy, the policy a removal would land on',
+  summary: 'Who holds which level on a Page and, for its manager, the revision to edit and the policy a removal would land on',
   request: { params: PageAccessParamSchema },
   responses: {
-    200: { description: 'The captured policy', content: json(PageAccessPolicySchema) },
-    403: {
-      description: 'PAGE_NOT_GRANTED (readable, not manageable) / INSUFFICIENT_SCOPE',
-      content: json(z.union([PageNotGrantedErrorSchema, InsufficientScopeErrorSchema])),
+    200: {
+      description: 'The captured policy, to any reader of the Page; the fields only an edit uses are null unless the caller manages it',
+      content: json(PageAccessPolicySchema),
     },
+    403: { description: 'INSUFFICIENT_SCOPE', content: json(InsufficientScopeErrorSchema) },
     409: { description: 'POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE', content: json(PageAccessErrorSchema) },
     ...readResponses,
   },

@@ -43343,7 +43343,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "The policy in effect for a Page and, for its own policy, the policy a removal would land on",
+        "summary": "Who holds which level on a Page and, for its manager, the revision to edit and the policy a removal would land on",
         "parameters": [
           {
             "schema": {
@@ -43357,7 +43357,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The captured policy",
+            "description": "The captured policy, to any reader of the Page; the fields only an edit uses are null unless the caller manages it",
             "content": {
               "application/json": {
                 "schema": {
@@ -43735,77 +43735,44 @@
             }
           },
           "403": {
-            "description": "PAGE_NOT_GRANTED (readable, not manageable) / INSUFFICIENT_SCOPE",
+            "description": "INSUFFICIENT_SCOPE",
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
+                  "type": "object",
+                  "properties": {
+                    "error": {
                       "type": "object",
                       "properties": {
-                        "error": {
-                          "type": "object",
-                          "properties": {
-                            "code": {
-                              "type": "string",
-                              "enum": [
-                                "PAGE_NOT_GRANTED"
-                              ]
-                            },
-                            "message": {
-                              "type": "string",
-                              "enum": [
-                                "Page is not granted for the user"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "code",
-                            "message"
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INSUFFICIENT_SCOPE"
                           ]
-                        }
-                      },
-                      "required": [
-                        "error"
-                      ]
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "error": {
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
                           "type": "object",
                           "properties": {
-                            "code": {
-                              "type": "string",
-                              "enum": [
-                                "INSUFFICIENT_SCOPE"
-                              ]
-                            },
-                            "message": {
+                            "requiredScope": {
                               "type": "string"
-                            },
-                            "details": {
-                              "type": "object",
-                              "properties": {
-                                "requiredScope": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "requiredScope"
-                              ]
                             }
                           },
                           "required": [
-                            "code",
-                            "message"
+                            "requiredScope"
                           ]
                         }
                       },
                       "required": [
-                        "error"
+                        "code",
+                        "message"
                       ]
                     }
+                  },
+                  "required": [
+                    "error"
                   ]
                 }
               }

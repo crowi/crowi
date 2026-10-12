@@ -67,10 +67,10 @@ export const PageAccessInheritedPolicySchema = z.object({
 export type PageAccessInheritedPolicy = z.infer<typeof PageAccessInheritedPolicySchema>;
 
 /**
- * The policy in effect for a Page, as a manager reads it. `policyId` / `headRevision` / `bindings` are the
+ * The policy in effect for a Page, as any reader of it reads it. `policyId` / `headRevision` / `bindings` are the
  * captured head; for an inherited Page they are the inherited policy's, so a first own policy starts from them.
- * `expectedRevision` is the own head revision of an explicit Page and `null` for an inherited one;
- * `inheritedPolicy` is the removal target of an explicit Page and `null` for an inherited one.
+ * `expectedRevision` is the own head revision of an explicit Page and `inheritedPolicy` its removal target; both
+ * are `null` for an inherited Page, and for a caller who cannot manage the Page.
  */
 export const PageAccessPolicySchema = z.object({
   policyState: z.enum(['explicit', 'inherited']),
@@ -81,9 +81,9 @@ export const PageAccessPolicySchema = z.object({
   everyoneRoleId: ObjectIdHexSchema,
   expectedRevision: ObjectIdHexSchema.nullable(),
   inheritedPolicy: PageAccessInheritedPolicySchema.nullable(),
-  /** The active Roles bound in `bindings` or `inheritedPolicy.bindings`, by name. */
+  /** The active Roles bound in `bindings` or (when present) `inheritedPolicy.bindings`, by name. */
   roleNames: BoundRoleNamesSchema,
-  /** The users bound in `bindings` or `inheritedPolicy.bindings`, by name and username. */
+  /** The users bound in `bindings` or (when present) `inheritedPolicy.bindings`, by name and username. */
   userNames: BoundUserNamesSchema,
 });
 export type PageAccessPolicy = z.infer<typeof PageAccessPolicySchema>;

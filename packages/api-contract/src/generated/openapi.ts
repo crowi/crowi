@@ -11657,7 +11657,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The policy in effect for a Page and, for its own policy, the policy a removal would land on */
+        /** Who holds which level on a Page and, for its manager, the revision to edit and the policy a removal would land on */
         get: {
             parameters: {
                 query?: never;
@@ -11669,7 +11669,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description The captured policy */
+                /** @description The captured policy, to any reader of the Page; the fields only an edit uses are null unless the caller manages it */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -11775,20 +11775,13 @@ export interface paths {
                         };
                     };
                 };
-                /** @description PAGE_NOT_GRANTED (readable, not manageable) / INSUFFICIENT_SCOPE */
+                /** @description INSUFFICIENT_SCOPE */
                 403: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "PAGE_NOT_GRANTED";
-                                /** @enum {string} */
-                                message: "Page is not granted for the user";
-                            };
-                        } | {
                             error: {
                                 /** @enum {string} */
                                 code: "INSUFFICIENT_SCOPE";
