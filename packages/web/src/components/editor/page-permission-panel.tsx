@@ -370,13 +370,16 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
               removal={removal}
               bindingErrors={bindingErrors}
               locked={sending || runner.isHolding || notice?.kind === 'stale'}
+              // A refusal's binding errors are indexed by the bindings that were sent, so any edit drops them.
               onDraft={(next) => {
                 setDraft(next);
                 setConfirmation(null);
+                setBindingErrors([]);
               }}
               onRemoval={(next) => {
                 setRemoval(next);
                 setConfirmation(null);
+                setBindingErrors([]);
               }}
               onSave={() => draft && void send(requestOf(draft))}
               onRemove={() => removal && void send(removalRequestOf(removal))}

@@ -874,6 +874,28 @@ describe('everyone is the fixed first row of a page policy; none means the polic
     const error = m['edit.page_access.binding_error']({ code: 'inactive-principal' });
     expect(within(rows()[2]).getByText(error)).toBeTruthy();
     expect(within(rows()[1]).queryByText(error)).toBeNull();
+
+    // An edit after the refusal drops its errors: they are indexed by the bindings that were sent, not by the rows now.
+    fireEvent.click(within(rows()[1]).getByRole('button', { name: m['edit.page_access.remove_row']() }));
+    fireEvent.click(button(m['edit.page_access.add_user']()));
+    expect(screen.queryByText(error)).toBeNull();
+  });
+
+  it('drops the errors of a refused save when the edit is discarded and started again', async () => {
+    explicitWith([{ principalType: 'user', principalId: id('2'), level: 'manage' }]);
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
+    api.put.mockImplementationOnce(() =>
+      respond(400, { error: { code: 'VALIDATION_ERROR', message: 'x', details: { bindingErrors: [{ index: 0, code: 'inactive-principal' }] } } }),
+    );
+    fireEvent.click(button(m['edit.page_access.save']()));
+    const error = m['edit.page_access.binding_error']({ code: 'inactive-principal' });
+    expect(await screen.findByText(error)).toBeTruthy();
+
+    fireEvent.click(button(m['edit.page_access.discard']()));
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
+    expect(screen.queryByText(error)).toBeNull();
   });
 
   it('keeps an empty policy from being saved, with a note, until a row grants something', async () => {
