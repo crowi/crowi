@@ -5,9 +5,10 @@ import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { ErrorAlert } from '@/components/ui/error-alert';
-import { AccessDeniedCard } from '@/components/ui/access-denied-card';
+import { PageReadForbidden } from '@/components/page-view/page-read-forbidden';
 import { NotFoundCard } from '@/components/ui/not-found-card';
 import { useClaimPageLinkAccess } from '@/lib/use-claim-page-link-access';
+import { usePage } from '@/lib/use-page';
 import { pagePathToHref } from '@/lib/page-path';
 import { skipRouteFocusFor } from '@/lib/use-route-focus';
 import { m } from '@paraglide/messages.js';
@@ -24,6 +25,8 @@ export function IdRedirector({ pageId }: IdRedirectorProps) {
   // — otherwise a GRANT_RESTRICTED page's share URL never actually invites
   // its first visitor into `grantedUsers`.
   const { page, isLoading, isError, error, notFound, notGranted } = useClaimPageLinkAccess(pageId);
+  // The claim hides a Page the caller may not read the same as an absent one; the page read tells the two apart.
+  const pageRead = usePage({ page_id: notFound ? pageId : undefined });
 
   // Use replace (not push) so the id URL stays out of browser history. The
   // replace is still part of opening the id URL, so the shell must not move
@@ -39,12 +42,12 @@ export function IdRedirector({ pageId }: IdRedirectorProps) {
     return <LoadingSpinner message={m['page.redirecting']({ path: page.path })} />;
   }
 
-  if (isLoading) {
+  if (isLoading || pageRead.isLoading) {
     return <LoadingSpinner message={m['page.id_redirector_looking_up']()} />;
   }
 
-  if (notGranted) {
-    return <AccessDeniedCard onGoBack={() => router.back()} />;
+  if (notGranted || pageRead.notGranted) {
+    return <PageReadForbidden />;
   }
 
   if (notFound) {
