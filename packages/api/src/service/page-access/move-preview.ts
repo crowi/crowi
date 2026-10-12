@@ -89,6 +89,13 @@ export interface MovePlanRule {
   /** A Page left at the source that pointed at `remainderFrom` ends at `remainderTo`. */
   remainderFrom: string | null;
   remainderTo: string | null;
+  /**
+   * A path whose region the moved anchor still governs after the move; a Page the remainder rule reaches inside it keeps
+   * `remainderFrom`. Set only when the move stays in one scope (renaming `/a` to `/a/`, `/a/b` to `/a`, `/a` to
+   * `/a/sub`): the source parent is then an ancestor of the destination too, so the moved anchor is the nearest one.
+   * Across scopes a Page inside the destination sits below a source parent deeper than it, which stays its nearest.
+   */
+  remainderKeptWithin: string | null;
   /** A Page at the destination that pointed at `absorptionFrom` ends at `absorptionTo`. */
   absorptionFrom: string | null;
   absorptionTo: string | null;
@@ -196,6 +203,13 @@ export function mapMovedPath(path: string, plan: Pick<MovePlan, 'rootFrom' | 'ro
   if (path === plan.rootFrom) return plan.rootTo;
   if (path === plan.fromBase) return plan.toBase;
   return path.startsWith(`${plan.fromBase}/`) ? `${plan.toBase}${path.slice(plan.fromBase.length)}` : path;
+}
+
+/** Whether the remainder rule re-points a Page left at the source: it points at the moved anchor and leaves its region. */
+export function isRemainderOf(path: string, pointer: string | null, plan: Pick<MovePlan, 'rootFrom' | 'rule'>): boolean {
+  const { rule } = plan;
+  if (!rule.remainderFrom || !rule.remainderTo || pointer !== rule.remainderFrom || !isWithinSegment(path, plan.rootFrom)) return false;
+  return !(rule.remainderKeptWithin !== null && isWithinSegment(path, rule.remainderKeptWithin));
 }
 
 /** The digest of a target set as it reads now. The same list read back from markers (their source) gives the same digest. */
@@ -690,7 +704,7 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
       pages,
       occupant,
       replacedStubs,
-      rule: { movedTarget: null, remainderFrom: null, remainderTo: null, absorptionFrom: null, absorptionTo: null },
+      rule: { movedTarget: null, remainderFrom: null, remainderTo: null, remainderKeptWithin: null, absorptionFrom: null, absorptionTo: null },
       movedTargetRevision: null,
       publish: null,
       allowedStrategies: [],
@@ -798,7 +812,7 @@ async function buildModelPlan(
 
   // ---- the rule ----
   const rootAnchorHex = rootAnchor ? objectIdHex(rootAnchor._id) : null;
-  const rule: MovePlanRule = { movedTarget: null, remainderFrom: null, remainderTo: null, absorptionFrom: null, absorptionTo: null };
+  const rule: MovePlanRule = { movedTarget: null, remainderFrom: null, remainderTo: null, remainderKeptWithin: null, absorptionFrom: null, absorptionTo: null };
   let publish: MovePlanPublish | null = null;
   let rootFinal: string | null = rootAnchorHex;
   if (command === 'trash') {
@@ -820,6 +834,7 @@ async function buildModelPlan(
     if (!input.includeDescendants && rootAnchorHex) {
       rule.remainderFrom = rootAnchorHex;
       rule.remainderTo = objectIdHex(sourceParent._id);
+      if (sameScope) rule.remainderKeptWithin = rootTo;
     }
     if (sameScope) {
       if (rootAnchorHex) {
@@ -888,6 +903,7 @@ async function buildModelPlan(
     for (const id of ids) {
       const evidence = await readEvidence(crowi, id);
       if (!evidence || evidence === 'malformed') continue;
+      if (!isRemainderOf(evidence.path, rule.remainderFrom, { rootFrom, rule })) continue;
       if (evidence.accessPolicyTransition || evidence.historyTransition) return refuse({ status: 409, code: 'PAGE_TRANSITION_IN_PROGRESS' });
       evidenceOf.set(objectIdHex(evidence.pageId), evidence);
       pages.push(planPage(evidence, evidence.path, 'remainder', null));
@@ -1072,6 +1088,8 @@ export function readMovePlanRule(raw: unknown): MovePlanRule | null {
     movedTarget: field('movedTarget'),
     remainderFrom: field('remainderFrom'),
     remainderTo: field('remainderTo'),
+    // A stored rule may lack it: no page is kept in place then.
+    remainderKeptWithin: raw.remainderKeptWithin == null ? null : typeof raw.remainderKeptWithin === 'string' ? raw.remainderKeptWithin : undefined,
     absorptionFrom: field('absorptionFrom'),
     absorptionTo: field('absorptionTo'),
   };

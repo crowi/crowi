@@ -4,7 +4,15 @@ import { binding, clearCollections, collectionOf, makeUser, newId, publishPolicy
 import { armOff, armOn, confirmationOf, loadUser, planFor, randomTag, rawStub, readyPage, runHierarchyCommand } from 'src/test/hierarchy-fixtures';
 import { crowi } from 'src/test/setup';
 import * as adminOperations from './admin-operations';
-import { buildMovePlan, buildRestorePreview, buildTrashPreview, checkMoveConfirmation, toMovePreview, verifyMovePreviewToken } from './move-preview';
+import {
+  buildMovePlan,
+  buildRestorePreview,
+  buildTrashPreview,
+  checkMoveConfirmation,
+  type MovePlan,
+  toMovePreview,
+  verifyMovePreviewToken,
+} from './move-preview';
 
 /**
  * M (AC-1 / AC-3): the preview a path operation answers — its type and visible counts by authority, scope and root —
@@ -571,5 +579,123 @@ describe('move preview (M) — the top page follows the wiki-wide default', () =
       expect(await collectionOf('pages').countDocuments({ path: '/' })).toBe(0);
       expect(await collectionOf('authorizationoperations').countDocuments({})).toBe(0);
     });
+  });
+});
+
+describe('move preview (M) — portalizing an anchor keeps its region', () => {
+  let alice: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+  });
+
+  afterEach(async () => {
+    await armOff();
+    await clearCollections('pages', 'authorizationoperations', 'pagehistoryoperations');
+    await resetNonRootPolicies();
+  });
+
+  it('leaves a child the anchor governs under the anchor policy when /a moves to its portal /a/', async () => {
+    const tag = randomTag();
+    await armOn('model');
+    const salary = await readyPage(`/pz-${tag}/salary`, alice);
+    const own = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: salary._id });
+    await collectionOf('pages').updateOne({ _id: salary._id }, { $set: { effectiveAccessPolicyId: own._id } });
+    const child = await readyPage(`/pz-${tag}/salary/2026`, alice, { head: own });
+    const request = {
+      command: 'rename' as const,
+      actor: alice,
+      pageId: salary._id,
+      oldPath: null,
+      newPath: `/pz-${tag}/salary/`,
+      includeDescendants: false,
+      createRedirect: true,
+      strategy: null,
+    };
+    const portalize = await planFor(request);
+    expect(portalize.pages.find((page) => page.pageId.equals(child._id))?.class).not.toBe('remainder');
+    const outcome = await runHierarchyCommand({ ...request, ...confirmationOf(portalize) });
+    expect(outcome).toMatchObject({ kind: 'completed' });
+    const after = await collectionOf('pages').findOne({ _id: child._id });
+    expect(String(after?.effectiveAccessPolicyId)).toBe(String(own._id));
+  });
+
+  /** A real Page at `path` that holds its own page-scope policy. */
+  async function anchorPage(path: string): Promise<{ page: { _id: Types.ObjectId }; own: PolicySnapshotHead }> {
+    const page = await readyPage(path, alice);
+    const own = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: page._id });
+    await collectionOf('pages').updateOne({ _id: page._id }, { $set: { effectiveAccessPolicyId: own._id, authorizationPath: path } });
+    return { page, own };
+  }
+
+  const rename = (pageId: Types.ObjectId, newPath: string, strategy: 'adopt-destination' | 'keep-original' | null = null) => ({
+    command: 'rename' as const,
+    actor: alice,
+    pageId,
+    oldPath: null,
+    newPath,
+    includeDescendants: false,
+    createRedirect: true,
+    strategy,
+  });
+
+  const pointerOf = async (id: Types.ObjectId): Promise<string> => String((await collectionOf('pages').findOne({ _id: id }))?.effectiveAccessPolicyId);
+
+  async function execute(request: ReturnType<typeof rename>): Promise<MovePlan> {
+    const preview = await planFor(request);
+    expect(await runHierarchyCommand({ ...request, ...confirmationOf(preview) })).toMatchObject({ kind: 'completed' });
+    return preview;
+  }
+
+  it('keeps the child on the anchor policy when the portal /a/ moves back to /a, over the stub the portalize left', async () => {
+    const tag = randomTag();
+    await armOn('model');
+    const { page, own } = await anchorPage(`/pz-${tag}/salary`);
+    const child = await readyPage(`/pz-${tag}/salary/2026`, alice, { head: own });
+    await execute(rename(page._id, `/pz-${tag}/salary/`));
+    expect(await collectionOf('pages').findOne({ path: `/pz-${tag}/salary` })).toMatchObject({ redirectTo: `/pz-${tag}/salary/` });
+
+    const back = await execute(rename(page._id, `/pz-${tag}/salary`));
+    expect(back.pages.map((p) => p.class)).not.toContain('remainder');
+    expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/pz-${tag}/salary` });
+    expect(await pointerOf(child._id)).toBe(String(own._id));
+  });
+
+  it('keeps a page below the destination on the anchor policy, and hands one outside it to the parent, when /a moves to /a/sub', async () => {
+    const tag = randomTag();
+    await armOn('model');
+    const root = await rootHead();
+    const { page, own } = await anchorPage(`/pz-${tag}/a`);
+    const outside = await readyPage(`/pz-${tag}/a/x`, alice, { head: own });
+    const inside = await readyPage(`/pz-${tag}/a/sub/y`, alice, { head: own });
+    const preview = await execute(rename(page._id, `/pz-${tag}/a/sub`));
+    expect(preview.pages.filter((p) => p.class === 'remainder').map((p) => String(p.pageId))).toEqual([String(outside._id)]);
+    expect(await pointerOf(outside._id)).toBe(String(root._id));
+    expect(await pointerOf(inside._id)).toBe(String(own._id));
+  });
+
+  it('keeps the children on the anchor policy when /a/b moves up to a free /a in the same scope', async () => {
+    const tag = randomTag();
+    await armOn('model');
+    const { page, own } = await anchorPage(`/pz-${tag}/a/b`);
+    const child = await readyPage(`/pz-${tag}/a/b/x`, alice, { head: own });
+    const preview = await execute(rename(page._id, `/pz-${tag}/a`));
+    expect(preview.sameScope).toBe(true);
+    expect(preview.pages.map((p) => p.class)).not.toContain('remainder');
+    expect(await pointerOf(child._id)).toBe(String(own._id));
+  });
+
+  it('still hands a child to a source parent deeper than the destination when the move leaves its scope', async () => {
+    const tag = randomTag();
+    await armOn('model');
+    const { own: middle } = await anchorPage(`/pz-${tag}/p/q`);
+    const { page, own } = await anchorPage(`/pz-${tag}/p/q/r`);
+    const child = await readyPage(`/pz-${tag}/p/q/r/x`, alice, { head: own });
+    // The child sits inside the destination `/p`, but `/p/q` stays the nearest Page with its own policy above it.
+    const preview = await execute(rename(page._id, `/pz-${tag}/p`, 'keep-original'));
+    expect(preview.sameScope).toBe(false);
+    expect(preview.pages.find((p) => p.pageId.equals(child._id))?.class).toBe('remainder');
+    expect(await pointerOf(child._id)).toBe(String(middle._id));
+    expect(await pointerOf(page._id)).toBe(String(own._id));
   });
 });

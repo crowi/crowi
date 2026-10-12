@@ -30,7 +30,7 @@ import { cleanupDeletedPageRelations, deletePageWithMode, ensurePageDeletionReco
 import { completeJointChildOperation, createJointChildOperation, recordJointChildProgress, sealJointChildSource } from '../page-history/operation';
 import { runPageEventCommand, toPageHistoryEventSource } from '../page-history/page-event-command';
 import { enterJointTransition, exitJointTransition, type JointTransitionFinal } from '../page-history/transition';
-import { authorizeStructuralPolicy, isWithinSegment, listPolicyReferences, type RegionMember, type StructuralTarget, scanRegion } from './anchor-resolver';
+import { authorizeStructuralPolicy, listPolicyReferences, type RegionMember, type StructuralTarget, scanRegion } from './anchor-resolver';
 import {
   type AuthorizationOperationDispatcher,
   beginAuthorizationOperation,
@@ -57,6 +57,7 @@ import {
   digestTargets,
   type HierarchyRefusal,
   isHierarchyBusy,
+  isRemainderOf,
   type MoveCommand,
   type MoveExecuteConfirmation,
   type MovePlan,
@@ -610,7 +611,7 @@ async function finalOfPage(crowi: Crowi, operation: AuthorizationOperationDocume
     return final;
   }
   if (h.authority === 'model') {
-    if (h.rule.remainderFrom && pointerHex === h.rule.remainderFrom && isWithinSegment(source.path, h.rootFrom) && h.rule.remainderTo) {
+    if (isRemainderOf(source.path, pointerHex, h) && h.rule.remainderTo) {
       return { path: source.path, status, effectiveAccessPolicyId: new Types.ObjectId(h.rule.remainderTo), authorizationPath: source.path };
     }
     if (h.rule.absorptionFrom && pointerHex === h.rule.absorptionFrom && h.rule.absorptionTo) {
@@ -624,9 +625,7 @@ async function finalOfPage(crowi: Crowi, operation: AuthorizationOperationDocume
 async function classOf(crowi: Crowi, operation: AuthorizationOperationDocument, h: StoredHierarchy, page: ExtensionMarkedPage): Promise<MovePlanPageClass> {
   if (await isMover(crowi, operation, h, page.pageId)) return 'mover';
   const pointer = nullOrValue(page.marker.sourceDigestInputs.effectiveAccessPolicyId);
-  return pointer && objectIdHex(pointer) === h.rule.remainderFrom && isWithinSegment(page.marker.sourceDigestInputs.path, h.rootFrom)
-    ? 'remainder'
-    : 'absorption';
+  return isRemainderOf(page.marker.sourceDigestInputs.path, pointer ? objectIdHex(pointer) : null, h) ? 'remainder' : 'absorption';
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1013,7 +1012,7 @@ async function scanMembers(crowi: Crowi, operation: AuthorizationOperationDocume
         }
         if (h.authority !== 'model' || !member.effectiveAccessPolicyId) continue;
         const pointer = objectIdHex(member.effectiveAccessPolicyId);
-        if (region === h.rootFrom && pointer === h.rule.remainderFrom && !(h.rootPageId && member._id.equals(h.rootPageId))) push(member);
+        if (region === h.rootFrom && isRemainderOf(member.path, pointer, h) && !(h.rootPageId && member._id.equals(h.rootPageId))) push(member);
         else if (region === h.rootTo && pointer === h.rule.absorptionFrom) push(member);
       }
       if (!batch.next) break;
@@ -1474,7 +1473,7 @@ export async function executeHierarchyCommand(crowi: Crowi, request: HierarchyCo
       includeDescendants: false,
       createRedirect: false,
       strategy: null,
-      rule: { movedTarget: null, remainderFrom: null, remainderTo: null, absorptionFrom: null, absorptionTo: null },
+      rule: { movedTarget: null, remainderFrom: null, remainderTo: null, remainderKeptWithin: null, absorptionFrom: null, absorptionTo: null },
       targetsDigest: '',
       previewToken: null,
       rootBase: {
