@@ -1,8 +1,8 @@
 'use client';
 
 import type {
-  DestructiveReason,
   PageAccessAffectedGroup,
+  PageAccessDestructiveReason,
   PageAccessInheritedFrom,
   PageAccessInheritedPolicy,
   PageAccessInheritedSource,
@@ -59,7 +59,7 @@ type Draft = { kind: 'install'; rows: Row[]; source: PageAccessInheritedSource }
 type Removal = { expectedRevision: string; preview: PageAccessInheritedPolicy };
 
 /** A refusal that asked for a destructive confirmation, bound to the exact request, digest and reason it named. */
-type Confirmation = { request: PageAccessRequest; digest: string; reason: DestructiveReason };
+type Confirmation = { request: PageAccessRequest; digest: string; reason: PageAccessDestructiveReason };
 
 type NoticeKind = 'saved' | 'stale' | 'forbidden' | 'not-found' | 'model-required' | 'root-follows-default' | 'held' | 'blocked';
 type Notice = { kind: NoticeKind } | { kind: 'failed'; code: string };
@@ -216,7 +216,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
     switch (outcome.code) {
       case 'DESTRUCTIVE_CONFIRMATION_REQUIRED': {
         const digest = outcome.details?.digest;
-        const reason = outcome.details?.reason as DestructiveReason | undefined;
+        const reason = outcome.details?.reason as PageAccessDestructiveReason | undefined;
         if (digest && reason) {
           setConfirmation({ request: unconfirmed(request), digest, reason });
           return;
@@ -357,11 +357,21 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
 
       <AlertDialog open={confirmation !== null} onOpenChange={(next) => !next && setConfirmation(null)}>
         <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{m['edit.page_access.confirm_title']()}</AlertDialogTitle>
-            <AlertDialogDescription>{m['edit.page_access.confirm_body']()}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <RecoveryGuidance admin={user?.admin === true} />
+          {confirmation?.reason === 'caller-loses-manage' ? (
+            // Someone else still manages the Page, so getting it back is a request to them, not an operator's recovery.
+            <AlertDialogHeader>
+              <AlertDialogTitle>{m['edit.page_access.confirm_self_title']()}</AlertDialogTitle>
+              <AlertDialogDescription>{m['edit.page_access.confirm_self_body']()}</AlertDialogDescription>
+            </AlertDialogHeader>
+          ) : (
+            <>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{m['edit.page_access.confirm_title']()}</AlertDialogTitle>
+                <AlertDialogDescription>{m['edit.page_access.confirm_body']()}</AlertDialogDescription>
+              </AlertDialogHeader>
+              <RecoveryGuidance admin={user?.admin === true} />
+            </>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel>{m['common.cancel']()}</AlertDialogCancel>
             <Button
@@ -375,7 +385,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
                 void send(request);
               }}
             >
-              {m['edit.page_access.confirm_apply']()}
+              {confirmation?.reason === 'caller-loses-manage' ? m['edit.page_access.confirm_self_apply']() : m['edit.page_access.confirm_apply']()}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

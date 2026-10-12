@@ -456,6 +456,54 @@ describe('C-2〜C-4 の新 key、code-only 再確認、revision/source 固定、
   });
 });
 
+describe('caller-loses-manage: a save that leaves the caller unable to manage the Page asks first, resends on confirm, and keeps the draft on cancel', () => {
+  const selfRefusal = { error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'x', details: { digest: DIGEST, reason: 'caller-loses-manage' } } };
+
+  beforeEach(() => {
+    api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
+    api.policy.mockImplementation(() => respond(200, explicitPolicy()));
+    useAuth.mockReturnValue({ user: { id: 'u1', admin: true }, isAuthenticated: true });
+  });
+
+  const askToSave = async () => {
+    renderPanel();
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
+    api.put.mockImplementationOnce(() => respond(409, selfRefusal));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    return screen.findByRole('alertdialog');
+  };
+
+  it('says the caller will no longer manage the Page, without the operator recovery, and resends the exact confirmation under a new key', async () => {
+    const dialog = await askToSave();
+    expect(within(dialog).getByText(m['edit.page_access.confirm_self_title']())).toBeTruthy();
+    expect(within(dialog).getByText(m['edit.page_access.confirm_self_body']())).toBeTruthy();
+    expect(within(dialog).queryByText(m['edit.page_access.confirm_body']())).toBeNull();
+    expect(within(dialog).queryByText(m['edit.page_access.confirm_contact_admin']())).toBeNull();
+    api.put.mockImplementationOnce(() => respond(200, SUCCESS));
+    fireEvent.click(within(dialog).getByRole('button', { name: m['edit.page_access.confirm_self_apply']() }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+    expect(keyOf(api.put, 1)).not.toBe(keyOf(api.put, 0));
+    expect(callArg(api.put, 1).json).toEqual({
+      ...callArg(api.put, 0).json,
+      confirmDestructive: true,
+      confirmationDigest: DIGEST,
+      confirmationReason: 'caller-loses-manage',
+    });
+  });
+
+  it('keeps the draft when the caller cancels, sending nothing more', async () => {
+    const dialog = await askToSave();
+    fireEvent.click(within(dialog).getByRole('button', { name: m['common.cancel']() }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(api.put).toHaveBeenCalledTimes(1);
+    api.put.mockImplementationOnce(() => respond(409, selfRefusal));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+    expect(callArg(api.put, 1).json).toEqual(callArg(api.put, 0).json);
+  });
+});
+
 describe('C-2/C-3/C-5: DELETE の preview 内容確認→manager 不在409→回復案内→新 key の確認済み DELETE。method/revision/source/digest/reason を固定し、code-only は再読、stale は preview を見直すまで再送禁止', () => {
   beforeEach(() => {
     api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
