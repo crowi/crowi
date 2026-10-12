@@ -589,8 +589,10 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
     }
   }
 
-  // `/` is always public. A move or restore keeps each Page's legacy grant, so none that is not public may land there.
-  if (movers.some((mover) => landsNonPublicOnTopPage(mapMovedPath(mover.path, { rootFrom, rootTo, fromBase, toBase }), mover.grant))) {
+  // `/` is always public. Under the legacy authority a move or restore keeps each Page's legacy grant, so none that is
+  // not public may land there. Under the model authority that grant is inert (and can no longer be changed), and
+  // ROOT_PAGE_FOLLOWS_DEFAULT below keeps `/` on the root policy.
+  if (mode !== 'model' && movers.some((mover) => landsNonPublicOnTopPage(mapMovedPath(mover.path, { rootFrom, rootTo, fromBase, toBase }), mover.grant))) {
     return badRequest(TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR.code, TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR.message);
   }
 

@@ -513,13 +513,26 @@ describe('move preview (M) — the top page follows the wiki-wide default', () =
     expect(refused).toMatchObject({ ok: false, refusal: { status: 409, code: 'ROOT_PAGE_FOLLOWS_DEFAULT' } });
   });
 
-  describe.each(['legacy', 'model'] as const)('a Page whose legacy grant is not public, under %s authority', (authority) => {
+  it('lets a Page whose legacy grant is not public move or be restored onto `/` under the model authority, where that grant is inert', async () => {
+    await armOn('model');
+    const tag = randomTag();
+    const owned = await readyPage(`/mp-top-${tag}/owned`, alice, { grant: 4, head: await rootHead() });
+    await readyPage(`/mp-top-${tag}/owned/child`, alice, { grant: 1, head: await rootHead() });
+    expect(await plan(request(owned._id, '/', 'adopt-destination'))).toMatchObject({ ok: true, plan: { rootTo: '/' } });
+    expect(await plan({ ...request(owned._id, '/', 'adopt-destination'), command: 'subtree-rename', includeDescendants: true })).toMatchObject({
+      ok: true,
+      plan: { rootTo: '/' },
+    });
+    const trashed = await readyPage('/trash/', alice, { grant: 2, status: 'deleted', head: await rootHead() });
+    expect(await plan({ ...request(trashed._id, ''), command: 'restore', newPath: null })).toMatchObject({ ok: true, plan: { rootTo: '/' } });
+  });
+
+  describe.each(['legacy'] as const)('a Page whose legacy grant is not public, under %s authority', (authority) => {
     const topPagePublicOnly = {
       ok: false,
       refusal: { status: 400, body: { error: { code: 'TOP_PAGE_GRANT_PUBLIC_ONLY', message: 'The top page is always public.' } } },
     };
-    const pageAt = async (path: string, grant: number, status?: string) =>
-      readyPage(path, alice, { grant, status, head: authority === 'model' ? await rootHead() : null });
+    const pageAt = async (path: string, grant: number, status?: string) => readyPage(path, alice, { grant, status, head: null });
 
     beforeEach(async () => {
       await armOn(authority);

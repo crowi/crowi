@@ -111,6 +111,7 @@ import {
 } from 'src/service/page-access/move-preview';
 import { runLegacyVisibilityOperation } from 'src/service/page-access/mutation-operations';
 import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
+import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { authorizePageRead, readViewer } from 'src/service/page-authorization-read';
 import { authorizePageMutation, userPageCreation, validatedStoredContentType, withPageWriteAuthorization } from 'src/service/page-authorization-write';
 import { renamePageCommand } from 'src/service/page-history/commands/rename';
@@ -485,6 +486,10 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
     confirmationDigest: body.confirmationDigest,
     confirmationReason: body.confirmationReason,
   });
+
+  /** The legacy grant only guards `/` under the legacy authority; under the model authority it is inert and `/` follows the root policy. */
+  const refusesNonPublicTopPage = (toPath: string, grant: unknown): boolean =>
+    readRequestAuthority(crowi).mode !== 'model' && landsNonPublicOnTopPage(toPath, grant);
 
   /** Run one path operation under the arm; the dispatcher is the shared one, so a request resumes what the sweep would. */
   const runHierarchy = (request: Omit<HierarchyCommandRequest, 'dispatcher'>): Promise<HierarchyCommandOutcome> =>
@@ -1944,7 +1949,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           if (await Page.isNonExistentUserPage(restoreToPath)) {
             return c.json(pageBadRequestBody('PAGE_REVERT_FAILED', 'Cannot revert non existent user page.'), 400);
           }
-          if (landsNonPublicOnTopPage(restoreToPath, pageData.grant)) return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
+          if (refusesNonPublicTopPage(restoreToPath, pageData.grant)) return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
           const occupant = (await Page.findPageByPath(restoreToPath)) as PageDocument | null;
           if (occupant != null) {
             // Only the stub this page's own delete left behind may be removed.
@@ -2375,7 +2380,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
               return c.json(renameInProgressBody, 409);
             }
             if (!(await mayManage(pageData, user))) return c.json(PAGE_NOT_FOUND_BODY, 404);
-            if (landsNonPublicOnTopPage(newPagePath, pageData.grant)) return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
+            if (refusesNonPublicTopPage(newPagePath, pageData.grant)) return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
             const oldStripped = pageData.path.replace(/\/+$/, '');
             const descendantRoot = pageData.path.endsWith('/') ? pageData.path : `${pageData.path}/`;
             const selfPaths = new Set([pageData.path, oldStripped]);
@@ -2545,7 +2550,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             return c.json(renameInProgressBody, 409);
           }
           if (!(await mayManage(pageData, user))) return c.json(PAGE_NOT_FOUND_BODY, 404);
-          if (landsNonPublicOnTopPage(newPagePath, pageData.grant)) return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
+          if (refusesNonPublicTopPage(newPagePath, pageData.grant)) return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
 
           // Only a first delivery validates the destination. A replay must not:
           // by then the page is already sitting at that destination, so the
