@@ -4,7 +4,7 @@ import { PageStatusEnum, type PageWithRevision } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { Compass, Edit2 } from 'lucide-react';
 import Link from 'next/link';
-import { PagePermissionSheet } from '@/components/editor/page-permission-sheet';
+import { PageAccessEntry, usePageAccessEntry } from '@/components/editor/page-access-entry';
 import { GrantChip } from '@/components/grant-chip';
 import { KindTag } from '@/components/kind-tag';
 import { PageDisplayUserBadge } from '@/components/page-display-user-badge';
@@ -15,7 +15,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { formatAbsoluteDateTime, formatDistanceToNow } from '@/lib/date-utils';
 import { resolveDisplayUser } from '@/lib/page-display-user';
 import { pagePathToHref } from '@/lib/page-path';
-import { useAppInfo } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import { usePageGrantAccent } from '@/lib/use-page-grant-accent';
 
@@ -50,10 +49,7 @@ export function PortalHeader({ page, onEdit }: PortalHeaderProps) {
   usePageGrantAccent(page.grant);
 
   const isLiked = page.isLiked;
-  const { data: appInfo } = useAppInfo();
-  // Same gates as the page header: the legacy grant is true only under legacy authority, the access sheet only under model authority.
-  const showLegacyGrant = appInfo?.authorityMode === 'legacy';
-  const showAccess = isAuthenticated && appInfo?.authorityMode === 'model' && page.status !== PageStatusEnum.DELETED;
+  const { showLegacyGrant } = usePageAccessEntry();
 
   const displayUser = resolveDisplayUser(page);
 
@@ -71,7 +67,7 @@ export function PortalHeader({ page, onEdit }: PortalHeaderProps) {
 
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {isAuthenticated && <BookmarkButton pageId={page._id} />}
-            {showAccess && <PagePermissionSheet pageId={page._id} pagePath={page.path} />}
+            <PageAccessEntry kind="page" pageId={page._id} pagePath={page.path} deleted={page.status === PageStatusEnum.DELETED} />
             <Button variant="ghost" size="sm" onClick={onEdit} className="text-muted-foreground hover:text-foreground">
               <Edit2 className="mr-1 h-4 w-4" />
               {m['page.action_edit']()}

@@ -2,17 +2,17 @@
 
 import { type ListPagesRequest, PageStatusEnum, type PageWithRevision, type TocEntryResponse, unwrapRenderedAst } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { Compass, Folder, HelpCircle, MoreHorizontal, MoveRight, Pencil, Plus, ShieldCheck } from 'lucide-react';
+import { Compass, Folder, HelpCircle, MoreHorizontal, MoveRight, Pencil, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { CreatePageCtaButton, CreatePageListButton } from '@/components/create-page/create-page-dialog';
+import { PageAccessEntry } from '@/components/editor/page-access-entry';
+import { CopyPageMarkdownButton } from '@/components/page-view/copy-page-markdown-button';
 import { PageContent } from '@/components/page-view/page-content';
 import { useTocScrollSpy } from '@/components/page-view/page-toc';
-import { CopyPageMarkdownButton } from '@/components/page-view/copy-page-markdown-button';
 import { PageTocColumns } from '@/components/page-view/page-toc-columns';
 import { PortalizeBanner } from '@/components/page-view/portalize-dialog';
-import { PortalMetaBar } from './portal-meta-bar';
 import { RenameDialog } from '@/components/page-view/rename-dialog';
 import { StaleRevisionBanner } from '@/components/page-view/stale-revision-banner';
 import { Button } from '@/components/ui/button';
@@ -22,7 +22,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { pageDisplayName, pagePathToHref } from '@/lib/page-path';
 import { isStalePageRevision } from '@/lib/page-revision';
-import { useAppInfo } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import { draftEditHref } from '@/lib/use-drafts';
 import { usePageList } from '@/lib/use-page-list';
@@ -31,6 +30,7 @@ import { PageListEmptyCard, PageListSectionHeader, PageRowsCard, PageRowsSkeleto
 import { PageSortMenu } from './page-sort-menu';
 import { Pagination } from './pagination';
 import { PortalHeader, PortalOverline } from './portal-header';
+import { PortalMetaBar } from './portal-meta-bar';
 
 /**
  * A portal document whose body leads with a level-1 heading lets that
@@ -354,9 +354,6 @@ function PortalFallbackHeader({
   explainAccess?: boolean;
 }) {
   const router = useRouter();
-  const { isAuthenticated } = useAuth();
-  const { data: appInfo } = useAppInfo();
-  const showAccessNotice = explainAccess && isAuthenticated && appInfo?.authorityMode === 'model';
   const title = getPortalTitle(path);
   // Trailing slash + folder icon mark this view as "the children of a
   // folder", separating it visually from a real page view (which has
@@ -392,7 +389,7 @@ function PortalFallbackHeader({
           <div className="flex shrink-0 items-center gap-1">
             {showCreatePortal && <PortalHelpButton />}
             {showCreatePortal && <CreatePortalButton path={path} />}
-            {showAccessNotice && <FolderAccessNoticeButton path={path} showCreatePortal={showCreatePortal} />}
+            {explainAccess && <PageAccessEntry kind="folder" createPortal={showCreatePortal && <CreatePortalButton path={path} />} />}
             {renamable && <FolderActionsMenu path={path} />}
           </div>
         )}
@@ -418,37 +415,6 @@ function CreatePortalButton({ path }: { path: string }) {
       <Plus className="mr-1 h-4 w-4" />
       {m['page_list.create_portal']()}
     </Button>
-  );
-}
-
-/**
- * The access entry of a folder with no page: it sits where a page's access button sits, and says why there is
- * nothing to set here. The portal at the folder path is the page whose policy its subtree would inherit.
- */
-function FolderAccessNoticeButton({ path, showCreatePortal }: { path: string; showCreatePortal: boolean }) {
-  return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label={m['edit.page_access.open']()} title={m['edit.page_access.open']()}>
-          <ShieldCheck className="h-4 w-4 text-muted-foreground" />
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-primary" />
-            {m['page_list.folder_access_title']()}
-          </DialogTitle>
-          <DialogDescription>{m['page_list.folder_access_body']()}</DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline">{m['page_list.portal_help_close']()}</Button>
-          </DialogClose>
-          {showCreatePortal && <CreatePortalButton path={path} />}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 

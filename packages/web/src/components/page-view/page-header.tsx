@@ -6,17 +6,16 @@ import { m } from '@paraglide/messages.js';
 import { ArrowUp, Edit2, LayoutFreeform } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Breadcrumb } from '@/components/breadcrumb';
-import { PagePermissionSheet } from '@/components/editor/page-permission-sheet';
+import { PageAccessEntry, usePageAccessEntry } from '@/components/editor/page-access-entry';
 import { GrantChip } from '@/components/grant-chip';
 import { KindTag } from '@/components/kind-tag';
+import { SidebarFlyoutTrigger } from '@/components/page-sidebar/sidebar-flyout';
 import { Button } from '@/components/ui/button';
 import { isLinkOnlyGrant, isPrivateGrant } from '@/lib/page-grant';
-import { useAppInfo } from '@/lib/use-app-info';
 import { pageDisplayName } from '@/lib/page-path';
 import { useAuth } from '@/lib/use-auth';
 import type { UsePresenceResult } from '@/lib/use-presence';
 import { useMeasuredHeight, useStickyHeader } from '@/lib/use-sticky-header';
-import { SidebarFlyoutTrigger } from '@/components/page-sidebar/sidebar-flyout';
 import { useWideViewport } from '@/lib/use-wide-viewport';
 import { cn } from '@/lib/utils';
 import { BookmarkButton } from './bookmark-button';
@@ -171,11 +170,7 @@ export function PageHeader({
   // from "private" (SPECIFIED / OWNER — listed users only) so the
   // header reflects the actual sharing posture instead of collapsing
   // both into one Lock icon.
-  //
-  // The legacy grant describes access only while the server decides with legacy authority; under model
-  // authority, or before the authority is known, it would describe nothing true, so it is not shown.
-  const { data: appInfo } = useAppInfo();
-  const showLegacyGrant = appInfo?.authorityMode === 'legacy';
+  const { showLegacyGrant } = usePageAccessEntry();
   const legacyGrant = showLegacyGrant ? page.grant : null;
   const isLinkOnly = showLegacyGrant && isLinkOnlyGrant(page.grant);
   const isPrivate = showLegacyGrant && isPrivateGrant(page.grant);
@@ -265,9 +260,7 @@ export function PageHeader({
               <LinkSharePopover page={page} forceClose={compact} />
             </span>
           )}
-          {isAuthenticated && appInfo?.authorityMode === 'model' && page.status !== PageStatusEnum.DELETED && (
-            <PagePermissionSheet pageId={page._id} pagePath={page.path} forceClose={compact} />
-          )}
+          <PageAccessEntry kind="page" pageId={page._id} pagePath={page.path} deleted={page.status === PageStatusEnum.DELETED} forceClose={compact} />
           {editButton && <span className="md:hidden">{editButton}</span>}
           {showActions && (
             <>

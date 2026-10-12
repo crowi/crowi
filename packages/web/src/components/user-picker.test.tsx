@@ -14,7 +14,7 @@ const CAT = user('3', 'Cat');
 const USERS = [ANN, BEN, CAT];
 
 const search = vi.fn(async (q: string) => USERS.filter((u) => u.name.toLowerCase().includes(q.toLowerCase())));
-const source: UserSource = { key: 'test', matchesEmail: false, search };
+const source: UserSource = { queryKey: ['test'], matchesEmail: false, search };
 const resolve = (id: string): ResolvedUser => {
   const found = USERS.find((u) => u._id === id);
   return found ? { state: 'found', user: found } : { state: 'unknown' };

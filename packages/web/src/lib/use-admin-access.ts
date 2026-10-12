@@ -285,10 +285,11 @@ function invalidateFor(client: QueryClient, request: AdminAuthorizationRequest):
 export function useAdminAuthorizationMutation() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async ({ request, idempotencyKey }: { request: AdminAuthorizationRequest; idempotencyKey: string }) =>
+    /** `silent` leaves the re-read to the caller, which sends a batch and re-reads once after it. */
+    mutationFn: async ({ request, idempotencyKey }: { request: AdminAuthorizationRequest; idempotencyKey: string; silent?: boolean }) =>
       readMutationOutcome<Record<string, unknown>>(await send(request, idempotencyKey)),
-    onSuccess: (outcome, { request }) => {
-      if (outcome.kind === 'succeeded' || outcome.kind === 'failed') invalidateFor(client, request);
+    onSuccess: (outcome, { request, silent }) => {
+      if (!silent && (outcome.kind === 'succeeded' || outcome.kind === 'failed')) invalidateFor(client, request);
     },
   });
 }
@@ -340,16 +341,17 @@ const isFinal = (outcome: AdminMutationOutcome): boolean => outcome.kind === 'su
  * drops it. A new action always starts a new key; only a status check resends a held one.
  */
 export function useAdminOperationRunner() {
+  const client = useQueryClient();
   const mutation = useAdminAuthorizationMutation();
   const [held, setHeld] = useState<HeldAdminOperation[]>([]);
   const [latest, setLatest] = useState<{ key: string; outcome: AdminMutationOutcome } | null>(null);
 
   const dispatch = useCallback(
-    async (request: AdminAuthorizationRequest, key: string): Promise<AdminMutationOutcome> => {
+    async (request: AdminAuthorizationRequest, key: string, silent = false): Promise<AdminMutationOutcome> => {
       setHeld((prev) => (prev.some((entry) => entry.key === key) ? prev : [...prev, { key, request, outcome: null }]));
       let result: AdminMutationOutcome;
       try {
-        result = await mutation.mutateAsync({ request, idempotencyKey: key });
+        result = await mutation.mutateAsync({ request, idempotencyKey: key, silent });
       } catch {
         result = { kind: 'unknown' };
       }
@@ -362,7 +364,12 @@ export function useAdminOperationRunner() {
     [mutation],
   );
 
-  const run = useCallback((request: AdminAuthorizationRequest) => dispatch(request, newIdempotencyKey()), [dispatch]);
+  /** With `silent`, what the request changed is not re-read; the caller calls `invalidate` once after its batch. */
+  const run = useCallback(
+    (request: AdminAuthorizationRequest, options: { silent?: boolean } = {}) => dispatch(request, newIdempotencyKey(), options.silent),
+    [dispatch],
+  );
+  const invalidate = useCallback((request: AdminAuthorizationRequest) => invalidateFor(client, request), [client]);
   /** Resend a held request under its key. The request comes back with its outcome so the screen can follow up on it as it would on a first answer. */
   const recheck = useCallback(
     async (key: string): Promise<{ request: AdminAuthorizationRequest; outcome: AdminMutationOutcome } | null> => {
@@ -375,5 +382,5 @@ export function useAdminOperationRunner() {
   /** Let go of held requests that no longer mean anything, such as changes to a Role that has since been deleted. */
   const drop = useCallback((match: (request: AdminAuthorizationRequest) => boolean) => setHeld((prev) => prev.filter((entry) => !match(entry.request))), []);
 
-  return { run, recheck, clear, drop, outcome: latest?.outcome ?? null, latestKey: latest?.key ?? null, held, isPending: mutation.isPending };
+  return { run, invalidate, recheck, clear, drop, outcome: latest?.outcome ?? null, latestKey: latest?.key ?? null, held, isPending: mutation.isPending };
 }

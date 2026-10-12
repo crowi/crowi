@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
 import { UserAvatar } from '@/components/user-avatar';
+import { useDebouncedValue } from '@/lib/use-debounced-value';
 import type { PickerUser, UserSource } from '@/lib/user-picker-sources';
 import { cn } from '@/lib/utils';
 
@@ -98,16 +99,12 @@ export function UserPicker({ source, value, onChange, resolve, takenIds, label, 
   const listRef = useRef<HTMLUListElement>(null);
   const focusSearch = useRef(false);
   const [text, setText] = useState('');
-  const [query, setQuery] = useState('');
+  const query = useDebouncedValue(text.trim(), SEARCH_DEBOUNCE_MS);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
-  useEffect(() => {
-    const timer = setTimeout(() => setQuery(text.trim()), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [text]);
   const searching = value === '' && query.length > 0;
   const results = useQuery({
-    queryKey: ['user-picker', source.key, 'search', query],
+    queryKey: [...source.queryKey, 'search', query],
     queryFn: () => source.search(query, SEARCH_LIMIT),
     enabled: searching,
     staleTime: 30 * 1000,
@@ -136,7 +133,6 @@ export function UserPicker({ source, value, onChange, resolve, takenIds, label, 
 
   const pick = (user: PickerUser | null) => {
     setText('');
-    setQuery('');
     setOpen(false);
     onChange(user);
   };

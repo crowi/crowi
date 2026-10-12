@@ -343,7 +343,7 @@ describe('AdminRolesPage', () => {
 
     // The first removal gets no answer: its key is held for a status check.
     api.memberDelete.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
-    fireEvent.click(within(list).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice' }) }));
+    fireEvent.click(within(list).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice (@alice)' }) }));
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_unknown']()));
     const heldKey = keyOf(api.memberDelete.mock.calls[0]);
 
@@ -397,7 +397,7 @@ describe('AdminRolesPage', () => {
     fireEvent.click(await findRoleRow('Editors'));
     const list = await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
     api.memberDelete.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
-    fireEvent.click(within(list).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice' }) }));
+    fireEvent.click(within(list).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice (@alice)' }) }));
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_unknown']()));
     const heldKey = keyOf(api.memberDelete.mock.calls[0]);
 
@@ -460,7 +460,7 @@ describe('AdminRolesPage', () => {
     fireEvent.click(await findRoleRow('Editors'));
     const list = await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
     api.memberDelete.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
-    fireEvent.click(within(list).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice' }) }));
+    fireEvent.click(within(list).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice (@alice)' }) }));
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_unknown']()));
 
     api.roleDelete.mockImplementationOnce(() => respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', roleIds: [EDITORS], generation: 4 }));
@@ -488,7 +488,7 @@ describe('AdminRolesPage', () => {
 
     let answerRemoval: (value: unknown) => void = () => {};
     api.memberDelete.mockImplementationOnce(() => new Promise((resolve) => (answerRemoval = resolve)));
-    fireEvent.click(within(list).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice' }) }));
+    fireEvent.click(within(list).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice (@alice)' }) }));
     await waitFor(() => expect(api.memberDelete).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole('button', { name: m['admin.roles.next_page']() }));
     fireEvent.click(await findRoleRow('everyone'));
@@ -566,7 +566,7 @@ describe('AdminRolesPage', () => {
     const alice = within(list).getByText('Alice').closest('li') as HTMLElement;
     expect(alice).toHaveTextContent('@alice');
     expect(alice).not.toHaveTextContent(USER);
-    expect(within(alice).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice' }) })).toBeInTheDocument();
+    expect(within(alice).getByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice (@alice)' }) })).toBeInTheDocument();
     const gone = within(list).getByText(m['admin.roles.member_user_deleted']()).closest('li') as HTMLElement;
     expect(gone).toHaveTextContent(GONE_USER);
   });
@@ -609,7 +609,7 @@ describe('AdminRolesPage', () => {
     fireEvent.click(await findRoleRow('Editors'));
     await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
     api.memberDelete.mockImplementationOnce(() => respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', roleIds: [], generation: 3 }));
-    fireEvent.click(removeButton('Alice'));
+    fireEvent.click(removeButton('Alice (@alice)'));
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_succeeded']()));
     expect(api.memberDelete.mock.calls[0][0]).toMatchObject({ param: { id: EDITORS, userId: USER } });
   });
@@ -654,7 +654,7 @@ describe('AdminRolesPage', () => {
     expect(chip).toHaveTextContent('Bob');
     expect(within(dialog).getByRole('button', { name: m['admin.roles.add_dialog_submit']() })).toBeEnabled();
 
-    fireEvent.click(within(chip).getByRole('button', { name: m['admin.roles.add_dialog_unselect']({ name: 'Bob' }) }));
+    fireEvent.click(within(chip).getByRole('button', { name: m['admin.roles.add_dialog_unselect']({ name: 'Bob (@bob)' }) }));
     expect(within(dialog).queryByTestId('selected-chip')).not.toBeInTheDocument();
     expect(bob).not.toBeChecked();
     expect(within(dialog).getByRole('button', { name: m['admin.roles.add_dialog_submit']() })).toBeDisabled();
