@@ -112,6 +112,15 @@ describe('UserPicker as a combobox', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
+  it('keeps Enter from submitting the form while the field is empty or a search is still waiting to run', () => {
+    renderPicker();
+    // jsdom does not submit a form on Enter, so the cancelled keydown is what keeps a browser from submitting.
+    expect(fireEvent.keyDown(field(), { key: 'Enter' })).toBe(false);
+    fireEvent.change(field(), { target: { value: 'a' } });
+    expect(fireEvent.keyDown(field(), { key: 'Enter' })).toBe(false);
+    expect(screen.getByTestId('value')).toHaveTextContent('');
+  });
+
   it('picks with a click, and a taken user cannot be clicked', async () => {
     renderPicker({ taken: new Set([BEN._id]) });
     const list = await typeAndWait('n');

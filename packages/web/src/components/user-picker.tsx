@@ -158,8 +158,7 @@ export function UserPicker({ source, value, onChange, resolve, takenIds, label, 
         else move(event.key === 'ArrowDown' ? 1 : -1);
         return;
       case 'Enter':
-        // Enter in the field never submits the form around it.
-        if (!searching) return;
+        // Enter in the field never submits the form around it, not even while empty or before the search runs.
         event.preventDefault();
         if (showList && active >= 0 && pickable(active)) pick(users[active]);
         return;
