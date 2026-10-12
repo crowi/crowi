@@ -285,6 +285,7 @@ function TrashItemActions({ pageId, pagePath }: TrashItemActionsProps) {
           {confirmKind === 'restore' && restore.review && (
             <HierarchyReviewPanel
               preview={restore.review}
+              operation={{ kind: 'restore', trashPath: pagePath }}
               strategy={null}
               onStrategyChange={() => undefined}
               destructiveAcknowledged={restore.destructiveAcknowledged}

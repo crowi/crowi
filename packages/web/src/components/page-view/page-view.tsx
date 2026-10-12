@@ -778,6 +778,7 @@ export function PageView({ path, revisionId }: PageViewProps) {
                 <div className="mt-3">
                   <HierarchyReviewPanel
                     preview={restore.review}
+                    operation={{ kind: 'restore', trashPath: page.path }}
                     strategy={null}
                     onStrategyChange={() => undefined}
                     destructiveAcknowledged={restore.destructiveAcknowledged}

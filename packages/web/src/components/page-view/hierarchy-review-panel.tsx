@@ -6,6 +6,7 @@ import { ShieldAlert } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Label } from '@/components/ui/label';
+import { pageDirname } from '@/lib/page-path';
 import {
   confirmationFieldsOf,
   HierarchyPendingError,
@@ -19,23 +20,99 @@ import {
  * RFC-0026 M: the review of a path operation under page-level permissions — what it changes for the Pages the user
  * can see, the strategy a move into another permission scope needs, and the destructive confirmation a kept snapshot
  * may ask for. Rendered in the dialog's own application UI, never inside the page body, so nothing the page body
- * contains can cover or imitate it. Every sentence is a fixed translation filled with a count.
+ * contains can cover or imitate it. Every sentence is a fixed translation filled with a count and the operation's own paths.
  */
-
-const EFFECT_MESSAGES: Record<MovePreview['effects'][number]['kind'], (args: { count: number }) => string> = {
-  'source-remainder': (args) => m['page.hierarchy.effect_source_remainder'](args),
-  'destination-absorption': (args) => m['page.hierarchy.effect_destination_absorption'](args),
-  'restore-self': (args) => m['page.hierarchy.effect_restore_self'](args),
-  flatten: (args) => m['page.hierarchy.effect_flatten'](args),
-};
 
 const STRATEGY_LABELS: Record<MoveStrategy, () => string> = {
   'adopt-destination': () => m['page.hierarchy.strategy_adopt'](),
   'keep-original': () => m['page.hierarchy.strategy_keep'](),
 };
 
+/**
+ * The operation a review is for, as the dialog knows it. The preview carries counts only; the paths named in the
+ * review are the moved Page's own path and its parents, which the caller already sees.
+ */
+export type ReviewOperation =
+  | { kind: 'move'; fromPath: string; toPath: string; subtree: boolean }
+  | { kind: 'trash'; path: string }
+  | { kind: 'restore'; trashPath: string };
+
+const visibleCount = (preview: MovePreview, kind: MovePreview['effects'][number]['kind']): number =>
+  preview.effects.find((effect) => effect.kind === kind)?.visiblePageCount ?? 0;
+
+/**
+ * The sentences of a review: first what happens to the Page's own access, then each group of other Pages whose
+ * access changes, with the place whose access they follow afterwards.
+ *
+ * The parent a Page falls back to is the nearest policy above it, which may sit further up than its immediate
+ * parent folder, so the copy says "the same access as <parent>" rather than "<parent>'s access".
+ */
+export function reviewSentences(preview: MovePreview, strategy: MoveStrategy | null, operation: ReviewOperation): { lead: string; effects: string[] } {
+  const remainder = visibleCount(preview, 'source-remainder');
+  const absorption = visibleCount(preview, 'destination-absorption');
+  const flatten = visibleCount(preview, 'flatten');
+  // For a single Page the root is the only mover, and it is always readable: one anchor means the root has its own policy.
+  const rootIsAnchor = preview.visibleAnchorCount > 0;
+
+  if (operation.kind === 'trash') {
+    const effects: string[] = [];
+    if (remainder > 0) effects.push(m['page.hierarchy.effect_trash_remainder']({ count: remainder, parent: pageDirname(operation.path) }));
+    return { lead: m['page.hierarchy.lead_trash'](), effects };
+  }
+
+  if (operation.kind === 'restore') {
+    const path = operation.trashPath.replace(/^\/trash(?=\/|$)/, '') || '/';
+    const lead = rootIsAnchor ? m['page.hierarchy.lead_restore_own']({ path }) : m['page.hierarchy.lead_restore_inherit']({ path, parent: pageDirname(path) });
+    const effects: string[] = [];
+    if (absorption > 0) effects.push(m['page.hierarchy.effect_destination_absorption']({ count: absorption, path }));
+    return { lead, effects };
+  }
+
+  const { fromPath, toPath, subtree } = operation;
+  const destinationParent = pageDirname(toPath);
+  const effects: string[] = [];
+  const pushRemainder = () => {
+    if (remainder > 0) effects.push(m['page.hierarchy.effect_source_remainder']({ count: remainder, path: fromPath, parent: pageDirname(fromPath) }));
+  };
+  const pushAbsorption = () => {
+    if (absorption > 0) effects.push(m['page.hierarchy.effect_destination_absorption']({ count: absorption, path: toPath }));
+  };
+
+  if (preview.sameScope) {
+    // Within one scope only an anchor root changes anyone's access, so a review shown here is about its own policy.
+    pushRemainder();
+    pushAbsorption();
+    return { lead: m['page.hierarchy.lead_carry_over']({ path: toPath }), effects };
+  }
+
+  if (!preview.canExecute || strategy === null) {
+    return { lead: m['page.hierarchy.lead_choose']({ path: toPath }), effects };
+  }
+
+  const moved = Math.max(preview.visiblePageCount - remainder - absorption, 0);
+  if (strategy === 'adopt-destination') {
+    const lead = subtree
+      ? m['page.hierarchy.lead_adopt_many']({ count: moved, parent: destinationParent })
+      : m['page.hierarchy.lead_adopt']({ parent: destinationParent });
+    if (flatten > 0) effects.push(subtree ? m['page.hierarchy.effect_flatten']({ count: flatten }) : m['page.hierarchy.effect_flatten_self']());
+    pushRemainder();
+    return { lead, effects };
+  }
+
+  const lead = subtree
+    ? m['page.hierarchy.lead_keep_many']({ count: moved })
+    : rootIsAnchor
+      ? m['page.hierarchy.lead_carry_over']({ path: toPath })
+      : m['page.hierarchy.lead_keep_inherited']({ path: toPath });
+  if (flatten > 0) effects.push(m['page.hierarchy.effect_flatten']({ count: flatten }));
+  pushRemainder();
+  pushAbsorption();
+  return { lead, effects };
+}
+
 export interface HierarchyReviewPanelProps {
   preview: MovePreview;
+  operation: ReviewOperation;
   strategy: MoveStrategy | null;
   onStrategyChange: (strategy: MoveStrategy) => void;
   destructiveAcknowledged: boolean;
@@ -45,6 +122,7 @@ export interface HierarchyReviewPanelProps {
 
 export function HierarchyReviewPanel({
   preview,
+  operation,
   strategy,
   onStrategyChange,
   destructiveAcknowledged,
@@ -53,17 +131,17 @@ export function HierarchyReviewPanel({
 }: HierarchyReviewPanelProps) {
   const groupId = useId();
   const destructiveId = useId();
-  const effects = preview.effects.filter((effect) => effect.visiblePageCount > 0);
+  const { lead, effects } = reviewSentences(preview, strategy, operation);
   return (
     <Alert data-testid="hierarchy-review">
       <ShieldAlert className="h-4 w-4" />
       <AlertTitle>{m['page.hierarchy.review_title']()}</AlertTitle>
       <AlertDescription className="space-y-2">
-        <p>{preview.sameScope ? m['page.hierarchy.same_scope']() : m['page.hierarchy.scope_changes']({ count: preview.visiblePageCount })}</p>
+        <p>{lead}</p>
         {effects.length > 0 && (
           <ul className="list-disc space-y-0.5 pl-4">
-            {effects.map((effect) => (
-              <li key={effect.kind}>{EFFECT_MESSAGES[effect.kind]({ count: effect.visiblePageCount })}</li>
+            {effects.map((sentence) => (
+              <li key={sentence}>{sentence}</li>
             ))}
           </ul>
         )}

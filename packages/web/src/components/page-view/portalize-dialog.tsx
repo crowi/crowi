@@ -198,6 +198,7 @@ function PortalizeDialogBody({ page, onOpenChange }: { page: PageWithRevision; o
       {review && (
         <HierarchyReviewPanel
           preview={review}
+          operation={{ kind: 'move', fromPath, toPath, subtree: false }}
           strategy={strategy}
           onStrategyChange={chooseStrategy}
           destructiveAcknowledged={destructiveAcknowledged}

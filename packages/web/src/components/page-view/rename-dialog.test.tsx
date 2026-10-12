@@ -108,6 +108,47 @@ describe('RenameDialog', () => {
     expect(mutateAsync.mock.calls[0][0]).toMatchObject({ strategy: 'adopt-destination', previewToken: 'v1.token', scopeConfirmationDigest: 'scope-digest' });
   });
 
+  it('a move into another scope that adopts the destination names who loses access and what the pages left behind follow', async () => {
+    const strategies: MovePreview['allowedStrategies'] = [
+      { strategy: 'adopt-destination', allowed: true, reason: null },
+      { strategy: 'keep-original', allowed: true, reason: null },
+    ];
+    const unchosen: MovePreview = {
+      ...legacyPreview,
+      mode: 'model',
+      sameScope: false,
+      canExecute: false,
+      visibleAnchorCount: 1,
+      allowedStrategies: strategies,
+    };
+    const adopted: MovePreview = {
+      ...unchosen,
+      canExecute: true,
+      visiblePageCount: 3,
+      previewToken: 'v1.adopt',
+      effects: [
+        { kind: 'source-remainder', visiblePageCount: 2 },
+        { kind: 'destination-absorption', visiblePageCount: 0 },
+        { kind: 'restore-self', visiblePageCount: 0 },
+        { kind: 'flatten', visiblePageCount: 1 },
+      ],
+      confirmation: { scopeEffect: { digest: 'adopt-digest' } },
+    };
+    previewAsync.mockResolvedValueOnce(unchosen).mockResolvedValueOnce(adopted);
+    render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(m['page.rename.new_path']()), { target: { value: '/eng/renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: m['page.rename.submit']() }));
+    await waitFor(() => expect(screen.getByText(m['page.hierarchy.lead_choose']({ path: '/eng/renamed' }))).toBeTruthy());
+
+    fireEvent.click(screen.getByLabelText(m['page.hierarchy.strategy_adopt']()));
+    await waitFor(() => expect(screen.getByText(m['page.hierarchy.lead_adopt']({ parent: '/eng/' }))).toBeTruthy());
+    const items = [...screen.getByTestId('hierarchy-review').querySelectorAll('li')].map((li) => li.textContent);
+    expect(items).toEqual([
+      m['page.hierarchy.effect_flatten_self'](),
+      m['page.hierarchy.effect_source_remainder']({ count: 2, path: '/docs/original', parent: '/docs/' }),
+    ]);
+  });
+
   it('a pending answer is reported without closing or navigating', async () => {
     const { HierarchyPendingError } = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
     mutateAsync.mockRejectedValueOnce(new HierarchyPendingError('op-1'));

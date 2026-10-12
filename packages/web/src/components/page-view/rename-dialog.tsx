@@ -492,6 +492,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
       {review && (
         <HierarchyReviewPanel
           preview={review}
+          operation={{ kind: 'move', fromPath: basePath, toPath: newPath, subtree: includeDescendants }}
           strategy={strategy}
           onStrategyChange={chooseStrategy}
           destructiveAcknowledged={destructiveAcknowledged}

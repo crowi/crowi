@@ -65,13 +65,48 @@ describe('PortalizeDialog', () => {
     await waitFor(() => expect(push).toHaveBeenCalled());
   });
 
+  it('portalizing a page with its own permissions and pages under it changes no access, so it runs without a review', async () => {
+    previewAsync.mockResolvedValue({
+      ...legacyPreview,
+      mode: 'model',
+      visibleAnchorCount: 1,
+      previewToken: 'v1.portal',
+      effects: [
+        { kind: 'source-remainder', visiblePageCount: 0 },
+        { kind: 'destination-absorption', visiblePageCount: 0 },
+        { kind: 'restore-self', visiblePageCount: 0 },
+        { kind: 'flatten', visiblePageCount: 0 },
+      ],
+    });
+    render(<PortalizeDialog page={page} open onOpenChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: m['page.portalize.submit']() }));
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('hierarchy-review')).toBeNull();
+    expect(mutateAsync.mock.calls[0][0]).toMatchObject({ previewToken: 'v1.portal' });
+  });
+
+  it('a review shown for a portalize says the page keeps its permissions at the portal path', async () => {
+    previewAsync.mockResolvedValue({
+      ...legacyPreview,
+      mode: 'model',
+      visibleAnchorCount: 1,
+      previewToken: 'v1.portal',
+      confirmation: { scopeEffect: { digest: 'portal-digest' } },
+    });
+    render(<PortalizeDialog page={page} open onOpenChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: m['page.portalize.submit']() }));
+    await waitFor(() => expect(screen.getByTestId('hierarchy-review')).toBeTruthy());
+    expect(screen.getByText(m['page.hierarchy.lead_carry_over']({ path: '/docs/original/' }))).toBeTruthy();
+    expect(screen.getByTestId('hierarchy-review').querySelectorAll('li')).toHaveLength(0);
+  });
+
   it('a model review that changes the scope waits for confirmation, and a 202 neither closes nor navigates', async () => {
     const { HierarchyPendingError } = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
     previewAsync.mockResolvedValue({
       ...legacyPreview,
       mode: 'model',
       previewToken: 'v1.portal',
-      effects: [{ kind: 'source-remainder', visiblePageCount: 1 }],
+      visibleAnchorCount: 1,
       confirmation: { scopeEffect: { digest: 'portal-digest' } },
     });
     mutateAsync.mockRejectedValueOnce(new HierarchyPendingError('op-2'));

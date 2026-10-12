@@ -134,6 +134,7 @@ export function DeletePageDialog({ pageId, pagePath, revisionId, open, onOpenCha
         {review && !completely && (
           <HierarchyReviewPanel
             preview={review}
+            operation={{ kind: 'trash', path: pagePath }}
             strategy={null}
             onStrategyChange={() => undefined}
             destructiveAcknowledged={destructiveAcknowledged}
