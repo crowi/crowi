@@ -1390,6 +1390,66 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       expect(res.body.affected).toEqual({ pages: [{ pageId: hexOf(child), path: `${PREFIX}affown/a` }], total: 1, hiddenCount: 0 });
     });
 
+    const pointerOf = async (pageId: Types.ObjectId) => String((await collectionOf('pages').findOne({ _id: pageId }))?.effectiveAccessPolicyId);
+
+    it('lists the region a policy install re-points', async () => {
+      const alice = await makeActor('aff-install');
+      const portal = await pageUnder(root, { path: `${PREFIX}affinst/` });
+      const child = await pageUnder(root, { path: `${PREFIX}affinst/a` });
+      const grandchild = await pageUnder(root, { path: `${PREFIX}affinst/a/b` });
+      expect((await install(alice, portal, [binding('user', alice._id, 'manage')])).status).toBe(200);
+      const res = await affected(alice, portal);
+      expect(res.status).toBe(200);
+      expect(res.body.affected).toEqual({
+        pages: [
+          { pageId: hexOf(child), path: `${PREFIX}affinst/a` },
+          { pageId: hexOf(grandchild), path: `${PREFIX}affinst/a/b` },
+        ],
+        total: 2,
+        hiddenCount: 0,
+      });
+    });
+
+    it("lists an anchor's Pages by the policy their access follows, not by path", async () => {
+      const alice = await makeActor('aff-ptr');
+      const portal = await anchorFixture(`${PREFIX}affptr/`, [binding('user', alice._id, 'manage')]);
+      const kept = await pageUnder(portal.head, { path: `${PREFIX}affptr/kept` });
+      // Below the portal by path, but its stored pointer names the root policy, which is what reads enforce.
+      await pageUnder(root, { path: `${PREFIX}affptr/2026` });
+      const elsewhere = await pageUnder(portal.head, { path: `${PREFIX}affptr-moved/x` });
+      await pageUnder(portal.head, { path: `${PREFIX}affptr/trashed`, status: 'deleted' });
+      await pageUnder(portal.head, { path: `${PREFIX}affptr/stub`, redirectTo: `${PREFIX}affptr/kept` });
+      const res = await affected(alice, portal.pageId);
+      expect(res.status).toBe(200);
+      expect(res.body.affected).toEqual({
+        pages: [
+          { pageId: hexOf(elsewhere), path: `${PREFIX}affptr-moved/x` },
+          { pageId: hexOf(kept), path: `${PREFIX}affptr/kept` },
+        ],
+        total: 2,
+        hiddenCount: 0,
+      });
+    });
+
+    it('repairs a child left on the parent policy when the portal policy is removed and installed again, or when the child installs and removes one', async () => {
+      const alice = await makeActor('aff-repair');
+      const manage = [binding('user', alice._id, 'manage')];
+      const portal = await anchorFixture(`${PREFIX}affrep/`, manage);
+      const stray = await pageUnder(root, { path: `${PREFIX}affrep/2026` });
+      expect((await affected(alice, portal.pageId)).body.affected.total).toBe(0);
+
+      expect((await remove(alice, portal.pageId)).status).toBe(200);
+      expect((await install(alice, portal.pageId, manage)).status).toBe(200);
+      expect(await pointerOf(stray)).toBe(String(portal.head._id));
+      expect((await affected(alice, portal.pageId)).body.affected.pages).toEqual([{ pageId: hexOf(stray), path: `${PREFIX}affrep/2026` }]);
+
+      // The same shape repaired from the child: its own policy, then inheriting again from the nearest one by path.
+      const other = await pageUnder(root, { path: `${PREFIX}affrep/2027` });
+      expect((await install(alice, other, manage)).status).toBe(200);
+      expect((await remove(alice, other)).status).toBe(200);
+      expect(await pointerOf(other)).toBe(String(portal.head._id));
+    });
+
     it('answers 404 to a reader who cannot see the Page, 403 to one who cannot manage it, and 409 under legacy authority', async () => {
       const alice = await makeActor('aff-auth');
       const bob = await makeActor('aff-auth');

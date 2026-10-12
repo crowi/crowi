@@ -327,7 +327,11 @@ export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         if (view === 'forbidden' || !view.canManage) return c.json(PAGE_NOT_GRANTED_BODY, 403) as never;
         const page = await loadLivePageEvidence(crowi, view.pageEvidence.pageId);
         if (!page) return notFound();
-        return reply(c, await readAffectedPages(crowi, { _id: page.pageId, path: page.path }, actorId), 200);
+        return reply(
+          c,
+          await readAffectedPages(crowi, { _id: page.pageId, path: page.path, effectiveAccessPolicyId: page.effectiveAccessPolicyId }, actorId),
+          200,
+        );
       });
     })
     .openapi(replacePageAccessPolicyRoute, async (c) => {
