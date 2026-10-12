@@ -1126,17 +1126,32 @@ export const hierarchyMoveExtension: HierarchyOperationExtension = {
     if (!child) return 'conflict';
     const context = acquireJointHierarchyContext({ parent: operation, child, page });
     if (!context) return 'conflict';
-    // A move that kept the root's own grants installed them on the root: that entry drains first, under the marker.
+    // A move that kept the root's own grants installed them on the root, and a move that replaced a moved anchor's
+    // pointer removed its own policy: that entry drains first, under the marker, once per child.
     const intent = operation.intent as Record<string, unknown>;
-    if (isRecord(intent.policy) && h.rootPageId?.equals(page.pageId) && progressOf(child).policyEventDone !== true) {
-      const policy = intent.policy;
-      // An intent accepted before the source was recorded has no `before`: its entry says only what happened.
-      const policyEvent = await accessPolicyChangedEvent(crowi, {
-        action: 'install',
-        operationId: objectIdHex(operation._id),
-        before: { policyId: idOf(policy.sourcePolicyId), policyRevision: hexOf(policy.sourceHeadRevision), own: false },
-        after: { policyId: idOf(policy.policyId), policyRevision: hexOf(policy.policyRevision), own: true },
-      });
+    let policyEvent: Awaited<ReturnType<typeof accessPolicyChangedEvent>> | null = null;
+    if (progressOf(child).policyEventDone !== true) {
+      const flattened = readFlattenedAnchor(intent, page.pageId);
+      if (isRecord(intent.policy) && h.rootPageId?.equals(page.pageId)) {
+        const policy = intent.policy;
+        // An intent accepted before the source was recorded has no `before`: its entry says only what happened.
+        policyEvent = await accessPolicyChangedEvent(crowi, {
+          action: 'install',
+          operationId: objectIdHex(operation._id),
+          before: { policyId: idOf(policy.sourcePolicyId), policyRevision: hexOf(policy.sourceHeadRevision), own: false },
+          after: { policyId: idOf(policy.policyId), policyRevision: hexOf(policy.policyRevision), own: true },
+        });
+      } else if (flattened) {
+        policyEvent = await accessPolicyChangedEvent(crowi, {
+          action: 'remove',
+          operationId: objectIdHex(operation._id),
+          before: { ...flattened.own, own: true },
+          after: { ...flattened.target, own: false },
+        });
+      }
+    }
+    if (policyEvent) {
+      const event = policyEvent;
       const recorded = await runPageEventCommand(crowi, {
         pageId: page.pageId,
         actor: h.actorId,
@@ -1152,7 +1167,7 @@ export const hierarchyMoveExtension: HierarchyOperationExtension = {
           decision: 'write',
           expected: { redirectTo: null },
           set: {},
-          event: policyEvent,
+          event,
         }),
       });
       if (recorded.status === 'contended') return 'pending';
@@ -1326,7 +1341,43 @@ function buildIntent(request: HierarchyCommandRequest, h: Omit<StoredHierarchy, 
       rule.absorptionTo = rule.absorptionFrom ? objectIdHex(policyId) : null;
     }
   }
+  // Every moved anchor whose pointer the rule replaces loses its own policy: its history entry is fixed here, at accept,
+  // so a resume writes the same one.
+  const movedTarget = ((intent.hierarchy as Record<string, unknown>).rule as MovePlanRule).movedTarget;
+  if (plan?.mode === 'model' && movedTarget) {
+    const anchors = plan.pages
+      .filter((page) => page.class === 'mover' && page.anchor && page.pointer !== null && page.pointer !== movedTarget)
+      .map((page) => ({ pageId: objectIdHex(page.pageId), policyId: page.pointer, policyRevision: page.anchorRevision }));
+    if (anchors.length > 0) {
+      const policy = intent.policy as { policyId: string; policyRevision: string } | undefined;
+      intent.flattened = {
+        target: policy
+          ? { policyId: policy.policyId, policyRevision: policy.policyRevision }
+          : { policyId: movedTarget, policyRevision: plan.movedTargetRevision },
+        anchors,
+      };
+    }
+  }
   return intent;
+}
+
+/** The own policy a moved anchor loses and the policy it lands under, as accepted; null when the move flattens nothing there. */
+function readFlattenedAnchor(
+  intent: Record<string, unknown>,
+  pageId: Types.ObjectId,
+): {
+  own: { policyId: Types.ObjectId | null; policyRevision: LowercaseObjectIdHex | null };
+  target: { policyId: Types.ObjectId | null; policyRevision: LowercaseObjectIdHex | null };
+} | null {
+  const flattened = intent.flattened;
+  if (!isRecord(flattened) || !isRecord(flattened.target) || !Array.isArray(flattened.anchors)) return null;
+  const hex = objectIdHex(pageId);
+  const entry = flattened.anchors.find((anchor): anchor is Record<string, unknown> => isRecord(anchor) && anchor.pageId === hex);
+  if (!entry) return null;
+  return {
+    own: { policyId: idOf(entry.policyId), policyRevision: hexOf(entry.policyRevision) },
+    target: { policyId: idOf(flattened.target.policyId), policyRevision: hexOf(flattened.target.policyRevision) },
+  };
 }
 
 const failureCodeOf = (result: unknown): string | null =>

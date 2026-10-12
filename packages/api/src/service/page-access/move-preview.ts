@@ -77,6 +77,8 @@ export interface MovePlanPage {
   class: MovePlanPageClass;
   /** The Page is an anchor now (its pointer names its own page policy). */
   anchor: boolean;
+  /** An anchor's own policy head revision as the plan read it; null for any other Page. */
+  anchorRevision: string | null;
   readable: boolean;
 }
 
@@ -121,6 +123,8 @@ export interface MovePlan {
   /** The redirect stubs a subtree move replaces at its members' destinations, as they read now, by id. */
   replacedStubs: { pageId: Types.ObjectId; path: string; redirectTo: string; generation: number }[];
   rule: MovePlanRule;
+  /** The head revision of `rule.movedTarget` as the plan read it; null when there is no target or the accept creates its revision. */
+  movedTargetRevision: string | null;
   publish: MovePlanPublish | null;
   allowedStrategies: MovePreview['allowedStrategies'];
   effects: MovePreview['effects'];
@@ -170,7 +174,7 @@ async function readEvidence(crowi: Crowi, pageId: Types.ObjectId): Promise<PageV
 
 const hexOrNull = (id: Types.ObjectId | null | undefined): string | null => (id ? objectIdHex(id) : null);
 
-function planPage(evidence: PageVersionEvidence, toPath: string, pageClass: MovePlanPageClass, anchor: boolean): MovePlanPage {
+function planPage(evidence: PageVersionEvidence, toPath: string, pageClass: MovePlanPageClass, anchorHead: PolicySnapshotHead | null): MovePlanPage {
   const generation = evidence.raw.accessGeneration;
   return {
     pageId: evidence.pageId,
@@ -181,7 +185,8 @@ function planPage(evidence: PageVersionEvidence, toPath: string, pageClass: Move
     generation: generation.present && typeof generation.value === 'number' ? generation.value : 0,
     pointer: hexOrNull(evidence.effectiveAccessPolicyId),
     class: pageClass,
-    anchor,
+    anchor: anchorHead !== null,
+    anchorRevision: anchorHead?.headRevision ?? null,
     readable: false,
   };
 }
@@ -667,7 +672,7 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
       }
     }
     const pages = movers.map((evidence) => {
-      const page = planPage(evidence, mapMovedPath(evidence.path, { rootFrom, rootTo, fromBase, toBase }), 'mover', false);
+      const page = planPage(evidence, mapMovedPath(evidence.path, { rootFrom, rootTo, fromBase, toBase }), 'mover', null);
       return { ...page, readable: true };
     });
     const base: Omit<MovePlan, 'previewToken' | 'confirmation'> = {
@@ -686,6 +691,7 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
       occupant,
       replacedStubs,
       rule: { movedTarget: null, remainderFrom: null, remainderTo: null, absorptionFrom: null, absorptionTo: null },
+      movedTargetRevision: null,
       publish: null,
       allowedStrategies: [],
       effects: [],
@@ -851,14 +857,16 @@ async function buildModelPlan(
   const anchorHeads = new Map<string, PolicySnapshotHead>();
   for (const mover of movers) {
     evidenceOf.set(objectIdHex(mover.pageId), mover);
-    let anchor = false;
+    let anchorHead: PolicySnapshotHead | null = null;
     if (mover.effectiveAccessPolicyId) {
       const head = await readCurrentPolicy(crowi, mover.effectiveAccessPolicyId);
       if (!head) return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
-      anchor = head.anchorPageId?.equals(mover.pageId) === true;
-      if (anchor) anchorHeads.set(objectIdHex(head._id), head);
+      if (head.anchorPageId?.equals(mover.pageId) === true) {
+        anchorHead = head;
+        anchorHeads.set(objectIdHex(head._id), head);
+      }
     }
-    pages.push(planPage(mover, mapMovedPath(mover.path, { rootFrom, rootTo, fromBase, toBase }), 'mover', anchor));
+    pages.push(planPage(mover, mapMovedPath(mover.path, { rootFrom, rootTo, fromBase, toBase }), 'mover', anchorHead));
   }
   // `/` follows the root policy: a Page landing there may not keep (or be given) its own policy, because its region
   // would be the whole wiki. Adopting the destination is the move that stays open.
@@ -882,7 +890,7 @@ async function buildModelPlan(
       if (!evidence || evidence === 'malformed') continue;
       if (evidence.accessPolicyTransition || evidence.historyTransition) return refuse({ status: 409, code: 'PAGE_TRANSITION_IN_PROGRESS' });
       evidenceOf.set(objectIdHex(evidence.pageId), evidence);
-      pages.push(planPage(evidence, evidence.path, 'remainder', false));
+      pages.push(planPage(evidence, evidence.path, 'remainder', null));
     }
   }
   if (rule.absorptionFrom && destinationPath !== null) {
@@ -899,7 +907,7 @@ async function buildModelPlan(
       if (!evidence || evidence === 'malformed') continue;
       if (evidence.accessPolicyTransition || evidence.historyTransition) return refuse({ status: 409, code: 'PAGE_TRANSITION_IN_PROGRESS' });
       evidenceOf.set(objectIdHex(evidence.pageId), evidence);
-      pages.push(planPage(evidence, evidence.path, 'absorption', false));
+      pages.push(planPage(evidence, evidence.path, 'absorption', null));
     }
   }
   if (pages.length > MAX_TARGETS) return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
@@ -990,6 +998,10 @@ async function buildModelPlan(
     occupant: input.occupant,
     replacedStubs: input.replacedStubs,
     rule,
+    movedTargetRevision:
+      rule.movedTarget && !publish
+        ? ([destinationParent, rootAnchor, sourceParent].find((head) => head && objectIdHex(head._id) === rule.movedTarget)?.headRevision ?? null)
+        : null,
     publish,
     allowedStrategies,
     effects,

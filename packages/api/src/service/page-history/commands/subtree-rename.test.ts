@@ -1863,6 +1863,13 @@ describe('subtree move under the activation arm (RFC-0026 M / J / E-1)', () => {
     });
     return { id, head };
   };
+  /** An anchor with a content revision, so its history is tracked and a path or policy entry is recorded for it. */
+  const trackedAnchorAt = async (path: string, manager: { _id: Types.ObjectId }) => {
+    const page = await readyPage(path, manager);
+    const head = await publishPolicy(crowi, [binding('user', manager._id, 'manage')], { kind: 'page', anchorPageId: page._id });
+    await collectionOf('pages').updateOne({ _id: page._id }, { $set: { effectiveAccessPolicyId: head._id, authorizationPath: path } });
+    return { id: page._id as Types.ObjectId, head };
+  };
   const pageAt = async (path: string) => collectionOf('pages').findOne({ path });
 
   it('AC-2: moves every real Page of the region under model authority, whoever can read it', async () => {
@@ -1902,7 +1909,7 @@ describe('subtree move under the activation arm (RFC-0026 M / J / E-1)', () => {
     const tag = randomTag();
     const dest = await anchorAt(`/sj-${tag}/dest`, alice);
     const top = await readyPage(`/sj-${tag}/a`, alice, { head: root });
-    const nested = await anchorAt(`/sj-${tag}/a/n`, alice);
+    const nested = await trackedAnchorAt(`/sj-${tag}/a/n`, alice);
     await readyPage(`/sj-${tag}/a/n/leaf`, alice, { head: nested.head });
     await armOn('model');
     const adopt = await planFor({
@@ -1932,6 +1939,22 @@ describe('subtree move under the activation arm (RFC-0026 M / J / E-1)', () => {
     }
     // The dropped anchor's policy row is retained (nothing collects it).
     expect(await collectionOf('pageaccesspolicies').findOne({ _id: nested.head._id })).not.toBeNull();
+    // The dropped anchor's history records the removal of its own policy, from its own bindings to the destination's.
+    const flattened = await collectionOf('pagehistoryevents' as never)
+      .find({ page: nested.id, kind: 'access_policy_changed' })
+      .toArray();
+    expect(flattened).toHaveLength(1);
+    const removal = flattened[0]?.payload as {
+      action: string;
+      operationId: string;
+      before: { source: string; bindings: { principalId: string }[] };
+      after: { source: string; ancestorPageId: unknown };
+    };
+    expect(removal).toMatchObject({ action: 'remove', before: { source: 'own' }, after: { source: 'ancestor' } });
+    expect(String(removal.after.ancestorPageId)).toBe(String(dest.id));
+    expect(removal.before.bindings.map((entry) => String(entry.principalId))).toEqual([String(alice._id)]);
+    // The moved root was not an anchor: no policy entry of its own.
+    expect(await collectionOf('pagehistoryevents' as never).countDocuments({ page: top._id, kind: 'access_policy_changed' })).toBe(0);
 
     // keep-original: /b (under the root) moves under /dest keeping the root's grants as its own new policy.
     await armOff();
@@ -1974,6 +1997,60 @@ describe('subtree move under the activation arm (RFC-0026 M / J / E-1)', () => {
     expect(payload).toMatchObject({ action: 'install', before: { source: 'root' }, after: { source: 'own' } });
     expect(payload.after.bindings).toEqual(payload.before.bindings);
     expect(payload.before.bindings.length).toBeGreaterThan(0);
+  });
+
+  it('AC-2: a single anchor moved by adopt-destination records the removal of its own policy once, also across a resume', async () => {
+    const tag = randomTag();
+    const destId = newId();
+    const destHead = await publishPolicy(crowi, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')], {
+      kind: 'page',
+      anchorPageId: destId,
+    });
+    await collectionOf('pages').insertOne({
+      _id: destId,
+      path: `/sj-${tag}/dest`,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: destHead._id,
+      accessGeneration: 1,
+      creator: alice._id,
+      authorizationPath: `/sj-${tag}/dest`,
+    });
+    const anchor = await trackedAnchorAt(`/sj-${tag}/a`, alice);
+    await armOn('model');
+    const request = {
+      command: 'rename' as const,
+      actor: alice,
+      pageId: anchor.id,
+      oldPath: null,
+      newPath: `/sj-${tag}/dest/a`,
+      includeDescendants: false,
+      createRedirect: false,
+      strategy: 'adopt-destination' as const,
+    };
+    const plan = await planFor(request);
+    expect(plan.effects.find((effect) => effect.kind === 'flatten')?.visiblePageCount).toBe(1);
+    // The release after the entry is written answers contended once: the operation stays pending and resumes.
+    const transition = require('src/service/page-history/transition') as typeof import('src/service/page-history/transition');
+    const exit = transition.exitJointTransition;
+    jest.spyOn(transition, 'exitJointTransition').mockImplementationOnce(async () => ({ status: 'contended' }) as never);
+    const key = hierarchy.hierarchyKey();
+    const first = await runHierarchyCommand({ ...request, idempotencyKey: key, ...confirmationOf(plan) });
+    expect(first.kind).toBe('pending');
+    jest.spyOn(transition, 'exitJointTransition').mockImplementation(exit);
+    await collectionOf('authorizationoperations').updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(0) } });
+    const resumed = await runHierarchyCommand({ ...request, idempotencyKey: key, ...confirmationOf(plan) });
+    expect(resumed.kind).toBe('completed');
+    expect(await pageAt(`/sj-${tag}/dest/a`)).toMatchObject({ effectiveAccessPolicyId: destHead._id, accessPolicyTransition: null });
+    const entries = await collectionOf('pagehistoryevents' as never)
+      .find({ page: anchor.id, kind: 'access_policy_changed' })
+      .toArray();
+    expect(entries).toHaveLength(1);
+    const payload = entries[0]?.payload as { action: string; before: { source: string; bindings: unknown[] }; after: { source: string; bindings: unknown[] } };
+    expect(payload).toMatchObject({ action: 'remove', before: { source: 'own' }, after: { source: 'ancestor' } });
+    expect(payload.before.bindings).toHaveLength(1);
+    expect(payload.after.bindings).toHaveLength(2);
   });
 
   it('AC-2: a single anchor rename re-points what it leaves behind to the source parent and what it lands over to itself', async () => {
