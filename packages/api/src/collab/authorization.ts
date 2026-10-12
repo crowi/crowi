@@ -2,6 +2,7 @@ import type { CollabAdmissionFacts, CollabAuthorizationPort, CollabProbeResult }
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { guarded } from 'src/models/authorization-model-support';
+import { readPageBodyKind } from './body-kind';
 import { getPageAuthorizationService, serializeAccessVectorV1 } from 'src/service/page-authorization';
 
 /**
@@ -35,11 +36,25 @@ export async function probeCollabAccess(crowi: Crowi, pageId: string, userId: st
     throw new CollabAuthorizationUnavailableError();
   }
   if (probed.kind !== 'versioned') return { kind: 'denied' };
+  // RFC-0020 §1 — the Page hint alone does not decide the kind: an artifact Revision behind a Markdown hint is an
+  // artifact Page to collab, and an unresolvable pointer fails closed.
+  let contentType = probed.facts.contentType;
+  if (contentType !== 'artifact') {
+    let pointed: Awaited<ReturnType<typeof readPageBodyKind>>;
+    try {
+      pointed = await readPageBodyKind(crowi, new Types.ObjectId(pageId));
+    } catch {
+      throw new CollabAuthorizationUnavailableError();
+    }
+    if (pointed === null) return { kind: 'denied' };
+    if (pointed === 'invalid') throw new CollabAuthorizationUnavailableError();
+    if (pointed === 'artifact') contentType = 'artifact';
+  }
   return Object.freeze({
     kind: 'versioned',
     decisions: Object.freeze({ read: probed.decisions.read, edit: probed.decisions.edit }),
     av: serializeAccessVectorV1(probed.vector),
-    facts: Object.freeze({ ...probed.facts }),
+    facts: Object.freeze({ ...probed.facts, contentType }),
   });
 }
 

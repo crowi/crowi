@@ -1,6 +1,8 @@
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
+import { RESERVED_TOP_LEVEL_NAMES, USER_TAB_NAMES } from '@crowi/api-contract';
 import mongoose, { Types } from 'mongoose';
+import { ArtifactInternalError } from 'src/artifact/ingest';
 import {
   ensurePageIndexes,
   isTransitionalPageStatus,
@@ -25,6 +27,7 @@ import * as contentSequence from 'src/service/page-history/content-sequence';
 import { PageHistoryOutboxMalformedError } from 'src/service/page-history/pending-entry-shape';
 import { binding, captureNativeCalls, failNativeCalls, makeUser, newDriverFailure, pageUnder, publishPolicy } from 'src/test/authorization-fixtures';
 import { creationFor, enableArmsForTest, pushRevisionForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
+import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { crowi, Fixture } from 'src/test/setup';
 
 /** The read viewer a reading surface would resolve for `user`. */
@@ -143,6 +146,15 @@ describe('Page', () => {
   });
 
   describe('.isCreatableName', () => {
+    it.each(RESERVED_TOP_LEVEL_NAMES)('rejects the reserved top-level name /%s', (name) => {
+      expect(Page.isCreatableName(`/${name}`)).toBe(false);
+      expect(Page.isCreatableName(`/${name}/x`)).toBe(false);
+    });
+
+    it.each(USER_TAB_NAMES)('rejects the reserved user tab /user/alice/%s', (tab) => {
+      expect(Page.isCreatableName(`/user/alice/${tab}`)).toBe(false);
+    });
+
     test('should decide creatable or not', () => {
       expect(Page.isCreatableName('/hoge')).toBe(true);
 
@@ -1552,9 +1564,27 @@ describe('Page', () => {
         status: 'published',
         grantedUsers: [actor],
       });
-      const newRevision = await Revision.prepareRevision(page, '<html></html>', actor, { contentType: 'artifact' });
+      const artifactPreWrite = { ok: true as const, body: '<html></html>' };
+      const newRevision = await Revision.prepareRevision(page, '<html></html>', actor, { contentType: 'artifact', artifactPreWrite });
       const saved = await pushRevisionForTest(page, newRevision, actor);
       expect(saved.contentType).toBe('artifact');
+
+      // The model never runs ingest: it only requires the handler's proof.
+      const unprovenPage = await Page.create({
+        path: '/artifact-storage-model/pointerless-artifact-unproven',
+        creator: actor,
+        lastUpdateUser: actor,
+        grant: Page.GRANT_PUBLIC,
+        status: 'published',
+        grantedUsers: [actor],
+      });
+      await expect(
+        Page.createPage('/artifact-storage-model/artifact-no-proof', '<html></html>', actor, { creation: creationFor(actor), contentType: 'artifact' }),
+      ).rejects.toThrow(ArtifactInternalError);
+      expect(await Page.countDocuments({ path: '/artifact-storage-model/artifact-no-proof' })).toBe(1); // Page.create precedes the boundary (createPage's order is unchanged)
+      const unprovenRevision = await Revision.prepareRevision(unprovenPage, '<html></html>', actor, { contentType: 'artifact', artifactPreWrite });
+      await expect(pushRevisionForTest(unprovenPage, unprovenRevision, actor, { withoutArtifactProof: true })).rejects.toThrow(ArtifactInternalError);
+      expect(unprovenRevision.isNew).toBe(true);
     });
 
     test('AC-SC-4: a pointer-bearing Page allows kind omission / same-value updates and rejects a differing kind before persisting a new Revision', async () => {
@@ -1600,6 +1630,7 @@ describe('Page', () => {
       const created = await Page.createPage('/artifact-storage-model/mismatch-artifact-to-markdown', '<html></html>', actor, {
         creation: creationFor(actor),
         contentType: 'artifact',
+        artifactPreWrite: { ok: true, body: '<html></html>' },
       });
       expect(created.contentType).toBe('artifact');
 
@@ -1624,13 +1655,20 @@ describe('Page', () => {
       // still be caught by this assertion; a `runRender`-only spy would not.
       const renderer = crowi.getRenderer();
       const renderSpy = jest.spyOn(renderer, 'runRender');
-      const prepareRevisionSpy = jest.spyOn(Revision, 'prepareRevision');
       try {
-        await expect(updatePageForTest(created, '# markdown', actor, { contentType: 'markdown' })).rejects.toThrow(PageContentTypeConflictError);
-        expect(prepareRevisionSpy).not.toHaveBeenCalled();
+        const prepareRevisionSpy = jest.spyOn(Revision, 'prepareRevision');
+        try {
+          await expect(updatePageForTest(created, '# markdown', actor, { contentType: 'markdown' })).rejects.toThrow(PageContentTypeConflictError);
+          expect(prepareRevisionSpy).not.toHaveBeenCalled();
+        } finally {
+          prepareRevisionSpy.mockRestore();
+        }
+        expect(renderSpy).not.toHaveBeenCalled();
+        // A Markdown-only writer that omits the declaration inherits the artifact kind and then
+        // needs the handler's proof, so it is rejected too.
+        await expect(updatePageForTest(created, '# markdown', actor)).rejects.toThrow(ArtifactInternalError);
         expect(renderSpy).not.toHaveBeenCalled();
       } finally {
-        prepareRevisionSpy.mockRestore();
         renderSpy.mockRestore();
       }
 
@@ -1648,7 +1686,9 @@ describe('Page', () => {
       // Bypasses `Page.updatePage` entirely — this exercises `pushRevision`
       // as the last-resort chokepoint for a caller (e.g. a future writer)
       // that prepares a Revision itself and calls `pushRevision` directly.
-      const mismatchedRevision = await Revision.prepareRevision(created, '<html></html>', actor, { contentType: 'artifact' });
+      const mismatchedRevision = await Revision.prepareRevision(created, 'candidate', actor, {});
+      mismatchedRevision.contentType = 'artifact';
+      mismatchedRevision.body = '<html></html>';
       expect(mismatchedRevision.isNew).toBe(true);
 
       const revisionCountBefore = await Revision.countDocuments({ page: created._id });
@@ -1668,6 +1708,7 @@ describe('Page', () => {
       const created = await Page.createPage('/artifact-storage-model/rename-source', '<html></html>', actor, {
         creation: creationFor(actor),
         contentType: 'artifact',
+        artifactPreWrite: { ok: true, body: '<html></html>' },
       });
       expect(created.contentType).toBe('artifact');
 
@@ -1691,6 +1732,7 @@ describe('Page', () => {
       const created = await Page.createPage('/artifact-storage-model/delete-source', '<html></html>', actor, {
         creation: creationFor(actor),
         contentType: 'artifact',
+        artifactPreWrite: { ok: true, body: '<html></html>' },
       });
       expect(created.contentType).toBe('artifact');
 
@@ -2690,7 +2732,7 @@ describe('Page', () => {
         const oldRevision2 = await Revision.create({ page: page._id, path: page.path, body: 'old-2', format: 'markdown', author: user._id });
         await Page.updateOne({ _id: page._id }, { $set: { revision: oldRevision2._id } });
         const pageBeforeUpdate = await Page.findById(page._id);
-        expect(pageBeforeUpdate.historyTracking.state).toBe('untracked');
+        expect(pageBeforeUpdate.historyTracking?.state ?? 'untracked').toBe('untracked');
 
         const updated = await updatePageForTest(pageBeforeUpdate, 'new content', user, {});
 
@@ -2713,8 +2755,8 @@ describe('Page', () => {
         const page = await createUntrackedPage('/history-tracking/never-written');
 
         const reloaded = await Page.findById(page._id);
-        expect(reloaded.historyTracking.state).toBe('untracked');
-        expect(reloaded.historySequence).toBe(0);
+        expect(reloaded.historyTracking?.state ?? 'untracked').toBe('untracked');
+        expect(reloaded.historySequence ?? 0).toBe(0);
       });
     });
 
@@ -2732,17 +2774,117 @@ describe('Page', () => {
           grantedUsers: [user._id],
         });
 
-        expect(created.historyTracking.state).toBe('untracked');
+        const raw = await Page.collection.findOne({ _id: created._id });
+        expect(raw.historyTracking).toBeUndefined();
+        expect(raw.historySequence).toBeUndefined();
+        expect(created.historyTracking).toBeUndefined();
       });
 
-      test('a legacy Page (predates historyTracking) reads back as untracked — simulated via a raw $unset, which bypasses save hooks', async () => {
+      test('a Page is created without the two history fields; readers treat the absence as untracked / counter 0', async () => {
         const created = await createUntrackedPage('/history-tracking/legacy');
-        expect(created.historyTracking.state).toBe('untracked');
 
-        await Page.updateOne({ _id: created._id }, { $unset: { historyTracking: '' } });
+        const raw = await Page.collection.findOne({ _id: created._id });
+        expect(raw.historyTracking).toBeUndefined();
+        expect(raw.historySequence).toBeUndefined();
         const reloaded = await Page.findById(created._id);
-        expect(reloaded.historyTracking.state).toBe('untracked');
-        expect(reloaded.historyTracking.trackingStartedAt).toBeNull();
+        expect(reloaded.historyTracking?.state ?? 'untracked').toBe('untracked');
+        expect(reloaded.historySequence ?? 0).toBe(0);
+      });
+
+      test('AC-7: createPage promotes a freshly created Page to ready / 1 with its first Revision at sequence 1', async () => {
+        const created = await Page.createPage('/history-tracking/ac7-create-page', 'v1', user, { creation: creationFor(user) });
+
+        const raw = await Page.collection.findOne({ _id: created._id });
+        expect(raw.historyTracking.state).toBe('ready');
+        expect(raw.historySequence).toBe(1);
+        expect((await Revision.findById(created.revision))?.historySequence).toBe(1);
+      });
+    });
+
+    describe('schema defaults removed: a stale hydrated document cannot demote a promoted Page', () => {
+      /** A legacy raw Page (no history fields) with one unsequenced Revision as its pointer. */
+      async function insertLegacyPage(path: string, extra: Record<string, unknown> = {}) {
+        const { insertedId } = await Page.collection.insertOne({
+          path,
+          creator: user._id,
+          lastUpdateUser: user._id,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          redirectTo: null,
+          grant: Page.GRANT_PUBLIC,
+          status: 'published',
+          grantedUsers: [user._id],
+          ...extra,
+        });
+        const revision = await Revision.create({ page: insertedId, path, body: 'v0', format: 'markdown', author: user._id });
+        await Page.updateOne({ _id: insertedId }, { $set: { revision: revision._id } });
+        return { pageId: insertedId, revision };
+      }
+
+      test('AC-1: a later save() of a stale hydrated doc leaves the promoted state in place', async () => {
+        const { pageId, revision } = await insertLegacyPage('/history-tracking/ac1-stale-save');
+        const stale = await Page.findById(pageId);
+
+        await allocateContentSequence(crowi, pageId, revision._id);
+        stale.updatedAt = new Date(Date.now() + 1000);
+        await stale.save();
+
+        const raw = await Page.collection.findOne({ _id: pageId });
+        expect(raw.historyTracking.state).toBe('ready');
+        expect(raw.historySequence).toBe(1);
+      });
+
+      test('AC-2: pushRevision through a stale doc gives the new Revision sequence 2 and never a second sequence 1', async () => {
+        const { pageId, revision } = await insertLegacyPage('/history-tracking/ac2-stale-push');
+        const stale = await Page.findById(pageId);
+
+        await allocateContentSequence(crowi, pageId, revision._id);
+        const updated = await updatePageForTest(stale, 'stale writer body', user);
+
+        expect(await Revision.countDocuments({ page: pageId, historySequence: 1 })).toBe(1);
+        expect((await Revision.findById(updated.revision))?.historySequence).toBe(2);
+        const raw = await Page.collection.findOne({ _id: pageId });
+        expect(raw.historyTracking.state).toBe('ready');
+        expect(raw.historySequence).toBe(2);
+      });
+
+      test('AC-4: a Page with an explicit null historySequence is promoted by updatePage', async () => {
+        const { pageId } = await insertLegacyPage('/history-tracking/ac4-null-counter', { historySequence: null });
+        const page = await Page.findById(pageId);
+
+        const updated = await updatePageForTest(page, 'new body', user);
+
+        const raw = await Page.collection.findOne({ _id: pageId });
+        expect(raw.historyTracking.state).toBe('ready');
+        expect(raw.historySequence).toBe(1);
+        expect((await Revision.findById(updated.revision))?.historySequence).toBe(1);
+      });
+
+      test('AC-8: a historyTracking subdocument without state saves cleanly and stays without state', async () => {
+        const startedAt = new Date(Date.now() - 60_000);
+        const { pageId } = await insertLegacyPage('/history-tracking/ac8-partial', { historyTracking: { trackingStartedAt: startedAt } });
+        const page = await Page.findById(pageId);
+
+        page.updatedAt = new Date(Date.now() + 1000);
+        await expect(page.save()).resolves.toBeDefined();
+
+        const raw = await Page.collection.findOne({ _id: pageId });
+        expect(raw.historyTracking.state).toBeUndefined();
+        expect(raw.historyTracking.trackingStartedAt.getTime()).toBe(startedAt.getTime());
+      });
+
+      test('AC-10: updatePage on a demoted Page succeeds without a second sequence 1 and leaves it untracked', async () => {
+        const { pageId } = await insertLegacyPage('/history-tracking/ac10-demoted');
+        await Revision.create({ page: pageId, path: '/history-tracking/ac10-demoted', body: 'old', format: 'markdown', author: user._id, historySequence: 1 });
+        const page = await Page.findById(pageId);
+
+        const updated = await updatePageForTest(page, 'new body', user);
+
+        expect(updated).toBeDefined();
+        expect(await Revision.countDocuments({ page: pageId, historySequence: 1 })).toBe(1);
+        const raw = await Page.collection.findOne({ _id: pageId });
+        expect(raw.historyTracking).toBeUndefined();
+        expect((await Revision.findById(updated.revision))?.historySequence ?? null).toBeNull();
       });
     });
 
@@ -3045,7 +3187,10 @@ describe('Page', () => {
       const id = await legacyRawPage('/pushrev/artifact-pointerless');
       const doc = await Page.findById(id);
       expect(doc.revision).toBeUndefined();
-      const revision = await prepare(doc, '<html><body>hi</body></html>', { contentType: 'artifact' });
+      const revision = await prepare(doc, '<html><body>hi</body></html>', {
+        contentType: 'artifact',
+        artifactPreWrite: { ok: true, body: '<html><body>hi</body></html>' },
+      });
 
       const returned = await pushRevisionForTest(doc, revision, actor);
       // The database, the returned document (the response) and a reloaded, populated one (what the search index reads) agree.

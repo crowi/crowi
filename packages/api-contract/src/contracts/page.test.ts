@@ -26,6 +26,7 @@ import {
   cancelPageCreationRoute,
   createPageRoute,
   deletePageRoute,
+  listPagesRoute,
   movePagePreviewRoute,
   renamePageRoute,
   renameSubtreeRoute,
@@ -68,6 +69,35 @@ describe('page write contracts (RFC-0020)', () => {
       for (const status of expectedStatuses) {
         assert.ok(status in route.responses, `${name} is missing a ${status} response`);
       }
+    });
+  }
+
+  for (const [name, route] of [
+    ['createPageRoute', createPageRoute],
+    ['updatePageRoute', updatePageRoute],
+    ['revertToRevisionRoute', revertToRevisionRoute],
+  ] as const) {
+    it(`AC-AAG-5 ${name} 400 client schema keeps diagnosticCode / reason / ruleId / target`, () => {
+      const response = route.responses['400'];
+      const schema = response.content['application/json'].schema;
+      const body = {
+        error: {
+          code: 'ARTIFACT_WRITE_REJECTED',
+          reason: 'EXTERNAL_REFERENCE',
+          ruleId: 'AI-R11',
+          diagnosticCode: 'PAGE_LINK_RESERVED_ROUTE',
+          message: 'fixed',
+          target: 'a[href]',
+          extra: 'dropped',
+        },
+      };
+      const parsed = schema.safeParse(body);
+      assert.equal(parsed.success, true);
+      const { extra: _extra, ...kept } = body.error;
+      assert.deepEqual(parsed.data, { error: kept });
+
+      const generic = schema.safeParse({ error: { code: 'VALIDATION_ERROR', message: 'bad' } });
+      assert.equal(generic.success, true);
     });
   }
 
@@ -254,6 +284,22 @@ describe('path operation contracts (RFC-0026 M / E-6 / E-7) — AC-13', () => {
     assert.ok(!parses(restore, IN_USE));
     for (const route of [deletePageRoute, revertDeletedPageRoute]) {
       for (const status of ['200', '202', '403', '409', '500']) assert.ok(status in route.responses, `${route.path} is missing ${status}`);
+    }
+  });
+});
+
+describe('listPagesRoute contract', () => {
+  it('declares the path_prefix query and appliedPathPrefix response fields', () => {
+    const query = listPagesRoute.request.query;
+    assert.ok(query && 'shape' in query && 'path_prefix' in (query as { shape: object }).shape, 'path_prefix query missing');
+    const ok = listPagesRoute.responses[200];
+    const schema = 'content' in ok ? ok.content?.['application/json']?.schema : undefined;
+    assert.ok(schema && 'shape' in schema && 'appliedPathPrefix' in (schema as { shape: object }).shape, 'appliedPathPrefix missing');
+  });
+
+  it('declares 400/401/403/500', () => {
+    for (const status of ['400', '401', '403', '500']) {
+      assert.ok(status in listPagesRoute.responses, `listPagesRoute is missing ${status}`);
     }
   });
 });

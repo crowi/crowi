@@ -30,7 +30,7 @@
  *    draft", "not a draft", "not your draft", and malformed id into
  *    one response (existence leak guard).
  */
-import { cancelDraftRoute, createDraftRoute, listDraftsRoute } from '@crowi/api-contract';
+import { cancelDraftRoute, createDraftRoute, listDraftsRoute, type PageContentType } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
@@ -39,6 +39,7 @@ import { type PageDocument, STATUS_DRAFT } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
 import { isAuthorizationFrozenError } from 'src/service/page-access/cutover-state';
 import { readViewer } from 'src/service/page-authorization-read';
+import { isArtifactBody } from 'src/service/page-body-write';
 import { deletePageWithMode } from 'src/service/page-history/deletion';
 import { isDraftHiddenFrom, isValidObjectId, toISOStringOrNull } from 'src/util/ts-rest-helpers';
 
@@ -50,6 +51,8 @@ const debug = Debug('crowi:hono:handlers:draft');
 
 /** MongoDB duplicate-key error code, raised by the unique `Page.path` index. */
 const isDuplicateKeyError = (err: unknown): boolean => typeof err === 'object' && err !== null && (err as { code?: number }).code === 11000;
+
+const ARTIFACT_DRAFT_REJECTED_MESSAGE = 'Artifact pages cannot be edited here. Use the CLI or MCP to edit the body.';
 
 const DRAFT_NOT_FOUND_BODY = {
   error: 'draft_not_found' as const,
@@ -123,6 +126,12 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           // "occupied by another user" answer below instead of throwing from
           // `isCreator`; it resolves to no owner and yields the opaque body.
           if (!isDraftHiddenFrom(existing, user)) {
+            // An own draft that already holds an artifact body is never
+            // reused as a Markdown draft: the caller (the Markdown editor)
+            // would otherwise be handed an artifact page to edit.
+            if (await isArtifactBody(crowi, existing)) {
+              return c.json({ error: 'invalid_path' as const, message: ARTIFACT_DRAFT_REJECTED_MESSAGE }, 400);
+            }
             return c.json({ pageId: existing._id.toString() }, 201);
           }
           const owner = existing.creator ? ((await User.findById(existing.creator)) as UserDocument | null) : null;
@@ -202,15 +211,16 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'live' });
         const drafts = (await Page.find({ status: STATUS_DRAFT, creator: user._id, $and: [viewer.readFilter] })
           .sort({ createdAt: -1 })
-          .select('_id path createdAt updatedAt')
+          .select('_id path createdAt updatedAt contentType')
           .lean()
-          .exec()) as Array<{ _id: { toString(): string }; path: string; createdAt?: Date; updatedAt?: Date }>;
+          .exec()) as Array<{ _id: { toString(): string }; path: string; createdAt?: Date; updatedAt?: Date; contentType?: PageContentType }>;
 
         return c.json(
           {
             drafts: drafts.map((d) => ({
               pageId: d._id.toString(),
               path: d.path,
+              contentType: d.contentType ?? ('markdown' as const),
               createdAt: toISOStringOrNull(d.createdAt) ?? new Date().toISOString(),
               updatedAt: toISOStringOrNull(d.updatedAt) ?? toISOStringOrNull(d.createdAt) ?? new Date().toISOString(),
             })),

@@ -162,8 +162,9 @@ export async function commitMaintenancePageRevision(crowi: Crowi, input: Mainten
   } catch {
     return { kind: 'recovery-required', code: 'source-unreadable' };
   }
-  // RFC-0020 §1 — an artifact body never goes through a body rewrite.
-  if (baseContentType === 'artifact') return { kind: 'skipped', reason: 'unsupported-content-type' };
+  // RFC-0020 §1 — an artifact body never goes through a body rewrite. Either the base Revision or the Page hint
+  // saying artifact is enough: a wrong hint must not let a rewrite reach an artifact body, nor a missing one let it in.
+  if (baseContentType === 'artifact' || evidence.contentType === 'artifact') return { kind: 'skipped', reason: 'unsupported-content-type' };
 
   if (input.effects === 'event-emitting') {
     if (input.sourceBody !== undefined && input.sourceBody === input.newBody) return { kind: 'skipped', reason: 'no-change' };

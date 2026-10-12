@@ -1,7 +1,9 @@
 import type { PageContentType, PageUser } from '@crowi/api-contract';
+import { RESERVED_TOP_LEVEL_NAMES, USER_TAB_NAMES } from '@crowi/api-contract';
 import type { InvalidateReason } from '@crowi/collab';
 import Debug from 'debug';
 import { Document, Model, model, Schema, Types } from 'mongoose';
+import { ArtifactInternalError } from 'src/artifact/ingest';
 import Crowi from 'src/crowi';
 import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
 import type { PageContentCommandId } from 'src/service/page-access/page-write-registry';
@@ -10,6 +12,7 @@ import { findReachableRevision, populateCanonicalRevisions } from 'src/service/p
 import type { Decision } from 'src/service/page-authorization';
 import type { PageViewer } from 'src/service/page-authorization-read';
 import type { CommittedContentPointerWrite, PageContentWriteContext, PageCreationAuthority, TerminalPageWrite } from 'src/service/page-authorization-write';
+import { type ArtifactPreWriteAccepted, PageContentTypeConflictError } from 'src/service/page-body-write';
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { deletePageWithMode, PageCleanupIncompleteError, type PageDeletionInput } from 'src/service/page-history/deletion';
 import { assertOutboxAllowsContentSave, isWellFormedPendingEntry, PageHistoryOutboxMalformedError } from 'src/service/page-history/pending-entry-shape';
@@ -78,6 +81,7 @@ export {
   PAGE_GRANT_ERROR,
   PAGE_TRANSITIONAL_STATUSES,
   PageCleanupIncompleteError,
+  PageContentTypeConflictError,
   PageHistoryOutboxMalformedError,
   readStartWithPageListMatch,
   STATUS_DELETED,
@@ -182,13 +186,14 @@ export interface PageDocument extends Document {
 
   /**
    * RFC-0021 §5.4 (Phase 1) — monotonic, page-local ordering counter for
-   * `PageHistoryEvent`/`Revision.historySequence`. Phase 1 initializes it to
-   * 0 on every new Page; the (Phase 2) history-producing Page CAS is the
-   * sole allocator that ever increments it.
+   * `PageHistoryEvent`/`Revision.historySequence`. Absent (or null) reads as
+   * 0: the schema deliberately has no default, because a stale hydrated Page
+   * would write the default back on a later `save()` and undo a promotion.
+   * The history-producing Page CAS is the sole allocator that increments it.
    */
-  historySequence: number;
-  /** RFC-0021 §5.5a (Phase 1) — see `HistoryTracking`'s doc comment above. */
-  historyTracking: HistoryTracking;
+  historySequence?: number | null;
+  /** RFC-0021 §5.5a (Phase 1) — see `HistoryTracking`'s doc comment above. Absent reads as `untracked`. */
+  historyTracking?: HistoryTracking | null;
   /** RFC-0021 §5.5 (Phase 1) — see `PendingHistoryEntry`'s doc comment above. */
   pendingHistoryEntry?: PendingHistoryEntry | null;
   /** RFC-0021 Phase 2c-2 — see `PageHistoryTransition`'s doc comment above. */
@@ -264,12 +269,20 @@ export interface PushRevisionOptions {
    * `undefined`). See `migration/runner.ts` `rewritePageBody`.
    */
   preserveTimestamps?: boolean;
+  /**
+   * The handler's artifact pre-write success value. An artifact Revision is
+   * only accepted together with it (and a body equal to the stored one); the
+   * model never runs ingest itself.
+   */
+  artifactPreWrite?: ArtifactPreWriteAccepted;
 }
 
 /** Options for `Page.updatePage` (4th arg). The kind of the new Revision is the context's, resolved from its base. */
 export interface UpdatePageOptions {
   editVia?: string;
   preserveTimestamps?: boolean;
+  /** Required (with a body equal to the one stored) when the context's kind is artifact; see `PushRevisionOptions`. */
+  artifactPreWrite?: ArtifactPreWriteAccepted;
 }
 
 /** Options for `Page.createPage`. `creation` says whose creation it is; nothing else may stand in for it. */
@@ -280,7 +293,9 @@ export interface CreatePageOptions {
   allowNonExistentUserPage?: boolean;
   format?: string;
   editVia?: string;
+  /** New pages default to `'markdown'`; Markdown-only writers declare it explicitly. */
   contentType?: PageContentType;
+  artifactPreWrite?: ArtifactPreWriteAccepted;
   /**
    * RFC-0026 L-3: the typed adapter a joint path operation creates its redirect stub through. The stub is inserted
    * with a fixed id (so an unknown answer is read back by that id) and with its pointer and authorization path
@@ -316,32 +331,6 @@ export type CreateDraftPageResult =
    * The Page is never removed to compensate; its author resumes or cancels it by id.
    */
   | { kind: 'not-published'; pageId: Types.ObjectId; reason: 'pending' | 'scope-changed' | 'path-conflict' | 'cancelled'; code: string };
-
-/**
- * RFC-0020 §1 — thrown by `Page.pushRevision` when a pointer-bearing Page
- * (one whose kind is already settled) is asked to accept a new Revision of
- * a DIFFERENT kind. This is not a variant/conversion mechanism: the kind
- * mismatch is rejected outright, before the new Revision is persisted, so
- * a Page can never silently flip between Markdown and artifact in place.
- * Pointerless Pages have no settled kind and are never subject to this
- * check (see the pointer-aware resolution in `Revision.prepareRevision`).
- *
- * Mirrors `PageCleanupIncompleteError` (`service/page-history/deletion.ts`):
- * a fixed, closed message with no body/path/kind detail, so nothing about
- * the conflicting content ever reaches an operator log or HTTP response.
- */
-export class PageContentTypeConflictError extends Error {
-  readonly pageId: string;
-
-  constructor(pageId: Types.ObjectId, options?: { cause?: unknown }) {
-    super(`page content type conflict for page ${pageId}`);
-    this.name = 'PageContentTypeConflictError';
-    this.pageId = String(pageId);
-    if (options?.cause !== undefined) {
-      this.cause = options.cause;
-    }
-  }
-}
 
 type StartWithListSort = { sort?: string; desc?: number; offset?: number; limit?: number };
 /** Options of a reading path listing; which statuses it lists is the viewer's lifecycle. */
@@ -544,7 +533,7 @@ export interface RenameTreeResult {
 export type HistoryTrackingState = 'untracked' | 'migrating' | 'ready';
 
 export interface HistoryTracking {
-  state: HistoryTrackingState;
+  state?: HistoryTrackingState | null;
   trackingStartedAt?: Date | null;
   migrationOwner?: string | null;
   migrationLeaseUntil?: Date | null;
@@ -630,21 +619,19 @@ export type PendingHistoryEntry =
     };
 
 /**
- * RFC-0021 §5.5a — nested `historyTracking` schema. Legacy Pages that
- * predate this field hydrate `state: 'untracked'` from this default (a
- * single-nested-subdocument default DOES apply on hydration even when the
- * whole `historyTracking` path is absent on the raw document — verified
- * against this project's mongoose version). Every Page starts here; Phase
- * 2a's `allocateContentSequence` is what moves a Page to `state: 'ready'`,
- * via a plain conditional `updateOne`/`findOneAndUpdate` — not a `pre('save')`
- * hook on this schema.
+ * RFC-0021 §5.5a — nested `historyTracking` schema. No field has a default
+ * and `state` is not required: a default hydrated onto a stale Page document
+ * is written back by that document's next `save()`, which would demote a
+ * Page another request already promoted. Absent `state` (or the whole
+ * subdocument) reads as `untracked`; `allocateContentSequence` moves a Page
+ * to `ready` via a conditional `findOneAndUpdate`.
  */
 const historyTrackingSchema = new Schema<HistoryTracking>(
   {
-    state: { type: String, enum: ['untracked', 'migrating', 'ready'], required: true, default: 'untracked' },
-    trackingStartedAt: { type: Date, default: null },
-    migrationOwner: { type: String, default: null },
-    migrationLeaseUntil: { type: Date, default: null },
+    state: { type: String, enum: ['untracked', 'migrating', 'ready'] },
+    trackingStartedAt: { type: Date },
+    migrationOwner: { type: String },
+    migrationLeaseUntil: { type: Date },
   },
   { _id: false },
 );
@@ -902,13 +889,13 @@ export default (crowi: Crowi) => {
       // value (only compared against a per-request expected value), so an
       // index would only add write overhead.
       collabLifecycleVersion: { type: Number, default: 0, required: false },
-      // RFC-0021 §5.4 (Phase 1) — page-local history ordering counter. See
-      // the `PageDocument` interface field doc above. No index — Phase 1
-      // never queries by value, only ever compares/increments in a Page CAS
-      // (Phase 2).
-      historySequence: { type: Number, default: 0, required: false },
-      // RFC-0021 §5.5a (Phase 1). See `historyTrackingSchema`'s doc comment.
-      historyTracking: { type: historyTrackingSchema, default: () => ({ state: 'untracked' }) },
+      // RFC-0021 §5.4 — page-local history ordering counter. No default and
+      // no index: absent reads as 0, and a default would be written back by
+      // a stale hydrated Page's later `save()`, undoing a promotion.
+      historySequence: { type: Number, required: false },
+      // RFC-0021 §5.5a. No default for the same reason; absent reads as
+      // `untracked`. See `historyTrackingSchema`'s doc comment.
+      historyTracking: { type: historyTrackingSchema },
       // RFC-0021 §5.5 (Phase 1) — no default: absent means "empty outbox",
       // and Mongo's `{ pendingHistoryEntry: null }` filter matches both
       // "absent" and "explicitly null" for the CAS-based claim/drain queries.
@@ -1258,13 +1245,13 @@ export default (crowi: Crowi) => {
       /^\/-\/.*/,
       /^\/_r\/.*/,
       /^\/user\/?$/, // `/user` and `/user/` are the member directory — no portal/page here
-      /^\/user\/[^/]+\/(bookmarks|comments|activities|pages|recent-create|recent-edit)/, // reserved
+      new RegExp(`^/user/[^/]+/(${USER_TAB_NAMES.join('|')})`), // reserved
       /^\/?https?:\/\/.+$/, // avoid miss in renaming
       /\/{2,}/, // avoid miss in renaming
       /\s+\/\s+/, // avoid miss in renaming
       /.+\/edit$/,
       /.+\.md$/,
-      /^\/(installer|register|login|logout|admin|me|files|trash|paste|comments|api)(\/.*|$)/, // `api` is the reverse-proxied backend namespace
+      new RegExp(`^/(${RESERVED_TOP_LEVEL_NAMES.join('|')})(/.*|$)`), // `api` is the reverse-proxied backend namespace
     ];
 
     let isCreatable = true;
@@ -1991,6 +1978,23 @@ export default (crowi: Crowi) => {
     ) {
       throw new PageContentTypeConflictError(evidence.pageId);
     }
+    // RFC-0020 §1 — the last chokepoint before a Revision becomes durable: it must be a Revision of this Page, and
+    // an artifact body is accepted only with the handler's matching pre-write proof, never with a Yjs update or
+    // Markdown render output. Re-sending the same saved Revision stays the idempotent pointer write it already is.
+    if (newRevision.page == null || !newRevision.page.equals(evidence.pageId)) {
+      throw new ArtifactInternalError('pushRevision: the Revision is not a Revision of this Page');
+    }
+    if ((newRevision.contentType ?? 'markdown') === 'artifact') {
+      if (options.artifactPreWrite?.ok !== true || options.artifactPreWrite.body !== newRevision.body) {
+        throw new ArtifactInternalError('pushRevision: an artifact body requires a matching pre-write success value');
+      }
+      if (newRevision.yjsUpdate != null) {
+        throw new ArtifactInternalError('pushRevision: an artifact Revision cannot carry a Yjs update');
+      }
+      newRevision.renderedAst = undefined;
+      newRevision.rendererVersion = undefined;
+      newRevision.meta = undefined;
+    }
     await assertOutboxAllowsContentSave(crowi, evidence.pageId, protectedWrite.getProtectedPageWritePendingHistoryEntry(context.base));
 
     const committed = await writeService.commitContentPointerWrite(crowi, {
@@ -2132,7 +2136,15 @@ export default (crowi: Crowi) => {
         bodyDigest: hierarchy.bodyDigestOf(body),
         initial: { grant, grantedUsers: creator ? [creator] : [], status: STATUS_PUBLISHED, creator, contentType: options.contentType ?? 'markdown', format },
         prepareSeed: (ids) =>
-          prepareCreationSeed(ids, { path, body, user: user as UserDocument, format, editVia: options.editVia, contentType: options.contentType }),
+          prepareCreationSeed(ids, {
+            path,
+            body,
+            user: user as UserDocument,
+            format,
+            editVia: options.editVia,
+            contentType: options.contentType,
+            artifactPreWrite: options.artifactPreWrite,
+          }),
         insert: async (doc) => {
           await insertPage(doc);
         },
@@ -2171,11 +2183,12 @@ export default (crowi: Crowi) => {
       authority: creation,
       user,
       body,
-      prepare: { format, editVia: options.editVia, contentType: options.contentType },
+      prepare: { format, editVia: options.editVia, contentType: options.contentType, artifactPreWrite: options.artifactPreWrite },
       identity: { status: STATUS_PUBLISHED, grant, grantedUsers, redirectTo },
       event: 'create',
     }).catch((err) => {
-      debug('Push Revision Error on create page', err);
+      // Fixed text + ids only: the caught error may carry the author's input.
+      debug('Push Revision Error on create page', { pageId: String(newPage._id) });
       throw err;
     });
   };
@@ -2191,7 +2204,7 @@ export default (crowi: Crowi) => {
       authority: PageCreationAuthority;
       user: UserDocument | null;
       body: string;
-      prepare: { format?: string; editVia?: string; contentType?: PageContentType };
+      prepare: { format?: string; editVia?: string; contentType?: PageContentType; artifactPreWrite?: ArtifactPreWriteAccepted };
       identity: { status: string; grant: number; grantedUsers: readonly Types.ObjectId[]; redirectTo: string | null };
       event: 'create' | null;
     },
@@ -2213,6 +2226,7 @@ export default (crowi: Crowi) => {
       format: input.prepare.format,
       editVia: input.prepare.editVia as PrepareRevisionOptions['editVia'],
       contentType: input.prepare.contentType,
+      artifactPreWrite: input.prepare.artifactPreWrite,
     });
     const context = writeService.issueCreationPageContentWrite({
       authority: input.authority,
@@ -2221,7 +2235,7 @@ export default (crowi: Crowi) => {
       base: begun.base,
       contentType: newRevision.contentType ?? 'markdown',
     });
-    const committed = await Page.pushRevision(context, newRevision);
+    const committed = await Page.pushRevision(context, newRevision, { artifactPreWrite: input.prepare.artifactPreWrite });
     const snapshot = await buildCommittedPageSnapshot(committed.base, committed.commandSet, committed.revision);
     if (input.event === 'create') pageEvent.emit('create', snapshot, input.user);
     return snapshot;
@@ -2234,7 +2248,15 @@ export default (crowi: Crowi) => {
    */
   async function prepareCreationSeed(
     ids: { pageId: Types.ObjectId; revisionId: Types.ObjectId },
-    input: { path: string; body: string; user: UserDocument; format: string; editVia?: string; contentType?: PageContentType },
+    input: {
+      path: string;
+      body: string;
+      user: UserDocument;
+      format: string;
+      editVia?: string;
+      contentType?: PageContentType;
+      artifactPreWrite?: ArtifactPreWriteAccepted;
+    },
   ): Promise<RevisionDocument> {
     const Revision = crowi.model('Revision');
     const snapshot = { _id: ids.pageId, path: input.path, revision: undefined, contentType: undefined } as unknown as PrepareRevisionPage;
@@ -2242,6 +2264,7 @@ export default (crowi: Crowi) => {
       format: input.format,
       editVia: input.editVia as PrepareRevisionOptions['editVia'],
       contentType: input.contentType,
+      artifactPreWrite: input.artifactPreWrite,
     });
     seed._id = ids.revisionId;
     return seed;
@@ -2275,7 +2298,7 @@ export default (crowi: Crowi) => {
         requestedPath: path,
         bodyDigest: hierarchy.bodyDigestOf(initialBody),
         initial: { grant: GRANT_PUBLIC, grantedUsers: [user._id], status: STATUS_DRAFT, creator: user._id, contentType: 'markdown', format: 'markdown' },
-        prepareSeed: (ids) => prepareCreationSeed(ids, { path, body: initialBody, user, format: 'markdown' }),
+        prepareSeed: (ids) => prepareCreationSeed(ids, { path, body: initialBody, user, format: 'markdown', contentType: 'markdown' }),
         insert: async (doc) => {
           await insertDraft(doc);
         },
@@ -2309,7 +2332,7 @@ export default (crowi: Crowi) => {
         authority: writeService.userPageCreation(user._id),
         user,
         body: initialBody,
-        prepare: { format: 'markdown' },
+        prepare: { format: 'markdown', contentType: 'markdown' },
         identity: { status: STATUS_DRAFT, grant: GRANT_PUBLIC, grantedUsers, redirectTo: null },
         event: null,
       });
@@ -2349,9 +2372,13 @@ export default (crowi: Crowi) => {
       { _id: page.pageId, path: page.path, revision: page.revision, contentType: context.contentType } as PrepareRevisionPage,
       body,
       user,
-      { editVia: options.editVia as PrepareRevisionOptions['editVia'], contentType: context.contentType },
+      { editVia: options.editVia as PrepareRevisionOptions['editVia'], contentType: context.contentType, artifactPreWrite: options.artifactPreWrite },
     );
-    const committed = await Page.pushRevision(context, newRevision, { preserveTimestamps: options.preserveTimestamps, command: 'update-page' });
+    const committed = await Page.pushRevision(context, newRevision, {
+      preserveTimestamps: options.preserveTimestamps,
+      command: 'update-page',
+      artifactPreWrite: options.artifactPreWrite,
+    });
 
     cleanupSupersededLineage(page.pageId, committed.previousEpoch);
     const bookmarkCount = await Bookmark.countByPageId(page.pageId);

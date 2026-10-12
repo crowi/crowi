@@ -59,7 +59,8 @@ describe('POST /api/pages/:id/artifact-url (Hono)', () => {
 
   const createArtifactPage = async (path: string, body: string) => {
     const page = await Page.create({ path, creator: userId, lastUpdateUser: userId });
-    const newRevision = await Revision.prepareRevision(page, body, user, { contentType: 'artifact' });
+    const artifactPreWrite = { ok: true as const, body };
+    const newRevision = await Revision.prepareRevision(page, body, user, { contentType: 'artifact', artifactPreWrite });
     return pushRevisionForTest(page, newRevision, user);
   };
 
@@ -283,7 +284,8 @@ describe('POST /api/pages/:id/artifact-url (Hono)', () => {
     await enableArtifactDelivery();
     const page = await createArtifactPage(`${PATH_PREFIX}revision-switch`, await ingestedBody(validArtifactHtml()));
     const v1RevisionId = page.revision._id.toString();
-    const v2Revision = await Revision.prepareRevision(page, await ingestedBody(validArtifactHtml({ body: '<p>v2</p>' })), user, { contentType: 'artifact' });
+    const v2Body = await ingestedBody(validArtifactHtml({ body: '<p>v2</p>' }));
+    const v2Revision = await Revision.prepareRevision(page, v2Body, user, { contentType: 'artifact', artifactPreWrite: { ok: true, body: v2Body } });
     await pushRevisionForTest(page, v2Revision, user);
 
     const res = await request(app).post(`/api/pages/${page._id}/artifact-url`).set(authHeaders(accessToken)).send({ revisionId: v1RevisionId });
@@ -349,7 +351,7 @@ describe('POST /api/pages/:id/artifact-url (Hono)', () => {
       const body = await ingestedBody(validArtifactHtml());
       const page = await createArtifactPage(`${PATH_PREFIX}ra1-mint`, body);
       const r1 = String((await Page.findById(page._id).lean()).revision);
-      const r2Doc = await Revision.prepareRevision(page, body, user, { contentType: 'artifact' });
+      const r2Doc = await Revision.prepareRevision(page, body, user, { contentType: 'artifact', artifactPreWrite: { ok: true, body } });
       await pushRevisionForTest(page._id, r2Doc, user);
       const r2 = String(r2Doc._id);
       const mint = (revisionId?: string, token = accessToken) =>

@@ -490,6 +490,12 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
     'allocator CAS pinned to the fresh Page pointers and both transitions null, for a reachable candidate only',
     { ownerLeaf: PHASE3, reachability: 'maintenance' },
   ),
+  siteWriter(
+    'service/page-history/repair.ts#restoreDemotedPage',
+    false,
+    'tracking-state CAS pinned to the observed counter, an untracked state, an empty outbox and both transitions null',
+    { ownerLeaf: PHASE3, reachability: 'maintenance' },
+  ),
 
   // ---- phase 5: realtime collaboration ----
   tombstone(

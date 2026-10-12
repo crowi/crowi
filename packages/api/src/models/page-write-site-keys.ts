@@ -24,6 +24,7 @@ export type PageWriteSiteKey =
   | 'service/page-access/maintenance-page-write.ts#commitQuietMaintenancePage'
   | 'service/page-access/mutation-operations.ts#commitLinkClaimPage'
   | 'service/page-history/repair.ts#commitRepairSequenceClaim'
+  | 'service/page-history/repair.ts#restoreDemotedPage'
   | 'service/page-access/hierarchy-creation.ts#fenceProvisionalCreation'
   | 'service/page-access/hierarchy-creation.ts#cancelHierarchyCreation'
   | 'service/page-access/hierarchy-operations.ts#markRedirectStub'
@@ -105,6 +106,10 @@ export const PAGE_WRITE_SITE_PROFILES = {
   // The repair scan's sequence claim for a reachable, canonical Revision.
   'service/page-history/repair.ts#commitRepairSequenceClaim': {
     $set: ['historySequence', 'pendingHistoryEntry'],
+  },
+  // The repair scan's restore of a Page a stale document save demoted: the tracking state and its counter only.
+  'service/page-history/repair.ts#restoreDemotedPage': {
+    $set: ['historySequence', 'historyTracking'],
   },
   // A topology fencing a prepared creation it reached: the next generation and the fencing operation, nothing else.
   'service/page-access/hierarchy-creation.ts#fenceProvisionalCreation': {

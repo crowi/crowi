@@ -32,6 +32,8 @@ import {
   getSeenUsersRoute,
   getWatchStatusRoute,
   IDEMPOTENCY_KEY_PATTERN,
+  LIST_PAGES_PREFIX_LIMIT,
+  LIST_PAGES_PREFIX_OFFSET,
   likePageRoute,
   listPageChildrenRoute,
   listPagesRoute,
@@ -59,19 +61,21 @@ import { createMiddleware } from 'hono/factory';
 import { Types } from 'mongoose';
 
 import {
-  ARTIFACT_REJECTION_MESSAGES,
   type ArtifactIngestOptions,
   type ArtifactIngestRejection,
   type ArtifactInputSource,
   ArtifactInternalError,
   type ArtifactWriteFailure,
+  getArtifactRejectionMessage,
   ingestHtmlArtifact,
-  truncateArtifactIdentifier,
+  sanitizeArtifactTarget,
+  selectArtifactDiagnosticCode,
 } from 'src/artifact/ingest';
 import { type ArtifactPolicySnapshot, isArtifactWriteEnabled, resolveArtifactPolicySnapshot } from 'src/artifact/policy';
 import type Crowi from 'src/crowi';
 import { readAuthorizationOperationByIdentity } from 'src/models/authorization-operation';
 import {
+  type CreatePageOptions,
   creatorPageListMatch,
   isTransitionalPageStatus,
   PageContentTypeConflictError,
@@ -113,7 +117,8 @@ import { runLegacyVisibilityOperation } from 'src/service/page-access/mutation-o
 import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
 import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { authorizePageRead, readViewer } from 'src/service/page-authorization-read';
-import { authorizePageMutation, userPageCreation, validatedStoredContentType, withPageWriteAuthorization } from 'src/service/page-authorization-write';
+import { authorizePageMutation, userPageCreation, withPageWriteAuthorization } from 'src/service/page-authorization-write';
+import { type ArtifactPreWriteAccepted, validatedStoredContentType } from 'src/service/page-body-write';
 import { renamePageCommand } from 'src/service/page-history/commands/rename';
 import { removeRestoreOccupantStub, restorePageCommand } from 'src/service/page-history/commands/restore';
 import { type SubtreeRenameInput, subtreeRenameCommand } from 'src/service/page-history/commands/subtree-rename';
@@ -130,6 +135,7 @@ import { computeRevisionRenderArtifactsAsync, type EnrichedPage, isPopulatedRevi
 import { indexPageInSearchById } from 'src/util/page-search-index';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
+import { escapeRegExp } from 'src/util/regex';
 import { pickRenderedAstShape, varyOnAstVersion } from 'src/util/rendered-ast-negotiation';
 import { actorFromUser, isValidObjectId, loadGrantedPage, toUserPublic } from 'src/util/ts-rest-helpers';
 
@@ -297,29 +303,24 @@ async function ingestArtifactBodyForWrite(
 }
 
 /**
- * `ingestHtmlArtifact`'s `target` is already generated as a bounded, fixed
- * identifier (never an attribute value/URL) — this is a redundant guard at
- * the wire/log boundary this handler owns per the ingest-core spec's
- * allowlist assignment, so a future ingest rule that forgets the bound
- * still can't push more than 128 code points out through this handler.
- */
-function boundedArtifactTarget(target: string | undefined): string | undefined {
-  return target === undefined ? undefined : truncateArtifactIdentifier(target);
-}
-
-/**
  * `ArtifactWriteFailure` -> the wire `ArtifactWriteRejectionSchema`
- * envelope. `message` comes ONLY from the fixed per-reason table — never a
- * parser/library message or author content.
+ * envelope. `message` comes ONLY from the fixed tables — never a
+ * parser/library message or author content — and `diagnosticCode` is kept
+ * only when it is valid for the failure's reason.
  */
 function artifactWriteRejectionBody(failure: ArtifactWriteFailure): ArtifactWriteRejection {
+  const diagnosticCode = selectArtifactDiagnosticCode(failure.reason, failure.diagnosticCode);
   return {
     error: {
       code: 'ARTIFACT_WRITE_REJECTED',
       reason: failure.reason,
       ruleId: failure.ruleId,
-      message: ARTIFACT_REJECTION_MESSAGES[failure.reason],
-      target: boundedArtifactTarget(failure.target),
+      ...(diagnosticCode === undefined ? {} : { diagnosticCode }),
+      message: getArtifactRejectionMessage(failure.reason, diagnosticCode),
+      // Ingest already emits a bounded identifier; re-checking at this
+      // boundary keeps a future rule that forgets the bound from leaking
+      // author content into the response or the log.
+      target: sanitizeArtifactTarget(failure.target),
     },
   };
 }
@@ -330,11 +331,11 @@ function artifactWriteRejectionBody(failure: ArtifactWriteFailure): ArtifactWrit
  * raw header value, or a parser/library message.
  */
 function logArtifactWriteRejection(failure: ArtifactWriteFailure, ids: Readonly<{ pageId?: string; revisionId?: string }>): void {
-  debug('Artifact write rejected:', { reason: failure.reason, ruleId: failure.ruleId, target: boundedArtifactTarget(failure.target), ...ids });
+  debug('Artifact write rejected:', { reason: failure.reason, ruleId: failure.ruleId, target: sanitizeArtifactTarget(failure.target), ...ids });
 }
 
 type ArtifactPreWriteResult =
-  | { ok: true; body: string }
+  | ArtifactPreWriteAccepted
   | { ok: false; httpStatus: 400 | 413 | 422; body: ArtifactWriteRejection }
   | { ok: false; httpStatus: 500 };
 
@@ -729,9 +730,30 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       // --------------------------------------------------------------
       .openapi(listPagesRoute, async (c) => {
         const user = c.get('user');
-        const { path, user: userParam, limit, offset, include_deleted, sort, order, revision_id } = c.req.valid('query');
+        const { path, user: userParam, limit, offset, include_deleted, sort, order, revision_id, path_prefix } = c.req.valid('query');
         // Mongoose sort direction: 1 ascending, -1 descending.
         const sortDir = order === 'asc' ? 1 : -1;
+
+        // Combination / range checks that a single-field schema cannot
+        // express. They run before any DB read, in a fixed order with fixed
+        // messages (the input is never echoed back).
+        if (path_prefix !== undefined) {
+          const reject = (message: string) => c.json({ error: { code: 'VALIDATION_ERROR' as const, message } }, 400);
+          if (path !== undefined || userParam !== undefined || revision_id !== undefined) {
+            return reject('path_prefix cannot be combined with path, user, or revision_id');
+          }
+          if (include_deleted) {
+            return reject('path_prefix does not support include_deleted=true');
+          }
+          const L = LIST_PAGES_PREFIX_LIMIT;
+          const O = LIST_PAGES_PREFIX_OFFSET;
+          if (!Number.isSafeInteger(limit) || limit < L.min || limit > L.max) {
+            return reject(`limit must be an integer between ${L.min} and ${L.max}`);
+          }
+          if (!Number.isSafeInteger(offset) || offset < O.min || offset > O.max) {
+            return reject(`offset must be an integer between ${O.min} and ${O.max}`);
+          }
+        }
 
         // Force-enable include_deleted for /trash and /trash/<sub> requests so
         // the legacy deletedPageListShow semantics are preserved even when
@@ -845,8 +867,11 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           } else {
             // List all pages the user can access (including path='/'): the
             // list viewer's read filter alone, whose lifecycle already says
-            // whether trash is listed.
-            const baseConditions = { $and: [listViewer.readFilter] };
+            // whether trash is listed, narrowed by a literal prefix (escaped,
+            // start-anchored, case-sensitive) when one was requested.
+            const baseConditions = {
+              $and: [listViewer.readFilter, ...(path_prefix !== undefined ? [{ path: new RegExp(`^${escapeRegExp(path_prefix)}`) }] : [])],
+            };
 
             // Same rationale as the path-prefix branch above: `portalPage`
             // must be resolved before the pages find/count so its id can
@@ -960,24 +985,14 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
               contentPage: contentPageResponse,
               total,
               portalPathOccupied,
+              ...(path_prefix !== undefined ? { appliedPathPrefix: path_prefix } : {}),
             },
             200,
           );
-        } catch (err) {
-          debug('Error listing pages:', (err as Error).message);
-          // Legacy behaviour: an unexpected error collapses to an empty
-          // list rather than 500. Preserved for wire compatibility.
-          return c.json(
-            {
-              pages: [],
-              pager: { prev: null, next: null, offset: 0 },
-              portalPage: null,
-              contentPage: null,
-              total: 0,
-              portalPathOccupied: false,
-            },
-            200,
-          );
+        } catch {
+          // Fixed text only: the exception may carry query or page data.
+          debug('Error listing pages');
+          return c.json(INTERNAL_ERROR_BODY, 500);
         }
       })
       // --------------------------------------------------------------
@@ -1059,7 +1074,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
           // RFC-0010 — record the edit channel (web / oauth / pat) so the
           // history view can flag API-token edits.
-          const createOptions: { grant?: number; editVia: 'web' | 'oauth' | 'pat'; contentType?: PageContentType } = { editVia: c.get('authContext').kind };
+          const createOptions: Omit<CreatePageOptions, 'creation'> = { editVia: c.get('authContext').kind, contentType: declaredContentType };
           if (grant !== undefined) createOptions.grant = grant;
 
           // RFC-0020 — a new Page is always pointerless, so there is no
@@ -1073,18 +1088,15 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
               return preWrite.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(preWrite.body, preWrite.httpStatus);
             }
             acceptedBody = preWrite.body;
-            createOptions.contentType = 'artifact';
+            createOptions.artifactPreWrite = preWrite;
           }
-
-          // `path` (author-controlled) reaches the debug log only once the
-          // request has cleared every check that can still reject it — the
-          // path/twin checks above and, for kind=artifact, the AI-D03
-          // delivery gate and ingest validation inside `runArtifactPreWrite`
-          // — so a request rejected by any of those never logs it.
-          debug('createPage called with:', { path, grant, userId: user._id });
 
           // M-2: the user creates as themself; the model checks the creation scope before the insert and again at the seed.
           const created = await Page.createPage(path, acceptedBody, user, { ...createOptions, creation: userPageCreation(user._id) });
+          // `path` (author-controlled) reaches the debug log only once the
+          // request has been durably saved, so a request rejected by the
+          // delivery gate, ingest or the save boundary never logs it.
+          debug('createPage called with:', { path, grant, userId: user._id });
           if (getActivationSnapshot(crowi).arms['page-marker-producers']) {
             // A hierarchy creation's response projects the Page only while the caller can read it now; otherwise the
             // created receipt names the id and nothing else.
@@ -1189,12 +1201,17 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             { pageId, actorId: user._id, level: 'edit', revisionId: lock, contentTypeHeader: c.req.header('x-crowi-page-content-type') },
             async (attempt) => {
               let acceptedBody = body;
+              let artifactPreWrite: ArtifactPreWriteAccepted | undefined;
               if (attempt.contentType === 'artifact') {
                 const preWrite = await runArtifactPreWrite(crowi, body, 'author', { pageId: page_id });
                 if (!preWrite.ok) return { kind: 'artifact-rejected' as const, preWrite };
                 acceptedBody = preWrite.body;
+                artifactPreWrite = preWrite;
               }
-              const updated = await Page.updatePage(attempt.contextFor(attempt.contentType), acceptedBody, user, { editVia: c.get('authContext').kind });
+              const updated = await Page.updatePage(attempt.contextFor(attempt.contentType), acceptedBody, user, {
+                editVia: c.get('authContext').kind,
+                artifactPreWrite,
+              });
               return { kind: 'updated' as const, page: updated };
             },
           );
@@ -2065,12 +2082,17 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
             // Only an artifact target is re-validated through the ingest boundary (source: 'stored-revision').
             let acceptedBody = target.body;
+            let artifactPreWrite: ArtifactPreWriteAccepted | undefined;
             if (targetContentType === 'artifact') {
               const preWrite = await runArtifactPreWrite(crowi, target.body, 'stored-revision', { pageId: page_id, revisionId: String(target._id) });
               if (!preWrite.ok) return { kind: 'artifact-rejected' as const, preWrite };
               acceptedBody = preWrite.body;
+              artifactPreWrite = preWrite;
             }
-            const updated = await Page.updatePage(attempt.contextFor(targetContentType), acceptedBody, user, { editVia: c.get('authContext').kind });
+            const updated = await Page.updatePage(attempt.contextFor(targetContentType), acceptedBody, user, {
+              editVia: c.get('authContext').kind,
+              artifactPreWrite,
+            });
             return { kind: 'updated' as const, page: updated };
           });
           switch (outcome.kind) {

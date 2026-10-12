@@ -1,5 +1,34 @@
 # @crowi/web
 
+## 2.0.0-alpha.24
+
+### Patch Changes
+
+- 24e3fcf: Artifact authors now get the link rules before they write and a fixed correction message when a save is refused. The MCP write tools describe the allowed link forms, the query and reserved-route bans, and the `%25` spelling for a literal percent sign, and a rejection carries an optional `diagnosticCode` that REST, MCP and the CLI show the same way. An absolute link to a reserved route is now refused at save time, which also applies when restoring an older revision that contains one; the web "restore this revision" action now shows the rejection reason together with how to fix the body through MCP or the CLI and save it with the current revision ID.
+- 8e845a1: Artifact pages can no longer be edited by mistake as Markdown: the Web hides every body-edit entry for an artifact page and shows a notice that points to the CLI or MCP when its edit URL is opened directly, and the server now checks the current revision's type on every body save (including internal writers and the realtime collaboration save path) so an artifact body is only stored together with a validated HTML write, while CLI / MCP updates that omit the type, version restore, history, download, rename and permission changes keep working.
+- 0978619: A fresh install no longer flips from Japanese to English with a page reload right after setup. Without a language cookie the web app now picks the language from the browser's Accept-Language header, and accounts created through the installer, self-registration, invitations and external sign-in start with that language instead of always English.
+- 1636111: Update the dependency Next.js to 16.3.8, which fixes advisories in Next.js including Server-Side Request Forgery in image optimization and cache poisoning of SSG/ISR pages.
+- 9b81e1d: GET /pages/list now returns a 500 internal error for every request shape when listing fails, instead of an empty list for requests without `path_prefix`. The rename dialog shows an error with a retry button, and blocks the move, when its subpage list cannot be loaded.
+- Updated dependencies [24e3fcf]
+- Updated dependencies [8e845a1]
+- Updated dependencies [885d09f]
+- Updated dependencies [0978619]
+- Updated dependencies [9b81e1d]
+  - @crowi/api-contract@2.0.0-alpha.24
+
+## 2.0.0-alpha.23
+
+### Minor Changes
+
+- af3068c: Artifact pages can now link to other wiki pages with ordinary `a` / `area` links (absolute, relative to the artifact's own page, or with a `#fragment`): a normal click or Enter moves the wiki to the page in the same tab, cmd/ctrl-click and `target="_blank"` open a new tab, and the wiki only follows links to regular wiki pages while the reader is actually interacting with the artifact, asking for confirmation instead when the link was activated right after the page opened or after the reader acted on the page around the artifact.
+
+### Patch Changes
+
+- e0add21: In a maximized artifact, the sandboxed-content notice now sits below the artifact and scrolls into view instead of staying pinned to the bottom of the screen, where it took up a large share of a phone's height.
+- 8e804d5: Update the dependency Next.js to 16.3.6, which fixes a remote code execution reported in `next/og`'s `ImageResponse`. Crowi does not use `next/og`, so its pages did not reach that code.
+- Updated dependencies [af3068c]
+  - @crowi/api-contract@2.0.0-alpha.23
+
 ## 2.0.0-alpha.22
 
 ### Minor Changes

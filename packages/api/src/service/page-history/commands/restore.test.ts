@@ -213,7 +213,8 @@ describe('service/page-history/commands/restore (RFC-0021 Phase 2c-2a)', () => {
         status: STATUS_PUBLISHED,
         grantedUsers: [user._id],
       });
-      const revision = await Revision.prepareRevision(page, '<html></html>', user, { contentType: 'artifact' });
+      const artifactPreWrite = { ok: true as const, body: '<html></html>' };
+      const revision = await Revision.prepareRevision(page, '<html></html>', user, { contentType: 'artifact', artifactPreWrite });
       await pushRevisionForTest(page, revision, user);
       await Page.updateOne({ _id: page._id }, { $set: { path: Page.getDeletedPageName(originalPath), status: STATUS_DELETED } });
       return Page.findById(page._id);

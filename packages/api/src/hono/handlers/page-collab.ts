@@ -19,6 +19,7 @@ import { getYjsTokenRoute } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
+import { ArtifactInternalError } from 'src/artifact/ingest';
 import type Crowi from 'src/crowi';
 import { probeCollabAccess } from 'src/collab/authorization';
 import { checkEditorCap } from 'src/util/collab-cap';

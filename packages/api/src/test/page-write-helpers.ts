@@ -87,13 +87,17 @@ export async function pushRevisionForTest(
   page: { _id: Types.ObjectId } | Types.ObjectId,
   revision: RevisionDocument,
   user: UserRef,
-  options: { command?: 'push-revision' | 'update-page'; preserveTimestamps?: boolean } = {},
+  options: { command?: 'push-revision' | 'update-page'; preserveTimestamps?: boolean; withoutArtifactProof?: boolean } = {},
 ): Promise<PageDocument> {
   const Page = crowi.model('Page');
   const pageId = pageIdOf(page);
   const evidence = await loadRawPageVersionEvidence(crowi, pageId);
   if (!evidence) throw new PageWriteForTestError('not-found');
   const contentType = revision.contentType ?? 'markdown';
+  // A fixture that only needs "a Page with this artifact body" stands in for the handler's pre-write proof.
+  const { withoutArtifactProof, ...writeOptions } = options;
+  const pushOptions =
+    contentType === 'artifact' && !withoutArtifactProof ? { ...writeOptions, artifactPreWrite: { ok: true as const, body: revision.body } } : writeOptions;
 
   if (evidence.revision === null) {
     const begun = await beginCreationPageWrite(crowi, {
@@ -108,13 +112,13 @@ export async function pushRevisionForTest(
     });
     if (begun.kind !== 'ok') throw new PageWriteForTestError('creation-conflict');
     const context = issueCreationPageContentWrite({ authority: creationFor(user), actorId: idOf(user), path: evidence.path, base: begun.base, contentType });
-    await Page.pushRevision(context, revision);
+    await Page.pushRevision(context, revision, pushOptions);
   } else {
     const actorId = idOf(user);
     if (!actorId) throw new PageWriteForTestError('no-actor');
     unwrap(
       await withPageWriteAuthorization(crowi, { pageId, actorId, level: 'edit' }, (attempt) =>
-        Page.pushRevision(attempt.contextFor(contentType), revision, options),
+        Page.pushRevision(attempt.contextFor(contentType), revision, pushOptions),
       ),
       pageId,
     );

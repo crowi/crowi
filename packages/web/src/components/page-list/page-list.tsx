@@ -20,10 +20,12 @@ import { Card } from '@/components/ui/card';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ErrorAlert } from '@/components/ui/error-alert';
+import { canEditPageBodyInWeb } from '@/lib/page-editability';
 import { pageDisplayName, pagePathToHref } from '@/lib/page-path';
 import { isStalePageRevision } from '@/lib/page-revision';
 import { useAuth } from '@/lib/use-auth';
 import { draftEditHref } from '@/lib/use-drafts';
+import { usePage } from '@/lib/use-page';
 import { usePageList } from '@/lib/use-page-list';
 import type { PageListVariant } from './page-list-item';
 import { PageListEmptyCard, PageListSectionHeader, PageRowsCard, PageRowsSkeleton } from './page-list-shared';
@@ -116,6 +118,14 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
 
   const { data, isLoading, error } = usePageList(params);
 
+  // A portal opened at a past revision carries that old version in `revision`,
+  // so whether the Markdown editor may be offered is judged from the portal's
+  // CURRENT revision, fetched only for that view (empty params keep the query
+  // disabled). Called before the early returns to keep the hook order stable.
+  const listedPortalPage = isTrash ? undefined : (data?.portalPage as PageWithRevision | undefined);
+  const isViewingPastPortalRevision = isStalePageRevision(listedPortalPage);
+  const currentPortalQuery = usePage({ page_id: isViewingPastPortalRevision && listedPortalPage ? listedPortalPage._id : undefined });
+
   // Scroll-spy for the portal body's TOC rail. Computed before the early
   // returns so the hook order stays stable; the source is the raw portal
   // document (independent of the draft/render gating below), and it no-ops
@@ -188,6 +198,9 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
   // (page-view.tsx) so the portal gets the same "this version" warning banner
   // + one-click "revert to this version" button.
   const isStalePortalRevision = isStalePageRevision(portalPage);
+  const canEditPortalBody = canEditPageBodyInWeb(isStalePortalRevision ? currentPortalQuery.page : portalPage);
+  // An own draft portal carries its current revision, so its kind is known without another fetch.
+  const canContinueDraftPortal = canEditPageBodyInWeb(isDraftPortal ? rawPortalPage : undefined);
 
   // The content page at the stripped path (`/foo`) is not under `/foo/`, but
   // it is the page the folder is named after: left out, it is missing from
@@ -213,7 +226,7 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
               <StaleRevisionBanner pagePath={portalPage.path} pageId={portalPage._id} revisionId={portalPage.revision._id} />
             </div>
           )}
-          <PortalHeader page={portalPage} onEdit={() => router.push(`/_edit?page_id=${encodeURIComponent(portalPage._id)}`)} />
+          <PortalHeader page={portalPage} onEdit={canEditPortalBody ? () => router.push(`/_edit?page_id=${encodeURIComponent(portalPage._id)}`) : undefined} />
           <div className="mt-6">
             {/* The portal body's own leading heading is the page title.
                 Only when it has none do we name the folder ourselves so
@@ -250,6 +263,7 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
             path={portalPath}
             showCreatePortal={portalPathFree && !isTrash && !ownDraftPortalId && !disableCreatePortal}
             draftPortalId={disableCreatePortal ? undefined : ownDraftPortalId}
+            canContinueDraft={canContinueDraftPortal}
             // A portal-less folder can still be renamed (moving its whole
             // subtree). Same gating as the create-page button: own, non-root,
             // non-trash, non-reserved namespace.
@@ -344,12 +358,15 @@ function PortalFallbackHeader({
   path,
   showCreatePortal = false,
   draftPortalId,
+  canContinueDraft = true,
   renamable = false,
   explainAccess = false,
 }: {
   path: string;
   showCreatePortal?: boolean;
   draftPortalId?: string;
+  /** False when the draft's body is an artifact: the notice stays, the editor entry point goes. */
+  canContinueDraft?: boolean;
   renamable?: boolean;
   explainAccess?: boolean;
 }) {
@@ -378,10 +395,12 @@ function PortalFallbackHeader({
           {draftPortalId && <p className="mt-1 text-sm text-muted-foreground">{m['page_list.portal_draft_notice']()}</p>}
         </div>
         {draftPortalId ? (
-          <Button size="sm" className="shrink-0" onClick={() => router.push(draftEditHref(draftPortalId))}>
-            <Pencil className="mr-1 h-4 w-4" />
-            {m['page_list.continue_portal_draft']()}
-          </Button>
+          canContinueDraft && (
+            <Button size="sm" className="shrink-0" onClick={() => router.push(draftEditHref(draftPortalId))}>
+              <Pencil className="mr-1 h-4 w-4" />
+              {m['page_list.continue_portal_draft']()}
+            </Button>
+          )
         ) : (
           // Layout: [?] [Create Portal] [⋮]. The help icon sits left of the
           // CTA it explains; the overflow menu (rename) takes the conventional

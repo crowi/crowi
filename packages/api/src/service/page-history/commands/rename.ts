@@ -5,8 +5,8 @@ import type { PageDocument } from 'src/models/page';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
 
-import { allocateContentSequence } from '../content-sequence';
-import { type StrandedTransitionAction, hasOperationCompletionEvidence } from '../operation';
+import { allocateContentSequence, readHistoryTrackingState } from '../content-sequence';
+import { hasOperationCompletionEvidence, type StrandedTransitionAction } from '../operation';
 import { type PageTransitionOutcome, runPageTransition } from '../transition';
 import type { UserDocument } from 'src/models/user';
 import { systemPageCreation } from 'src/service/page-authorization-write';
@@ -77,6 +77,7 @@ async function createRedirectStub(crowi: Crowi, fromPath: string, toPath: string
       creation: systemPageCreation('redirect-stub'),
       redirectTo: toPath,
       allowNonExistentUserPage: true,
+      contentType: 'markdown',
     });
     return true;
   } catch {
@@ -111,7 +112,7 @@ export async function promoteUntrackedSource(
     if (fresh == null) return 'page-missing';
     const freshRevision = fresh.revision;
     const isFirstEntry = fresh.path === input.fromPath;
-    const stillUntracked = (fresh.historyTracking?.state ?? 'untracked') === 'untracked';
+    const stillUntracked = readHistoryTrackingState(fresh) === 'untracked';
     if (!stillUntracked || !isFirstEntry || freshRevision == null) return 'proceed';
     // Ownership, not mere existence: an orphan or foreign Revision would otherwise be "promoted" by a CAS that never
     // checks ownership itself. `== null` because `Model.exists()` returns `{ _id }` or `null`, never `false`.
@@ -153,6 +154,7 @@ export async function createJointRedirectStub(
       creation: systemPageCreation('redirect-stub'),
       redirectTo: input.toPath,
       allowNonExistentUserPage: true,
+      contentType: 'markdown',
       redirectStub: {
         stubId: input.stubId,
         effectiveAccessPolicyId: input.authority === 'model' ? input.sourcePointer : null,
@@ -185,7 +187,7 @@ export async function renamePageCommand(crowi: Crowi, input: RenamePageCommandIn
   // Gated on the SNAPSHOT `input.page` carries (no DB read yet): `ready`/`migrating` never demote back to
   // `untracked`, so a stale-but-not-`untracked` snapshot is never a wrong direction to skip this on, and skipping it
   // is what keeps a `ready`-page rename at zero extra queries.
-  if ((input.page.historyTracking?.state ?? 'untracked') === 'untracked') {
+  if (readHistoryTrackingState(input.page) === 'untracked') {
     const promoted = await promoteUntrackedSource(crowi, { pageId: input.page._id, fromPath: input.fromPath });
     if (promoted === 'page-missing') return { status: 'page-missing' };
     if (promoted === 'contended') return { status: 'contended', redirectCreated: false };

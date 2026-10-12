@@ -5,7 +5,7 @@ import { type PageDocument, STATUS_DELETED } from 'src/models/page';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
 
-import { type StrandedTransitionAction, hasOperationCompletionEvidence } from '../operation';
+import { hasOperationCompletionEvidence, type StrandedTransitionAction } from '../operation';
 import { type PageTransitionOutcome, runPageTransition } from '../transition';
 import type { UserDocument } from 'src/models/user';
 import type { JointPageWriteContext } from 'src/models/page-write-site';
@@ -55,6 +55,7 @@ async function createRedirectStub(crowi: Crowi, fromPath: string, toPath: string
       creation: systemPageCreation('redirect-stub'),
       redirectTo: toPath,
       allowNonExistentUserPage: true,
+      contentType: 'markdown',
     });
     return true;
   } catch {

@@ -209,11 +209,14 @@ async function scan(
     // they never enter `pagesMatched` / `occurrences` / samples.
     if (pageDoc.contentType === 'artifact') continue;
     // R-B: the Page's own pointer, read from the primary; a row naming another Page never counts, a staged one only when its stage names this Page.
-    const rev = (await Revision.findById(pageDoc.revision).select('body page authorizationStage').read('primary').lean()) as {
+    const rev = (await Revision.findById(pageDoc.revision).select('body page authorizationStage contentType').read('primary').lean()) as {
       _id: unknown;
       body?: unknown;
+      contentType?: string;
     } | null;
     if (!rev || !isCanonicalPointerRow(rev, pageDoc._id)) continue;
+    // The Revision, not the Page hint, is the authority for the body's kind.
+    if (rev.contentType === 'artifact') continue;
     const body = rev.body;
     if (typeof body !== 'string' || !body.includes(from)) continue;
     const occ = body.split(from).length - 1;

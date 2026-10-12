@@ -1,4 +1,4 @@
-import { type PageContentType, PageContentTypeSchema } from '@crowi/api-contract';
+import type { PageContentType } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import { ArtifactInternalError } from 'src/artifact/ingest';
 import type Crowi from 'src/crowi';
@@ -8,6 +8,7 @@ import { AuthorizationModelOperationalError, guarded, isObjectId } from 'src/mod
 import { readRawPageRowForAuthorization } from 'src/models/page';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
 import type { RevisionDocument } from 'src/models/revision';
+import { validatedStoredContentType } from 'src/service/page-body-write';
 import { getActivationSnapshot } from './page-access/activation-snapshot';
 import { readVerifiedBindings, resolveNearestAnchor } from './page-access/anchor-resolver';
 import type { PageContentCommandId } from './page-access/page-write-registry';
@@ -258,20 +259,6 @@ export function issueCreationPublicationContentWrite(input: Omit<CreationPublica
 // ---------------------------------------------------------------------------------------------
 // Content types
 // ---------------------------------------------------------------------------------------------
-
-/**
- * Narrow a Revision's stored `contentType` to the `markdown | artifact` union. Absent is a legacy Markdown row;
- * an unrecognized value is internal-state corruption (a fixed 500), never coerced to either kind — falling back to
- * Markdown would let a corrupt row bypass artifact ingest.
- */
-export function validatedStoredContentType(value: string | undefined, context: string): PageContentType {
-  if (value === undefined) return 'markdown';
-  const parsed = PageContentTypeSchema.safeParse(value);
-  if (!parsed.success) {
-    throw new ArtifactInternalError(`${context}: unrecognized stored contentType`);
-  }
-  return parsed.data;
-}
 
 /**
  * The kind of the Revision the base points at, read from the primary by the base's own pointer and under the

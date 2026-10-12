@@ -771,6 +771,7 @@ describe('Page write and Revision read registry gate', () => {
           'service/page-access/plugin-page-metadata.ts#pluginPageMetadata',
           'service/page-access/maintenance-page-write.ts#commitQuietMaintenancePage',
           'service/page-history/repair.ts#commitRepairSequenceClaim',
+          'service/page-history/repair.ts#restoreDemotedPage',
         ]),
       );
       for (const key of successors) expect({ key, discovered: discovered.has(key) }).toEqual({ key, discovered: true });

@@ -23,6 +23,7 @@ import { readRawPageRowForAuthorization } from 'src/models/page';
 import { acquirePageWriteSite } from 'src/models/page-write-site';
 import type { RevisionDocument } from 'src/models/revision';
 import type { UserDocument } from 'src/models/user';
+import { readPointedBodyKind } from './body-kind';
 import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
 import {
   beginMaintenancePageWrite,
@@ -257,7 +258,11 @@ export function createCollabPersistenceAdapter(crowi: Crowi): CollabPersistenceA
   const PageYjsUpdate = () => crowi.model('PageYjsUpdate');
   const stagingArmed = (): boolean => getActivationSnapshot(crowi).arms['revision-staging'];
 
-  function snapshotOf(row: Record<string, unknown>, evidence: Readonly<PageVersionEvidence>): CollabPageSnapshot {
+  /** RFC-0020 §1 — the Revisions the evidence points at, not the Page hint alone, keep an artifact body out of collab. */
+  const pointsAtMarkdown = async (evidence: Readonly<PageVersionEvidence>): Promise<boolean> =>
+    (await readPointedBodyKind(crowi, [evidence.revision, evidence.currentRevision])) === 'markdown';
+
+  function snapshotOf(row: Record<string, unknown>, evidence: Readonly<PageVersionEvidence>, markdownBody = true): CollabPageSnapshot {
     const canonical = canonicalOf(evidence);
     const yjsState = bytesOf(row.yjsState);
     const checkpointAt = row.yjsCheckpointAt instanceof Date ? new Date(row.yjsCheckpointAt.getTime()) : null;
@@ -265,7 +270,7 @@ export function createCollabPersistenceAdapter(crowi: Crowi): CollabPersistenceA
       pageId: evidence.pageId.toHexString(),
       path: evidence.path,
       status: evidence.status,
-      contentType: evidence.contentType === 'artifact' ? 'artifact' : 'markdown',
+      contentType: evidence.contentType === 'artifact' || !markdownBody ? 'artifact' : 'markdown',
       epoch: evidence.collabLifecycleVersion,
       canonicalRevisionId: hexOf(canonical),
       held: evidence.redirectTo !== null || isHeld(evidence),
@@ -284,6 +289,7 @@ export function createCollabPersistenceAdapter(crowi: Crowi): CollabPersistenceA
       const base = getProtectedPageWriteBaseEvidence(begun.base);
       if (save && !sameContentBase(base, save.evidence)) return { kind: 'base-moved' };
       if (isGone(base) || base.collabLifecycleVersion !== epoch) return save ? { kind: 'base-moved' } : { kind: 'gone' };
+      if (!(await pointsAtMarkdown(base))) return { kind: 'gone' };
       if (isHeld(base)) return { kind: 'held' };
       const read = await readEvidenceRow(crowi, pageId);
       if (read === null || read === 'malformed') return { kind: 'gone' };
@@ -314,7 +320,7 @@ export function createCollabPersistenceAdapter(crowi: Crowi): CollabPersistenceA
     if (!Types.ObjectId.isValid(pageId)) return null;
     const read = await readEvidenceRow(crowi, new Types.ObjectId(pageId));
     if (read === null || read === 'malformed') return null;
-    return snapshotOf(read.row, read.evidence);
+    return snapshotOf(read.row, read.evidence, await pointsAtMarkdown(read.evidence));
   }
 
   /**
@@ -431,6 +437,7 @@ export function createCollabPersistenceAdapter(crowi: Crowi): CollabPersistenceA
       if (evidence.contentType !== 'markdown' || input.snapshot.docBase !== canonical || input.snapshot.epoch !== evidence.collabLifecycleVersion) {
         return { kind: 'error', code: 'CONFLICT' };
       }
+      if (!(await pointsAtMarkdown(evidence))) return { kind: 'error', code: 'CONFLICT' };
       const snapshot: CollabSaveSnapshot = Object.freeze({ ...input.snapshot, bytes: new Uint8Array(input.snapshot.bytes) });
       const attempt = Object.freeze({}) as CollabSaveAttempt;
       saves.set(attempt, {

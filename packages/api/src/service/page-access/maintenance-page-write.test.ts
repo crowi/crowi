@@ -109,7 +109,11 @@ describe('maintenance Page revision write', () => {
         }),
       ),
     ).toBe('skipped:no-change');
-    const artifact = await Page.createPage('/maintenance-write/artifact', '<html></html>', actor, { creation: creationFor(actor), contentType: 'artifact' });
+    const artifact = await Page.createPage('/maintenance-write/artifact', '<html></html>', actor, {
+      creation: creationFor(actor),
+      contentType: 'artifact',
+      artifactPreWrite: { ok: true, body: '<html></html>' },
+    });
     expect(
       describeResult(
         await commitMaintenancePageRevision(crowi, {

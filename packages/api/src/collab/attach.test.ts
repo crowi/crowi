@@ -68,9 +68,9 @@ jest.mock('@crowi/collab', () => ({
 
 import http from 'node:http';
 import { AddressInfo } from 'node:net';
-import WebSocket from 'ws';
 import { crowi } from 'src/test/setup';
-import { attachCollabServer, type AttachedCollab } from './attach';
+import WebSocket from 'ws';
+import { type AttachedCollab, attachCollabServer } from './attach';
 
 interface TestServer {
   server: http.Server;
@@ -207,6 +207,8 @@ describe('attachCollabServer (RFC-0003 Phase 9 same-process attach)', () => {
     expect(typeof lastCreateOpts.authorization.probe).toBe('function');
     expect(typeof lastCreateOpts.authorization.readCollabAdmissionFacts).toBe('function');
     expect(lastCreateOpts.recheckTickMs).toBe(0);
+    // The artifact refusal lives behind the ports; there is no option a caller could leave out to skip it.
+    expect(Object.keys(lastCreateOpts).filter((key) => /guard|skip|bypass|artifact/i.test(key))).toEqual([]);
   });
 
   it('registers each real socket before Hocuspocus sees it and records its close before Hocuspocus handles the close', async () => {

@@ -14,6 +14,7 @@ import { errorMessage } from '@/lib/error-message';
 import { storeTokens } from '@/lib/auth-token';
 import { defaultLandingPath } from '@/lib/login-redirect';
 import { m } from '@paraglide/messages.js';
+import { getLocale } from '@paraglide/runtime.js';
 
 export function AcceptInviteForm() {
   const router = useRouter();
@@ -29,6 +30,7 @@ export function AcceptInviteForm() {
   // Preview the invite to show who it is for / detect a dead link early.
   useEffect(() => {
     if (!token) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Switches to the invalid-link view when the token is missing.
       setTokenInvalid(true);
       return;
     }
@@ -63,7 +65,7 @@ export function AcceptInviteForm() {
 
     try {
       const response = await apiClient.invite.accept.$post({
-        json: { token, username: formData.username, name: formData.name, password: formData.password },
+        json: { token, username: formData.username, name: formData.name, password: formData.password, lang: getLocale() },
       });
 
       if (response.status === 200) {

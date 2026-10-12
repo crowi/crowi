@@ -538,4 +538,38 @@ describe('collab persistence adapter', () => {
       expect(await port.tryCoalesce(loser.attempt, winner.toHexString())).toBeNull();
     });
   });
+
+  describe('RFC-0020 §1: the Revisions a Page points at, not its hint alone, keep an artifact body out of collab', () => {
+    const save = (hex: string, revisionId: Types.ObjectId) => ({
+      pageId: hex,
+      userId: user._id.toHexString(),
+      snapshot: { body: 'x', bytes: encode('x'), docBase: revisionId.toHexString(), epoch: 0 },
+    });
+
+    it.each([
+      [
+        'an artifact Revision behind a Markdown hint',
+        async (revisionId: Types.ObjectId) => revisions().updateOne({ _id: revisionId }, { $set: { contentType: 'artifact' } }),
+      ],
+      ['a pointer whose Revision is missing', async (revisionId: Types.ObjectId) => revisions().deleteOne({ _id: revisionId })],
+      [
+        'a Revision holding an unknown kind',
+        async (revisionId: Types.ObjectId) => revisions().updateOne({ _id: revisionId }, { $set: { contentType: 'html' } }),
+      ],
+    ])('%s: the load sees no Markdown body, a checkpoint is gone and a save is a conflict', async (_label, alter) => {
+      const { hex, revisionId } = await seedPage();
+      await alter(revisionId);
+      const port = adapter();
+      expect((await port.readPage(hex))?.contentType).toBe('artifact');
+      expect((await port.beginCheckpoint(hex, 0)).kind).toBe('gone');
+      expect(await port.beginSave(save(hex, revisionId))).toEqual({ kind: 'error', code: 'CONFLICT' });
+    });
+
+    it('a Markdown Page whose Revision carries no kind field stays eligible', async () => {
+      const { hex } = await seedPage();
+      const port = adapter();
+      expect((await port.readPage(hex))?.contentType).toBe('markdown');
+      expect((await port.beginCheckpoint(hex, 0)).kind).toBe('ok');
+    });
+  });
 });

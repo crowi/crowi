@@ -105,6 +105,7 @@ export default function AdminUsersPage() {
   const retryHome = useRetryUserHome();
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Syncs the input from the URL search term one-way.
     setInputValue(urlQuery);
   }, [urlQuery]);
 

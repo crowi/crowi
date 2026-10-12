@@ -191,4 +191,13 @@ describe('RenameDialog — field references survive lookalike body headings', ()
     expect(screen.getByLabelText(m['page.rename.current_path']())).toHaveValue('/docs/original');
     expect(screen.getByRole('switch', { name: m['page.rename.include_descendants']() })).toBeTruthy();
   });
+
+  it('shows an error state and blocks submit when the descendant list fails to load', () => {
+    usePageList.mockReturnValue({ data: undefined, error: new Error('Failed to fetch page list'), refetch: vi.fn() });
+    render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(m['page.rename.new_path']()), { target: { value: '/docs/renamed' } });
+
+    expect(screen.getByText(m['page_list.failed_to_load']())).toBeTruthy();
+    expect((screen.getByRole('button', { name: m['page.rename.submit']() }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });
