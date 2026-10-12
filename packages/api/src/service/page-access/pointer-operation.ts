@@ -21,11 +21,10 @@ import { runPageEventCommand, toPageHistoryEventSource } from 'src/service/page-
 import { indexPageInSearchByIdStrict } from 'src/util/page-search-index';
 import {
   authorizeStructuralPolicy,
-  callerManagesFor,
   isTopPagePath,
   isWithinSegment,
-  ROOT_PAGE_FOLLOWS_DEFAULT,
   type RegionMember,
+  ROOT_PAGE_FOLLOWS_DEFAULT,
   readVerifiedBindings,
   resolveNearestAnchor,
   type StructuralTarget,
@@ -42,11 +41,11 @@ import {
   createDefaultAuthorizationPorts,
   createOperationHandle,
   type DispatchContext,
-  isRepairContext,
   type FreshStartPermit,
   failAuthorizationOperationAfterConflict,
   failAuthorizationOperationBeforeStart,
   failAuthorizationOperationInvalidIntent,
+  isRepairContext,
   type OperationHandle,
   parseCommonIntent,
   prepareRepairObligations,
@@ -77,12 +76,13 @@ import {
   type CanonicalBindingDigest,
   type CompletePolicySnapshotRef,
   createSnapshot,
-  type DestructiveReason,
   managerLossReason,
+  type PageDestructiveReason,
+  type PolicyPublisher,
   type UnvalidatedBinding,
   validatePageAccessBindings,
 } from './policy-bindings';
-import { readPolicyChangeSides } from './policy-history-sides';
+import { accessPolicyChangedEvent } from './policy-history-sides';
 
 /**
  * The topology coordinator (O): every operation that moves authorization pointers across a region — installing an
@@ -112,7 +112,7 @@ const CORE_MODES: readonly PointerOperationMode[] = ['install', 'remove', 'repoi
 const isCoreMode = (mode: string): boolean => (CORE_MODES as readonly string[]).includes(mode);
 
 /** The confirmation an operation was accepted with: none, or exactly the digest and reason the caller confirmed. */
-export type OperationConfirmation = { destructive: false } | { destructive: true; digest: string; reason: DestructiveReason };
+export type OperationConfirmation = { destructive: false } | { destructive: true; digest: string; reason: PageDestructiveReason };
 
 /** What a pointer operation fixes when it is accepted. The final pointer is fixed here, never resolved anew. */
 export interface PointerOperationIntent {
@@ -183,7 +183,7 @@ export function readIntentConfirmation(raw: unknown): OperationConfirmation | nu
   if (!isRecord(raw)) return null;
   if (raw.destructive === false) return { destructive: false };
   if (raw.destructive === true && typeof raw.digest === 'string' && typeof raw.reason === 'string') {
-    return { destructive: true, digest: raw.digest, reason: raw.reason as DestructiveReason };
+    return { destructive: true, digest: raw.digest, reason: raw.reason as PageDestructiveReason };
   }
   return null;
 }
@@ -652,6 +652,13 @@ async function recheckExpected(exec: Execution): Promise<Step> {
   return CONTINUE;
 }
 
+/**
+ * Who publishes an operation's policy change: the person a manage-authorised install or removal acts for, whose own
+ * loss of MANAGE needs confirming; a recovery repair and a move publish as the system and never ask it.
+ */
+const publisherOf = (intent: Pick<CoordinatorIntent, 'authorization' | 'extension' | 'actorId'>): PolicyPublisher =>
+  intent.authorization === 'manage' && !intent.extension ? { actorId: intent.actorId } : 'system';
+
 /** P-5 for an install: the snapshot it will publish, confirmed before the first marker. Idempotent per operation. */
 async function prepareSnapshot(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
@@ -667,9 +674,8 @@ async function prepareSnapshot(exec: Execution): Promise<Step> {
     ownerOperationId: handle.id,
     expectedHeadRevision: publish.expectedHeadRevision,
     bindings: validation.bindings,
-    scope: { kind: 'page', anchorPageId: intent.anchorPageId },
+    scope: { kind: 'page', anchorPageId: intent.anchorPageId, publisher: publisherOf(intent) },
     confirmation: snapshotConfirmation(intent.confirmation),
-    ...(intent.authorization === 'manage' ? { callerManages: callerManagesFor(handle.crowi, intent.actorId) } : {}),
   });
   if (snapshot.kind === 'destructive-confirmation-required')
     return failBeforeMarkers(exec, 'destructive-confirmation-required', { digest: snapshot.digest, reason: snapshot.reason });
@@ -689,7 +695,7 @@ async function checkRemovalConfirmation(exec: Execution): Promise<Step> {
   if (!head) return failBeforeMarkers(exec, 'policy-revision-stale');
   const bindings = await readVerifiedBindings(handle.crowi, head);
   if (!bindings) return failBeforeMarkers(exec, 'policy-unusable');
-  const reason = await managerLossReason(handle.crowi, bindings, callerManagesFor(handle.crowi, intent.actorId));
+  const reason = await managerLossReason(handle.crowi, bindings, publisherOf(intent));
   if (!reason) return CONTINUE;
   const digest = canonicalizeBindings(bindings).digest;
   const confirmed = intent.confirmation.destructive && intent.confirmation.digest === digest && intent.confirmation.reason === reason;
@@ -942,20 +948,26 @@ async function strictBarrier(exec: Execution): Promise<Step> {
 }
 
 /**
- * The bindings an anchor's install or removal entry records: an install goes from the inherited policy the request
- * compared against to the head it published, a removal from the anchor's own head to the inherited head it lands on.
+ * The anchor's install or removal entry and the bindings it records: an install goes from the inherited policy the
+ * request compared against to the head it published, a removal from the anchor's own head to the inherited head it
+ * lands on.
  */
-function pointerHistorySides(crowi: Crowi, intent: Pick<PointerOperationIntent, 'historyAction' | 'expected' | 'targetPolicyId' | 'targetHeadRevision'>) {
-  const target = { policyId: intent.targetPolicyId, policyRevision: intent.targetHeadRevision };
-  return intent.historyAction === 'install'
-    ? readPolicyChangeSides(crowi, {
-        before: { policyId: intent.expected.inheritedPolicyId, policyRevision: intent.expected.inheritedHeadRevision, own: false },
-        after: { ...target, own: true },
-      })
-    : readPolicyChangeSides(crowi, {
-        before: { policyId: intent.expected.anchorPolicyId, policyRevision: intent.expected.anchorHeadRevision, own: true },
-        after: { ...target, own: false },
-      });
+function pointerHistoryEvent(
+  crowi: Crowi,
+  intent: Pick<PointerOperationIntent, 'expected' | 'targetPolicyId' | 'targetHeadRevision'>,
+  action: 'install' | 'remove',
+  operationId: string,
+) {
+  const install = action === 'install';
+  const before = install
+    ? { policyId: intent.expected.inheritedPolicyId, policyRevision: intent.expected.inheritedHeadRevision }
+    : { policyId: intent.expected.anchorPolicyId, policyRevision: intent.expected.anchorHeadRevision };
+  return accessPolicyChangedEvent(crowi, {
+    action,
+    operationId,
+    before: { ...before, own: !install },
+    after: { policyId: intent.targetPolicyId, policyRevision: intent.targetHeadRevision, own: install },
+  });
 }
 
 /** Release every marker at N + 2. The anchor's release carries its history entry in the same write (S-3). */
@@ -975,7 +987,7 @@ async function releaseMarkers(exec: Execution): Promise<Step> {
       continue;
     }
     if (page.pageId.equals(intent.anchorPageId) && intent.historyAction) {
-      const sides = await pointerHistorySides(handle.crowi, intent);
+      const event = await pointerHistoryEvent(handle.crowi, intent, intent.historyAction, objectIdHex(handle.id));
       const recorded = await runPageEventCommand(handle.crowi, {
         pageId: page.pageId,
         actor: intent.actorId,
@@ -992,10 +1004,7 @@ async function releaseMarkers(exec: Execution): Promise<Step> {
           decision: 'write',
           expected: { redirectTo: null, effectiveAccessPolicyId: final.effectiveAccessPolicyId ?? null, authorizationPath: final.authorizationPath ?? null },
           set: {},
-          event: {
-            kind: 'access_policy_changed',
-            payload: { action: intent.historyAction as 'install' | 'remove', operationId: objectIdHex(handle.id), ...sides },
-          },
+          event,
         }),
       });
       if (recorded.status === 'committed') continue;
@@ -1323,7 +1332,7 @@ export async function finalizePointerOperationRepair(
       continue;
     }
     if (page.pageId.equals(intent.anchorPageId) && intent.historyAction) {
-      const sides = await pointerHistorySides(crowi, intent);
+      const event = await pointerHistoryEvent(crowi, intent, intent.historyAction, xHex);
       const recorded = await runPageEventCommand(crowi, {
         pageId: page.pageId,
         actor: intent.actorId,
@@ -1340,7 +1349,7 @@ export async function finalizePointerOperationRepair(
           decision: 'write',
           expected: { redirectTo: null, effectiveAccessPolicyId: final.effectiveAccessPolicyId ?? null, authorizationPath: final.authorizationPath ?? null },
           set: {},
-          event: { kind: 'access_policy_changed', payload: { action: intent.historyAction as 'install' | 'remove', operationId: xHex, ...sides } },
+          event,
         }),
       });
       if (recorded.status === 'committed') continue;

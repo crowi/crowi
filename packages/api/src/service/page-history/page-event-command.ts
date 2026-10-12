@@ -7,7 +7,7 @@ import {
   PAGE_HISTORY_EVENT_SOURCES,
   type PageHistoryEventKind,
   type PageHistoryEventSource,
-  type PageHistoryPayloadByKind,
+  type StoredPageHistoryPayloadByKind,
 } from 'src/models/page-history-event';
 import { acquirePageWriteSite } from 'src/models/page-write-site';
 import { materializePendingEntry } from './materialize';
@@ -85,7 +85,7 @@ export type PageCommandPlanResult =
       expected: Record<string, unknown>;
       /** `$set` clauses for the domain fields being changed, in ADDITION to the history fields the skeleton adds on the event branch. */
       set: Record<string, unknown>;
-      event: { kind: PageHistoryEventKind; payload: PageHistoryPayloadByKind[PageHistoryEventKind] } | null;
+      event: { kind: PageHistoryEventKind; payload: StoredPageHistoryPayloadByKind[PageHistoryEventKind] } | null;
     };
 
 /**

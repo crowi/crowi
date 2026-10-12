@@ -501,7 +501,10 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       expect((await summary(carol, anchor.pageId)).body).toMatchObject({ effectiveLevel: 'edit', canManage: false });
 
       const before = await durableCounts();
-      expect((await policy(carol, anchor.pageId)).body).toMatchObject({ policyState: 'explicit', expectedRevision: null, inheritedPolicy: null });
+      const read = (await policy(carol, anchor.pageId)).body;
+      expect(read).toMatchObject({ view: 'reader', policyState: 'explicit' });
+      expect(read).not.toHaveProperty('expectedRevision');
+      expect(read).not.toHaveProperty('inheritedPolicy');
       expect(await put(carol, anchor.pageId, { expectedRevision: anchor.head.headRevision, bindings: [binding('user', carol._id, 'manage')] })).toEqual({
         status: 403,
         body: NOT_GRANTED,
@@ -924,7 +927,7 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       const bob = await makeActor('r3');
       const restricted = await publishPolicy(crowi, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
       const page = await pageUnder(restricted, { path: `${PREFIX}r3` });
-      const expected = {
+      const shared = {
         policyState: 'inherited',
         policyId: hexOf(restricted._id),
         headRevision: restricted.headRevision,
@@ -934,13 +937,11 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
           { principalType: 'user', principalId: hexOf(bob._id), level: 'read' },
         ]),
         everyoneRoleId: hexOf(((await roleModel.readEveryoneRole(crowi)) as { _id: Types.ObjectId })._id),
-        expectedRevision: null,
-        inheritedPolicy: null,
         roleNames: {},
         userNames: { [hexOf(alice._id)]: await userNameOf(alice._id), [hexOf(bob._id)]: await userNameOf(bob._id) },
       };
-      expect(await policy(alice, page)).toEqual({ status: 200, body: expected });
-      expect(await policy(bob, page)).toEqual({ status: 200, body: expected });
+      expect(await policy(alice, page)).toEqual({ status: 200, body: { view: 'manager', ...shared, expectedRevision: null, inheritedPolicy: null } });
+      expect(await policy(bob, page)).toEqual({ status: 200, body: { view: 'reader', ...shared } });
     });
 
     it("withholds an explicit Page's edit revision, removal target and the target's principal names from a reader, while its writes stay 403", async () => {
@@ -953,16 +954,21 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
 
       const managed = await policy(alice, inner.pageId);
       expect(managed.status).toBe(200);
-      expect(managed.body).toMatchObject({ policyState: 'explicit', expectedRevision: inner.head.headRevision, inheritedPolicy: expect.any(Object) });
+      expect(managed.body).toMatchObject({
+        view: 'manager',
+        policyState: 'explicit',
+        expectedRevision: inner.head.headRevision,
+        inheritedPolicy: expect.any(Object),
+      });
       expect(managed.body.userNames).toHaveProperty(hexOf(outsider._id));
       expect(managed.body.roleNames).toHaveProperty(hexOf(outerRole));
 
       const read = await policy(bob, inner.pageId);
       expect(read.status).toBe(200);
+      const { expectedRevision: _revision, inheritedPolicy: _target, ...sharedWithManager } = managed.body;
       expect(read.body).toEqual({
-        ...managed.body,
-        expectedRevision: null,
-        inheritedPolicy: null,
+        ...sharedWithManager,
+        view: 'reader',
         roleNames: {},
         userNames: { [hexOf(alice._id)]: await userNameOf(alice._id), [hexOf(bob._id)]: await userNameOf(bob._id) },
       });

@@ -1,5 +1,7 @@
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
+import { readActivationAndCutover } from 'src/models/authorization-activation-state';
+import { readRawPageRowForAuthorization } from 'src/models/page';
 import {
   type CanonicalBindingDigest,
   type CanonicalPageAccessBinding,
@@ -17,9 +19,8 @@ import { claimSnapshotManifest, completeSnapshotManifest } from 'src/models/page
 import { compareLevel, isPagePermissionLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
 import { readActiveRoles, readAllActiveRoles, readEveryoneRole } from 'src/models/role';
 import { findActiveUserIdsPrimary } from 'src/models/user';
-import { readActivationAndCutover } from 'src/models/authorization-activation-state';
-import { readRawPageRowForAuthorization } from 'src/models/page';
 import { findActiveEveryoneManageWitness, findActiveRoleManageWitness } from 'src/models/user-authorization-state';
+import { actorManagesBindings } from './anchor-resolver';
 
 export type { CanonicalBindingDigest, CanonicalPageAccessBinding, LowercaseObjectIdHex, PrincipalKey, ValidatedPageAccessBindings };
 
@@ -44,7 +45,7 @@ export type BindingValidationErrorCode =
  * the caller was shown: a confirmation given for one reason never covers a different one, even for the
  * same bindings.
  */
-export type SnapshotConfirmation = { destructive: false } | { destructive: true; digest: CanonicalBindingDigest; reason: DestructiveReason };
+export type SnapshotConfirmation = { destructive: false } | { destructive: true; digest: CanonicalBindingDigest; reason: PageDestructiveReason };
 
 export type ValidateBindingsResult =
   | {
@@ -68,17 +69,30 @@ export type CompletePolicySnapshotRef = {
   bindingCount: number;
 };
 
-export type DestructiveReason = 'no-actionable-manager' | 'caller-loses-manage' | 'predecessor-unreadable' | 'root-everyone-lowered';
+/** Why a policy write asks to be confirmed, for any scope (the contract's `DestructiveReasonSchema`). */
+export type DestructiveReason = 'no-actionable-manager' | 'predecessor-unreadable' | 'root-everyone-lowered';
 
 /**
- * Whether the person publishing a page policy would still hold MANAGE under `bindings`. Supplied only by the page
- * policy commands, which know who is asking; the evaluator lives outside this module.
+ * Why a page policy write asks to be confirmed (the contract's `PageAccessDestructiveReasonSchema`): the shared
+ * reasons, plus `caller-loses-manage` — someone could still manage the Page, but no longer the person publishing.
  */
-export type CallerManages = (bindings: readonly CanonicalPageAccessBinding[]) => Promise<boolean>;
+export type PageDestructiveReason = DestructiveReason | 'caller-loses-manage';
+
+/**
+ * Who publishes a page policy: a person, whose own loss of MANAGE needs confirming, or the system (a recovery repair,
+ * a move, the legacy migration), which has no MANAGE to lose.
+ */
+export type PolicyPublisher = { actorId: Types.ObjectId } | 'system';
+
+/** Where a snapshot is published. A page scope names its publisher; the root's is always the system. */
+export type SnapshotScope = { kind: 'root' } | { kind: 'page'; anchorPageId: Types.ObjectId; publisher: PolicyPublisher };
+
+/** A scope published on no person's behalf: what a preview, which never asks `caller-loses-manage`, decides for. */
+export type SystemSnapshotScope = { kind: 'root' } | { kind: 'page'; anchorPageId: Types.ObjectId; publisher: 'system' };
 
 export type CreateSnapshotResult =
   | { kind: 'complete'; ref: CompletePolicySnapshotRef }
-  | { kind: 'destructive-confirmation-required'; digest: CanonicalBindingDigest; reason: DestructiveReason }
+  | { kind: 'destructive-confirmation-required'; digest: CanonicalBindingDigest; reason: PageDestructiveReason }
   | { kind: 'conflict'; reason: 'different-owner' | 'different-digest' | 'not-writing' | 'null-owner-no-resume' };
 
 /** A binding as a caller supplies it, before any of it has been checked. */
@@ -371,10 +385,8 @@ export interface CreateSnapshotInput {
   ownerOperationId: Types.ObjectId | null;
   expectedHeadRevision: LowercaseObjectIdHex | null;
   bindings: ValidatedPageAccessBindings;
-  scope: PolicyScopeInput;
+  scope: SnapshotScope;
   confirmation: SnapshotConfirmation;
-  /** Given for a page policy a person publishes: dropping that person below MANAGE needs confirming. */
-  callerManages?: CallerManages;
 }
 
 const everyoneLevelIn = (bindings: readonly CanonicalPageAccessBinding[], everyoneHex: string): PagePermissionLevel =>
@@ -382,35 +394,28 @@ const everyoneLevelIn = (bindings: readonly CanonicalPageAccessBinding[], everyo
 
 /**
  * The manager a Page would lose under `bindings`: every one of them (`no-actionable-manager`), or only the person
- * making the change (`caller-loses-manage`), checked in that order. Shared by a publish and by a removal, which
- * lands the Page on bindings it does not publish.
+ * publishing it (`caller-loses-manage`), checked in that order. Shared by a publish and by a removal, which lands the
+ * Page on bindings it does not publish.
  */
 export async function managerLossReason(
   crowi: Crowi,
   bindings: readonly CanonicalPageAccessBinding[],
-  callerManages?: CallerManages,
+  publisher: PolicyPublisher,
 ): Promise<'no-actionable-manager' | 'caller-loses-manage' | null> {
   if ((await computeActionableManagers(crowi, bindings)).length === 0) return 'no-actionable-manager';
-  if (callerManages && !(await callerManages(bindings))) return 'caller-loses-manage';
+  if (publisher !== 'system' && !(await actorManagesBindings(crowi, publisher.actorId, bindings))) return 'caller-loses-manage';
   return null;
 }
 
 /**
- * Decide whether publishing `bindings` needs an explicit destructive confirmation, and why. The reasons, in
- * priority order, are: nobody would be able to manage the Page (`no-actionable-manager`); the person
- * publishing it would no longer manage it, though someone else still could (`caller-loses-manage`); the
- * root's current bindings cannot be read at all, so the change cannot be shown to be safe
- * (`predecessor-unreadable`); or the root's `everyone` access would drop (`root-everyone-lowered`). One
- * reason is chosen per binding set, so a confirmation of it is never answered by a request for another.
+ * The root-only reasons: the root's current bindings cannot be read at all, so the change cannot be shown to be safe
+ * (`predecessor-unreadable`), or the root's `everyone` access would drop (`root-everyone-lowered`).
  */
-async function destructiveReason(
+async function rootReason(
   crowi: Crowi,
-  input: Pick<CreateSnapshotInput, 'policyId' | 'scope' | 'callerManages'>,
+  input: { policyId: Types.ObjectId; scope: SnapshotScope },
   canonicalBindings: readonly CanonicalPageAccessBinding[],
-): Promise<DestructiveReason | null> {
-  const managers = await managerLossReason(crowi, canonicalBindings, input.callerManages);
-  if (managers) return managers;
-
+): Promise<'predecessor-unreadable' | 'root-everyone-lowered' | null> {
   // A policy that already exists is the root only if its stored identity says so; the scope the caller
   // declares is trusted only for a policy that has no row yet. Otherwise pairing the root's id with a
   // page scope would skip the root-only check below.
@@ -434,17 +439,32 @@ async function destructiveReason(
 }
 
 /**
+ * Decide whether publishing `bindings` needs an explicit destructive confirmation, and why: the manager loss first
+ * (`managerLossReason`, which asks `caller-loses-manage` only of a person publishing a page policy), then the root-only
+ * reasons. One reason is chosen per binding set, so a confirmation of it is never answered by a request for another.
+ */
+async function destructiveReason(
+  crowi: Crowi,
+  input: { policyId: Types.ObjectId; scope: SnapshotScope },
+  canonicalBindings: readonly CanonicalPageAccessBinding[],
+): Promise<PageDestructiveReason | null> {
+  const publisher = input.scope.kind === 'page' ? input.scope.publisher : 'system';
+  return (await managerLossReason(crowi, canonicalBindings, publisher)) ?? (await rootReason(crowi, input, canonicalBindings));
+}
+
+/**
  * The destructive confirmation publishing `bindings` as a snapshot of `policyId` would ask for, or null. A preview
- * shows exactly what `createSnapshot` will require of the execute. Its callers publish on no person's behalf, so
+ * shows exactly what `createSnapshot` will require of the execute; its scope is published on no person's behalf, so
  * `caller-loses-manage` never arises here.
  */
 export async function destructiveConfirmationFor(
   crowi: Crowi,
-  input: Pick<CreateSnapshotInput, 'policyId' | 'scope' | 'bindings'>,
-): Promise<{ digest: CanonicalBindingDigest; reason: Exclude<DestructiveReason, 'caller-loses-manage'> } | null> {
+  input: { policyId: Types.ObjectId; scope: SystemSnapshotScope; bindings: ValidatedPageAccessBindings },
+): Promise<{ digest: CanonicalBindingDigest; reason: DestructiveReason } | null> {
   const canonical = canonicalizeBindings(input.bindings);
-  const reason = await destructiveReason(crowi, { policyId: input.policyId, scope: input.scope }, canonical.sorted);
-  return reason === null || reason === 'caller-loses-manage' ? null : { digest: canonical.digest, reason };
+  const reason =
+    (await computeActionableManagers(crowi, canonical.sorted)).length === 0 ? 'no-actionable-manager' : await rootReason(crowi, input, canonical.sorted);
+  return reason === null ? null : { digest: canonical.digest, reason };
 }
 
 /**
@@ -495,12 +515,12 @@ export type RecoveryManagerAdditionResult =
   | {
       kind: 'ok';
       head: PolicySnapshotHead;
-      scope: PolicyScopeInput;
+      scope: SystemSnapshotScope;
       bindings: ValidatedPageAccessBindings;
       digest: CanonicalBindingDigest;
       principalKeys: PrincipalKey[];
       /** The destructive confirmation `createSnapshot` will ask of these bindings, or null. */
-      confirmation: { digest: CanonicalBindingDigest; reason: Exclude<DestructiveReason, 'caller-loses-manage'> } | null;
+      confirmation: { digest: CanonicalBindingDigest; reason: DestructiveReason } | null;
     }
   | { kind: 'policy-missing' }
   | { kind: 'stale' }
@@ -574,7 +594,7 @@ export async function validateRecoveryManagerAddition(
   const managers = await computeActionableManagers(crowi, canonical.sorted);
   if (!managers.includes(selectedKey)) return { kind: 'no-witness' };
 
-  const scope: PolicyScopeInput = head.anchorPageId ? { kind: 'page', anchorPageId: head.anchorPageId } : { kind: 'root' };
+  const scope: SystemSnapshotScope = head.anchorPageId ? { kind: 'page', anchorPageId: head.anchorPageId, publisher: 'system' } : { kind: 'root' };
   const bindings = Object.freeze([...canonical.sorted]) as unknown as ValidatedPageAccessBindings;
   const confirmation = await destructiveConfirmationFor(crowi, { policyId: head._id, scope, bindings });
   return { kind: 'ok', head, scope, bindings, digest: canonical.digest, principalKeys: [...canonical.principalKeys], confirmation };

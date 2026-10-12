@@ -1,11 +1,12 @@
 'use client';
 
-import type { PageHistoryEntry, PageHistoryPrincipalNames, PageHistoryTracking } from '@crowi/api-contract';
+import type { PageHistoryEntry, PageHistoryTracking, PrincipalNames } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
 import { apiClient } from './api-client';
+import { NO_PRINCIPAL_NAMES } from './page-access-labels';
 import { pageHistoryKeys } from './page-query-keys';
 
 /**
@@ -20,7 +21,7 @@ export interface UsePageHistoryResult {
   entries: PageHistoryEntry[];
   tracking: PageHistoryTracking | null;
   /** Names for the principals the loaded policy changes bind, merged across every loaded page. */
-  principalNames: PageHistoryPrincipalNames;
+  principalNames: PrincipalNames;
   isLoading: boolean;
   isError: boolean;
   error: Error | null;
@@ -30,20 +31,17 @@ export interface UsePageHistoryResult {
   refetch: () => void;
 }
 
-const NO_NAMES: PageHistoryPrincipalNames = { everyoneRoleId: null, roleNames: {}, userNames: {} };
-
-function mergePrincipalNames(all: readonly (PageHistoryPrincipalNames | null)[]): PageHistoryPrincipalNames {
-  return all.reduce<PageHistoryPrincipalNames>(
-    (merged, names) =>
-      names
-        ? {
-            everyoneRoleId: merged.everyoneRoleId ?? names.everyoneRoleId,
-            roleNames: { ...merged.roleNames, ...names.roleNames },
-            userNames: { ...merged.userNames, ...names.userNames },
-          }
-        : merged,
-    NO_NAMES,
-  );
+function mergePrincipalNames(all: readonly (PrincipalNames | undefined)[]): PrincipalNames {
+  return all
+    .filter((names): names is PrincipalNames => !!names)
+    .reduce<PrincipalNames>(
+      (merged, names) => ({
+        everyoneRoleId: merged.everyoneRoleId || names.everyoneRoleId,
+        roleNames: { ...merged.roleNames, ...names.roleNames },
+        userNames: { ...merged.userNames, ...names.userNames },
+      }),
+      NO_PRINCIPAL_NAMES,
+    );
 }
 
 export function usePageHistory(pageId: string | null | undefined): UsePageHistoryResult {
@@ -56,7 +54,7 @@ export function usePageHistory(pageId: string | null | undefined): UsePageHistor
           entries: [] as PageHistoryEntry[],
           nextCursor: null,
           tracking: null as PageHistoryTracking | null,
-          principalNames: null as PageHistoryPrincipalNames | null,
+          principalNames: undefined as PrincipalNames | undefined,
         };
       const response = await apiClient.pages[':pageId'].history.$get({
         param: { pageId },
@@ -68,7 +66,7 @@ export function usePageHistory(pageId: string | null | undefined): UsePageHistor
         entries: body.entries as PageHistoryEntry[],
         nextCursor: body.nextCursor,
         tracking: body.tracking as PageHistoryTracking,
-        principalNames: (body.principalNames ?? null) as PageHistoryPrincipalNames | null,
+        principalNames: body.principalNames as PrincipalNames | undefined,
       };
     },
     getNextPageParam: (last) => last.nextCursor,

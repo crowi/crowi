@@ -19,7 +19,7 @@ import {
 } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
 import * as bootstrapModule from './access-policy-bootstrap';
-import { createSnapshot, MAX_BINDINGS_PER_POLICY, validatePageAccessBindings, validateRecoveryManagerAddition } from './policy-bindings';
+import { createSnapshot, MAX_BINDINGS_PER_POLICY, type SnapshotScope, validatePageAccessBindings, validateRecoveryManagerAddition } from './policy-bindings';
 
 const everyoneId = async (): Promise<Types.ObjectId> => (await collectionOf('roles').findOne({ normalizedName: 'everyone' }))?._id as Types.ObjectId;
 
@@ -57,7 +57,7 @@ const snapshotInput = async (bindings: ReturnType<typeof binding>[], over: Recor
       ownerOperationId: newId() as Types.ObjectId | null,
       expectedHeadRevision: null as LowercaseObjectIdHex | null,
       bindings: result.bindings,
-      scope: { kind: 'page' as const, anchorPageId: newId() } as { kind: 'root' } | { kind: 'page'; anchorPageId: Types.ObjectId },
+      scope: { kind: 'page' as const, anchorPageId: newId(), publisher: 'system' } as SnapshotScope,
       confirmation: { destructive: false } as { destructive: false } | { destructive: true; digest: never; reason: never },
       ...over,
     },
@@ -350,7 +350,10 @@ describe('policy bindings', () => {
       // when nobody could act on it: the exemption is not a property of the input.
       await collectionOf('users').deleteMany({});
       const everyone = await everyoneId();
-      const { input } = await snapshotInput([binding('role', everyone, 'manage')], { scope: { kind: 'page', anchorPageId: newId() }, ownerOperationId: null });
+      const { input } = await snapshotInput([binding('role', everyone, 'manage')], {
+        scope: { kind: 'page', anchorPageId: newId(), publisher: 'system' },
+        ownerOperationId: null,
+      });
       const outcome = await createSnapshot(crowi, { ...input, confirmation: { destructive: false } });
       expect(outcome).toMatchObject({ kind: 'destructive-confirmation-required', reason: 'no-actionable-manager' });
     });
@@ -491,7 +494,7 @@ describe('policy bindings', () => {
       const { result, input } = await snapshotInput([binding('user', manager._id, 'manage')], {
         policyId: rootBefore._id,
         expectedHeadRevision: rootBefore.headRevision,
-        scope: { kind: 'page', anchorPageId: newId() },
+        scope: { kind: 'page', anchorPageId: newId(), publisher: 'system' },
       });
 
       expect(await createSnapshot(crowi, { ...input, confirmation: { destructive: false } })).toEqual({
@@ -515,7 +518,7 @@ describe('policy bindings', () => {
       const { input } = await snapshotInput([binding('user', manager._id, 'manage')], {
         policyId: first._id,
         expectedHeadRevision: first.headRevision,
-        scope: { kind: 'page', anchorPageId: first.anchorPageId },
+        scope: { kind: 'page', anchorPageId: first.anchorPageId as Types.ObjectId, publisher: 'system' },
       });
       expect((await createSnapshot(crowi, { ...input, confirmation: { destructive: false } })).kind).toBe('complete');
     });

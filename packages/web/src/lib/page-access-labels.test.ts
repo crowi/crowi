@@ -1,6 +1,6 @@
 import { m } from '@paraglide/messages.js';
 import { describe, expect, it } from 'vitest';
-import { levelLabel, levelsFor, principalText, principalTypeLabel } from './page-access-labels';
+import { levelLabel, levelsFor, NO_PRINCIPAL_NAMES, principalLabel, principalTypeLabel } from './page-access-labels';
 
 describe('page access labels', () => {
   it('names every level and principal kind in words, and shows an unknown value as sent', () => {
@@ -28,10 +28,19 @@ describe('page access labels', () => {
 
   it('reads everyone and the link holder by name, and any other Role by the name the policy read gave it', () => {
     const everyone = 'e'.repeat(24);
-    expect(principalText({ principalType: 'role', principalId: everyone }, everyone, {})).toBe(m['edit.page_access.principal_everyone']());
-    expect(principalText({ principalType: 'linkClaimant', principalId: '*' }, everyone, {})).toBe(m['edit.page_access.principal_link_holder']());
-    expect(principalText({ principalType: 'role', principalId: 'r1' }, everyone, { r1: 'Writers' })).toBe(`${m['edit.page_access.principal_role']()} Writers`);
+    const names = { everyoneRoleId: everyone, roleNames: { r1: 'Writers' }, userNames: { u1: { name: 'Alice', username: 'alice' } } };
+    expect(principalLabel({ principalType: 'role', principalId: everyone }, names)).toBe(m['edit.page_access.principal_everyone']());
+    expect(principalLabel({ principalType: 'linkClaimant', principalId: '*' }, names)).toBe(m['edit.page_access.principal_link_holder']());
+    expect(principalLabel({ principalType: 'role', principalId: 'r1' }, names)).toBe(`${m['edit.page_access.principal_role']()} Writers`);
     // A Role the policy read could not name (inactive or deleted) is shown as unknown, by id.
-    expect(principalText({ principalType: 'role', principalId: 'r2' }, everyone, { r1: 'Writers' })).toBe(m['edit.page_access.role_unknown']({ id: 'r2' }));
+    expect(principalLabel({ principalType: 'role', principalId: 'r2' }, names)).toBe(m['edit.page_access.role_unknown']({ id: 'r2' }));
+  });
+
+  it('reads a user by the names sent, or by id under the user kind when unknown', () => {
+    const names = { ...NO_PRINCIPAL_NAMES, userNames: { u1: { name: 'Alice', username: 'alice' } } };
+    expect(principalLabel({ principalType: 'user', principalId: 'u1' }, names)).toBe(`${m['edit.page_access.principal_user']()} Alice (@alice)`);
+    expect(principalLabel({ principalType: 'user', principalId: 'u2' }, names)).toBe(
+      `${m['edit.page_access.principal_user']()} ${m['user_picker.unknown_user']({ id: 'u2' })}`,
+    );
   });
 });

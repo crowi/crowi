@@ -265,7 +265,7 @@ describe('hierarchy creation — isolation, intersections and recovery (AC-10 / 
       ownerOperationId: newId(),
       expectedHeadRevision: head.headRevision,
       bindings: validation.bindings,
-      scope: head.anchorPageId ? { kind: 'page', anchorPageId: head.anchorPageId } : { kind: 'root' },
+      scope: head.anchorPageId ? { kind: 'page', anchorPageId: head.anchorPageId, publisher: 'system' } : { kind: 'root' },
     });
     if (snapshot.kind !== 'complete') throw new Error(`snapshot ${snapshot.kind}`);
     expect(await policyModel.swapHead(crowi, head._id, head.headRevision, snapshot.ref)).toBe('ok');

@@ -821,7 +821,7 @@ describe('model evaluator', () => {
             ownerOperationId: newId(),
             expectedHeadRevision: head.headRevision,
             bindings: validation.bindings,
-            scope: { kind: 'page', anchorPageId: head.anchorPageId as Types.ObjectId },
+            scope: { kind: 'page', anchorPageId: head.anchorPageId as Types.ObjectId, publisher: 'system' },
             confirmation: { destructive: false },
           });
           if (ref.kind !== 'complete') throw new Error('snapshot');
@@ -852,7 +852,7 @@ describe('model evaluator', () => {
             ownerOperationId: newId(),
             expectedHeadRevision: head.headRevision,
             bindings: validation.bindings,
-            scope: { kind: 'page', anchorPageId: head.anchorPageId as Types.ObjectId },
+            scope: { kind: 'page', anchorPageId: head.anchorPageId as Types.ObjectId, publisher: 'system' },
             confirmation: { destructive: false },
           });
           if (snapshot.kind !== 'complete') throw new Error('snapshot');

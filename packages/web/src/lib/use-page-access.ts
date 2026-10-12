@@ -18,8 +18,8 @@ import { invalidatePageContentQueries } from './use-page-mutations';
 /**
  * A Page's access summary and policy, and the two writes that set or remove its own policy.
  *
- * - The panel reads in open cycles: every open fetches the summary again, and the policy again when the summary
- *   says the Page is under model authority. Any reader may read the policy; only a manager's copy carries what an
+ * - The panel reads in open cycles: every open fetches the summary and the policy again, side by side; the policy
+ *   counts only when the summary says the Page is under model authority. Any reader may read the policy; only a manager's copy carries what an
  *   edit uses. Nothing cached — not a fresh entry, not the banner's summary, not an answer from an earlier open —
  *   stands in for that cycle's own reads.
  * - A write is held by the QueryClient's store (`page-access-operation-store.ts`) from before it is sent until a
@@ -65,11 +65,10 @@ export const fetchPageAccessAffectedPages = async (pageId: string): Promise<Page
 export const isPortalPagePath = (path: string): boolean => path.length > 1 && path.endsWith('/');
 
 /** The Pages below a portal that follow its policy, for its manager; every mount reads the region afresh. */
-export function usePageAccessAffectedPages(pageId: string | null, options: { enabled: boolean }) {
+export function usePageAccessAffectedPages(pageId: string) {
   return useQuery({
-    queryKey: pageAccessKeys.affected(pageId ?? ''),
-    queryFn: () => fetchPageAccessAffectedPages(pageId as string),
-    enabled: options.enabled && pageId !== null,
+    queryKey: pageAccessKeys.affected(pageId),
+    queryFn: () => fetchPageAccessAffectedPages(pageId),
     retry: false,
     refetchOnMount: 'always',
     // A remount never shows an earlier open's list while the new read is on its way.
@@ -106,6 +105,7 @@ export type PageAccessCycle =
       summary: PageAccessSummary;
       /** Only when the summary says model authority and the policy read succeeded in this cycle. */
       policy: PageAccessPolicy | null;
+      /** A failed policy read; a policy refused for legacy authority is no error, the Page reads as legacy. */
       policyError: PageAccessReadError | null;
     };
 
@@ -116,12 +116,14 @@ const LOADING_CYCLE: PageAccessCycle = Object.freeze({ status: 'loading' });
 const toReadError = (err: unknown): PageAccessReadError => (err instanceof PageAccessReadError ? err : new PageAccessReadError(0, undefined));
 
 /**
- * Q-3: the panel's reads. Each open (and each `reload`) is a new cycle: the summary is fetched from the network,
- * then — only under model authority — the policy. Until the cycle's reads succeed it is `loading`, so an earlier
- * cycle's bindings are never shown as current; an answer arriving for a cycle that has ended is dropped. A cycle
- * without a policy removes any cached policy for the Page.
+ * Q-3: the panel's reads. Each open (and each `reload`) is a new cycle: the summary and the policy are fetched from
+ * the network side by side, and the policy counts only under model authority (a policy refused with
+ * `POLICY_MODEL_REQUIRED` reads as legacy). Until the cycle's reads settle it is `loading`, so an earlier cycle's
+ * bindings are never shown as current; an answer arriving for a cycle that has ended is dropped. `summary` is the
+ * cycle's summary as soon as it arrives, before the policy settles. A cycle without a policy removes any cached
+ * policy for the Page.
  */
-export function usePageAccessCycle(pageId: string | null, open: boolean): { cycle: PageAccessCycle; reload: () => void } {
+export function usePageAccessCycle(pageId: string | null, open: boolean): { cycle: PageAccessCycle; summary: PageAccessSummary | null; reload: () => void } {
   const client = useQueryClient();
   // Each open (false -> true) starts a new cycle, adjusted during render so the cycle id is known before any effect.
   const [opens, setOpens] = useState({ open, count: open ? 1 : 0 });
@@ -129,48 +131,49 @@ export function usePageAccessCycle(pageId: string | null, open: boolean): { cycl
   const [generation, setGeneration] = useState(0);
   const cycleId = open && pageId !== null ? `${pageId}|${opens.count}|${generation}` : null;
   const [result, setResult] = useState<{ id: string; cycle: PageAccessCycle } | null>(null);
+  const [early, setEarly] = useState<{ id: string; summary: PageAccessSummary } | null>(null);
   const latest = useRef<string | null>(null);
 
   useEffect(() => {
     latest.current = cycleId;
     if (cycleId === null || pageId === null) return;
     // An answer for a cycle that has ended (close, Page change, reload) is dropped.
-    const settle = (cycle: PageAccessCycle) => {
-      if (latest.current === cycleId) setResult({ id: cycleId, cycle });
-    };
+    const current = () => latest.current === cycleId;
+    const summaryRead = fetchPageAccessSummary(pageId).then((summary) => {
+      if (current()) {
+        client.setQueryData(pageAccessKeys.summary(pageId), summary);
+        setEarly({ id: cycleId, summary });
+      }
+      return summary;
+    });
+    const policyRead = fetchPageAccessPolicy(pageId).then(
+      (policy) => ({ policy, error: null }),
+      (err: unknown) => ({ policy: null, error: toReadError(err) }),
+    );
     void (async () => {
       let summary: PageAccessSummary;
       try {
-        summary = await fetchPageAccessSummary(pageId);
+        summary = await summaryRead;
       } catch (err) {
-        if (latest.current !== cycleId) return;
+        if (!current()) return;
         client.removeQueries({ queryKey: pageAccessKeys.policy(pageId) });
-        settle({ status: 'error', error: toReadError(err) });
+        setResult({ id: cycleId, cycle: { status: 'error', error: toReadError(err) } });
         return;
       }
-      if (latest.current !== cycleId) return;
-      client.setQueryData(pageAccessKeys.summary(pageId), summary);
-      if (summary.authorityMode !== 'model') {
-        client.removeQueries({ queryKey: pageAccessKeys.policy(pageId) });
-        settle({ status: 'ready', summary, policy: null, policyError: null });
-        return;
-      }
-      try {
-        const policy = await fetchPageAccessPolicy(pageId);
-        if (latest.current !== cycleId) return;
-        client.setQueryData(pageAccessKeys.policy(pageId), policy);
-        settle({ status: 'ready', summary, policy, policyError: null });
-      } catch (err) {
-        if (latest.current !== cycleId) return;
-        client.removeQueries({ queryKey: pageAccessKeys.policy(pageId) });
-        settle({ status: 'ready', summary, policy: null, policyError: toReadError(err) });
-      }
+      const read = await policyRead;
+      if (!current()) return;
+      const legacy = summary.authorityMode !== 'model' || read.error?.code === 'POLICY_MODEL_REQUIRED';
+      const policy = legacy ? null : read.policy;
+      if (policy) client.setQueryData(pageAccessKeys.policy(pageId), policy);
+      else client.removeQueries({ queryKey: pageAccessKeys.policy(pageId) });
+      setResult({ id: cycleId, cycle: { status: 'ready', summary, policy, policyError: legacy ? null : read.error } });
     })();
   }, [client, cycleId, pageId]);
 
   const reload = useCallback(() => setGeneration((value) => value + 1), []);
   const cycle: PageAccessCycle = cycleId === null ? IDLE_CYCLE : result?.id === cycleId ? result.cycle : LOADING_CYCLE;
-  return { cycle, reload };
+  const summary = cycleId !== null && early?.id === cycleId ? early.summary : null;
+  return { cycle, summary, reload };
 }
 
 // ---------------------------------------------------------------------------------------------

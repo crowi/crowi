@@ -1,13 +1,13 @@
 import { z } from '@hono/zod-openapi';
-import { BoundRoleNamesSchema, BoundUserNamesSchema, DestructiveReasonSchema, PageAccessBindingSchema, UpdateRootPolicyRequestSchema } from './admin/access';
+import { DestructiveReasonSchema, PageAccessBindingSchema, PrincipalNamesSchema, UpdateRootPolicyRequestSchema } from './admin/access';
 import { ADMIN_AUTHORIZATION_ERROR_CODES, AdminRoleErrorSchema, ConfirmationDigestSchema, PagePermissionLevelSchema } from './admin/roles';
 
 /**
- * Wire shapes of a Page's access policy (`/pages/{pageId}/access/*`): the summary every reader may see, the
- * policy a manager edits, and the requests that set or remove the Page's own policy. Ids and revisions are
+ * Wire shapes of a Page's access policy (`/pages/{pageId}/access/*`): the summary and the policy every reader may
+ * see (a manager edits the policy), and the requests that set or remove the Page's own policy. Ids and revisions are
  * lowercase ObjectId hex. No user's email appears here. Role and user names appear only in a policy read, and only for
- * the principals that policy binds, to a caller who manages the Page. An ancestor is named only by a path the caller
- * may read (`path: null` otherwise), never by its id.
+ * the principals that policy (or, for a manager, its removal target) binds. An ancestor is named only by a path the
+ * caller may read (`path: null` otherwise), never by its id.
  */
 
 const ObjectIdHexSchema = z.string().regex(/^[0-9a-f]{24}$/);
@@ -66,26 +66,33 @@ export const PageAccessInheritedPolicySchema = z.object({
 });
 export type PageAccessInheritedPolicy = z.infer<typeof PageAccessInheritedPolicySchema>;
 
-/**
- * The policy in effect for a Page, as any reader of it reads it. `policyId` / `headRevision` / `bindings` are the
- * captured head; for an inherited Page they are the inherited policy's, so a first own policy starts from them.
- * `expectedRevision` is the own head revision of an explicit Page and `inheritedPolicy` its removal target; both
- * are `null` for an inherited Page, and for a caller who cannot manage the Page.
- */
-export const PageAccessPolicySchema = z.object({
+/** What every reader of a Page's policy sees: who holds which level on it, with those principals named. */
+const pageAccessPolicyFields = {
   policyState: z.enum(['explicit', 'inherited']),
   policyId: ObjectIdHexSchema,
   headRevision: ObjectIdHexSchema,
   authorizationEpoch: z.number().int(),
   bindings: z.array(PageAccessBindingSchema),
-  everyoneRoleId: ObjectIdHexSchema,
-  expectedRevision: ObjectIdHexSchema.nullable(),
-  inheritedPolicy: PageAccessInheritedPolicySchema.nullable(),
-  /** The active Roles bound in `bindings` or (when present) `inheritedPolicy.bindings`, by name. */
-  roleNames: BoundRoleNamesSchema,
-  /** The users bound in `bindings` or (when present) `inheritedPolicy.bindings`, by name and username. */
-  userNames: BoundUserNamesSchema,
-});
+  /** Names the principals bound in `bindings` and, for a manager, in `inheritedPolicy.bindings`. */
+  ...PrincipalNamesSchema.shape,
+};
+
+/**
+ * The policy in effect for a Page. `policyId` / `headRevision` / `bindings` are the captured head; for an inherited
+ * Page they are the inherited policy's, so a first own policy starts from them. A caller who manages the Page reads
+ * the `manager` view, which adds what only an edit uses: `expectedRevision`, the own head revision of an explicit
+ * Page, and `inheritedPolicy`, its removal target. Both are `null` for an inherited Page. Any other reader reads the
+ * `reader` view.
+ */
+export const PageAccessPolicySchema = z.discriminatedUnion('view', [
+  z.object({ view: z.literal('reader'), ...pageAccessPolicyFields }),
+  z.object({
+    view: z.literal('manager'),
+    ...pageAccessPolicyFields,
+    expectedRevision: ObjectIdHexSchema.nullable(),
+    inheritedPolicy: PageAccessInheritedPolicySchema.nullable(),
+  }),
+]);
 export type PageAccessPolicy = z.infer<typeof PageAccessPolicySchema>;
 
 /**

@@ -1,8 +1,8 @@
 import { Types } from 'mongoose';
 import { STATUS_PUBLISHED } from 'src/models/page';
-import { crowi, Fixture } from 'src/test/setup';
-import { PageHistoryCorruptionError, decodeCursor, projectPendingEntry, readPageHistory } from './read';
 import { pushRevisionForTest } from 'src/test/page-write-helpers';
+import { crowi, Fixture } from 'src/test/setup';
+import { decodeCursor, PageHistoryCorruptionError, projectPendingEntry, readPageHistory } from './read';
 
 /**
  * RFC-0021 Phase 3 — the merged timeline read.
@@ -66,7 +66,7 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
     });
   }
 
-  const read = (page, limit = 50, cursor = null) => readPageHistory(crowi, { pageId: page._id, limit, cursor });
+  const read = (page, limit = 50, cursor = null) => readPageHistory(crowi, { pageId: page._id, viewerId: new Types.ObjectId(), limit, cursor });
 
   describe('AC-1/AC-2: content and events come back as one ordered timeline', () => {
     test('the sequenced region sorts by sequence, then kind, then id', async () => {
@@ -195,7 +195,12 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       await Page.collection.updateOne({ _id: page._id }, { $set: { historySequence: 2, historyTracking: { state: 'ready', trackingStartedAt: new Date(0) } } });
       await Revision.updateOne({ _id: older._id }, { $set: { historySequence: 2 } });
 
-      const second = await readPageHistory(crowi, { pageId: page._id, limit: 1, cursor: decodeCursor(first.nextCursor, String(page._id)) });
+      const second = await readPageHistory(crowi, {
+        pageId: page._id,
+        viewerId: new Types.ObjectId(),
+        limit: 1,
+        cursor: decodeCursor(first.nextCursor, String(page._id)),
+      });
 
       expect(second.tracking.state).toBe('untracked');
       expect(second.entries).toHaveLength(1);
@@ -353,7 +358,7 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       const walked = [];
       let cursor = null;
       do {
-        const result = await readPageHistory(crowi, { pageId: page._id, limit: 1, cursor });
+        const result = await readPageHistory(crowi, { pageId: page._id, viewerId: new Types.ObjectId(), limit: 1, cursor });
         walked.push(...result.entries);
         cursor = result.nextCursor == null ? null : decodeCursor(result.nextCursor, String(page._id));
       } while (cursor != null);
@@ -380,7 +385,7 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       const walked = [...first.entries];
       let cursor = decodeCursor(first.nextCursor, String(page._id));
       while (cursor != null) {
-        const result = await readPageHistory(crowi, { pageId: page._id, limit: 1, cursor });
+        const result = await readPageHistory(crowi, { pageId: page._id, viewerId: new Types.ObjectId(), limit: 1, cursor });
         walked.push(...result.entries);
         cursor = result.nextCursor == null ? null : decodeCursor(result.nextCursor, String(page._id));
       }
@@ -427,7 +432,7 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       const regions = [];
       let cursor = null;
       do {
-        const result = await readPageHistory(crowi, { pageId: page._id, limit: 2, cursor });
+        const result = await readPageHistory(crowi, { pageId: page._id, viewerId: new Types.ObjectId(), limit: 2, cursor });
         ids.push(...result.entries.map((entry) => entry.id));
         if (result.nextCursor != null) {
           cursor = decodeCursor(result.nextCursor, String(page._id));
@@ -455,7 +460,7 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       let eventQueries: Array<{ options?: { limit?: number } }> = [];
       let revisionQueries: Array<{ options?: { limit?: number } }> = [];
       try {
-        await readPageHistory(crowi, { pageId: page._id, limit: 1, cursor: decodeCursor(first.nextCursor, String(page._id)) });
+        await readPageHistory(crowi, { pageId: page._id, viewerId: new Types.ObjectId(), limit: 1, cursor: decodeCursor(first.nextCursor, String(page._id)) });
         eventFilters = eventFind.mock.calls.map((call) => call[0]);
         revisionFilters = revisionFind.mock.calls.map((call) => call[0]);
         eventQueries = eventFind.mock.results.map((result) => result.value);

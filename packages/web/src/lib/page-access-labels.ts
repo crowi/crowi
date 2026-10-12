@@ -1,4 +1,6 @@
+import type { PrincipalNames } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
+import { type ResolvedUser, resolveNamed, userText } from '@/components/user-picker';
 
 const ROLE_LEVELS = ['read', 'comment', 'edit', 'manage'] as const;
 const USER_LEVELS = ['none', 'read', 'comment', 'edit', 'manage'] as const;
@@ -41,17 +43,22 @@ export const principalTypeLabel = (principalType: string): string => {
   }
 };
 
+/** No principal named: every Role but the link holder reads as unknown, every user by id. */
+export const NO_PRINCIPAL_NAMES: PrincipalNames = { everyoneRoleId: '', roleNames: {}, userNames: {} };
+
 /**
- * A Role or the link holder as a reader sees it: the link holder and everyone by name, any other Role by the name in
- * `roleNames` or as an unknown Role. A user binding is named from the user it binds instead.
+ * A binding's principal as a reader sees it: the link holder and everyone by name, any other Role by the name in
+ * `roleNames` or as an unknown Role, and a user by `resolveUser` (by default the names the server sent) or by id when
+ * unknown.
  */
-export const principalText = (
-  row: { principalType: string; principalId: string },
-  everyoneRoleId: string,
-  roleNames: Readonly<Record<string, string>>,
+export const principalLabel = (
+  binding: { principalType: string; principalId: string },
+  names: PrincipalNames,
+  resolveUser: (id: string) => ResolvedUser = (id) => resolveNamed(names.userNames, id),
 ): string => {
-  if (row.principalType === 'linkClaimant') return principalTypeLabel('linkClaimant');
-  if (row.principalId === everyoneRoleId) return m['edit.page_access.principal_everyone']();
-  const name = roleNames[row.principalId];
-  return name === undefined ? m['edit.page_access.role_unknown']({ id: row.principalId }) : `${principalTypeLabel('role')} ${name}`;
+  if (binding.principalType === 'user') return `${principalTypeLabel('user')} ${userText(resolveUser(binding.principalId), binding.principalId)}`;
+  if (binding.principalType === 'linkClaimant') return principalTypeLabel('linkClaimant');
+  if (binding.principalId === names.everyoneRoleId) return m['edit.page_access.principal_everyone']();
+  const name = names.roleNames[binding.principalId];
+  return name === undefined ? m['edit.page_access.role_unknown']({ id: binding.principalId }) : `${principalTypeLabel('role')} ${name}`;
 };

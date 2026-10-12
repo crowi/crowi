@@ -314,6 +314,8 @@ describe('authorization model boundary', () => {
       'ensurePageAccessGrantIndexes',
       'readCurrentPolicyGrants',
       'readSnapshotGrants',
+      'readVerifiedSnapshotGrants',
+      'toStoredBinding',
       'upsertSnapshotGrants',
     ]);
     expect(exportsOf(manifestModule)).toEqual([

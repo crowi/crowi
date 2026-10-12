@@ -18,11 +18,10 @@ import {
   readAuthorizationAuditEvents,
 } from 'src/models/authorization-audit-event';
 import { AuthorizationModelValidationError, SnapshotIntegrityError } from 'src/models/authorization-model-support';
-import { objectIdHex } from 'src/models/page-access-canonical';
+import { type CanonicalPageAccessBinding, objectIdHex } from 'src/models/page-access-canonical';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { readPolicyByScope } from 'src/models/page-access-policy';
-import { readEveryoneRole } from 'src/models/role';
-import { readBoundRoleNames, readBoundUserNames } from 'src/service/page-access/active-roles';
+import { readPrincipalNames, readUserNames } from 'src/service/page-access/active-roles';
 import { createAdminAuthorizationDispatcher, runRootPolicyEdit } from 'src/service/page-access/admin-operations';
 import { runAdminAuthorizationSweep } from 'src/service/page-access/admin-sweep';
 import { type AuthorizationOperationDispatcher, AuthorizationSweepCursorError } from 'src/service/page-access/authorization-operations';
@@ -90,18 +89,20 @@ export const registerAdminAccessRoutes = <E extends OpenAPIHono<CrowiHonoBinding
           throw err;
         }
         if (!head) return reply(c, errorBody('NOT_FOUND'), 404);
-        const everyone = await readEveryoneRole(crowi);
-        if (!everyone) return reply(c, errorBody('NOT_FOUND'), 404);
-        const base = { policyId: objectIdHex(head._id), authorizationEpoch: head.authorizationEpoch, everyoneRoleId: objectIdHex(everyone._id) };
+        let bindings: readonly CanonicalPageAccessBinding[] | null = null;
+        let code = '';
         try {
-          const bindings = await readCurrentPolicyGrants(crowi, head);
-          const names = { roleNames: await readBoundRoleNames(crowi, bindings), userNames: await readBoundUserNames(crowi, bindings) };
-          return reply(c, { health: 'healthy', ...base, headRevision: head.headRevision, bindings: bindings.map((b) => ({ ...b })), ...names }, 200);
+          bindings = await readCurrentPolicyGrants(crowi, head);
         } catch (err) {
           if (!(err instanceof SnapshotIntegrityError) || isScopeMismatch(err)) throw err;
-          // The captured head stays addressable: its revision is what a replacement is published over.
-          return reply(c, { health: 'unhealthy', code: err.code, ...base, headRevision: head.headRevision, bindings: null, roleNames: {}, userNames: {} }, 200);
+          code = err.code;
         }
+        // An unhealthy head names nothing, but stays addressable: its revision is what a replacement is published over.
+        const names = await readPrincipalNames(crowi, bindings ?? []);
+        if (!names) return reply(c, errorBody('NOT_FOUND'), 404);
+        const base = { policyId: objectIdHex(head._id), authorizationEpoch: head.authorizationEpoch, headRevision: head.headRevision, ...names };
+        if (bindings) return reply(c, { health: 'healthy', ...base, bindings: [...bindings] }, 200);
+        return reply(c, { health: 'unhealthy', code, ...base, bindings: null }, 200);
       }),
     )
     .openapi(adminAccessRoutes.updateRootPolicyRoute, async (c) =>
@@ -137,12 +138,9 @@ export const registerAdminAccessRoutes = <E extends OpenAPIHono<CrowiHonoBinding
           throw err;
         }
         const page = await readAuthorizationAuditEvents(crowi, { after, limit, ...(roleId ? { roleId } : {}) });
+        const userIds = page.items.flatMap((entry) => [entry.actorId, ...(entry.target.userId ? [entry.target.userId] : [])]);
         const items = page.items.map(auditToWire);
-        const users = items.flatMap((item) => [item.actorId, ...(item.target.userId ? [item.target.userId] : [])]);
-        const userNames = await readBoundUserNames(
-          crowi,
-          users.map((principalId) => ({ principalType: 'user', principalId })),
-        );
+        const userNames = await readUserNames(crowi, userIds);
         return reply(c, { items, next: page.next ? encodeAuthorizationAuditCursor(page.next) : null, userNames }, 200);
       }),
     )

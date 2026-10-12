@@ -258,7 +258,12 @@ describe('PageEventRow access policy changes', () => {
     const lines = within(screen.getByTestId('access-policy-changes'))
       .getAllByRole('listitem')
       .map((item) => item.textContent);
-    expect(lines).toEqual(['ユーザー 山田 (@yamada): 閲覧 → 管理', `不明なユーザー (${gone}): なし → コメント`, `不明なロール (${unknownRole}): なし → 編集`]);
+    // An unknown user reads as in the access panel: under the user kind, by id.
+    expect(lines).toEqual([
+      'ユーザー 山田 (@yamada): 閲覧 → 管理',
+      `ユーザー 不明なユーザー (${gone}): なし → コメント`,
+      `不明なロール (${unknownRole}): なし → 編集`,
+    ]);
   });
 
   it('shows only what happened for an entry recorded without its bindings', () => {

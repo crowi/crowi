@@ -18,6 +18,7 @@ import {
   getPageAccessSummaryRoute,
   type PageAccessInheritedFrom,
   type PageAccessInheritedPolicy,
+  type PageAccessPolicy,
   removePageAccessPolicyRoute,
   replacePageAccessPolicyRoute,
 } from '@crowi/api-contract';
@@ -28,8 +29,18 @@ import type Crowi from 'src/crowi';
 import { type CanonicalPageAccessBinding, objectIdHex } from 'src/models/page-access-canonical';
 import type { PolicySnapshotHead } from 'src/models/page-access-policy';
 import { compareLevel } from 'src/models/page-permission-level';
-import { readEveryoneRole } from 'src/models/role';
-import { readBoundRoleNames, readBoundUserNames } from 'src/service/page-access/active-roles';
+import { readPrincipalNames } from 'src/service/page-access/active-roles';
+import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
+import { readAffectedPages } from 'src/service/page-access/affected-pages';
+import {
+  type PageAccessPolicyAction,
+  type PageAccessPolicyCommandOutcome,
+  type PageAccessPolicyState,
+  readPageAccessPolicyState,
+  writePageAccessPolicyCommand,
+} from 'src/service/page-access/anchor-ops';
+import { isTopPagePath, readVerifiedBindings } from 'src/service/page-access/anchor-resolver';
+import { loadLivePageEvidence, readInheritedFrom } from 'src/service/page-access/inherited-from';
 import { snapshotOfEvidence } from 'src/service/page-authorization';
 import {
   decisionEvidenceKey,
@@ -39,17 +50,6 @@ import {
   readRequestAuthority,
 } from 'src/service/page-authorization-evaluator';
 import { authorizePageAccessView, authorizePageRead, type PageAccessViewAuthorization } from 'src/service/page-authorization-read';
-import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
-import { readAffectedPages } from 'src/service/page-access/affected-pages';
-import { loadLivePageEvidence, readInheritedFrom } from 'src/service/page-access/inherited-from';
-import {
-  type PageAccessPolicyAction,
-  type PageAccessPolicyCommandOutcome,
-  type PageAccessPolicyState,
-  readPageAccessPolicyState,
-  writePageAccessPolicyCommand,
-} from 'src/service/page-access/anchor-ops';
-import { isTopPagePath, readVerifiedBindings } from 'src/service/page-access/anchor-resolver';
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
 import { createLogger } from 'src/util/logger';
 import type { CrowiHonoBindings } from '../app';
@@ -160,60 +160,52 @@ async function buildSummary(crowi: Crowi, pageId: Types.ObjectId, actorId: Types
   };
 }
 
+type RemovalTarget = NonNullable<Extract<PageAccessPolicyState, { kind: 'explicit' }>['inherited']>;
+
+/** The policy a removal lands on and its confirmation digests, resolved with the Page itself ignored. */
+async function readRemovalTarget(crowi: Crowi, target: RemovalTarget, actorId: Types.ObjectId): Promise<PageAccessInheritedPolicy> {
+  if (target.policy.headRevision === null) return notFound();
+  const bindings = await readVerifiedBindings(crowi, target.policy);
+  if (!bindings) return notFound();
+  return {
+    policyId: objectIdHex(target.policy._id),
+    headRevision: target.policy.headRevision,
+    authorizationEpoch: target.policy.authorizationEpoch,
+    inheritedFrom: await readInheritedFrom(crowi, target.anchorPageId, actorId),
+    bindings: bindings.map(bindingToWire),
+  };
+}
+
 /**
- * The policy any reader of the Page may see: who holds which level on it. What only an edit uses — the own revision a
- * write compares against, and the policy a removal would land on with the principals it names — goes to a manager only.
+ * The policy any reader of the Page may see: who holds which level on it. A manager also reads what only an edit uses —
+ * the own revision a write compares against, and the policy a removal would land on with the principals it names.
  */
-async function buildPolicy(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId) {
+async function buildPolicy(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId): Promise<PageAccessPolicy> {
   const view = await readPageAccessView(crowi, pageId, actorId);
   if (view === 'forbidden') return notFound();
   const state = await readRestingState(crowi, pageId, view);
   const bindings = await readVerifiedBindings(crowi, view.head);
-  if (!bindings) return notFound();
-  const everyone = await readEveryoneRole(crowi);
-  if (!everyone) return notFound();
+  if (!bindings || view.head.headRevision === null) return notFound();
 
-  const withRemovalTarget = view.canManage && state.kind === 'explicit';
-  let inheritedPolicy: PageAccessInheritedPolicy | null = null;
-  if (withRemovalTarget) {
-    // The removal target, resolved with the Page itself ignored: what a DELETE lands on and what its confirmation digests.
-    const target = state.inherited;
-    if (!target || target.policy.headRevision === null) return notFound();
-    const targetBindings = await readVerifiedBindings(crowi, target.policy);
-    if (!targetBindings) return notFound();
-    inheritedPolicy = {
-      policyId: objectIdHex(target.policy._id),
-      headRevision: target.policy.headRevision,
-      authorizationEpoch: target.policy.authorizationEpoch,
-      inheritedFrom: await readInheritedFrom(crowi, target.anchorPageId, actorId),
-      bindings: targetBindings.map(bindingToWire),
-    };
-  }
-
+  const target = view.canManage && state.kind === 'explicit' ? (state.inherited ?? notFound()) : null;
+  const inheritedPolicy = target ? await readRemovalTarget(crowi, target, actorId) : null;
   // Only the principals this policy (or, for its manager, its removal target) binds are named.
-  const named = [...bindings, ...(inheritedPolicy?.bindings ?? [])];
-  const roleNames = await readBoundRoleNames(crowi, named);
-  const userNames = await readBoundUserNames(crowi, named);
+  const names = await readPrincipalNames(crowi, [...bindings, ...(inheritedPolicy?.bindings ?? [])]);
+  if (!names) return notFound();
 
   const final = await readRestingState(crowi, pageId, view);
-  if (withRemovalTarget) {
-    const before = state.inherited;
-    const after = final.kind === 'explicit' ? final.inherited : null;
-    if (!before || !after || !sameHead(before.policy, after.policy)) return stale();
-  }
-  if (view.head.headRevision === null) return notFound();
-  return {
+  if (target && !(final.kind === 'explicit' && final.inherited && sameHead(target.policy, final.inherited.policy))) return stale();
+
+  const shared = {
     policyState: state.kind,
     policyId: objectIdHex(view.head._id),
     headRevision: view.head.headRevision,
     authorizationEpoch: view.head.authorizationEpoch,
     bindings: bindings.map(bindingToWire),
-    everyoneRoleId: objectIdHex(everyone._id),
-    expectedRevision: withRemovalTarget ? view.head.headRevision : null,
-    inheritedPolicy,
-    roleNames,
-    userNames,
+    ...names,
   };
+  if (!view.canManage) return { view: 'reader', ...shared };
+  return { view: 'manager', ...shared, expectedRevision: state.kind === 'explicit' ? view.head.headRevision : null, inheritedPolicy };
 }
 
 /** E-1: one command outcome to its response. Authorization refusals carry nothing beyond the shared bodies. */

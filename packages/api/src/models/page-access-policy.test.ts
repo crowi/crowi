@@ -1,7 +1,6 @@
 import type { Types } from 'mongoose';
 import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
-import { createSnapshot, type CompletePolicySnapshotRef, validatePageAccessBindings } from 'src/service/page-access/policy-bindings';
-import * as loggerModule from 'src/util/logger';
+import { type CompletePolicySnapshotRef, createSnapshot, validatePageAccessBindings } from 'src/service/page-access/policy-bindings';
 import {
   binding,
   captureQueries,
@@ -15,6 +14,7 @@ import {
   readPreferenceMode,
 } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
+import * as loggerModule from 'src/util/logger';
 import type { LowercaseObjectIdHex, PrincipalKey } from './page-access-canonical';
 import { readCurrentPolicyGrants, SnapshotIntegrityError } from './page-access-grant';
 import * as policyModule from './page-access-policy';
@@ -40,7 +40,7 @@ const snapshotFor = async (
     ownerOperationId: newId(),
     expectedHeadRevision: options.predecessor ?? null,
     bindings: validation.bindings,
-    scope: options.scope ?? { kind: 'page', anchorPageId: newId() },
+    scope: options.scope?.kind === 'root' ? options.scope : { ...(options.scope ?? { kind: 'page', anchorPageId: newId() }), publisher: 'system' },
   });
   if (result.kind !== 'complete') throw new Error(`snapshot ${result.kind}`);
   return result.ref;

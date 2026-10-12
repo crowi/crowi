@@ -1,26 +1,8 @@
 import { z } from '@hono/zod-openapi';
 
-import { BoundRoleNamesSchema, BoundUserNamesSchema, PageAccessBindingSchema } from './admin/access';
+import { PageAccessBindingSchema, PrincipalNamesSchema } from './admin/access';
 import { PageUserSchema } from './page';
 import { PageAccessInheritedFromSchema } from './page-access';
-
-/** One binding as an `access_policy_changed` entry stores it: a principal by id, never by name. */
-export interface PageAccessHistoryBinding {
-  principalType: 'role' | 'user' | 'linkClaimant';
-  principalId: string;
-  level: 'none' | 'read' | 'comment' | 'edit' | 'manage';
-}
-
-/**
- * The bindings in effect on one side of an `access_policy_changed` entry, and where they came from: the Page's own
- * policy, the root policy, or an ancestor anchor named by id. The link holder is the `linkClaimant` binding.
- */
-export interface PageAccessHistorySide {
-  source: 'own' | 'root' | 'ancestor';
-  /** Present exactly when `source` is `ancestor`. */
-  ancestorPageId?: string;
-  bindings: PageAccessHistoryBinding[];
-}
 
 /** Kind-specific payloads shared by event writers and history readers. */
 export interface PageHistoryPayloadByKind {
@@ -31,16 +13,10 @@ export interface PageHistoryPayloadByKind {
   page_restored: { fromPath: string; toPath: string };
   draft_published: { fromStatus: 'draft'; toStatus: 'published' };
   /**
-   * RFC-0026 S-3: the anchor's own policy was installed, replaced or removed, with the bindings in effect before and
-   * after. `before` and `after` are present together or not at all: an entry written before they were recorded, or
-   * whose predecessor snapshot could not be read, has neither.
+   * RFC-0026 S-3: the anchor's own policy was installed, replaced or removed. The payload never names a principal or
+   * a binding; who held which level before and after reaches the reader as the row's `accessPolicyChange`.
    */
-  access_policy_changed: {
-    action: 'install' | 'replace' | 'remove';
-    operationId: string;
-    before?: PageAccessHistorySide;
-    after?: PageAccessHistorySide;
-  };
+  access_policy_changed: { action: 'install' | 'replace' | 'remove'; operationId: string };
 }
 
 /**
@@ -99,18 +75,6 @@ export const PageHistoryAccessPolicyChangeSchema = z
   })
   .openapi('PageHistoryAccessPolicyChange');
 
-/**
- * Names for the principals the window's policy changes bind, resolved when the history is read. A Role or user
- * missing here is inactive or deleted. `everyoneRoleId` lets the reader label the implicit Role. Never an email.
- */
-export const PageHistoryPrincipalNamesSchema = z
-  .object({
-    everyoneRoleId: z.string().nullable(),
-    roleNames: BoundRoleNamesSchema,
-    userNames: BoundUserNamesSchema,
-  })
-  .openapi('PageHistoryPrincipalNames');
-
 export const PageHistoryEventRowSchema = z
   .object({
     ...rowBase,
@@ -125,8 +89,7 @@ export const PageHistoryEventRowSchema = z
     pending: z.boolean().optional(),
     /**
      * `access_policy_changed` only, when the entry recorded its bindings: who held which level before and after. An
-     * ancestor is named by a path the reader may read (`path: null` otherwise), never by its id, so the stored
-     * `before` / `after` never reach the wire inside `payload`.
+     * ancestor is named by a path the reader may read (`path: null` otherwise), never by its id.
      */
     accessPolicyChange: PageHistoryAccessPolicyChangeSchema.optional(),
   })
@@ -152,7 +115,7 @@ export const PageHistoryResponseSchema = z
     nextCursor: z.string().nullable(),
     tracking: PageHistoryTrackingSchema,
     /** Present when an entry in `entries` carries an `accessPolicyChange`. */
-    principalNames: PageHistoryPrincipalNamesSchema.optional(),
+    principalNames: PrincipalNamesSchema.optional(),
   })
   .openapi('PageHistoryResponse');
 
@@ -170,7 +133,6 @@ export const PageHistoryPageIdParamSchema = z.object({
 
 export type PageHistoryAccessPolicySide = z.infer<typeof PageHistoryAccessPolicySideSchema>;
 export type PageHistoryAccessPolicyChange = z.infer<typeof PageHistoryAccessPolicyChangeSchema>;
-export type PageHistoryPrincipalNames = z.infer<typeof PageHistoryPrincipalNamesSchema>;
 export type PageHistoryRowId = z.infer<typeof PageHistoryRowIdSchema>;
 export type PageHistoryContentRow = z.infer<typeof PageHistoryContentRowSchema>;
 export type PageHistoryEventRow = z.infer<typeof PageHistoryEventRowSchema>;

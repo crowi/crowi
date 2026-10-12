@@ -300,6 +300,58 @@ describe('GET /api/pages/:pageId/history', () => {
       expect(JSON.stringify(asReader.body)).not.toContain(String(hidden._id));
     });
 
+    it('keeps the recorded bindings and the stored ancestor id out of a pending entry', async () => {
+      const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}acl-pending`, '# body');
+      const hidden = await createPageViaApi(ownerToken, `${PATH_PREFIX}acl-pending-parent`, '# private', 4);
+      const roleId = await makeRole(crowi, 'history-pending-board');
+      const operationId = new Types.ObjectId().toHexString();
+      const sequence = (page.historySequence ?? 1) + 1;
+      const pageId = new Types.ObjectId(String(page._id));
+      await crowi.model('Page').collection.updateOne(
+        { _id: pageId },
+        {
+          $set: {
+            historySequence: sequence,
+            pendingHistoryEntry: {
+              entryId: new Types.ObjectId(),
+              type: 'page_event',
+              event: {
+                _id: new Types.ObjectId(),
+                page: pageId,
+                sequence,
+                kind: 'access_policy_changed',
+                actor: owner._id,
+                occurredAt: new Date(),
+                operationId,
+                source: 'web',
+                payload: {
+                  action: 'install',
+                  operationId,
+                  before: {
+                    source: 'ancestor',
+                    ancestorPageId: String(hidden._id),
+                    bindings: [{ principalType: 'role', principalId: hexOf(roleId), level: 'read' }],
+                  },
+                  after: { source: 'own', bindings: [{ principalType: 'user', principalId: String(reader._id), level: 'edit' }] },
+                },
+              },
+            },
+          },
+        },
+      );
+
+      const res = await request(app).get(`/api/pages/${page._id}/history`).set(authHeaders(readerToken));
+
+      expect(res.status).toBe(200);
+      const [entry] = eventsOf(res.body);
+      expect(entry).toMatchObject({ pending: true, kind: 'access_policy_changed' });
+      expect(entry.payload).toEqual({ action: 'install', operationId });
+      expect(entry.accessPolicyChange).toBeDefined();
+      const serialized = JSON.stringify(res.body);
+      expect(serialized).not.toContain('ancestorPageId');
+      expect(serialized).not.toContain(String(hidden._id));
+    });
+
     it('serves an entry written before the bindings were recorded as it was stored', async () => {
       const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}acl-old`, '# body');
       const operationId = new Types.ObjectId().toHexString();

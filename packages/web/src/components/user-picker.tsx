@@ -21,6 +21,12 @@ export type ResolvedUser = { state: 'found'; user: PickerUser } | { state: 'unkn
 /** Users the server named for the ids it returned, keyed by id. */
 export type NamedUsers = Readonly<Record<string, { name: string; username: string }>>;
 
+/** A user id named from the map the server sent with it. */
+export const resolveNamed = (named: NamedUsers, id: string): ResolvedUser => {
+  const known = named[id];
+  return known ? { state: 'found', user: { _id: id, name: known.name, username: known.username } } : { state: 'unknown' };
+};
+
 /**
  * Names for user ids: the ids the server returned are named from the map it sent with them, and users picked since are
  * remembered here.
@@ -30,9 +36,7 @@ export function useKnownUsers(named: NamedUsers) {
   const resolve = useCallback(
     (id: string): ResolvedUser => {
       const picked = remembered.get(id);
-      if (picked) return { state: 'found', user: picked };
-      const known = named[id];
-      return known ? { state: 'found', user: { _id: id, name: known.name, username: known.username } } : { state: 'unknown' };
+      return picked ? { state: 'found', user: picked } : resolveNamed(named, id);
     },
     [remembered, named],
   );

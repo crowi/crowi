@@ -13,12 +13,6 @@ import type {
 import { m } from '@paraglide/messages.js';
 import { useState } from 'react';
 import { AdminOperationPanel } from '@/components/admin/admin-operation-status';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { ErrorAlert } from '@/components/ui/error-alert';
-import { Label } from '@/components/ui/label';
-import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import {
   DiscardLink,
   FixedCell,
@@ -29,14 +23,20 @@ import {
   RemoveRowButton,
   RoleSelect,
 } from '@/components/page-access/binding-row-parts';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ErrorAlert } from '@/components/ui/error-alert';
+import { Label } from '@/components/ui/label';
+import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { type NamedUsers, UserPicker, userText, useKnownUsers } from '@/components/user-picker';
+import { type NamedUsers, resolveNamed, UserPicker, useKnownUsers, userText } from '@/components/user-picker';
 import { type BindingRow, userIdsOf, withEveryoneFirst } from '@/lib/page-access-bindings';
 import { levelsFor, principalTypeLabel } from '@/lib/page-access-labels';
 import {
+  ADMIN_ROLE_LIST_LIMIT,
   type AdminAuthorizationRequest,
   type AdminMutationOutcome,
-  ADMIN_ROLE_LIST_LIMIT,
   useAdminAuditEvents,
   useAdminOperationRunner,
   useAdminRecovery,
@@ -375,8 +375,7 @@ function AuditSection() {
 
 /** A user as the audit names them, from the names the audit read sent; the id stays on hover to tell namesakes apart. */
 function AuditUser({ id, userNames, label }: { id: string; userNames: NamedUsers; label: (name: string) => string }) {
-  const named = userNames[id];
-  return <span title={id}>{label(userText(named ? { state: 'found', user: { _id: id, ...named } } : { state: 'unknown' }, id))}</span>;
+  return <span title={id}>{label(userText(resolveNamed(userNames, id), id))}</span>;
 }
 
 function AuditRow({ event, roleName, userNames }: { event: AuthorizationAuditEvent; roleName: string | null; userNames: NamedUsers }) {

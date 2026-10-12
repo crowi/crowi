@@ -30,8 +30,8 @@ import {
   PAGE_HISTORY_EVENT_SOURCES,
   type PageHistoryEventKind,
   type PageHistoryEventSource,
-  type PageHistoryPayloadByKind,
   pageHistoryEventPayloadSchema,
+  type StoredPageHistoryPayloadByKind,
 } from './page-history-event';
 import { captureReadPageEvidence } from './page-read-evidence';
 import {
@@ -610,7 +610,7 @@ export type PendingHistoryEntry =
         occurredAt: Date;
         operationId: string;
         source: PageHistoryEventSource;
-        payload: PageHistoryPayloadByKind[PageHistoryEventKind];
+        payload: StoredPageHistoryPayloadByKind[PageHistoryEventKind];
       };
     }
   | {

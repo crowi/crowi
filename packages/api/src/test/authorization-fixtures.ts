@@ -89,7 +89,7 @@ export async function publishPolicy(crowi: Crowi, bindings: readonly Unvalidated
     ownerOperationId: newId(),
     expectedHeadRevision: null,
     bindings: validation.bindings,
-    scope: useScope,
+    scope: useScope.kind === 'page' ? { ...useScope, publisher: 'system' as const } : useScope,
   };
   const snapshot = await createConfirmedSnapshot(crowi, input);
   if (snapshot.kind !== 'complete') throw new Error(`fixture snapshot not complete: ${snapshot.kind}`);

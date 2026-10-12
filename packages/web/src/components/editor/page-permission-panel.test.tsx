@@ -67,6 +67,7 @@ const summary = (overrides: Record<string, unknown> = {}) => ({
 });
 const LEGACY = { authorityMode: 'legacy', effectiveLevel: null, canManage: false, policyState: null, inheritedFrom: null, linkClaimantEnabled: null };
 const inheritedPolicy = (overrides: Record<string, unknown> = {}) => ({
+  view: 'manager',
   policyState: 'inherited',
   policyId: ROOT_POLICY,
   headRevision: ROOT_HEAD,
@@ -80,6 +81,7 @@ const inheritedPolicy = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 const explicitPolicy = (overrides: Record<string, unknown> = {}) => ({
+  view: 'manager',
   policyState: 'explicit',
   policyId: OWN_POLICY,
   headRevision: OWN_HEAD,
@@ -571,7 +573,7 @@ describe('C-2/C-3/C-5: DELETE の preview 内容確認→manager 不在409→回
 });
 
 describe('Q-3/R-4: 60秒内の再表示で旧 bindings を loading 中に出さず、summary の legacy/失敗で policy を取得しない。policy 拒否でも旧値を表示しない', () => {
-  it('shows no earlier bindings while a reopen loads, and reads no policy without model authority', async () => {
+  it('shows no earlier bindings while a reopen loads, and shows no policy without model authority', async () => {
     const { reopen } = renderPanel();
     await waitFor(() => expect(screen.getByTestId('page-access-bindings')).toBeTruthy());
     reopen(false);
@@ -583,16 +585,24 @@ describe('Q-3/R-4: 60秒内の再表示で旧 bindings を loading 中に出さ�
     await waitFor(() => expect(screen.getByTestId('page-access-bindings')).toBeTruthy());
     cleanup();
 
+    // The policy is read alongside the summary, and counts only under model authority.
     for (const answer of [respond(200, LEGACY), respond(500, {})]) {
-      api.policy.mockClear();
       api.summary.mockImplementationOnce(() => answer);
       renderPanel();
       await waitFor(() => expect(api.summary).toHaveBeenCalled());
       await act(async () => undefined);
-      expect(api.policy).not.toHaveBeenCalled();
       expect(screen.queryByTestId('page-access-bindings')).toBeNull();
       cleanup();
     }
+
+    // A policy refused for legacy authority reads as legacy: no bindings and no error.
+    api.policy.mockImplementationOnce(() => respond(409, { error: { code: 'POLICY_MODEL_REQUIRED' } }));
+    renderPanel();
+    await ready();
+    await act(async () => undefined);
+    expect(screen.queryByTestId('page-access-bindings')).toBeNull();
+    expect(screen.queryByText(m['edit.page_access.load_failed']())).toBeNull();
+    cleanup();
 
     // A refused policy read leaves nothing of an earlier cycle on screen.
     const { reopen: again } = renderPanel();
@@ -1082,6 +1092,20 @@ describe('the access sheet is wide enough for a row, and roles are chosen by nam
 describe('a portal lists the Pages below that follow its settings; a normal page lists none', () => {
   const group = (pages: { pageId: string; path: string }[], total: number, hiddenCount = 0) => ({ pages, total, hiddenCount });
 
+  it('starts reading the pages below as soon as the summary says the caller manages the portal, before the policy settles', async () => {
+    api.policy.mockImplementationOnce(() => new Promise(() => undefined));
+    api.affected.mockImplementation(() =>
+      respond(200, { affected: group([{ pageId: id('1'), path: '/hr/2026/07/01' }], 1), ownPolicy: group([], 0), limit: 50, truncated: false }),
+    );
+    renderPanel({ pagePath: '/hr/' });
+    const list = await screen.findByTestId('page-access-affected-pages');
+    expect(screen.queryByTestId('page-access-bindings')).toBeNull();
+    // A date path reads as page lists show it: the date run as the name, the folder before it apart.
+    const link = within(list).getByRole('link');
+    expect(link).toHaveTextContent('2026/07/01');
+    expect(link).toHaveTextContent('/hr/');
+  });
+
   it('says the settings reach the pages below and lists them with counts, the own-policy Pages apart', async () => {
     api.affected.mockImplementation(() =>
       respond(200, {
@@ -1185,18 +1209,19 @@ describe('a portal lists the Pages below that follow its settings; a normal page
 
 describe('a reader who cannot manage sees who has access, read-only', () => {
   const readerSummary = (overrides: Record<string, unknown> = {}) => summary({ canManage: false, effectiveLevel: 'read', ...overrides });
-  /** What the policy read gives a reader: no edit revision, no removal target, and only the bound principals named. */
+  /** What the policy read gives a reader: the reader view, with no edit revision, no removal target, and only the bound principals named. */
+  const asReader = ({ expectedRevision: _revision, inheritedPolicy: _target, ...policy }: Record<string, unknown>) => ({ ...policy, view: 'reader' });
   const readerExplicit = () =>
-    explicitPolicy({
-      bindings: [
-        { principalType: 'user', principalId: id('1'), level: 'manage' },
-        { principalType: 'role', principalId: WRITERS.id, level: 'edit' },
-      ],
-      expectedRevision: null,
-      inheritedPolicy: null,
-      roleNames: { [WRITERS.id]: WRITERS.name },
-      userNames: { [id('1')]: { name: 'Aki', username: 'aki' } },
-    });
+    asReader(
+      explicitPolicy({
+        bindings: [
+          { principalType: 'user', principalId: id('1'), level: 'manage' },
+          { principalType: 'role', principalId: WRITERS.id, level: 'edit' },
+        ],
+        roleNames: { [WRITERS.id]: WRITERS.name },
+        userNames: { [id('1')]: { name: 'Aki', username: 'aki' } },
+      }),
+    );
   const editControls = () =>
     [
       m['edit.page_access.create_own'](),
@@ -1225,6 +1250,7 @@ describe('a reader who cannot manage sees who has access, read-only', () => {
 
   it('lists an inherited policy read-only too', async () => {
     api.summary.mockImplementation(() => respond(200, readerSummary()));
+    api.policy.mockImplementation(() => respond(200, asReader(inheritedPolicy())));
     renderPanel();
     const list = await screen.findByTestId('page-access-bindings');
     expect(within(list).getByText(levelLabel('manage'))).toBeTruthy();

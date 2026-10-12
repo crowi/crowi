@@ -16,11 +16,10 @@ import { authorizePageMutation } from '../page-authorization-write';
 import { runPageEventCommand, toPageHistoryEventSource } from '../page-history/page-event-command';
 import {
   authorizeStructuralPolicy,
-  callerManagesFor,
-  listPolicyReferences,
   isTopPagePath,
-  ROOT_PAGE_FOLLOWS_DEFAULT,
+  listPolicyReferences,
   type ResolvedAnchor,
+  ROOT_PAGE_FOLLOWS_DEFAULT,
   readOwnAnchorPolicy,
   readVerifiedBindings,
   resolveNearestAnchor,
@@ -62,8 +61,8 @@ import {
   resumeExpiredHierarchyHolder,
   snapshotConfirmation,
 } from './pointer-operation';
-import { createSnapshot, type DestructiveReason, type UnvalidatedBinding, validatePageAccessBindings } from './policy-bindings';
-import { readPolicyChangeSides } from './policy-history-sides';
+import { createSnapshot, type PageDestructiveReason, type UnvalidatedBinding, validatePageAccessBindings } from './policy-bindings';
+import { accessPolicyChangedEvent } from './policy-history-sides';
 
 export { readPreparedPolicySnapshotRef as readPreparedPagePolicySnapshot } from './pointer-operation';
 
@@ -84,7 +83,7 @@ export const PAGE_POLICY_DELETE = 'pages.access.policy.delete';
 
 export type InheritedSource = { policyId: string; headRevision: string };
 
-export type PageAccessPolicyConfirmation = { confirmDestructive?: boolean; confirmationDigest?: string; confirmationReason?: DestructiveReason };
+export type PageAccessPolicyConfirmation = { confirmDestructive?: boolean; confirmationDigest?: string; confirmationReason?: PageDestructiveReason };
 
 export type PageAccessPolicyPutAction = { kind: 'put'; bindings: UnvalidatedBinding[] } & PageAccessPolicyConfirmation &
   ({ expectedRevision: null; expectedInheritedSource: InheritedSource } | { expectedRevision: string; expectedInheritedSource?: never });
@@ -588,7 +587,9 @@ async function recordReplacement(handle: OperationHandle, edit: PagePolicyEditIn
     const recorded = await advanceOperationProgress(handle, { historyRecorded: true });
     return recorded === 'recorded' ? 'done' : 'lease-lost';
   }
-  const sides = await readPolicyChangeSides(handle.crowi, {
+  const event = await accessPolicyChangedEvent(handle.crowi, {
+    action: 'replace',
+    operationId: objectIdHex(handle.id),
     before: { policyId: edit.policyId, policyRevision: edit.expectedHeadRevision, own: true },
     after: { policyId: edit.policyId, policyRevision: edit.policyRevision, own: true },
   });
@@ -603,7 +604,7 @@ async function recordReplacement(handle: OperationHandle, edit: PagePolicyEditIn
             decision: 'write',
             expected: { redirectTo: null, effectiveAccessPolicyId: edit.policyId },
             set: {},
-            event: { kind: 'access_policy_changed', payload: { action: 'replace', operationId: objectIdHex(handle.id), ...sides } },
+            event,
           }
         : { decision: 'noop', reason: 'gone' },
   });
@@ -637,7 +638,9 @@ export async function recordRecoveryPolicyHistory(
   const current = await loadRawPageVersionEvidence(handle.crowi, input.anchorPageId).catch(() => null);
   if (!current || !current.effectiveAccessPolicyId?.equals(input.policyId) || current.redirectTo !== null) return latch();
   if ((await renewOperation(handle)) === 'lease-lost') return 'lease-lost';
-  const sides = await readPolicyChangeSides(handle.crowi, {
+  const event = await accessPolicyChangedEvent(handle.crowi, {
+    action: 'replace',
+    operationId: objectIdHex(handle.id),
     before: { policyId: input.policyId, policyRevision: input.expectedHeadRevision, own: true },
     after: { policyId: input.policyId, policyRevision: input.policyRevision, own: true },
   });
@@ -652,7 +655,7 @@ export async function recordRecoveryPolicyHistory(
             decision: 'write',
             expected: { redirectTo: null, effectiveAccessPolicyId: input.policyId },
             set: {},
-            event: { kind: 'access_policy_changed', payload: { action: 'replace', operationId: objectIdHex(handle.id), ...sides } },
+            event,
           }
         : { decision: 'noop', reason: 'gone' },
   });
@@ -711,9 +714,8 @@ async function executePagePolicyEdit(
     ownerOperationId: handle.id,
     expectedHeadRevision: edit.expectedHeadRevision,
     bindings: validation.bindings,
-    scope: { kind: 'page', anchorPageId: edit.pageId },
+    scope: { kind: 'page', anchorPageId: edit.pageId, publisher: { actorId: edit.actorId } },
     confirmation: snapshotConfirmation(edit.confirmation),
-    callerManages: callerManagesFor(crowi, edit.actorId),
   });
   if (snapshot.kind === 'destructive-confirmation-required')
     return fail('destructive-confirmation-required', { digest: snapshot.digest, reason: snapshot.reason });

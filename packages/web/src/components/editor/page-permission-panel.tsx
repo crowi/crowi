@@ -7,20 +7,12 @@ import type {
   PageAccessInheritedPolicy,
   PageAccessInheritedSource,
   PageAccessPolicy,
+  PrincipalNames,
 } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { type ReactNode, useId, useMemo, useState } from 'react';
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import {
   DiscardLink,
   FixedCell,
@@ -32,16 +24,25 @@ import {
   RoleSelect,
 } from '@/components/page-access/binding-row-parts';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
-import { type ResolvedUser, UserPicker, useKnownUsers, userText } from '@/components/user-picker';
+import { type ResolvedUser, UserPicker, useKnownUsers } from '@/components/user-picker';
 import { type BindingRow, withEveryoneFirst } from '@/lib/page-access-bindings';
-import { levelLabel, levelsFor, principalText, principalTypeLabel } from '@/lib/page-access-labels';
+import { levelLabel, levelsFor, principalLabel } from '@/lib/page-access-labels';
 import type { HeldPageAccessOperation, PageAccessOutcome, PageAccessRequest } from '@/lib/page-access-operation-store';
-import { useAuth } from '@/lib/use-auth';
+import { pageDisplayName, pageDisplayParent, pagePathToHref } from '@/lib/page-path';
 import { ADMIN_ROLE_LIST_LIMIT, useAdminRoles } from '@/lib/use-admin-access';
+import { useAuth } from '@/lib/use-auth';
 import { useMyRoles } from '@/lib/use-my-roles';
-import { pageBasename, pagePathToHref } from '@/lib/page-path';
 import { isPortalPagePath, usePageAccessAffectedPages, usePageAccessCycle, usePageAccessOperationRunner } from '@/lib/use-page-access';
 import { memberDirectorySource } from '@/lib/user-picker-sources';
 import { cn } from '@/lib/utils';
@@ -60,6 +61,27 @@ type Removal = { expectedRevision: string; preview: PageAccessInheritedPolicy };
 
 /** A refusal that asked for a destructive confirmation, bound to the exact request, digest and reason it named. */
 type Confirmation = { request: PageAccessRequest; digest: string; reason: PageAccessDestructiveReason };
+
+type ManagerPolicy = Extract<PageAccessPolicy, { view: 'manager' }>;
+
+/** The wording of a confirmation: losing one's own MANAGE is a request to whoever still manages the Page, not an operator's recovery. */
+const confirmationCopy = (confirmation: Confirmation) => {
+  const removal = confirmation.request.method === 'delete';
+  if (confirmation.reason !== 'caller-loses-manage') {
+    return {
+      self: false,
+      title: m['edit.page_access.confirm_title'](),
+      body: m['edit.page_access.confirm_body'](),
+      apply: m['edit.page_access.confirm_apply'](),
+    };
+  }
+  return {
+    self: true,
+    title: m['edit.page_access.confirm_self_title'](),
+    body: removal ? m['edit.page_access.confirm_self_remove_body']() : m['edit.page_access.confirm_self_body'](),
+    apply: removal ? m['edit.page_access.confirm_self_remove_apply']() : m['edit.page_access.confirm_self_apply'](),
+  };
+};
 
 type NoticeKind = 'saved' | 'stale' | 'forbidden' | 'not-found' | 'model-required' | 'root-follows-default' | 'held' | 'blocked';
 type Notice = { kind: NoticeKind } | { kind: 'failed'; code: string };
@@ -147,14 +169,16 @@ interface PagePermissionPanelProps {
 export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPanelProps) {
   const { user } = useAuth();
   const actorId = user?.id ?? null;
-  const { cycle, reload } = usePageAccessCycle(pageId, open);
+  const { cycle, summary, reload } = usePageAccessCycle(pageId, open);
   const runner = usePageAccessOperationRunner({ actorId, pageId, pagePath });
 
   const [draft, setDraft] = useState<Draft | null>(null);
   const [removal, setRemoval] = useState<Removal | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  // Outlives `confirmation` so the dialog keeps its wording while it animates closed.
-  const [shownCopy, setShownCopy] = useState<{ reason: PageAccessDestructiveReason; removal: boolean } | null>(null);
+  // The last confirmation asked for, latched so the dialog keeps its wording while it animates closed.
+  const [lastConfirmation, setLastConfirmation] = useState<Confirmation | null>(null);
+  if (confirmation && confirmation !== lastConfirmation) setLastConfirmation(confirmation);
+  const copy = lastConfirmation ? confirmationCopy(lastConfirmation) : null;
   const [notice, setNotice] = useState<Notice | null>(null);
   const [bindingErrors, setBindingErrors] = useState<{ index: number; code: string }[]>([]);
   const [sending, setSending] = useState(false);
@@ -169,8 +193,11 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
   const ready = cycle.status === 'ready' ? cycle : null;
   const modelSummary = ready?.summary.authorityMode === 'model' ? ready.summary : null;
   const policy = modelSummary ? (ready?.policy ?? null) : null;
-  const manageable = modelSummary?.canManage === true && policy !== null;
+  const manageable = policy?.view === 'manager';
   const portal = isPortalPagePath(pagePath);
+  // Read as soon as the summary says the caller manages a portal, alongside the policy; a cycle that turns out not
+  // to manage it drops the list, and every new cycle reads the region afresh.
+  const showAffected = portal && summary?.authorityMode === 'model' && summary.canManage && cycle.status !== 'error' && !(ready && !manageable);
 
   // Adjusted during render: closing (Esc, outside click, the drawer, a forced close) drops what was not sent, and a
   // cycle that can no longer manage drops every edit and confirmation it held. Sent requests stay in the store.
@@ -221,7 +248,6 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
         const reason = outcome.details?.reason as PageAccessDestructiveReason | undefined;
         if (digest && reason) {
           setConfirmation({ request: unconfirmed(request), digest, reason });
-          setShownCopy({ reason, removal: request.method === 'delete' });
           return;
         }
         // A replayed refusal names no digest: read again, then ask anew under a new key.
@@ -332,51 +358,44 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
           <h3 id={settingsHeadingId} className="text-sm font-semibold">
             {m['edit.page_access.settings_heading']()}
           </h3>
-          <PolicyEditor
-            policy={policy}
-            canManage={manageable}
-            ownPolicyAllowed={modelSummary.ownPolicyAllowed}
-            portal={portal}
-            draft={draft}
-            removal={removal}
-            bindingErrors={bindingErrors}
-            locked={sending || runner.isHolding || notice?.kind === 'stale'}
-            onDraft={(next) => {
-              setDraft(next);
-              setConfirmation(null);
-            }}
-            onRemoval={(next) => {
-              setRemoval(next);
-              setConfirmation(null);
-            }}
-            onSave={() => draft && void send(requestOf(draft))}
-            onRemove={() => removal && void send(removalRequestOf(removal))}
-          />
+          {policy.view === 'reader' ? (
+            // A reader who cannot manage the Page sees the bindings only; their copy of the policy carries nothing an edit needs.
+            <BindingList rows={withEveryoneAtNone(policy.bindings, policy.everyoneRoleId)} names={policy} />
+          ) : (
+            <PolicyEditor
+              policy={policy}
+              ownPolicyAllowed={modelSummary.ownPolicyAllowed}
+              portal={portal}
+              draft={draft}
+              removal={removal}
+              bindingErrors={bindingErrors}
+              locked={sending || runner.isHolding || notice?.kind === 'stale'}
+              onDraft={(next) => {
+                setDraft(next);
+                setConfirmation(null);
+              }}
+              onRemoval={(next) => {
+                setRemoval(next);
+                setConfirmation(null);
+              }}
+              onSave={() => draft && void send(requestOf(draft))}
+              onRemove={() => removal && void send(removalRequestOf(removal))}
+            />
+          )}
         </section>
       )}
 
       {/* Below the editor and apart from it, so a long list never pushes the settings out of view. */}
-      {manageable && portal && <AffectedPages pageId={pageId} />}
+      {showAffected && <AffectedPages pageId={pageId} />}
 
       <AlertDialog open={confirmation !== null} onOpenChange={(next) => !next && setConfirmation(null)}>
         <AlertDialogContent>
-          {shownCopy?.reason === 'caller-loses-manage' ? (
-            // Someone else still manages the Page, so getting it back is a request to them, not an operator's recovery.
-            <AlertDialogHeader>
-              <AlertDialogTitle>{m['edit.page_access.confirm_self_title']()}</AlertDialogTitle>
-              <AlertDialogDescription>
-                {shownCopy.removal ? m['edit.page_access.confirm_self_remove_body']() : m['edit.page_access.confirm_self_body']()}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-          ) : (
-            <>
-              <AlertDialogHeader>
-                <AlertDialogTitle>{m['edit.page_access.confirm_title']()}</AlertDialogTitle>
-                <AlertDialogDescription>{m['edit.page_access.confirm_body']()}</AlertDialogDescription>
-              </AlertDialogHeader>
-              <RecoveryGuidance admin={user?.admin === true} />
-            </>
-          )}
+          <AlertDialogHeader>
+            <AlertDialogTitle>{copy?.title}</AlertDialogTitle>
+            <AlertDialogDescription>{copy?.body}</AlertDialogDescription>
+          </AlertDialogHeader>
+          {/* Someone else still manages the Page when only the caller loses MANAGE, so no operator recovery is offered then. */}
+          {copy && !copy.self && <RecoveryGuidance admin={user?.admin === true} />}
           <AlertDialogFooter>
             <AlertDialogCancel>{m['common.cancel']()}</AlertDialogCancel>
             <Button
@@ -390,11 +409,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
                 void send(request);
               }}
             >
-              {shownCopy?.reason !== 'caller-loses-manage'
-                ? m['edit.page_access.confirm_apply']()
-                : shownCopy.removal
-                  ? m['edit.page_access.confirm_self_remove_apply']()
-                  : m['edit.page_access.confirm_self_apply']()}
+              {copy?.apply}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -405,10 +420,10 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
 
 /**
  * A portal's reach: the Pages below it that follow its policy, and apart from them the deeper Pages that keep their
- * own. Mounted only while a cycle holds the policy, so every open and every reload reads the region anew.
+ * own. Mounted only while a cycle says its caller manages the portal, so every open and every reload reads the region anew.
  */
 function AffectedPages({ pageId }: { pageId: string }) {
-  const query = usePageAccessAffectedPages(pageId, { enabled: true });
+  const query = usePageAccessAffectedPages(pageId);
   return (
     <section className="space-y-5 border-t pt-6 text-sm" data-testid="page-access-affected">
       {query.isPending ? (
@@ -456,8 +471,8 @@ function AffectedGroup({ title, note, group, testId }: { title: string; note?: s
           {group.pages.map((page) => (
             <li key={page.pageId} className="min-w-0">
               <Link href={pagePathToHref(page.path)} title={page.path} className="hover:bg-muted/50 flex min-w-0 items-baseline gap-2 px-3 py-1.5">
-                <span className="max-w-[60%] shrink-0 truncate font-medium">{pageBasename(page.path) || page.path}</span>
-                <span className="text-muted-foreground min-w-0 truncate text-xs">{page.path}</span>
+                <span className="max-w-[60%] shrink-0 truncate font-medium">{pageDisplayName(page.path) || page.path}</span>
+                <span className="text-muted-foreground min-w-0 truncate text-xs">{pageDisplayParent(page.path)}</span>
               </Link>
             </li>
           ))}
@@ -516,9 +531,7 @@ function NoticeLine({ notice, onReview }: { notice: Notice; onReview: () => void
 }
 
 interface PolicyEditorProps {
-  policy: PageAccessPolicy;
-  /** A reader who cannot manage the Page sees the bindings only; their copy of the policy carries nothing an edit needs. */
-  canManage: boolean;
+  policy: ManagerPolicy;
   /** From the summary: whether this Page may hold a policy of its own. */
   ownPolicyAllowed: boolean;
   /** A portal's own policy also reaches the pages below it that have none. */
@@ -533,20 +546,7 @@ interface PolicyEditorProps {
   onRemove: () => void;
 }
 
-function PolicyEditor({
-  policy,
-  canManage,
-  ownPolicyAllowed,
-  portal,
-  draft,
-  removal,
-  bindingErrors,
-  locked,
-  onDraft,
-  onRemoval,
-  onSave,
-  onRemove,
-}: PolicyEditorProps) {
+function PolicyEditor({ policy, ownPolicyAllowed, portal, draft, removal, bindingErrors, locked, onDraft, onRemoval, onSave, onRemove }: PolicyEditorProps) {
   const everyoneRoleId = policy.everyoneRoleId;
   // The policy read names every user it binds; users picked since are found through the member directory every signed-in user reads.
   const knownUsers = useKnownUsers(policy.userNames);
@@ -554,21 +554,12 @@ function PolicyEditor({
   const linkHelpId = useId();
   const startingRows = useMemo(() => withEveryoneAtNone(policy.bindings, everyoneRoleId), [policy.bindings, everyoneRoleId]);
 
-  if (!canManage) {
-    return <BindingList rows={startingRows} everyoneRoleId={everyoneRoleId} roleNames={policy.roleNames} resolveUser={knownUsers.resolve} />;
-  }
-
   if (removal) {
     return (
       <section className="space-y-3" aria-label={m['edit.page_access.revert_preview_title']()} data-testid="page-access-removal-preview">
         <p className="text-sm font-medium">{m['edit.page_access.revert_preview_title']()}</p>
         <p className="text-sm">{inheritedFromText(removal.preview.inheritedFrom)}</p>
-        <BindingList
-          rows={withEveryoneAtNone(removal.preview.bindings, everyoneRoleId)}
-          everyoneRoleId={everyoneRoleId}
-          roleNames={policy.roleNames}
-          resolveUser={knownUsers.resolve}
-        />
+        <BindingList rows={withEveryoneAtNone(removal.preview.bindings, everyoneRoleId)} names={policy} resolveUser={knownUsers.resolve} />
         <div className="flex gap-2">
           <Button type="button" size="sm" variant="destructive" disabled={locked} onClick={onRemove}>
             {m['edit.page_access.revert_confirm']()}
@@ -584,7 +575,7 @@ function PolicyEditor({
   if (!draft) {
     return (
       <section className="space-y-3">
-        <BindingList rows={startingRows} everyoneRoleId={everyoneRoleId} roleNames={policy.roleNames} resolveUser={knownUsers.resolve} />
+        <BindingList rows={startingRows} names={policy} resolveUser={knownUsers.resolve} />
         <div className="flex flex-wrap gap-2">
           {policy.policyState === 'inherited' ? (
             ownPolicyAllowed && (
@@ -788,26 +779,12 @@ function PolicyEditor({
   );
 }
 
-function BindingList({
-  rows,
-  everyoneRoleId,
-  roleNames,
-  resolveUser,
-}: {
-  rows: readonly Row[];
-  everyoneRoleId: string;
-  roleNames: Readonly<Record<string, string>>;
-  resolveUser: (id: string) => ResolvedUser;
-}) {
+function BindingList({ rows, names, resolveUser }: { rows: readonly Row[]; names: PrincipalNames; resolveUser?: (id: string) => ResolvedUser }) {
   return (
     <ul className="divide-y rounded-md border text-sm" data-testid="page-access-bindings">
       {rows.map((binding) => (
         <li key={`${binding.principalType}:${binding.principalId}`} className="flex justify-between gap-2 px-3 py-1.5">
-          <span className="truncate">
-            {binding.principalType === 'user'
-              ? `${principalTypeLabel('user')} ${userText(resolveUser(binding.principalId), binding.principalId)}`
-              : principalText(binding, everyoneRoleId, roleNames)}
-          </span>
+          <span className="truncate">{principalLabel(binding, names, resolveUser)}</span>
           <span>{levelLabel(binding.level)}</span>
         </li>
       ))}

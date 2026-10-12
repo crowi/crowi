@@ -7,8 +7,7 @@ import type Crowi from 'src/crowi';
 import { isDraftStatusHiddenFrom, isTransitionalPageStatus } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
 import { readViewer } from 'src/service/page-authorization-read';
-import { resolveAccessPolicyChanges } from 'src/service/page-history/access-policy-change';
-import { type PageHistoryCursor, PageHistoryCorruptionError, PageHistoryCursorError, decodeCursor, readPageHistory } from 'src/service/page-history/read';
+import { decodeCursor, PageHistoryCorruptionError, type PageHistoryCursor, PageHistoryCursorError, readPageHistory } from 'src/service/page-history/read';
 
 import type { CrowiHonoBindings } from '../app';
 import { applyScope } from '../middleware/require-scope';
@@ -80,8 +79,7 @@ export const registerPageHistoryRoutes = <E extends OpenAPIHono<CrowiHonoBinding
     }
 
     try {
-      const result = await readPageHistory(crowi, { pageId: objectId, limit, cursor: decoded });
-      return c.json(await resolveAccessPolicyChanges(crowi, result, user._id as Types.ObjectId), 200);
+      return c.json(await readPageHistory(crowi, { pageId: objectId, viewerId: user._id as Types.ObjectId, limit, cursor: decoded }), 200);
     } catch (err) {
       if (err instanceof PageHistoryCursorError) {
         return c.json({ error: { code: 'INVALID_REQUEST', message: err.message } }, 400);

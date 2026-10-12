@@ -41,12 +41,20 @@ export async function readAffectedPages(crowi: Crowi, page: { _id: Types.ObjectI
       .exec()) as unknown as Row[];
   };
 
+  const anchors = await nestedAnchors(crowi, page.path, page._id);
   const affected: Row[] = [];
   let affectedTotal = 0;
   let after: Types.ObjectId | null = null;
   let batches = 0;
   do {
-    const scan = await scanRegion(crowi, { rootPath: page.path, rootPageId: page._id, excludeNestedAnchors: true, after, limit: SCAN_BATCH });
+    const scan = await scanRegion(crowi, {
+      rootPath: page.path,
+      rootPageId: page._id,
+      excludeNestedAnchors: true,
+      nestedAnchors: anchors,
+      after,
+      limit: SCAN_BATCH,
+    });
     const ids = scan.members.filter((member) => member.kind === 'page' && !member._id.equals(page._id)).map((member) => member._id);
     affectedTotal += ids.length;
     affected.push(...(await readable(ids)));
@@ -55,7 +63,6 @@ export async function readAffectedPages(crowi: Crowi, page: { _id: Types.ObjectI
   } while (after !== null && batches < MAX_SCAN_BATCHES);
 
   // Only the outermost: an anchor inside another nested anchor's subtree is already out of this Page's reach.
-  const anchors = await nestedAnchors(crowi, page.path, page._id);
   const outermost = anchors.filter(
     (anchor) => !anchors.some((other) => segmentBase(other.path) !== segmentBase(anchor.path) && isWithinSegment(anchor.path, other.path)),
   );

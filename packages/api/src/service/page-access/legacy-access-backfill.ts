@@ -12,7 +12,7 @@ import {
   swapHead,
 } from 'src/models/page-access-policy';
 import { acquirePageWriteSite } from 'src/models/page-write-site';
-import { compareAndSetClaims, countClaimReservationsPrimary, reconcileActorRelations, readUserAuthorizationState } from 'src/models/user-authorization-state';
+import { compareAndSetClaims, countClaimReservationsPrimary, readUserAuthorizationState, reconcileActorRelations } from 'src/models/user-authorization-state';
 import { ensureAccessPolicyBootstrap } from './access-policy-bootstrap';
 import { anchorCandidatePaths, resolveNearestAnchor } from './anchor-resolver';
 import {
@@ -37,8 +37,8 @@ import {
 import {
   computeActionableManagers,
   createSnapshot,
-  type LegacyAccessTarget,
   isLegacyPublicGrant,
+  type LegacyAccessTarget,
   type SnapshotConfirmation,
   validateLegacyPageAccessBindings,
 } from './policy-bindings';
@@ -142,7 +142,7 @@ async function publishOwnPolicy(
       ownerOperationId: null,
       expectedHeadRevision: own ? own.headRevision : null,
       bindings: validation.bindings,
-      scope,
+      scope: { ...scope, publisher: 'system' },
       confirmation,
     });
     if (snapshot.kind === 'destructive-confirmation-required') return { kind: 'confirmation-required' };

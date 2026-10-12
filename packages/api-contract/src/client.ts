@@ -75,7 +75,8 @@
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { hc } from 'hono/client';
 import type { z } from 'zod';
-
+import { accessTokenRoutes } from './contracts/access-token';
+import { activationRoutes } from './contracts/activation';
 import { adminAccessRoutes } from './contracts/admin/access';
 import { adminAppRoutes } from './contracts/admin/app';
 import { adminArtifactRoutes } from './contracts/admin/artifact';
@@ -88,41 +89,81 @@ import { adminSearchRoutes } from './contracts/admin/search';
 import { adminSecurityRoutes } from './contracts/admin/security';
 import { adminStorageRoutes } from './contracts/admin/storage';
 import { adminUsersRoutes } from './contracts/admin/users';
+import { adminCryptoRoutes } from './contracts/admin-crypto';
 import { appRoutes } from './contracts/app';
+import { artifactRoutes } from './contracts/artifact';
 import { attachmentRoutes } from './contracts/attachment';
 import { autocompleteRoutes } from './contracts/autocomplete';
 import { backlinkRoutes } from './contracts/backlink';
 import { bookmarkRoutes } from './contracts/bookmark';
 import { commentRoutes } from './contracts/comment';
 import { draftRoutes } from './contracts/draft';
-import { installerRoutes } from './contracts/installer';
-import { meRoutes } from './contracts/me';
-import { accessTokenRoutes } from './contracts/access-token';
-import { oauthRoutes } from './contracts/oauth';
-import { oauthSessionRoutes } from './contracts/oauth-session';
-import { notificationRoutes } from './contracts/notification';
-import { artifactRoutes } from './contracts/artifact';
-import { pageAccessRoutes } from './contracts/page-access';
-import { pageCollabRoutes } from './contracts/page-collab';
-import { pageRoutes } from './contracts/page';
-import { pagePreviewRoutes } from './contracts/page-preview';
-import { presenceRoutes } from './contracts/presence';
-import { getPageHistoryRoute } from './contracts/page-history';
-import { revisionRoutes } from './contracts/revision';
-import { adminCryptoRoutes } from './contracts/admin-crypto';
-import { searchRoutes } from './contracts/search';
-import { tokenAuthRoutes } from './contracts/token-auth';
+import { emailChangeRoutes } from './contracts/email-change';
 import { federatedAuthRoutes } from './contracts/federated-auth';
 import { federatedRegistrationRoutes } from './contracts/federated-registration';
+import { installerRoutes } from './contracts/installer';
 import { inviteAcceptRoutes } from './contracts/invite-accept';
+import { meRoutes } from './contracts/me';
+import { notificationRoutes } from './contracts/notification';
+import { oauthRoutes } from './contracts/oauth';
+import { oauthSessionRoutes } from './contracts/oauth-session';
+import { pageRoutes } from './contracts/page';
+import { pageAccessRoutes } from './contracts/page-access';
+import { pageCollabRoutes } from './contracts/page-collab';
+import { getPageHistoryRoute } from './contracts/page-history';
+import { pagePreviewRoutes } from './contracts/page-preview';
 import { passwordResetRoutes } from './contracts/password-reset';
-import { activationRoutes } from './contracts/activation';
-import { emailChangeRoutes } from './contracts/email-change';
+import { presenceRoutes } from './contracts/presence';
+import { revisionRoutes } from './contracts/revision';
+import { searchRoutes } from './contracts/search';
+import { tokenAuthRoutes } from './contracts/token-auth';
 import { userRoutes } from './contracts/user';
+import type { AccessTokenSchema, CreateAccessTokenResponseSchema, ListAccessTokensResponseSchema } from './schemas/access-token';
+import type { GetAppSettingsResponseSchema, UpdateAppSettingsResponseSchema } from './schemas/admin/app';
+import type { GetArtifactSettingsResponseSchema } from './schemas/admin/artifact';
+import type { GetAuthSettingsResponseSchema, UpdateAuthSettingsResponseSchema } from './schemas/admin/auth';
+import type { GetMailSettingsResponseSchema, SendTestMailResponseSchema, UpdateMailSettingsResponseSchema } from './schemas/admin/mail';
+import type {
+  ClearRenderCacheResponseSchema,
+  ConfigReadinessResponseSchema,
+  ListPluginsResponseSchema,
+  PluginConfigResponseSchema,
+  UpdatePluginConfigResponseSchema,
+} from './schemas/admin/plugins';
+import type { GetSearchStatusResponseSchema } from './schemas/admin/search';
+import type { GetSecuritySettingsResponseSchema, UpdateSecuritySettingsResponseSchema } from './schemas/admin/security';
+import type { GetStorageStatusResponseSchema } from './schemas/admin/storage';
+import type {
+  AdminUserMutationResponseSchema,
+  DeleteAdminUserResponseSchema,
+  InviteUsersResponseSchema,
+  ListAdminUsersResponseSchema,
+  PendingUsersCountResponseSchema,
+  ResetPasswordResponseSchema,
+  SearchAdminUsersByEmailResponseSchema,
+  UnlinkUserIdentityResponseSchema,
+} from './schemas/admin/users';
+import type { CryptoStatusResponseSchema, ReencryptResponseSchema } from './schemas/admin-crypto';
 import type { AppInfoResponseSchema } from './schemas/app';
+import type { MintArtifactUrlResponseSchema } from './schemas/artifact';
+import type {
+  AddAttachmentResponseSchema,
+  AttachmentMetaSchema,
+  AttachmentUsageResponseSchema,
+  ListAttachmentsResponseSchema,
+  RemoveAttachmentResponseSchema,
+  UploadAttachmentResponseSchema,
+  UploadPolicyResponseSchema,
+} from './schemas/attachment';
+import type { TokenAuthResponseSchema } from './schemas/auth';
+import type { AutocompleteResponseSchema } from './schemas/autocomplete';
 import type { GetBacklinksResponseSchema } from './schemas/backlink';
 import type { BookmarkResponseSchema, GetBookmarkResponseSchema, ListMyBookmarksResponseSchema, RemoveBookmarkResponseSchema } from './schemas/bookmark';
+import type { WsTokenResponseSchema } from './schemas/collab';
 import type { AddCommentResponseSchema, DeleteCommentResponseSchema, ListCommentsResponseSchema } from './schemas/comment';
+import type { CreateDraftResponseSchema, ListDraftsResponseSchema } from './schemas/draft';
+import type { ProviderListResponseSchema } from './schemas/federated-auth';
+import type { FederatedRegistrationSnapshotSchema } from './schemas/federated-registration';
 import type { CreateAdminResponseSchema, InstallerStatusResponseSchema } from './schemas/installer';
 import type {
   PasswordUpdateSuccessSchema,
@@ -131,8 +172,13 @@ import type {
   SuccessResponseSchema,
   UserProfileResponseSchema,
 } from './schemas/me';
-import type { AccessTokenSchema, CreateAccessTokenResponseSchema, ListAccessTokensResponseSchema } from './schemas/access-token';
-import type { ListOAuthSessionsResponseSchema, OAuthSessionSchema } from './schemas/oauth-session';
+import type {
+  ListNotificationsResponseSchema,
+  MarkAllAsReadResponseSchema,
+  NotificationStatusResponseSchema,
+  NotificationsTokenResponseSchema,
+  OpenNotificationResponseSchema,
+} from './schemas/notification';
 import type {
   AuthorizeResponseSchema,
   ClientInfoResponseSchema,
@@ -143,15 +189,7 @@ import type {
   RevokeResponseSchema,
   TokenResponseSchema,
 } from './schemas/oauth-endpoints';
-import type {
-  ListNotificationsResponseSchema,
-  MarkAllAsReadResponseSchema,
-  NotificationStatusResponseSchema,
-  NotificationsTokenResponseSchema,
-  OpenNotificationResponseSchema,
-} from './schemas/notification';
-import type { WsTokenResponseSchema } from './schemas/collab';
-import type { MintArtifactUrlResponseSchema } from './schemas/artifact';
+import type { ListOAuthSessionsResponseSchema, OAuthSessionSchema } from './schemas/oauth-session';
 import type {
   GetPageResponseSchema,
   ListPageChildrenResponseSchema,
@@ -166,46 +204,7 @@ import type { PreviewPageResponseSchema } from './schemas/page-preview';
 import type { LikersResponseSchema, PresenceTokenResponseSchema } from './schemas/presence';
 import type { GetRevisionResponseSchema, GetRevisionsResponseSchema, ListRevisionsResponseSchema } from './schemas/revision';
 import type { SearchPagesResponseSchema } from './schemas/search';
-import type { CryptoStatusResponseSchema, ReencryptResponseSchema } from './schemas/admin-crypto';
-import type { TokenAuthResponseSchema } from './schemas/auth';
-import type { ProviderListResponseSchema } from './schemas/federated-auth';
-import type { FederatedRegistrationSnapshotSchema } from './schemas/federated-registration';
 import type { ListUsersResponseSchema, UserBookmarksResponseSchema, UserPageResponseSchema, UserPagesResponseSchema } from './schemas/user';
-import type { CreateDraftResponseSchema, ListDraftsResponseSchema } from './schemas/draft';
-import type { AutocompleteResponseSchema } from './schemas/autocomplete';
-import type {
-  AddAttachmentResponseSchema,
-  AttachmentMetaSchema,
-  AttachmentUsageResponseSchema,
-  ListAttachmentsResponseSchema,
-  RemoveAttachmentResponseSchema,
-  UploadAttachmentResponseSchema,
-  UploadPolicyResponseSchema,
-} from './schemas/attachment';
-import type { GetAppSettingsResponseSchema, UpdateAppSettingsResponseSchema } from './schemas/admin/app';
-import type { GetAuthSettingsResponseSchema, UpdateAuthSettingsResponseSchema } from './schemas/admin/auth';
-import type { GetMailSettingsResponseSchema, SendTestMailResponseSchema, UpdateMailSettingsResponseSchema } from './schemas/admin/mail';
-import type {
-  ClearRenderCacheResponseSchema,
-  ConfigReadinessResponseSchema,
-  ListPluginsResponseSchema,
-  PluginConfigResponseSchema,
-  UpdatePluginConfigResponseSchema,
-} from './schemas/admin/plugins';
-import type { GetArtifactSettingsResponseSchema } from './schemas/admin/artifact';
-import type { GetSearchStatusResponseSchema } from './schemas/admin/search';
-import type { GetSecuritySettingsResponseSchema, UpdateSecuritySettingsResponseSchema } from './schemas/admin/security';
-import type { GetStorageStatusResponseSchema } from './schemas/admin/storage';
-import type {
-  AdminUserMutationResponseSchema,
-  DeleteAdminUserResponseSchema,
-  InviteUsersResponseSchema,
-  ListAdminUsersResponseSchema,
-  PendingUsersCountResponseSchema,
-  ResetPasswordResponseSchema,
-  SearchAdminUsersByEmailResponseSchema,
-  UnlinkUserIdentityResponseSchema,
-} from './schemas/admin/users';
 
 type AppInfoResponse = z.infer<typeof AppInfoResponseSchema>;
 type InstallerStatusResponse = z.infer<typeof InstallerStatusResponseSchema>;
@@ -1003,14 +1002,13 @@ const pageAccessContractApp = new OpenAPIHono()
   .openapi(pageAccessRoutes.getPageAccessPolicyRoute, (c) =>
     c.json(
       {
+        view: 'reader' as const,
         policyState: 'inherited' as const,
         policyId: '',
         headRevision: '',
         authorizationEpoch: 0,
         bindings: [],
         everyoneRoleId: '',
-        expectedRevision: null,
-        inheritedPolicy: null,
         roleNames: {},
         userNames: {},
       },

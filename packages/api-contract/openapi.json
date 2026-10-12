@@ -11005,77 +11005,23 @@
         ]
       },
       "PageAccessPolicy": {
-        "type": "object",
-        "properties": {
-          "policyState": {
-            "type": "string",
-            "enum": [
-              "explicit",
-              "inherited"
-            ]
-          },
-          "policyId": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{24}$"
-          },
-          "headRevision": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{24}$"
-          },
-          "authorizationEpoch": {
-            "type": "integer"
-          },
-          "bindings": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "principalType": {
-                  "type": "string",
-                  "enum": [
-                    "role",
-                    "user",
-                    "linkClaimant"
-                  ]
-                },
-                "principalId": {
-                  "type": "string"
-                },
-                "level": {
-                  "type": "string",
-                  "enum": [
-                    "none",
-                    "read",
-                    "comment",
-                    "edit",
-                    "manage"
-                  ]
-                }
-              },
-              "required": [
-                "principalType",
-                "principalId",
-                "level"
-              ]
-            }
-          },
-          "everyoneRoleId": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{24}$"
-          },
-          "expectedRevision": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "pattern": "^[0-9a-f]{24}$"
-          },
-          "inheritedPolicy": {
-            "type": [
-              "object",
-              "null"
-            ],
+        "oneOf": [
+          {
+            "type": "object",
             "properties": {
+              "view": {
+                "type": "string",
+                "enum": [
+                  "reader"
+                ]
+              },
+              "policyState": {
+                "type": "string",
+                "enum": [
+                  "explicit",
+                  "inherited"
+                ]
+              },
               "policyId": {
                 "type": "string",
                 "pattern": "^[0-9a-f]{24}$"
@@ -11086,28 +11032,6 @@
               },
               "authorizationEpoch": {
                 "type": "integer"
-              },
-              "inheritedFrom": {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "root",
-                      "page"
-                    ]
-                  },
-                  "path": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  }
-                },
-                "required": [
-                  "kind",
-                  "path"
-                ]
               },
               "bindings": {
                 "type": "array",
@@ -11142,52 +11066,241 @@
                     "level"
                   ]
                 }
-              }
-            },
-            "required": [
-              "policyId",
-              "headRevision",
-              "authorizationEpoch",
-              "inheritedFrom",
-              "bindings"
-            ]
-          },
-          "roleNames": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
-          },
-          "userNames": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "username": {
+              },
+              "everyoneRoleId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$"
+              },
+              "roleNames": {
+                "type": "object",
+                "additionalProperties": {
                   "type": "string"
                 }
               },
-              "required": [
-                "name",
-                "username"
-              ]
-            }
+              "userNames": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "username"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "view",
+              "policyState",
+              "policyId",
+              "headRevision",
+              "authorizationEpoch",
+              "bindings",
+              "everyoneRoleId",
+              "roleNames",
+              "userNames"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "view": {
+                "type": "string",
+                "enum": [
+                  "manager"
+                ]
+              },
+              "policyState": {
+                "type": "string",
+                "enum": [
+                  "explicit",
+                  "inherited"
+                ]
+              },
+              "policyId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$"
+              },
+              "headRevision": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$"
+              },
+              "authorizationEpoch": {
+                "type": "integer"
+              },
+              "bindings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "principalType": {
+                      "type": "string",
+                      "enum": [
+                        "role",
+                        "user",
+                        "linkClaimant"
+                      ]
+                    },
+                    "principalId": {
+                      "type": "string"
+                    },
+                    "level": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "read",
+                        "comment",
+                        "edit",
+                        "manage"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "principalType",
+                    "principalId",
+                    "level"
+                  ]
+                }
+              },
+              "everyoneRoleId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$"
+              },
+              "roleNames": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "userNames": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "username"
+                  ]
+                }
+              },
+              "expectedRevision": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[0-9a-f]{24}$"
+              },
+              "inheritedPolicy": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "policyId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{24}$"
+                  },
+                  "headRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{24}$"
+                  },
+                  "authorizationEpoch": {
+                    "type": "integer"
+                  },
+                  "inheritedFrom": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "root",
+                          "page"
+                        ]
+                      },
+                      "path": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "path"
+                    ]
+                  },
+                  "bindings": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "principalType": {
+                          "type": "string",
+                          "enum": [
+                            "role",
+                            "user",
+                            "linkClaimant"
+                          ]
+                        },
+                        "principalId": {
+                          "type": "string"
+                        },
+                        "level": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "read",
+                            "comment",
+                            "edit",
+                            "manage"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "principalType",
+                        "principalId",
+                        "level"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "policyId",
+                  "headRevision",
+                  "authorizationEpoch",
+                  "inheritedFrom",
+                  "bindings"
+                ]
+              }
+            },
+            "required": [
+              "view",
+              "policyState",
+              "policyId",
+              "headRevision",
+              "authorizationEpoch",
+              "bindings",
+              "everyoneRoleId",
+              "roleNames",
+              "userNames",
+              "expectedRevision",
+              "inheritedPolicy"
+            ]
           }
-        },
-        "required": [
-          "policyState",
-          "policyId",
-          "headRevision",
-          "authorizationEpoch",
-          "bindings",
-          "everyoneRoleId",
-          "expectedRevision",
-          "inheritedPolicy",
-          "roleNames",
-          "userNames"
         ]
       },
       "ReplacePageAccessPolicyRequest": {
@@ -11577,7 +11690,42 @@
             "$ref": "#/components/schemas/PageHistoryTracking"
           },
           "principalNames": {
-            "$ref": "#/components/schemas/PageHistoryPrincipalNames"
+            "type": "object",
+            "properties": {
+              "everyoneRoleId": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$"
+              },
+              "roleNames": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "userNames": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "username"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "everyoneRoleId",
+              "roleNames",
+              "userNames"
+            ]
           }
         },
         "required": [
@@ -11994,46 +12142,6 @@
               "state"
             ]
           }
-        ]
-      },
-      "PageHistoryPrincipalNames": {
-        "type": "object",
-        "properties": {
-          "everyoneRoleId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "roleNames": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            }
-          },
-          "userNames": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "username": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "name",
-                "username"
-              ]
-            }
-          }
-        },
-        "required": [
-          "everyoneRoleId",
-          "roleNames",
-          "userNames"
         ]
       },
       "PageCreationReceipt": {
@@ -43493,77 +43601,23 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "policyState": {
-                      "type": "string",
-                      "enum": [
-                        "explicit",
-                        "inherited"
-                      ]
-                    },
-                    "policyId": {
-                      "type": "string",
-                      "pattern": "^[0-9a-f]{24}$"
-                    },
-                    "headRevision": {
-                      "type": "string",
-                      "pattern": "^[0-9a-f]{24}$"
-                    },
-                    "authorizationEpoch": {
-                      "type": "integer"
-                    },
-                    "bindings": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "principalType": {
-                            "type": "string",
-                            "enum": [
-                              "role",
-                              "user",
-                              "linkClaimant"
-                            ]
-                          },
-                          "principalId": {
-                            "type": "string"
-                          },
-                          "level": {
-                            "type": "string",
-                            "enum": [
-                              "none",
-                              "read",
-                              "comment",
-                              "edit",
-                              "manage"
-                            ]
-                          }
-                        },
-                        "required": [
-                          "principalType",
-                          "principalId",
-                          "level"
-                        ]
-                      }
-                    },
-                    "everyoneRoleId": {
-                      "type": "string",
-                      "pattern": "^[0-9a-f]{24}$"
-                    },
-                    "expectedRevision": {
-                      "type": [
-                        "string",
-                        "null"
-                      ],
-                      "pattern": "^[0-9a-f]{24}$"
-                    },
-                    "inheritedPolicy": {
-                      "type": [
-                        "object",
-                        "null"
-                      ],
+                  "oneOf": [
+                    {
+                      "type": "object",
                       "properties": {
+                        "view": {
+                          "type": "string",
+                          "enum": [
+                            "reader"
+                          ]
+                        },
+                        "policyState": {
+                          "type": "string",
+                          "enum": [
+                            "explicit",
+                            "inherited"
+                          ]
+                        },
                         "policyId": {
                           "type": "string",
                           "pattern": "^[0-9a-f]{24}$"
@@ -43574,28 +43628,6 @@
                         },
                         "authorizationEpoch": {
                           "type": "integer"
-                        },
-                        "inheritedFrom": {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "type": "string",
-                              "enum": [
-                                "root",
-                                "page"
-                              ]
-                            },
-                            "path": {
-                              "type": [
-                                "string",
-                                "null"
-                              ]
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "path"
-                          ]
                         },
                         "bindings": {
                           "type": "array",
@@ -43630,52 +43662,241 @@
                               "level"
                             ]
                           }
-                        }
-                      },
-                      "required": [
-                        "policyId",
-                        "headRevision",
-                        "authorizationEpoch",
-                        "inheritedFrom",
-                        "bindings"
-                      ]
-                    },
-                    "roleNames": {
-                      "type": "object",
-                      "additionalProperties": {
-                        "type": "string"
-                      }
-                    },
-                    "userNames": {
-                      "type": "object",
-                      "additionalProperties": {
-                        "type": "object",
-                        "properties": {
-                          "name": {
-                            "type": "string"
-                          },
-                          "username": {
+                        },
+                        "everyoneRoleId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "roleNames": {
+                          "type": "object",
+                          "additionalProperties": {
                             "type": "string"
                           }
                         },
-                        "required": [
-                          "name",
-                          "username"
-                        ]
-                      }
+                        "userNames": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "username": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "username"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "view",
+                        "policyState",
+                        "policyId",
+                        "headRevision",
+                        "authorizationEpoch",
+                        "bindings",
+                        "everyoneRoleId",
+                        "roleNames",
+                        "userNames"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "view": {
+                          "type": "string",
+                          "enum": [
+                            "manager"
+                          ]
+                        },
+                        "policyState": {
+                          "type": "string",
+                          "enum": [
+                            "explicit",
+                            "inherited"
+                          ]
+                        },
+                        "policyId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "headRevision": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "authorizationEpoch": {
+                          "type": "integer"
+                        },
+                        "bindings": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "principalType": {
+                                "type": "string",
+                                "enum": [
+                                  "role",
+                                  "user",
+                                  "linkClaimant"
+                                ]
+                              },
+                              "principalId": {
+                                "type": "string"
+                              },
+                              "level": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "principalType",
+                              "principalId",
+                              "level"
+                            ]
+                          }
+                        },
+                        "everyoneRoleId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "roleNames": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "userNames": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "username": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "username"
+                            ]
+                          }
+                        },
+                        "expectedRevision": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "inheritedPolicy": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "policyId": {
+                              "type": "string",
+                              "pattern": "^[0-9a-f]{24}$"
+                            },
+                            "headRevision": {
+                              "type": "string",
+                              "pattern": "^[0-9a-f]{24}$"
+                            },
+                            "authorizationEpoch": {
+                              "type": "integer"
+                            },
+                            "inheritedFrom": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "root",
+                                    "page"
+                                  ]
+                                },
+                                "path": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "path"
+                              ]
+                            },
+                            "bindings": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "principalType": {
+                                    "type": "string",
+                                    "enum": [
+                                      "role",
+                                      "user",
+                                      "linkClaimant"
+                                    ]
+                                  },
+                                  "principalId": {
+                                    "type": "string"
+                                  },
+                                  "level": {
+                                    "type": "string",
+                                    "enum": [
+                                      "none",
+                                      "read",
+                                      "comment",
+                                      "edit",
+                                      "manage"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "principalType",
+                                  "principalId",
+                                  "level"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "policyId",
+                            "headRevision",
+                            "authorizationEpoch",
+                            "inheritedFrom",
+                            "bindings"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "view",
+                        "policyState",
+                        "policyId",
+                        "headRevision",
+                        "authorizationEpoch",
+                        "bindings",
+                        "everyoneRoleId",
+                        "roleNames",
+                        "userNames",
+                        "expectedRevision",
+                        "inheritedPolicy"
+                      ]
                     }
-                  },
-                  "required": [
-                    "policyState",
-                    "policyId",
-                    "headRevision",
-                    "authorizationEpoch",
-                    "bindings",
-                    "everyoneRoleId",
-                    "expectedRevision",
-                    "inheritedPolicy",
-                    "roleNames",
-                    "userNames"
                   ]
                 }
               }

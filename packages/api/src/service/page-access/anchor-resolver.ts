@@ -8,7 +8,7 @@ import { type PolicySnapshotHead, readCurrentPolicy, readPageScopePoliciesByAnch
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import { isLegacyPageGrantedFor, STATUS_DELETED } from 'src/models/page-visibility';
 import { escapeRegExp } from 'src/util/regex';
-import { AuthorizationUnstableError, type Decision, getPageAuthorizationService } from '../page-authorization';
+import { type AccessContext, AuthorizationUnstableError, type Decision, getPageAuthorizationService } from '../page-authorization';
 import { readRequestAuthority } from '../page-authorization-evaluator';
 
 /**
@@ -232,7 +232,15 @@ export async function nestedAnchors(crowi: Crowi, rootPath: string, rootPageId: 
  */
 export async function scanRegion(
   crowi: Crowi,
-  input: { rootPath: string; rootPageId?: Types.ObjectId | null; excludeNestedAnchors?: boolean; after: Types.ObjectId | null; limit?: number },
+  input: {
+    rootPath: string;
+    rootPageId?: Types.ObjectId | null;
+    excludeNestedAnchors?: boolean;
+    /** The region's nested anchors, when the caller already read them for this scan. */
+    nestedAnchors?: readonly { path: string }[];
+    after: Types.ObjectId | null;
+    limit?: number;
+  },
 ): Promise<{ members: RegionMember[]; next: Types.ObjectId | null }> {
   const limit = Math.min(input.limit ?? REGION_BATCH, REGION_BATCH);
   const regex = segmentRegex(input.rootPath);
@@ -262,7 +270,9 @@ export async function scanRegion(
       .toArray(),
   )) as unknown as RegionRow[];
   const batch = rows.slice(0, limit);
-  const nested = input.excludeNestedAnchors ? (await nestedAnchors(crowi, input.rootPath, input.rootPageId ?? null)).map((anchor) => anchor.path) : [];
+  const nested = input.excludeNestedAnchors
+    ? (input.nestedAnchors ?? (await nestedAnchors(crowi, input.rootPath, input.rootPageId ?? null))).map((anchor) => anchor.path)
+    : [];
 
   const members: RegionMember[] = [];
   for (const row of batch) {
@@ -315,10 +325,8 @@ export async function authorizeStructuralPolicy(
     return { kind: 'allow' };
   }
 
-  const service = getPageAuthorizationService(crowi);
-  const resolved = await service.resolveAccessContext(input.actorId, { kind: 'page', pageIds: [] });
-  if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
-  if (resolved.kind !== 'ok') return { kind: 'deny', decision: 'deny-hidden' };
+  const context = await resolveActorContext(crowi, input.actorId);
+  if (!context) return { kind: 'deny', decision: 'deny-hidden' };
 
   const seen = new Set<string>();
   for (const target of input.targets) {
@@ -334,27 +342,32 @@ export async function authorizeStructuralPolicy(
       if (err instanceof SnapshotIntegrityError) return { kind: 'unavailable', code: err.code };
       throw err;
     }
-    const decision = await service.decidePolicyLevel(bindings, resolved.context, 'manage');
+    const decision = await decideActorManage(crowi, context, bindings);
     if (decision !== 'allow') return { kind: 'deny', decision };
   }
   return { kind: 'allow' };
 }
 
+/** The actor's own access context for a MANAGE decision, or `null` when the actor no longer resolves. An unstable read throws. */
+async function resolveActorContext(crowi: Crowi, actorId: Types.ObjectId): Promise<AccessContext | null> {
+  const resolved = await getPageAuthorizationService(crowi).resolveAccessContext(actorId, { kind: 'page', pageIds: [] });
+  if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
+  return resolved.kind === 'ok' ? resolved.context : null;
+}
+
+/** MANAGE under `bindings` on the actor's own principals: its Roles, `everyone` and an exact user override; never a link claim, never the admin flag. */
+const decideActorManage = (crowi: Crowi, context: AccessContext, bindings: readonly CanonicalPageAccessBinding[]): Promise<Decision> =>
+  getPageAuthorizationService(crowi).decidePolicyLevel(bindings, context, 'manage');
+
 /**
- * The check a page policy command hands to the destructive confirmation: whether `actorId` would hold MANAGE under
- * bindings it has not published yet, decided exactly as R-3 decides it above (the actor's Roles, `everyone`, an exact
- * user override; never a link claim, never the admin flag). An actor that no longer resolves, or a request decided
- * under legacy authority, has no model MANAGE to lose, so it is not asked to confirm.
+ * Whether `actorId` would hold MANAGE under bindings it has not published yet, decided as R-3 decides it. Under legacy
+ * authority the actor has no model MANAGE to lose. An actor that no longer resolves is answered `false`, so a
+ * destructive confirmation asks rather than skips.
  */
-export function callerManagesFor(crowi: Crowi, actorId: Types.ObjectId): (bindings: readonly CanonicalPageAccessBinding[]) => Promise<boolean> {
-  return async (bindings) => {
-    if (readRequestAuthority(crowi).mode !== 'model') return true;
-    const service = getPageAuthorizationService(crowi);
-    const resolved = await service.resolveAccessContext(actorId, { kind: 'page', pageIds: [] });
-    if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
-    if (resolved.kind !== 'ok') return true;
-    return (await service.decidePolicyLevel(bindings, resolved.context, 'manage')) === 'allow';
-  };
+export async function actorManagesBindings(crowi: Crowi, actorId: Types.ObjectId, bindings: readonly CanonicalPageAccessBinding[]): Promise<boolean> {
+  if (readRequestAuthority(crowi).mode !== 'model') return true;
+  const context = await resolveActorContext(crowi, actorId);
+  return context !== null && (await decideActorManage(crowi, context, bindings)) === 'allow';
 }
 
 /** The verified bindings of a head, or `null` when they cannot be trusted. */

@@ -9,9 +9,9 @@ import {
   readAuthorizationOperationByIdentity,
   readAuthorizationOperationPrimary,
 } from 'src/models/authorization-operation';
+import type { PageDocument } from 'src/models/page';
 import { isLowercaseObjectIdHex, type LowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
 import { readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
-import type { PageDocument } from 'src/models/page';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
 import { STATUS_DELETED, STATUS_PUBLISHED } from 'src/models/page-visibility';
@@ -30,7 +30,7 @@ import { cleanupDeletedPageRelations, deletePageWithMode, ensurePageDeletionReco
 import { completeJointChildOperation, createJointChildOperation, recordJointChildProgress, sealJointChildSource } from '../page-history/operation';
 import { runPageEventCommand, toPageHistoryEventSource } from '../page-history/page-event-command';
 import { enterJointTransition, exitJointTransition, type JointTransitionFinal } from '../page-history/transition';
-import { authorizeStructuralPolicy, isWithinSegment, listPolicyReferences, type RegionMember, scanRegion, type StructuralTarget } from './anchor-resolver';
+import { authorizeStructuralPolicy, isWithinSegment, listPolicyReferences, type RegionMember, type StructuralTarget, scanRegion } from './anchor-resolver';
 import {
   type AuthorizationOperationDispatcher,
   beginAuthorizationOperation,
@@ -77,7 +77,7 @@ import {
   registerHierarchyOperationExtension,
   resumeExpiredHierarchyHolder,
 } from './pointer-operation';
-import { readPolicyChangeSides } from './policy-history-sides';
+import { accessPolicyChangedEvent } from './policy-history-sides';
 
 /**
  * The path operations under the activation arm (RFC-0026 row 8b): rename, subtree move, trash, restore and hard
@@ -1131,7 +1131,9 @@ export const hierarchyMoveExtension: HierarchyOperationExtension = {
     if (isRecord(intent.policy) && h.rootPageId?.equals(page.pageId) && progressOf(child).policyEventDone !== true) {
       const policy = intent.policy;
       // An intent accepted before the source was recorded has no `before`: its entry says only what happened.
-      const sides = await readPolicyChangeSides(crowi, {
+      const policyEvent = await accessPolicyChangedEvent(crowi, {
+        action: 'install',
+        operationId: objectIdHex(operation._id),
         before: { policyId: idOf(policy.sourcePolicyId), policyRevision: hexOf(policy.sourceHeadRevision), own: false },
         after: { policyId: idOf(policy.policyId), policyRevision: hexOf(policy.policyRevision), own: true },
       });
@@ -1150,7 +1152,7 @@ export const hierarchyMoveExtension: HierarchyOperationExtension = {
           decision: 'write',
           expected: { redirectTo: null },
           set: {},
-          event: { kind: 'access_policy_changed', payload: { action: 'install', operationId: objectIdHex(operation._id), ...sides } },
+          event: policyEvent,
         }),
       });
       if (recorded.status === 'contended') return 'pending';

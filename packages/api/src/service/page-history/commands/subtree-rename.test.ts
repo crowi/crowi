@@ -9,12 +9,11 @@ import * as contentSequenceModule from 'src/service/page-history/content-sequenc
 import * as materializeModule from 'src/service/page-history/materialize';
 import { hasOperationCompletionEvidence } from 'src/service/page-history/operation';
 import { readPageHistory } from 'src/service/page-history/read';
-import { crowi, Fixture } from 'src/test/setup';
-import { runPageHistoryRepair } from 'src/util/page-history-repair';
-import { RENAME_TREE_CONCURRENCY } from 'src/util/map-with-concurrency';
-
-import { deriveMemberKey, resumeSubtreeMemberCommand, settleSubtreeRootAfterMember, subtreeRenameCommand } from './subtree-rename';
 import { pushRevisionForTest } from 'src/test/page-write-helpers';
+import { crowi, Fixture } from 'src/test/setup';
+import { RENAME_TREE_CONCURRENCY } from 'src/util/map-with-concurrency';
+import { runPageHistoryRepair } from 'src/util/page-history-repair';
+import { deriveMemberKey, resumeSubtreeMemberCommand, settleSubtreeRootAfterMember, subtreeRenameCommand } from './subtree-rename';
 
 describe('service/page-history/commands/subtree-rename (RFC-0021 Phase 2c-2b)', () => {
   let Page: PageModel;
@@ -1416,7 +1415,7 @@ describe('service/page-history/commands/subtree-rename (RFC-0021 Phase 2c-2b)', 
       });
       expect(outcome.status === 'completed' && outcome.failures).toEqual([]);
 
-      const result = await readPageHistory(crowi, { pageId: child._id, limit: 50, cursor: null });
+      const result = await readPageHistory(crowi, { pageId: child._id, viewerId: user._id, limit: 50, cursor: null });
       expect(result.tracking.state).toBe('ready');
       expect(result.entries.map((entry) => ({ type: entry.type, sequence: entry.sequence, id: entry.id }))).toEqual([
         { type: 'page_event', sequence: 2, id: expect.any(String) },

@@ -2,20 +2,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { Types } from 'mongoose';
-import ts from 'typescript';
-
 import type { BacklinkModel } from 'src/models/backlink';
 import type { LikeModel } from 'src/models/like';
+import type { PageDocument, PageModel } from 'src/models/page';
 import type { PageDeletionRecordModel } from 'src/models/page-deletion-record';
 import type { PageHistoryEventModel } from 'src/models/page-history-event';
-import type { PageDocument, PageModel } from 'src/models/page';
 import type { SeenModel } from 'src/models/seen';
 import type { UserDocument } from 'src/models/user';
 import type { WatcherModel } from 'src/models/watcher';
+import { creationFor } from 'src/test/page-write-helpers';
 import { crowi, Fixture } from 'src/test/setup';
+import ts from 'typescript';
 import { deletePageWithMode, PageCleanupIncompleteError, type PageDeletionMode } from './deletion';
 import { readPageHistory } from './read';
-import { creationFor } from 'src/test/page-write-helpers';
 
 const NON_RECORDING_MODES = ['creation_cancel', 'redirect_stub_cleanup', 'internal_cleanup'] as const satisfies readonly PageDeletionMode[];
 
@@ -195,7 +194,7 @@ describe('service/page-history/deletion', () => {
       });
 
       expect(await PageDeletionRecord.countDocuments({ pageId: page._id })).toBe(1);
-      expect(await readPageHistory(crowi, { pageId: page._id, limit: 20, cursor: null })).toEqual({
+      expect(await readPageHistory(crowi, { pageId: page._id, viewerId: new Types.ObjectId(), limit: 20, cursor: null })).toEqual({
         entries: [],
         nextCursor: null,
         tracking: { state: 'untracked' },

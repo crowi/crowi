@@ -30,6 +30,17 @@ export const BoundRoleNamesSchema = z.record(ObjectIdHexSchema, z.string());
 export const BoundUserNamesSchema = z.record(ObjectIdHexSchema, z.object({ name: z.string(), username: z.string() }));
 
 /**
+ * Names for the principals a response binds, resolved when it is read: `everyoneRoleId` labels the implicit Role,
+ * and a Role or user missing from the maps is inactive or deleted (Roles) or no longer exists (users).
+ */
+export const PrincipalNamesSchema = z.object({
+  everyoneRoleId: ObjectIdHexSchema,
+  roleNames: BoundRoleNamesSchema,
+  userNames: BoundUserNamesSchema,
+});
+export type PrincipalNames = z.infer<typeof PrincipalNamesSchema>;
+
+/**
  * The root policy's current head. `healthy` only says its grant rows and manifest verify — not that every
  * principal it names is active. An unhealthy head still reports the revision that was captured, so a
  * replacement can be published over it. `everyoneRoleId` names the Role every replacement must bind.
@@ -41,9 +52,7 @@ export const RootPolicySchema = z.discriminatedUnion('health', [
     headRevision: ObjectIdHexSchema,
     authorizationEpoch: z.number().int(),
     bindings: z.array(PageAccessBindingSchema),
-    everyoneRoleId: ObjectIdHexSchema,
-    roleNames: BoundRoleNamesSchema,
-    userNames: BoundUserNamesSchema,
+    ...PrincipalNamesSchema.shape,
   }),
   z.object({
     health: z.literal('unhealthy'),
@@ -52,10 +61,8 @@ export const RootPolicySchema = z.discriminatedUnion('health', [
     headRevision: ObjectIdHexSchema.nullable(),
     authorizationEpoch: z.number().int(),
     bindings: z.null(),
-    everyoneRoleId: ObjectIdHexSchema,
-    /** Always empty: no binding could be read to name. */
-    roleNames: BoundRoleNamesSchema,
-    userNames: BoundUserNamesSchema,
+    /** `roleNames` and `userNames` are always empty: no binding could be read to name. */
+    ...PrincipalNamesSchema.shape,
   }),
 ]);
 export type RootPolicy = z.infer<typeof RootPolicySchema>;

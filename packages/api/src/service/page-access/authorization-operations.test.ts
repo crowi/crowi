@@ -14,6 +14,8 @@ import {
 import { swapHead } from 'src/models/page-access-policy';
 import { addRoleMembership, removeRoleMembership } from 'src/models/role-membership';
 import { assessManagerLoss, compareAndSetClaims, compareAndSetRoleIds, readUserAuthorizationState } from 'src/models/user-authorization-state';
+import { findReachableRevision, findReachableRevisions } from 'src/service/page-access/revision-reachability';
+import { loadRawPageVersionEvidence } from 'src/service/page-authorization-evaluator';
 import {
   binding,
   clearCollections,
@@ -37,26 +39,24 @@ import {
   fingerprintOf,
   intentWith,
 } from 'src/test/authorization-operation-fixtures';
+import { creationFor, enableArmsForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
-import { validatePageAccessBindings } from './policy-bindings';
-import { createPageTransitionResumer } from './page-transition-resumer';
-import { setPageAccessTransition } from './page-transition';
 import {
-  type AuthorizationOperationResumer,
   AUTHORIZATION_OPERATION_KINDS,
+  type AuthorizationOperationResumer,
   AuthorizationSweepCursorError,
   type AuthorizationSweepCursorV1,
   advanceOperationProgress,
-  beginAuthorizationOperation,
   type BeginAuthorizationOperationResult,
+  beginAuthorizationOperation,
   completeAuthorizationOperation,
   createDefaultAuthorizationPorts,
   createDefaultResumerMap,
   createOperationHandle,
-  freshSweepCursor,
   failAuthorizationOperationAfterConflict,
   failAuthorizationOperationBeforeStart,
   failAuthorizationOperationInvalidIntent,
+  freshSweepCursor,
   inspectPolicyIntentEvidence,
   readOperationProgress,
   reclaimAuthorizationOperation,
@@ -69,9 +69,9 @@ import {
   sweepAuthorizationOperations,
   validateSweepCursor,
 } from './authorization-operations';
-import { creationFor, enableArmsForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
-import { findReachableRevision, findReachableRevisions } from 'src/service/page-access/revision-reachability';
-import { loadRawPageVersionEvidence } from 'src/service/page-authorization-evaluator';
+import { setPageAccessTransition } from './page-transition';
+import { createPageTransitionResumer } from './page-transition-resumer';
+import { validatePageAccessBindings } from './policy-bindings';
 
 const operations = () => collectionOf('authorizationoperations');
 
@@ -677,7 +677,7 @@ describe('authorization operations', () => {
         ownerOperationId,
         expectedHeadRevision: expectedHeadRevision as never,
         bindings: validation.bindings,
-        scope: head.anchorPageId ? { kind: 'page', anchorPageId: head.anchorPageId } : { kind: 'root' },
+        scope: head.anchorPageId ? { kind: 'page', anchorPageId: head.anchorPageId, publisher: 'system' } : { kind: 'root' },
       });
       if (snapshot.kind !== 'complete') throw new Error(`snapshot ${snapshot.kind}`);
       return snapshot.ref;

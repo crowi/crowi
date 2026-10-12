@@ -11677,6 +11677,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
+                            view: "reader";
+                            /** @enum {string} */
                             policyState: "explicit" | "inherited";
                             policyId: string;
                             headRevision: string;
@@ -11689,6 +11691,40 @@ export interface paths {
                                 level: "none" | "read" | "comment" | "edit" | "manage";
                             }[];
                             everyoneRoleId: string;
+                            roleNames: {
+                                [key: string]: string;
+                            };
+                            userNames: {
+                                [key: string]: {
+                                    name: string;
+                                    username: string;
+                                };
+                            };
+                        } | {
+                            /** @enum {string} */
+                            view: "manager";
+                            /** @enum {string} */
+                            policyState: "explicit" | "inherited";
+                            policyId: string;
+                            headRevision: string;
+                            authorizationEpoch: number;
+                            bindings: {
+                                /** @enum {string} */
+                                principalType: "role" | "user" | "linkClaimant";
+                                principalId: string;
+                                /** @enum {string} */
+                                level: "none" | "read" | "comment" | "edit" | "manage";
+                            }[];
+                            everyoneRoleId: string;
+                            roleNames: {
+                                [key: string]: string;
+                            };
+                            userNames: {
+                                [key: string]: {
+                                    name: string;
+                                    username: string;
+                                };
+                            };
                             expectedRevision: string | null;
                             inheritedPolicy: {
                                 policyId: string;
@@ -11707,15 +11743,6 @@ export interface paths {
                                     level: "none" | "read" | "comment" | "edit" | "manage";
                                 }[];
                             } | null;
-                            roleNames: {
-                                [key: string]: string;
-                            };
-                            userNames: {
-                                [key: string]: {
-                                    name: string;
-                                    username: string;
-                                };
-                            };
                         };
                     };
                 };
@@ -26570,6 +26597,8 @@ export interface components {
         };
         PageAccessPolicy: {
             /** @enum {string} */
+            view: "reader";
+            /** @enum {string} */
             policyState: "explicit" | "inherited";
             policyId: string;
             headRevision: string;
@@ -26582,6 +26611,40 @@ export interface components {
                 level: "none" | "read" | "comment" | "edit" | "manage";
             }[];
             everyoneRoleId: string;
+            roleNames: {
+                [key: string]: string;
+            };
+            userNames: {
+                [key: string]: {
+                    name: string;
+                    username: string;
+                };
+            };
+        } | {
+            /** @enum {string} */
+            view: "manager";
+            /** @enum {string} */
+            policyState: "explicit" | "inherited";
+            policyId: string;
+            headRevision: string;
+            authorizationEpoch: number;
+            bindings: {
+                /** @enum {string} */
+                principalType: "role" | "user" | "linkClaimant";
+                principalId: string;
+                /** @enum {string} */
+                level: "none" | "read" | "comment" | "edit" | "manage";
+            }[];
+            everyoneRoleId: string;
+            roleNames: {
+                [key: string]: string;
+            };
+            userNames: {
+                [key: string]: {
+                    name: string;
+                    username: string;
+                };
+            };
             expectedRevision: string | null;
             inheritedPolicy: {
                 policyId: string;
@@ -26600,15 +26663,6 @@ export interface components {
                     level: "none" | "read" | "comment" | "edit" | "manage";
                 }[];
             } | null;
-            roleNames: {
-                [key: string]: string;
-            };
-            userNames: {
-                [key: string]: {
-                    name: string;
-                    username: string;
-                };
-            };
         };
         ReplacePageAccessPolicyRequest: {
             expectedRevision: null;
@@ -26694,7 +26748,18 @@ export interface components {
             entries: components["schemas"]["PageHistoryEntry"][];
             nextCursor: string | null;
             tracking: components["schemas"]["PageHistoryTracking"];
-            principalNames?: components["schemas"]["PageHistoryPrincipalNames"];
+            principalNames?: {
+                everyoneRoleId: string;
+                roleNames: {
+                    [key: string]: string;
+                };
+                userNames: {
+                    [key: string]: {
+                        name: string;
+                        username: string;
+                    };
+                };
+            };
         };
         PageHistoryEntry: components["schemas"]["PageHistoryContentRow"] | components["schemas"]["PageHistoryEventRow"];
         PageHistoryContentRow: {
@@ -26800,18 +26865,6 @@ export interface components {
         } | {
             /** @enum {string} */
             state: "untracked";
-        };
-        PageHistoryPrincipalNames: {
-            everyoneRoleId: string | null;
-            roleNames: {
-                [key: string]: string;
-            };
-            userNames: {
-                [key: string]: {
-                    name: string;
-                    username: string;
-                };
-            };
         };
         PageCreationReceipt: {
             /** @enum {string} */

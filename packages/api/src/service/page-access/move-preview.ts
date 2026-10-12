@@ -4,9 +4,9 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { nullOrValue } from 'src/models/access-components';
 import { canonicalJson, isRecord, SnapshotIntegrityError } from 'src/models/authorization-model-support';
+import type { PageDocument } from 'src/models/page';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
-import type { PageDocument } from 'src/models/page';
 import { isTransitionalPageStatus, STATUS_DELETED } from 'src/models/page-visibility';
 import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import type { UserDocument } from 'src/models/user';
@@ -1012,7 +1012,7 @@ async function buildModelPlan(
     if (validated.kind === 'ok') {
       const destructive = await destructiveConfirmationFor(crowi, {
         policyId: publish.retainedPolicyId ?? new Types.ObjectId(),
-        scope: { kind: 'page', anchorPageId: root.page._id },
+        scope: { kind: 'page', anchorPageId: root.page._id, publisher: 'system' },
         bindings: validated.bindings,
       });
       if (destructive) confirmation.destructive = destructive;

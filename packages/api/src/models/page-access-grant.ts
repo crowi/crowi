@@ -8,9 +8,9 @@ import {
   ensureCollectionAndIndexes,
   guarded,
   RUNTIME_BRANDS,
+  SnapshotIntegrityError,
   sameObjectId,
   sameStringList,
-  SnapshotIntegrityError,
 } from './authorization-model-support';
 import {
   type CanonicalPageAccessBinding,
@@ -62,16 +62,18 @@ export async function ensurePageAccessGrantIndexes(crowi: Crowi): Promise<void> 
 }
 
 /** A stored row as a canonical binding, or `null` when its shape breaks the binding rules. */
-function toBinding(row: GrantFields): CanonicalPageAccessBinding | null {
-  if (!isPagePermissionLevel(row.level)) return null;
-  if (row.principalType === 'linkClaimant') {
-    return row.principalId === '*' && row.level !== 'none' ? { principalType: 'linkClaimant', principalId: '*', level: row.level } : null;
+/** A stored binding read back, or `null` when it is malformed: Roles and the link holder never at `none`, the link holder spelled `*`. */
+export function toStoredBinding(row: { principalType?: unknown; principalId?: unknown; level?: unknown }): CanonicalPageAccessBinding | null {
+  const { principalType, principalId, level } = row;
+  if (!isPagePermissionLevel(level)) return null;
+  if (principalType === 'linkClaimant') {
+    return principalId === '*' && level !== 'none' ? { principalType: 'linkClaimant', principalId: '*', level } : null;
   }
-  if (row.principalType === 'role') {
-    return isLowercaseObjectIdHex(row.principalId) && row.level !== 'none' ? { principalType: 'role', principalId: row.principalId, level: row.level } : null;
+  if (principalType === 'role') {
+    return isLowercaseObjectIdHex(principalId) && level !== 'none' ? { principalType: 'role', principalId, level } : null;
   }
-  if (row.principalType === 'user') {
-    return isLowercaseObjectIdHex(row.principalId) ? { principalType: 'user', principalId: row.principalId, level: row.level } : null;
+  if (principalType === 'user') {
+    return isLowercaseObjectIdHex(principalId) ? { principalType: 'user', principalId, level } : null;
   }
   return null;
 }
@@ -85,7 +87,7 @@ async function readGrantRows(crowi: Crowi, policyId: Types.ObjectId, policyRevis
     .exec();
   const bindings: CanonicalPageAccessBinding[] = [];
   for (const row of rows) {
-    const binding = toBinding(row);
+    const binding = toStoredBinding(row);
     if (!binding) throw new SnapshotIntegrityError('malformed-row');
     bindings.push(binding);
   }
@@ -154,24 +156,38 @@ export async function readSnapshotGrants(
   return guarded(MODULE, async () => Object.freeze((await readGrantRows(crowi, input.policyId, input.policyRevision)).map((b) => Object.freeze(b))));
 }
 
+type SnapshotRef = { policyId: Types.ObjectId; policyRevision: LowercaseObjectIdHex };
+
+/** The rows of one snapshot verified against its manifest; `headPrincipals`, when given, must equal the manifest's summary. */
+async function readVerifiedRows(crowi: Crowi, ref: SnapshotRef, headPrincipals: readonly string[] | null): Promise<readonly CanonicalPageAccessBinding[]> {
+  const manifest = await readSnapshotManifest(crowi, { policyId: ref.policyId, policyRevision: ref.policyRevision });
+  if (!manifest) throw new SnapshotIntegrityError('manifest-missing');
+  if (manifest.state !== 'complete') throw new SnapshotIntegrityError('manifest-incomplete');
+  if (headPrincipals !== null && !sameStringList(manifest.principalSummary, headPrincipals)) throw new SnapshotIntegrityError('principal-mismatch');
+  const bindings = await readGrantRows(crowi, ref.policyId, ref.policyRevision);
+  if (bindings.length !== manifest.bindingCount) throw new SnapshotIntegrityError('count-mismatch');
+  if (canonicalizeBindings(bindings).digest !== manifest.bindingDigest) throw new SnapshotIntegrityError('digest-mismatch');
+  return Object.freeze(bindings.map((b) => Object.freeze(b)));
+}
+
 /**
- * The bindings of a captured policy head, verified against everything that could make them
- * untrustworthy: the head must carry a revision, its manifest must exist and be complete, the
- * manifest's principal summary must equal the head's, and the rows must match the manifest's
- * count and canonical digest. Any failure throws a `SnapshotIntegrityError` instead of
- * yielding an empty or partial set.
+ * The bindings of one exact snapshot, by revision rather than from the live head, verified against its manifest:
+ * it must exist and be complete, and the rows must match its count and canonical digest. Any failure throws a
+ * `SnapshotIntegrityError`. Snapshots are immutable, so the same revision always reads the same.
+ */
+export async function readVerifiedSnapshotGrants(crowi: Crowi, ref: SnapshotRef): Promise<readonly CanonicalPageAccessBinding[]> {
+  return guarded(MODULE, () => readVerifiedRows(crowi, ref, null));
+}
+
+/**
+ * The bindings of a captured policy head, verified as `readVerifiedSnapshotGrants` verifies a snapshot, and also
+ * against the head: it must carry a revision, and the manifest's principal summary must equal the head's. Any failure
+ * throws a `SnapshotIntegrityError` instead of yielding an empty or partial set.
  */
 export async function readCurrentPolicyGrants(crowi: Crowi, head: PolicySnapshotHead): Promise<readonly CanonicalPageAccessBinding[]> {
   return guarded(MODULE, async () => {
     if (head.headRevision == null) throw new SnapshotIntegrityError('null-head');
-    const manifest = await readSnapshotManifest(crowi, { policyId: head._id, policyRevision: head.headRevision });
-    if (!manifest) throw new SnapshotIntegrityError('manifest-missing');
-    if (manifest.state !== 'complete') throw new SnapshotIntegrityError('manifest-incomplete');
-    if (!sameStringList(manifest.principalSummary, head.headPrincipals)) throw new SnapshotIntegrityError('principal-mismatch');
-    const bindings = await readGrantRows(crowi, head._id, head.headRevision);
-    if (bindings.length !== manifest.bindingCount) throw new SnapshotIntegrityError('count-mismatch');
-    if (canonicalizeBindings(bindings).digest !== manifest.bindingDigest) throw new SnapshotIntegrityError('digest-mismatch');
-    return Object.freeze(bindings.map((b) => Object.freeze(b)));
+    return readVerifiedRows(crowi, { policyId: head._id, policyRevision: head.headRevision }, head.headPrincipals);
   });
 }
 
