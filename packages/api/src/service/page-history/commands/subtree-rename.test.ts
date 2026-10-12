@@ -1824,6 +1824,7 @@ describe('subtree move under the activation arm (RFC-0026 M / J / E-1)', () => {
   const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
   const policyModel = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
   const searchIndex = require('src/util/page-search-index') as typeof import('src/util/page-search-index');
+  const transition = require('src/service/page-history/transition') as typeof import('src/service/page-history/transition');
   /* eslint-enable @typescript-eslint/no-require-imports */
   const { binding, clearCollections, collectionOf, makeUser, newId, publishPolicy, resetNonRootPolicies } = fixtures;
   const { armOff, armOn, confirmationOf, planFor, randomTag, rawStub, readyPage, runHierarchyCommand } = hierarchy;
@@ -2032,7 +2033,6 @@ describe('subtree move under the activation arm (RFC-0026 M / J / E-1)', () => {
     const plan = await planFor(request);
     expect(plan.effects.find((effect) => effect.kind === 'flatten')?.visiblePageCount).toBe(1);
     // The release after the entry is written answers contended once: the operation stays pending and resumes.
-    const transition = require('src/service/page-history/transition') as typeof import('src/service/page-history/transition');
     const exit = transition.exitJointTransition;
     jest.spyOn(transition, 'exitJointTransition').mockImplementationOnce(async () => ({ status: 'contended' }) as never);
     const key = hierarchy.hierarchyKey();
