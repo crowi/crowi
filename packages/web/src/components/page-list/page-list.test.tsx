@@ -255,6 +255,56 @@ describe('PageList of a folder with no page, under model authority', () => {
   });
 });
 
+describe('PageList of a path where a Page stands that the caller may not read', () => {
+  const createPortal = () => screen.queryByRole('button', { name: m['page_list.create_portal']() });
+  const pageRead = (answer: { isLoading?: boolean; notFound?: boolean; notGranted?: boolean }) =>
+    usePage.mockImplementation((params: { path?: string }) => ({
+      page: null,
+      isError: false,
+      error: null,
+      redirectTo: null,
+      isDeleted: false,
+      isLoading: false,
+      notFound: false,
+      notGranted: false,
+      ...(params.path === '/hr/salary/' ? answer : {}),
+    }));
+
+  it('shows that the page cannot be viewed, with no folder, no rows and nothing to create', () => {
+    pageRead({ notGranted: true });
+    serve({ pages: [pageAt('/hr/salary/2026')], total: 1, portalPathOccupied: false });
+    render(<PageList initialParams={{ path: '/hr/salary/' }} />);
+
+    expect(screen.getByText(m['page.read_forbidden_title']())).toBeInTheDocument();
+    expect(screen.getByText(m['page.read_forbidden_body']())).toBeInTheDocument();
+    expect(createPortal()).toBeNull();
+    expect(row('/hr/salary/2026')).toBeNull();
+    expect(screen.queryByText(m['page_list.empty_default']())).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  });
+
+  it('offers nothing while the page read has not answered, and the folder view once it says no Page is there', () => {
+    pageRead({ isLoading: true });
+    serve({ pages: [], portalPathOccupied: false });
+    const { rerender } = render(<PageList initialParams={{ path: '/hr/salary/' }} />);
+    expect(createPortal()).toBeNull();
+
+    pageRead({ notFound: true });
+    rerender(<PageList initialParams={{ path: '/hr/salary/' }} />);
+    expect(createPortal()).not.toBeNull();
+    expect(screen.queryByText(m['page.read_forbidden_title']())).toBeNull();
+  });
+
+  it('does not ask the page read when the listing already shows a Page at the path', () => {
+    pageRead({ notGranted: true });
+    serve({ contentPage: makePage({ _id: 'id:/hr/salary', path: '/hr/salary' }) });
+    render(<PageList initialParams={{ path: '/hr/salary/' }} />);
+
+    expect(usePage.mock.calls.every(([params]) => (params as { path?: string }).path === undefined)).toBe(true);
+    expect(screen.queryByText(m['page.read_forbidden_title']())).toBeNull();
+  });
+});
+
 describe('PageList — fetch failure', () => {
   it('shows the error state instead of an empty list', () => {
     usePageList.mockReturnValue({ data: undefined, isLoading: false, error: new Error('Failed to fetch page list') });

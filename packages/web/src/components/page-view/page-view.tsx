@@ -9,7 +9,6 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import { PageAccessOperationRecovery } from '@/components/editor/page-access-operation-recovery';
 import { PageComments } from '@/components/page-comments';
-import { AccessDeniedCard } from '@/components/ui/access-denied-card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -43,6 +42,7 @@ import { PageContent } from './page-content';
 import { PageHeader } from './page-header';
 import { useTocScrollSpy } from './page-toc';
 import { PageTocColumns } from './page-toc-columns';
+import { PageReadForbidden } from './page-read-forbidden';
 import { PortalizeBanner } from './portalize-dialog';
 import { RestrictedShareBanner, shouldShowRestrictedShareBanner } from './restricted-share-banner';
 import { StaleRevisionBanner } from './stale-revision-banner';
@@ -701,7 +701,7 @@ export function PageView({ path, revisionId }: PageViewProps) {
   }
 
   if (notGranted) {
-    return <AccessDeniedCard onGoBack={() => router.back()} />;
+    return <PageReadForbidden />;
   }
 
   // Still deciding whether this was a double-encoded link to a real page.

@@ -1327,6 +1327,8 @@
   "page.not_found_body": "Would you like to create this page?",
   "page.not_found_description": "This page does not exist yet.",
   "page.not_found_title": "Page Not Found",
+  "page.read_forbidden_body": "To view it, ask someone who manages this page.",
+  "page.read_forbidden_title": "You do not have permission to view this page",
   "page.portalize.cancel": "Cancel",
   "page.portalize.description": "Move this page to the trailing-slash path so it becomes the portal (index page) for its folder.",
   "page.portalize.error_title": "Error",

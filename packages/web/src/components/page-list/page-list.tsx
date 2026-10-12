@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { CreatePageCtaButton, CreatePageListButton } from '@/components/create-page/create-page-dialog';
 import { PageAccessEntry } from '@/components/editor/page-access-entry';
 import { CopyPageMarkdownButton } from '@/components/page-view/copy-page-markdown-button';
+import { PageReadForbidden } from '@/components/page-view/page-read-forbidden';
 import { PageContent } from '@/components/page-view/page-content';
 import { useTocScrollSpy } from '@/components/page-view/page-toc';
 import { PageTocColumns } from '@/components/page-view/page-toc-columns';
@@ -126,6 +127,11 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
   const isViewingPastPortalRevision = isStalePageRevision(listedPortalPage);
   const currentPortalQuery = usePage({ page_id: isViewingPastPortalRevision && listedPortalPage ? listedPortalPage._id : undefined });
 
+  // The listing hides a portal the caller may not read, the same as an absent one; only the page read tells the
+  // two apart (403 vs 404). Asked only once the listing shows no Page of its own at the path.
+  const probesPortalRead = !isTrash && !disableCreatePortal && !!portalPath && portalPath !== '/' && !!data && !data.portalPage && !data.contentPage;
+  const portalRead = usePage({ path: probesPortalRead ? portalPath : undefined });
+
   // Scroll-spy for the portal body's TOC rail. Computed before the early
   // returns so the hook order stays stable; the source is the raw portal
   // document (independent of the draft/render gating below), and it no-ops
@@ -145,7 +151,7 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
     setParams((prev) => ({ ...prev, ...next, offset: 0 }));
   };
 
-  if (isLoading) {
+  if (isLoading || portalRead.isLoading) {
     return (
       <div role="status" aria-live="polite" aria-label={m['page_list.loading']()} className="space-y-6">
         <Card className="gap-0 overflow-hidden py-0" aria-hidden>
@@ -162,6 +168,11 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
 
   if (error) {
     return <ErrorAlert message={m['page_list.failed_to_load']()} />;
+  }
+
+  // A Page stands at this path but the caller may not read it: no folder view, no child rows, nothing to create.
+  if (portalRead.notGranted) {
+    return <PageReadForbidden />;
   }
 
   // Whether the listed path is free to create a portal at (or portalize into). A redirect stub the caller may

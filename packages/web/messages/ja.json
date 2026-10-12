@@ -1327,6 +1327,8 @@
   "page.not_found_body": "このページを作成しますか?",
   "page.not_found_description": "このページはまだ存在しません。",
   "page.not_found_title": "ページが見つかりません",
+  "page.read_forbidden_body": "閲覧するには、このページを管理している人に依頼してください。",
+  "page.read_forbidden_title": "このページを閲覧する権限がありません",
   "page.portalize.cancel": "キャンセル",
   "page.portalize.description": "このページを末尾「/」のパスに移動し、フォルダのポータル (索引ページ) にします。",
   "page.portalize.error_title": "エラー",

@@ -428,14 +428,14 @@ describe('authorityEpoch fence (AC11) + presence 4403 verify-first (AC13)', () =
     getPage.mockResolvedValueOnce(errorResponse(403, { error: { code: 'PAGE_NOT_GRANTED', message: 'no' } }));
     emitAccessRevoked();
     await flush();
-    expect(screen.getByText(m['common.access_denied_title']())).toBeTruthy();
+    expect(screen.getByText(m['page.read_forbidden_title']())).toBeTruthy();
 
     // The ORIGINAL (pre-revocation) GET now resolves late with a 200.
     deferred.resolve(okResponse({ page: makePage({ revision: { ...page.revision, _id: 'rev-2', createdAt: '2026-05-02T00:00:00.000Z' } }) }));
     await flush();
 
     // Still AccessDenied — the stale 200 must not have overwritten it.
-    expect(screen.getByText(m['common.access_denied_title']())).toBeTruthy();
+    expect(screen.getByText(m['page.read_forbidden_title']())).toBeTruthy();
     // No further GET was issued for the stale flight's own sake (no rerun of an epoch-fenced discard).
     expect(getPage).toHaveBeenCalledTimes(2);
   });
@@ -448,7 +448,7 @@ describe('authorityEpoch fence (AC11) + presence 4403 verify-first (AC13)', () =
     emitAccessRevoked();
     await flush();
 
-    expect(screen.queryByText(m['common.access_denied_title']())).toBeNull();
+    expect(screen.queryByText(m['page.read_forbidden_title']())).toBeNull();
     expect(screen.getByTestId('page-content-stub').textContent).toBe(page.revision.body);
   });
 });
@@ -465,7 +465,7 @@ describe("reconcile's own 403/404/redirect handling (AC12, AC14)", () => {
     emitReconnected();
     await flush();
 
-    expect(screen.getByText(m['common.access_denied_title']())).toBeTruthy();
+    expect(screen.getByText(m['page.read_forbidden_title']())).toBeTruthy();
   });
 
   it('404 from the head-GET itself triggers invalidate/refetch -> NotFound', async () => {
@@ -695,7 +695,7 @@ describe('comment invalidate (AC21) + head-fetch failure (AC22)', () => {
     await flush();
 
     expect(screen.getByTestId('page-content-stub').textContent).toBe(page.revision.body);
-    expect(screen.queryByText(m['common.access_denied_title']())).toBeNull();
+    expect(screen.queryByText(m['page.read_forbidden_title']())).toBeNull();
     expect(screen.queryByText(m['page.not_found_title']())).toBeNull();
   });
 
@@ -720,7 +720,7 @@ describe('comment invalidate (AC21) + head-fetch failure (AC22)', () => {
     await flush();
 
     expect(screen.getByTestId('page-content-stub').textContent).toBe(page.revision.body);
-    expect(screen.queryByText(m['common.access_denied_title']())).toBeNull();
+    expect(screen.queryByText(m['page.read_forbidden_title']())).toBeNull();
     expect(screen.queryByText(m['page.not_found_title']())).toBeNull();
   });
 });
