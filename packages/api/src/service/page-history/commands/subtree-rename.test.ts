@@ -1967,6 +1967,14 @@ describe('subtree move under the activation arm (RFC-0026 M / J / E-1)', () => {
     expect(await pageAt(`/sj-${tag}/dest/b/c`)).toMatchObject({ effectiveAccessPolicyId: own?._id });
     // A destination Page that inherited the destination parent now inherits the kept anchor.
     expect(await collectionOf('pages').findOne({ _id: absorbed._id })).toMatchObject({ effectiveAccessPolicyId: own?._id, accessPolicyTransition: null });
+    // The root's entry records the copy: the same bindings, from the root policy to its own.
+    const [installed] = await collectionOf('pagehistoryevents' as never)
+      .find({ page: b._id, kind: 'access_policy_changed' })
+      .toArray();
+    const payload = installed?.payload as { action: string; before: { source: string; bindings: unknown[] }; after: { source: string; bindings: unknown[] } };
+    expect(payload).toMatchObject({ action: 'install', before: { source: 'root' }, after: { source: 'own' } });
+    expect(payload.after.bindings).toEqual(payload.before.bindings);
+    expect(payload.before.bindings.length).toBeGreaterThan(0);
   });
 
   it('AC-2: a single anchor rename re-points what it leaves behind to the source parent and what it lands over to itself', async () => {

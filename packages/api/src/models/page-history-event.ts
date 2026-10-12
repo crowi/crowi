@@ -64,18 +64,65 @@ const PAYLOAD_FIELDS_BY_KIND: Record<PageHistoryEventKind, readonly string[]> = 
   access_policy_changed: ['action', 'operationId'],
 };
 
+/**
+ * Fields a kind may carry but need not: `access_policy_changed` records its before/after bindings, and entries
+ * written before those were recorded (or whose predecessor snapshot could not be read) have neither.
+ */
+const OPTIONAL_PAYLOAD_FIELDS_BY_KIND: Partial<Record<PageHistoryEventKind, readonly string[]>> = {
+  access_policy_changed: ['before', 'after'],
+};
+
+const allowedFieldsOf = (kind: PageHistoryEventKind): readonly string[] => [...PAYLOAD_FIELDS_BY_KIND[kind], ...(OPTIONAL_PAYLOAD_FIELDS_BY_KIND[kind] ?? [])];
+
 /** Every field name that appears in ANY kind's payload — the superset the nested `payload` schema declares. */
-const ALL_PAYLOAD_FIELDS = Array.from(new Set(Object.values(PAYLOAD_FIELDS_BY_KIND).flat()));
+const ALL_PAYLOAD_FIELDS = Array.from(new Set([...Object.values(PAYLOAD_FIELDS_BY_KIND).flat(), ...Object.values(OPTIONAL_PAYLOAD_FIELDS_BY_KIND).flat()]));
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value != null && typeof value === 'object' && !Array.isArray(value);
+
+const OBJECT_ID_HEX = /^[0-9a-f]{24}$/;
+const HISTORY_LEVELS = ['none', 'read', 'comment', 'edit', 'manage'];
+/** A policy holds at most 256 bindings (`MAX_BINDINGS_PER_POLICY`). */
+const MAX_HISTORY_BINDINGS = 256;
+
+/** A binding exactly as a policy stores it: Roles and the link holder never at `none`, the link holder as `*`. */
+function isHistoryBinding(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (Object.keys(value).some((key) => key !== 'principalType' && key !== 'principalId' && key !== 'level')) return false;
+  if (typeof value.level !== 'string' || !HISTORY_LEVELS.includes(value.level)) return false;
+  switch (value.principalType) {
+    case 'role':
+      return typeof value.principalId === 'string' && OBJECT_ID_HEX.test(value.principalId) && value.level !== 'none';
+    case 'user':
+      return typeof value.principalId === 'string' && OBJECT_ID_HEX.test(value.principalId);
+    case 'linkClaimant':
+      return value.principalId === '*' && value.level !== 'none' && value.level !== 'manage';
+    default:
+      return false;
+  }
+}
+
+function isHistorySide(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (Object.keys(value).some((key) => key !== 'source' && key !== 'ancestorPageId' && key !== 'bindings')) return false;
+  if (value.source === 'ancestor') {
+    if (typeof value.ancestorPageId !== 'string' || !OBJECT_ID_HEX.test(value.ancestorPageId)) return false;
+  } else if (value.source !== 'own' && value.source !== 'root') {
+    return false;
+  } else if (value.ancestorPageId !== undefined && value.ancestorPageId !== null) {
+    return false;
+  }
+  if (!Array.isArray(value.bindings) || value.bindings.length > MAX_HISTORY_BINDINGS || !value.bindings.every(isHistoryBinding)) return false;
+  const keys = value.bindings.map((b: Record<string, unknown>) => `${b.principalType}:${b.principalId}`);
+  return new Set(keys).size === keys.length;
+}
 
 /** Shared, side-effect-free payload validation for durable writes and pending read projection. */
 const invalidPayloadField = (kind: PageHistoryEventKind, payload: unknown): string | null => {
   if (!isRecord(payload)) return 'payload';
-  const allowed = PAYLOAD_FIELDS_BY_KIND[kind];
+  const allowed = allowedFieldsOf(kind);
   const forbidden = Object.keys(payload).find((field) => !allowed.includes(field));
   if (forbidden != null) return forbidden;
-  const missing = allowed.find((field) => payload[field] === undefined || payload[field] === null);
+  const missing = PAYLOAD_FIELDS_BY_KIND[kind].find((field) => payload[field] === undefined || payload[field] === null);
   if (missing != null) return missing;
 
   switch (kind) {
@@ -100,7 +147,16 @@ const invalidPayloadField = (kind: PageHistoryEventKind, payload: unknown): stri
       return payload.toStatus === 'published' ? null : 'toStatus';
     case 'access_policy_changed':
       if (payload.action !== 'install' && payload.action !== 'replace' && payload.action !== 'remove') return 'action';
-      return typeof payload.operationId === 'string' && /^[0-9a-f]{24}$/.test(payload.operationId) ? null : 'operationId';
+      if (typeof payload.operationId !== 'string' || !OBJECT_ID_HEX.test(payload.operationId)) return 'operationId';
+      {
+        const hasBefore = payload.before !== undefined && payload.before !== null;
+        const hasAfter = payload.after !== undefined && payload.after !== null;
+        // One side alone would read as a change from (or to) nothing.
+        if (hasBefore !== hasAfter) return hasBefore ? 'after' : 'before';
+        if (hasBefore && !isHistorySide(payload.before)) return 'before';
+        if (hasAfter && !isHistorySide(payload.after)) return 'after';
+      }
+      return null;
   }
 };
 
@@ -151,6 +207,24 @@ export interface PageHistoryEventModel extends Model<PageHistoryEventDocument> {
  * and the `pendingHistoryEntry.event` outbox mirror in `models/page.ts`
  * (same schema object — desirable defense in depth, not a separate change).
  */
+const historyBindingSchema = new Schema(
+  {
+    principalType: { type: String, enum: ['role', 'user', 'linkClaimant'] },
+    principalId: { type: String },
+    level: { type: String, enum: HISTORY_LEVELS },
+  },
+  { _id: false, strict: 'throw' },
+);
+
+const historySideSchema = new Schema(
+  {
+    source: { type: String, enum: ['own', 'root', 'ancestor'] },
+    ancestorPageId: { type: String },
+    bindings: { type: [historyBindingSchema], default: undefined },
+  },
+  { _id: false, strict: 'throw' },
+);
+
 export const pageHistoryEventPayloadSchema = new Schema(
   {
     path: { type: String },
@@ -166,6 +240,8 @@ export const pageHistoryEventPayloadSchema = new Schema(
     toStatus: { type: String, enum: ['published'] },
     action: { type: String, enum: ['install', 'replace', 'remove'] },
     operationId: { type: String },
+    before: { type: historySideSchema, default: undefined },
+    after: { type: historySideSchema, default: undefined },
   },
   { _id: false, strict: 'throw' },
 );
@@ -199,8 +275,8 @@ pageHistoryEventSchema.index({ page: 1, operationId: 1, kind: 1 }, { unique: tru
  * hook is what actually makes each kind's payload shape effective.
  */
 pageHistoryEventSchema.pre('validate', function () {
-  const allowed = PAYLOAD_FIELDS_BY_KIND[this.kind as PageHistoryEventKind];
-  if (allowed == null) {
+  const required = PAYLOAD_FIELDS_BY_KIND[this.kind as PageHistoryEventKind];
+  if (required == null) {
     // `kind`'s own `enum` validator already rejects an unknown kind — this
     // is defense in depth only, never the primary guard.
     return;
@@ -214,13 +290,14 @@ pageHistoryEventSchema.pre('validate', function () {
     this.invalidate(`payload.${invalidField}`, `payload.${invalidField} is not valid for kind "${this.kind}"`);
   }
 
+  const allowed = allowedFieldsOf(this.kind);
   for (const field of ALL_PAYLOAD_FIELDS) {
     const hasValue = payloadObj[field] !== undefined && payloadObj[field] !== null;
     if (!allowed.includes(field) && hasValue) {
       this.invalidate(`payload.${field}`, `payload.${field} is not a valid field for kind "${this.kind}"`);
     }
   }
-  for (const field of allowed) {
+  for (const field of required) {
     if (payloadObj[field] === undefined || payloadObj[field] === null) {
       this.invalidate(`payload.${field}`, `payload.${field} is required for kind "${this.kind}"`);
     }

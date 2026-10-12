@@ -1,5 +1,6 @@
 import type { Types } from 'mongoose';
 import { canonicalizeBindings } from 'src/models/page-access-canonical';
+import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { readEveryoneRole } from 'src/models/role';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
@@ -280,6 +281,65 @@ describe('page policy commands (P)', () => {
       expect(await historyEvents().countDocuments({ page: anchor, kind: 'access_policy_changed' })).toBe(2);
       // Only the anchor records the change: the Pages below it get no entry of their own.
       expect(await historyEvents().countDocuments({ page: child })).toBe(0);
+    });
+  });
+
+  describe('the bindings an anchor history entry records', () => {
+    const tracked = () => ({ historyTracking: { state: 'ready', trackingStartedAt: new Date() }, historySequence: 0 });
+    const sorted = (bindings: { principalType: string; principalId: string; level: string }[]) =>
+      canonicalizeBindings(bindings as Parameters<typeof canonicalizeBindings>[0]).sorted.map((b) => ({ ...b }));
+    const payloadsOf = async (pageId: Types.ObjectId) =>
+      (await historyEvents().find({ page: pageId, kind: 'access_policy_changed' }).sort({ sequence: 1 }).toArray()).map(
+        (event) => event.payload as Record<string, unknown>,
+      );
+
+    it('records install, replace and remove with the bindings before and after each, by id', async () => {
+      const rootBindings = sorted([...(await readCurrentPolicyGrants(crowi, root))]);
+      const anchor = await pageUnder(root, { path: '/diff-anchor', creator: alice._id, ...tracked() });
+      const linkHolder = binding('linkClaimant', '*', 'read');
+      await install(alice._id, anchor, [binding('user', alice._id, 'manage'), linkHolder]);
+      const state = await readPageAccessPolicyState(crowi, anchor);
+      if (!state || state.kind !== 'explicit') throw new Error('not explicit');
+      await command(alice._id, anchor, {
+        kind: 'put',
+        bindings: [binding('user', alice._id, 'manage'), binding('user', bob._id, 'edit')],
+        expectedRevision: state.own.headRevision as string,
+      });
+      expect(await remove(alice._id, anchor)).toMatchObject({ outcome: 'applied' });
+
+      const [installed, replaced, removed] = await payloadsOf(anchor);
+      const installedBindings = sorted([binding('user', alice._id, 'manage'), linkHolder]);
+      const replacedBindings = sorted([binding('user', alice._id, 'manage'), binding('user', bob._id, 'edit')]);
+      expect(installed).toEqual({
+        action: 'install',
+        operationId: expect.any(String),
+        before: { source: 'root', bindings: rootBindings },
+        after: { source: 'own', bindings: installedBindings },
+      });
+      expect(replaced).toEqual({
+        action: 'replace',
+        operationId: expect.any(String),
+        before: { source: 'own', bindings: installedBindings },
+        after: { source: 'own', bindings: replacedBindings },
+      });
+      expect(removed).toEqual({
+        action: 'remove',
+        operationId: expect.any(String),
+        before: { source: 'own', bindings: replacedBindings },
+        after: { source: 'root', bindings: rootBindings },
+      });
+      // Ids only: no name, username or email of any principal is stored.
+      expect(JSON.stringify([installed, replaced, removed])).not.toMatch(/name|email/);
+    });
+
+    it('names the ancestor anchor an install inherited from by its id', async () => {
+      const parent = await pageUnder(root, { path: '/diff-parent', creator: alice._id });
+      await install(alice._id, parent, [binding('user', alice._id, 'manage')]);
+      const parentHead = await headOf((await pointerOf(parent)) as string);
+      const child = await pageUnder(parentHead, { path: '/diff-parent/child', creator: alice._id, ...tracked() });
+      await install(alice._id, child, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
+      const [entry] = await payloadsOf(child);
+      expect(entry.before).toEqual({ source: 'ancestor', ancestorPageId: hexOf(parent), bindings: sorted([binding('user', alice._id, 'manage')]) });
     });
   });
 

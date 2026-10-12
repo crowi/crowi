@@ -63,6 +63,7 @@ import {
   snapshotConfirmation,
 } from './pointer-operation';
 import { createSnapshot, type DestructiveReason, type UnvalidatedBinding, validatePageAccessBindings } from './policy-bindings';
+import { readPolicyChangeSides } from './policy-history-sides';
 
 export { readPreparedPolicySnapshotRef as readPreparedPagePolicySnapshot } from './pointer-operation';
 
@@ -587,6 +588,10 @@ async function recordReplacement(handle: OperationHandle, edit: PagePolicyEditIn
     const recorded = await advanceOperationProgress(handle, { historyRecorded: true });
     return recorded === 'recorded' ? 'done' : 'lease-lost';
   }
+  const sides = await readPolicyChangeSides(handle.crowi, {
+    before: { policyId: edit.policyId, policyRevision: edit.expectedHeadRevision, own: true },
+    after: { policyId: edit.policyId, policyRevision: edit.policyRevision, own: true },
+  });
   const outcome = await runPageEventCommand(handle.crowi, {
     pageId: edit.pageId,
     actor: edit.actorId,
@@ -598,7 +603,7 @@ async function recordReplacement(handle: OperationHandle, edit: PagePolicyEditIn
             decision: 'write',
             expected: { redirectTo: null, effectiveAccessPolicyId: edit.policyId },
             set: {},
-            event: { kind: 'access_policy_changed', payload: { action: 'replace', operationId: objectIdHex(handle.id) } },
+            event: { kind: 'access_policy_changed', payload: { action: 'replace', operationId: objectIdHex(handle.id), ...sides } },
           }
         : { decision: 'noop', reason: 'gone' },
   });
@@ -613,11 +618,18 @@ async function recordReplacement(handle: OperationHandle, edit: PagePolicyEditIn
  * D-6: the anchor history a recovery repair's manager addition leaves, the same `access_policy_changed` / `replace`
  * entry a page policy replacement writes, keyed by the repair's own operation id, at most once (the repair's
  * `repairHistoryDone` latch). A policy that is the root, or whose anchor Page no longer points at it, gets no Page
- * history: nothing on a Page changed. The entry names no principal.
+ * history: nothing on a Page changed.
  */
 export async function recordRecoveryPolicyHistory(
   handle: OperationHandle,
-  input: { policyId: Types.ObjectId; anchorPageId: Types.ObjectId | null; actorId: Types.ObjectId },
+  input: {
+    policyId: Types.ObjectId;
+    anchorPageId: Types.ObjectId | null;
+    actorId: Types.ObjectId;
+    /** The head the repair published over, and the revision it published. */
+    expectedHeadRevision: LowercaseObjectIdHex | null;
+    policyRevision: LowercaseObjectIdHex;
+  },
 ): Promise<'done' | 'pending' | 'lease-lost'> {
   if (handle.progress.repairHistoryDone === true) return 'done';
   const latch = async () => ((await advanceOperationProgress(handle, { repairHistoryDone: true })) === 'recorded' ? 'done' : 'lease-lost');
@@ -625,6 +637,10 @@ export async function recordRecoveryPolicyHistory(
   const current = await loadRawPageVersionEvidence(handle.crowi, input.anchorPageId).catch(() => null);
   if (!current || !current.effectiveAccessPolicyId?.equals(input.policyId) || current.redirectTo !== null) return latch();
   if ((await renewOperation(handle)) === 'lease-lost') return 'lease-lost';
+  const sides = await readPolicyChangeSides(handle.crowi, {
+    before: { policyId: input.policyId, policyRevision: input.expectedHeadRevision, own: true },
+    after: { policyId: input.policyId, policyRevision: input.policyRevision, own: true },
+  });
   const outcome = await runPageEventCommand(handle.crowi, {
     pageId: input.anchorPageId,
     actor: input.actorId,
@@ -636,7 +652,7 @@ export async function recordRecoveryPolicyHistory(
             decision: 'write',
             expected: { redirectTo: null, effectiveAccessPolicyId: input.policyId },
             set: {},
-            event: { kind: 'access_policy_changed', payload: { action: 'replace', operationId: objectIdHex(handle.id) } },
+            event: { kind: 'access_policy_changed', payload: { action: 'replace', operationId: objectIdHex(handle.id), ...sides } },
           }
         : { decision: 'noop', reason: 'gone' },
   });

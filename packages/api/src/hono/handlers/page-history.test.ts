@@ -7,6 +7,7 @@ import { app, crowi } from 'src/test/setup';
 import { authHeaders, createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
 import { pushRevisionForTest } from 'src/test/page-write-helpers';
+import { collectionOf, hexOf, makeRole, makeUser } from 'src/test/authorization-fixtures';
 
 describe('GET /api/pages/:pageId/history', () => {
   const PATH_PREFIX = '/hono-page-history-test/';
@@ -223,6 +224,94 @@ describe('GET /api/pages/:pageId/history', () => {
         it('D-4(7) のstub→404、real deleted→200、失敗500維持', run);
         it('L-5 のdeleted200 / hidden404 / viewerとDB失敗500 / D-4(7)', run);
       });
+    });
+  });
+  describe('access_policy_changed entries', () => {
+    const insertEvent = async (pageId: Types.ObjectId, sequence: number, payload: Record<string, unknown>) => {
+      await crowi.model('Page').updateOne({ _id: pageId }, { $set: { historySequence: sequence } });
+      await crowi.model('PageHistoryEvent').create({
+        page: pageId,
+        sequence,
+        kind: 'access_policy_changed',
+        actor: owner._id,
+        occurredAt: new Date(),
+        operationId: String(payload.operationId),
+        source: 'web',
+        payload,
+      });
+    };
+    const eventsOf = (body: { entries: Record<string, unknown>[] }) => body.entries.filter((entry) => entry.type === 'page_event');
+
+    it('resolves the recorded principals to names at read time and names an ancestor only by a path the reader may read', async () => {
+      const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}acl-diff`, '# body');
+      const hidden = await createPageViaApi(ownerToken, `${PATH_PREFIX}acl-hidden-parent`, '# private', 4);
+      const roleId = await makeRole(crowi, 'history-board');
+      const gone = await makeUser(crowi);
+      const operationId = new Types.ObjectId().toHexString();
+      await insertEvent(page._id, (page.historySequence ?? 1) + 1, {
+        action: 'install',
+        operationId,
+        before: {
+          source: 'ancestor',
+          ancestorPageId: String(hidden._id),
+          bindings: [{ principalType: 'role', principalId: hexOf(roleId), level: 'read' }],
+        },
+        after: {
+          source: 'own',
+          bindings: [
+            { principalType: 'linkClaimant', principalId: '*', level: 'read' },
+            { principalType: 'role', principalId: hexOf(roleId), level: 'manage' },
+            { principalType: 'user', principalId: String(reader._id), level: 'edit' },
+            { principalType: 'user', principalId: hexOf(gone._id), level: 'read' },
+          ],
+        },
+      });
+      // Renamed and deleted after the entry was written: the read shows today's name, and nothing for the deleted user.
+      await collectionOf('roles').updateOne({ _id: roleId }, { $set: { displayName: 'Board' } });
+      await crowi.model('User').deleteOne({ _id: gone._id });
+
+      const asOwner = await request(app).get(`/api/pages/${page._id}/history`).set(authHeaders(ownerToken));
+      expect(asOwner.status).toBe(200);
+      const [entry] = eventsOf(asOwner.body);
+      expect(entry.payload).toEqual({ action: 'install', operationId });
+      expect(entry.accessPolicyChange).toEqual({
+        before: {
+          inheritedFrom: { kind: 'page', path: `${PATH_PREFIX}acl-hidden-parent` },
+          bindings: [{ principalType: 'role', principalId: hexOf(roleId), level: 'read' }],
+        },
+        after: {
+          inheritedFrom: null,
+          bindings: [
+            { principalType: 'linkClaimant', principalId: '*', level: 'read' },
+            { principalType: 'role', principalId: hexOf(roleId), level: 'manage' },
+            { principalType: 'user', principalId: String(reader._id), level: 'edit' },
+            { principalType: 'user', principalId: hexOf(gone._id), level: 'read' },
+          ],
+        },
+      });
+      expect(asOwner.body.principalNames.roleNames).toEqual({ [hexOf(roleId)]: 'Board' });
+      expect(asOwner.body.principalNames.userNames).toEqual({ [String(reader._id)]: { name: 'History Reader', username: 'honoHistoryReader' } });
+      expect(JSON.stringify(asOwner.body.principalNames)).not.toContain('@example.com');
+
+      const asReader = await request(app).get(`/api/pages/${page._id}/history`).set(authHeaders(readerToken));
+      expect(asReader.status).toBe(200);
+      const [readerEntry] = eventsOf(asReader.body);
+      expect((readerEntry.accessPolicyChange as { before: { inheritedFrom: unknown } }).before.inheritedFrom).toEqual({ kind: 'page', path: null });
+      expect(JSON.stringify(asReader.body)).not.toContain(String(hidden._id));
+    });
+
+    it('serves an entry written before the bindings were recorded as it was stored', async () => {
+      const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}acl-old`, '# body');
+      const operationId = new Types.ObjectId().toHexString();
+      await insertEvent(page._id, (page.historySequence ?? 1) + 1, { action: 'replace', operationId });
+
+      const res = await request(app).get(`/api/pages/${page._id}/history`).set(authHeaders(ownerToken));
+
+      expect(res.status).toBe(200);
+      const [entry] = eventsOf(res.body);
+      expect(entry.payload).toEqual({ action: 'replace', operationId });
+      expect(entry).not.toHaveProperty('accessPolicyChange');
+      expect(res.body).not.toHaveProperty('principalNames');
     });
   });
 });

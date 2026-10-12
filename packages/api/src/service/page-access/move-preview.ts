@@ -98,6 +98,8 @@ export interface MovePlanPublish {
   retainedPolicyId: Types.ObjectId | null;
   expectedHeadRevision: string | null;
   bindings: UnvalidatedBinding[];
+  /** The policy the root inherited the bindings from, at the revision they were copied from: the history entry's `before`. */
+  source: { policyId: Types.ObjectId; headRevision: string | null };
 }
 
 export interface MovePlan {
@@ -830,6 +832,7 @@ async function buildModelPlan(
           retainedPolicyId: retained?._id ?? null,
           expectedHeadRevision: retained?.headRevision ?? null,
           bindings: bindings.map((b) => ({ principalType: b.principalType, principalId: b.principalId, level: b.level })),
+          source: { policyId: effective._id, headRevision: effective.headRevision },
         };
         rootFinal = retained ? objectIdHex(retained._id) : null;
       }

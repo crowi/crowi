@@ -9,7 +9,7 @@ import {
   readAuthorizationOperationByIdentity,
   readAuthorizationOperationPrimary,
 } from 'src/models/authorization-operation';
-import { isLowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
+import { isLowercaseObjectIdHex, type LowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
 import { readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import type { PageDocument } from 'src/models/page';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
@@ -77,6 +77,7 @@ import {
   registerHierarchyOperationExtension,
   resumeExpiredHierarchyHolder,
 } from './pointer-operation';
+import { readPolicyChangeSides } from './policy-history-sides';
 
 /**
  * The path operations under the activation arm (RFC-0026 row 8b): rename, subtree move, trash, restore and hard
@@ -136,6 +137,7 @@ interface StoredHierarchy {
 const COMMAND_NAMES: readonly HierarchyCommandName[] = ['rename', 'subtree-rename', 'trash', 'restore', 'hard-delete'];
 const idOf = (value: unknown): Types.ObjectId | null => (isLowercaseObjectIdHex(value) ? new Types.ObjectId(value as string) : null);
 const strOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+const hexOf = (value: unknown): LowercaseObjectIdHex | null => (isLowercaseObjectIdHex(value) ? (value as LowercaseObjectIdHex) : null);
 
 export function readStoredHierarchy(operation: Pick<AuthorizationOperationDocument, 'intent'>): StoredHierarchy | null {
   const intent = operation.intent;
@@ -1127,6 +1129,12 @@ export const hierarchyMoveExtension: HierarchyOperationExtension = {
     // A move that kept the root's own grants installed them on the root: that entry drains first, under the marker.
     const intent = operation.intent as Record<string, unknown>;
     if (isRecord(intent.policy) && h.rootPageId?.equals(page.pageId) && progressOf(child).policyEventDone !== true) {
+      const policy = intent.policy;
+      // An intent accepted before the source was recorded has no `before`: its entry says only what happened.
+      const sides = await readPolicyChangeSides(crowi, {
+        before: { policyId: idOf(policy.sourcePolicyId), policyRevision: hexOf(policy.sourceHeadRevision), own: false },
+        after: { policyId: idOf(policy.policyId), policyRevision: hexOf(policy.policyRevision), own: true },
+      });
       const recorded = await runPageEventCommand(crowi, {
         pageId: page.pageId,
         actor: h.actorId,
@@ -1142,7 +1150,7 @@ export const hierarchyMoveExtension: HierarchyOperationExtension = {
           decision: 'write',
           expected: { redirectTo: null },
           set: {},
-          event: { kind: 'access_policy_changed', payload: { action: 'install', operationId: objectIdHex(operation._id) } },
+          event: { kind: 'access_policy_changed', payload: { action: 'install', operationId: objectIdHex(operation._id), ...sides } },
         }),
       });
       if (recorded.status === 'contended') return 'pending';
@@ -1305,6 +1313,8 @@ function buildIntent(request: HierarchyCommandRequest, h: Omit<StoredHierarchy, 
       policyId: objectIdHex(policyId),
       policyRevision: objectIdHex(new Types.ObjectId()),
       expectedHeadRevision: plan.publish.expectedHeadRevision,
+      sourcePolicyId: objectIdHex(plan.publish.source.policyId),
+      sourceHeadRevision: plan.publish.source.headRevision,
     };
     intent.bindings = plan.publish.bindings;
     if (!plan.rule.movedTarget) {

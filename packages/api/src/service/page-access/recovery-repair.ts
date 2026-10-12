@@ -1132,6 +1132,8 @@ async function addManager(repair: OperationHandle, fixed: Extract<FixedRepair, {
       policyId,
       anchorPageId: candidate.anchorPageId ? id(candidate.anchorPageId) : null,
       actorId: id(repair.operation.actorKey),
+      expectedHeadRevision: candidate.expectedHeadRevision as LowercaseObjectIdHex | null,
+      policyRevision: candidate.policyRevision as LowercaseObjectIdHex,
     });
     if (history === 'lease-lost') return LEASE_LOST;
     if (history === 'pending') return pending('REPAIR_CHILD_PENDING');

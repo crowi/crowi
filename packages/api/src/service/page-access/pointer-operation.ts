@@ -82,6 +82,7 @@ import {
   type UnvalidatedBinding,
   validatePageAccessBindings,
 } from './policy-bindings';
+import { readPolicyChangeSides } from './policy-history-sides';
 
 /**
  * The topology coordinator (O): every operation that moves authorization pointers across a region — installing an
@@ -940,6 +941,23 @@ async function strictBarrier(exec: Execution): Promise<Step> {
   return recorded === 'recorded' ? CONTINUE : stop('lease-lost');
 }
 
+/**
+ * The bindings an anchor's install or removal entry records: an install goes from the inherited policy the request
+ * compared against to the head it published, a removal from the anchor's own head to the inherited head it lands on.
+ */
+function pointerHistorySides(crowi: Crowi, intent: Pick<PointerOperationIntent, 'historyAction' | 'expected' | 'targetPolicyId' | 'targetHeadRevision'>) {
+  const target = { policyId: intent.targetPolicyId, policyRevision: intent.targetHeadRevision };
+  return intent.historyAction === 'install'
+    ? readPolicyChangeSides(crowi, {
+        before: { policyId: intent.expected.inheritedPolicyId, policyRevision: intent.expected.inheritedHeadRevision, own: false },
+        after: { ...target, own: true },
+      })
+    : readPolicyChangeSides(crowi, {
+        before: { policyId: intent.expected.anchorPolicyId, policyRevision: intent.expected.anchorHeadRevision, own: true },
+        after: { ...target, own: false },
+      });
+}
+
 /** Release every marker at N + 2. The anchor's release carries its history entry in the same write (S-3). */
 async function releaseMarkers(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
@@ -957,6 +975,7 @@ async function releaseMarkers(exec: Execution): Promise<Step> {
       continue;
     }
     if (page.pageId.equals(intent.anchorPageId) && intent.historyAction) {
+      const sides = await pointerHistorySides(handle.crowi, intent);
       const recorded = await runPageEventCommand(handle.crowi, {
         pageId: page.pageId,
         actor: intent.actorId,
@@ -973,7 +992,10 @@ async function releaseMarkers(exec: Execution): Promise<Step> {
           decision: 'write',
           expected: { redirectTo: null, effectiveAccessPolicyId: final.effectiveAccessPolicyId ?? null, authorizationPath: final.authorizationPath ?? null },
           set: {},
-          event: { kind: 'access_policy_changed', payload: { action: intent.historyAction as 'install' | 'remove', operationId: objectIdHex(handle.id) } },
+          event: {
+            kind: 'access_policy_changed',
+            payload: { action: intent.historyAction as 'install' | 'remove', operationId: objectIdHex(handle.id), ...sides },
+          },
         }),
       });
       if (recorded.status === 'committed') continue;
@@ -1301,6 +1323,7 @@ export async function finalizePointerOperationRepair(
       continue;
     }
     if (page.pageId.equals(intent.anchorPageId) && intent.historyAction) {
+      const sides = await pointerHistorySides(crowi, intent);
       const recorded = await runPageEventCommand(crowi, {
         pageId: page.pageId,
         actor: intent.actorId,
@@ -1317,7 +1340,7 @@ export async function finalizePointerOperationRepair(
           decision: 'write',
           expected: { redirectTo: null, effectiveAccessPolicyId: final.effectiveAccessPolicyId ?? null, authorizationPath: final.authorizationPath ?? null },
           set: {},
-          event: { kind: 'access_policy_changed', payload: { action: intent.historyAction as 'install' | 'remove', operationId: xHex } },
+          event: { kind: 'access_policy_changed', payload: { action: intent.historyAction as 'install' | 'remove', operationId: xHex, ...sides } },
         }),
       });
       if (recorded.status === 'committed') continue;

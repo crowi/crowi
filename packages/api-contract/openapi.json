@@ -11575,6 +11575,9 @@
           },
           "tracking": {
             "$ref": "#/components/schemas/PageHistoryTracking"
+          },
+          "principalNames": {
+            "$ref": "#/components/schemas/PageHistoryPrincipalNames"
           }
         },
         "required": [
@@ -11857,6 +11860,9 @@
           },
           "pending": {
             "type": "boolean"
+          },
+          "accessPolicyChange": {
+            "$ref": "#/components/schemas/PageHistoryAccessPolicyChange"
           }
         },
         "required": [
@@ -11868,6 +11874,89 @@
           "kind",
           "payload",
           "operationId"
+        ]
+      },
+      "PageHistoryAccessPolicyChange": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "$ref": "#/components/schemas/PageHistoryAccessPolicySide"
+          },
+          "after": {
+            "$ref": "#/components/schemas/PageHistoryAccessPolicySide"
+          }
+        },
+        "required": [
+          "before",
+          "after"
+        ]
+      },
+      "PageHistoryAccessPolicySide": {
+        "type": "object",
+        "properties": {
+          "inheritedFrom": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "root",
+                  "page"
+                ]
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ]
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "principalType": {
+                  "type": "string",
+                  "enum": [
+                    "role",
+                    "user",
+                    "linkClaimant"
+                  ]
+                },
+                "principalId": {
+                  "type": "string"
+                },
+                "level": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "read",
+                    "comment",
+                    "edit",
+                    "manage"
+                  ]
+                }
+              },
+              "required": [
+                "principalType",
+                "principalId",
+                "level"
+              ]
+            }
+          }
+        },
+        "required": [
+          "inheritedFrom",
+          "bindings"
         ]
       },
       "PageHistoryTracking": {
@@ -11905,6 +11994,46 @@
               "state"
             ]
           }
+        ]
+      },
+      "PageHistoryPrincipalNames": {
+        "type": "object",
+        "properties": {
+          "everyoneRoleId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "roleNames": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "userNames": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "username": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "username"
+              ]
+            }
+          }
+        },
+        "required": [
+          "everyoneRoleId",
+          "roleNames",
+          "userNames"
         ]
       },
       "PageCreationReceipt": {

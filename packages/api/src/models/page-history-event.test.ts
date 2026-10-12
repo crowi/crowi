@@ -1,5 +1,5 @@
 import { Types } from 'mongoose';
-import { PAGE_HISTORY_EVENT_KINDS, PAGE_HISTORY_EVENT_SOURCES } from 'src/models/page-history-event';
+import { isValidPageHistoryEventPayload, PAGE_HISTORY_EVENT_KINDS, PAGE_HISTORY_EVENT_SOURCES } from 'src/models/page-history-event';
 import { crowi } from 'src/test/setup';
 
 /**
@@ -278,6 +278,88 @@ describe('PageHistoryEvent (RFC-0021 §5.1/§5.2/§5.3, feature-page-history-pha
           kind: 'page_deleted',
           operationId: 'op-unknown-kind',
           payload: { path: '/x' },
+        }),
+      ).rejects.toThrow();
+    });
+  });
+  describe('access_policy_changed before / after bindings', () => {
+    const opId = () => new Types.ObjectId().toHexString();
+    const userId = new Types.ObjectId().toHexString();
+    const roleId = new Types.ObjectId().toHexString();
+    const side = (overrides: Record<string, unknown> = {}) => ({
+      source: 'own',
+      bindings: [
+        { principalType: 'linkClaimant', principalId: '*', level: 'read' },
+        { principalType: 'role', principalId: roleId, level: 'manage' },
+        { principalType: 'user', principalId: userId, level: 'none' },
+      ],
+      ...overrides,
+    });
+    const create = (payload: Record<string, unknown>, sequence = 1) =>
+      PageHistoryEvent.create({ ...baseEnvelope(), sequence, kind: 'access_policy_changed', operationId: `op-acl-${sequence}`, payload });
+
+    test('accepts an entry with both sides, and one written before the sides were recorded', async () => {
+      const operationId = opId();
+      const created = await create({
+        action: 'install',
+        operationId,
+        before: side({ source: 'ancestor', ancestorPageId: new Types.ObjectId().toHexString() }),
+        after: side(),
+      });
+      expect(created.toObject().payload.after.bindings).toHaveLength(3);
+      await expect(create({ action: 'remove', operationId: opId() }, 2)).resolves.toMatchObject({ kind: 'access_policy_changed' });
+      expect(isValidPageHistoryEventPayload('access_policy_changed', { action: 'replace', operationId })).toBe(true);
+    });
+
+    test.each([
+      ['only one side', { before: side() }],
+      ['an ancestor without its id', { before: side({ source: 'ancestor' }), after: side() }],
+      ['an id on a side that is not an ancestor', { before: side({ source: 'root', ancestorPageId: new Types.ObjectId().toHexString() }), after: side() }],
+      ['an unknown source', { before: side({ source: 'parent' }), after: side() }],
+      ['a Role at none', { before: side({ bindings: [{ principalType: 'role', principalId: roleId, level: 'none' }] }), after: side() }],
+      ['a link holder at manage', { before: side({ bindings: [{ principalType: 'linkClaimant', principalId: '*', level: 'manage' }] }), after: side() }],
+      [
+        'a principal named instead of identified',
+        { before: side({ bindings: [{ principalType: 'user', principalId: 'alice', level: 'read' }] }), after: side() },
+      ],
+      [
+        'a repeated principal',
+        {
+          before: side({
+            bindings: [
+              { principalType: 'user', principalId: userId, level: 'read' },
+              { principalType: 'user', principalId: userId, level: 'edit' },
+            ],
+          }),
+          after: side(),
+        },
+      ],
+    ])('rejects %s', async (_label, sides) => {
+      const payload = { action: 'replace', operationId: opId(), ...sides };
+      expect(isValidPageHistoryEventPayload('access_policy_changed', payload)).toBe(false);
+      await expect(create(payload)).rejects.toThrow();
+    });
+
+    test('rejects a field outside the side and binding shapes', async () => {
+      await expect(create({ action: 'replace', operationId: opId(), before: side({ email: 'a@example.com' }), after: side() })).rejects.toThrow();
+      await expect(
+        create({
+          action: 'replace',
+          operationId: opId(),
+          before: side({ bindings: [{ principalType: 'user', principalId: userId, level: 'read', name: 'Alice' }] }),
+          after: side(),
+        }),
+      ).rejects.toThrow();
+    });
+
+    test('another kind cannot carry the sides', async () => {
+      await expect(
+        PageHistoryEvent.create({
+          ...baseEnvelope(),
+          sequence: 1,
+          kind: 'visibility_changed',
+          operationId: 'op-vis',
+          payload: { fromGrant: 1, toGrant: 2, before: side(), after: side() },
         }),
       ).rejects.toThrow();
     });

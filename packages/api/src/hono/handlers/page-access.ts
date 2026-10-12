@@ -41,6 +41,7 @@ import {
 import { authorizePageAccessView, authorizePageRead, type PageAccessViewAuthorization } from 'src/service/page-authorization-read';
 import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
 import { readAffectedPages } from 'src/service/page-access/affected-pages';
+import { loadLivePageEvidence, readInheritedFrom } from 'src/service/page-access/inherited-from';
 import {
   type PageAccessPolicyAction,
   type PageAccessPolicyCommandOutcome,
@@ -95,17 +96,6 @@ const stale = (): never => {
   throw new ViewRefusal(409);
 };
 
-/** The Page as version evidence, or `null` when it is missing, a redirect stub, or unreadable as authorization input. */
-async function loadPage(crowi: Crowi, pageId: Types.ObjectId): Promise<PageVersionEvidence | null> {
-  try {
-    const page = await loadRawPageVersionEvidence(crowi, pageId);
-    return page && page.redirectTo === null ? page : null;
-  } catch (err) {
-    if (err instanceof PageEvidenceMalformedError) return null;
-    throw err;
-  }
-}
-
 /** The head a Page's state rests on: its own policy when it is an anchor, the inherited one otherwise. */
 const headOfState = (state: PageAccessPolicyState): PolicySnapshotHead => (state.kind === 'explicit' ? state.own : state.effective);
 
@@ -127,18 +117,6 @@ function restsOnView(view: AllowedView, state: PageAccessPolicyState): boolean {
   );
 }
 
-/**
- * Where a policy is inherited from: the root, or an ancestor anchor whose path is shown only
- * when the actor may read that ancestor now. A missing or unreadable ancestor is `path: null`, and its id never leaves.
- */
-async function inheritedFromOf(crowi: Crowi, anchorPageId: Types.ObjectId | null, actorId: Types.ObjectId): Promise<PageAccessInheritedFrom> {
-  if (anchorPageId === null) return { kind: 'root', path: null };
-  const ancestor = await loadPage(crowi, anchorPageId);
-  if (!ancestor) return { kind: 'page', path: null };
-  const decision = await authorizePageRead(crowi, snapshotOfEvidence(ancestor), actorId, 'read');
-  return { kind: 'page', path: decision === 'allow' ? ancestor.path : null };
-}
-
 /** The state read right before the DTO's bindings and again right before the response; both must rest on the snapshot. */
 async function readRestingState(crowi: Crowi, pageId: Types.ObjectId, view: AllowedView): Promise<PageAccessPolicyState> {
   const state = await readPageAccessPolicyState(crowi, pageId);
@@ -149,7 +127,7 @@ async function readRestingState(crowi: Crowi, pageId: Types.ObjectId, view: Allo
 
 /** READ (and the levels above it) on one snapshot, or the refusal a read answers with: hidden or pending is 404. */
 export async function readPageAccessView(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId): Promise<AllowedView | 'forbidden'> {
-  const page = await loadPage(crowi, pageId);
+  const page = await loadLivePageEvidence(crowi, pageId);
   if (!page) return notFound();
   const view = await authorizePageAccessView(crowi, page, actorId);
   if (view.kind === 'allowed') return view;
@@ -159,7 +137,7 @@ export async function readPageAccessView(crowi: Crowi, pageId: Types.ObjectId, a
 async function buildSummary(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId) {
   if (readRequestAuthority(crowi).mode !== 'model') {
     // Legacy authority: the reader is told only that they read the Page and that the legacy visibility applies.
-    const page = await loadPage(crowi, pageId);
+    const page = await loadLivePageEvidence(crowi, pageId);
     if (!page) return notFound();
     const decision = await authorizePageRead(crowi, snapshotOfEvidence(page), actorId, 'read', { lifecycle: 'live' });
     return decision === 'allow' ? LEGACY_SUMMARY : notFound();
@@ -169,7 +147,7 @@ async function buildSummary(crowi: Crowi, pageId: Types.ObjectId, actorId: Types
   const state = await readRestingState(crowi, pageId, view);
   const bindings = await readVerifiedBindings(crowi, view.head);
   if (!bindings) return notFound();
-  const inheritedFrom = state.kind === 'explicit' ? null : await inheritedFromOf(crowi, view.head.anchorPageId, actorId);
+  const inheritedFrom = state.kind === 'explicit' ? null : await readInheritedFrom(crowi, view.head.anchorPageId, actorId);
   await readRestingState(crowi, pageId, view);
   return {
     authorityMode: 'model' as const,
@@ -207,7 +185,7 @@ async function buildPolicy(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.
       policyId: objectIdHex(target.policy._id),
       headRevision: target.policy.headRevision,
       authorizationEpoch: target.policy.authorizationEpoch,
-      inheritedFrom: await inheritedFromOf(crowi, target.anchorPageId, actorId),
+      inheritedFrom: await readInheritedFrom(crowi, target.anchorPageId, actorId),
       bindings: targetBindings.map(bindingToWire),
     };
   }
@@ -355,7 +333,7 @@ export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         // A management view: hidden is 404, readable without MANAGE is 403.
         const view = await readPageAccessView(crowi, new Types.ObjectId(pageId), actorId);
         if (view === 'forbidden' || !view.canManage) return c.json(PAGE_NOT_GRANTED_BODY, 403) as never;
-        const page = await loadPage(crowi, view.pageEvidence.pageId);
+        const page = await loadLivePageEvidence(crowi, view.pageEvidence.pageId);
         if (!page) return notFound();
         return reply(c, await readAffectedPages(crowi, { _id: page.pageId, path: page.path }, actorId), 200);
       });

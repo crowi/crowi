@@ -26688,6 +26688,7 @@ export interface components {
             entries: components["schemas"]["PageHistoryEntry"][];
             nextCursor: string | null;
             tracking: components["schemas"]["PageHistoryTracking"];
+            principalNames?: components["schemas"]["PageHistoryPrincipalNames"];
         };
         PageHistoryEntry: components["schemas"]["PageHistoryContentRow"] | components["schemas"]["PageHistoryEventRow"];
         PageHistoryContentRow: {
@@ -26765,6 +26766,25 @@ export interface components {
             operationId: string | null;
             subtree?: boolean;
             pending?: boolean;
+            accessPolicyChange?: components["schemas"]["PageHistoryAccessPolicyChange"];
+        };
+        PageHistoryAccessPolicyChange: {
+            before: components["schemas"]["PageHistoryAccessPolicySide"];
+            after: components["schemas"]["PageHistoryAccessPolicySide"];
+        };
+        PageHistoryAccessPolicySide: {
+            inheritedFrom: {
+                /** @enum {string} */
+                kind: "root" | "page";
+                path: string | null;
+            } | null;
+            bindings: {
+                /** @enum {string} */
+                principalType: "role" | "user" | "linkClaimant";
+                principalId: string;
+                /** @enum {string} */
+                level: "none" | "read" | "comment" | "edit" | "manage";
+            }[];
         };
         PageHistoryTracking: {
             /** @enum {string} */
@@ -26774,6 +26794,18 @@ export interface components {
         } | {
             /** @enum {string} */
             state: "untracked";
+        };
+        PageHistoryPrincipalNames: {
+            everyoneRoleId: string | null;
+            roleNames: {
+                [key: string]: string;
+            };
+            userNames: {
+                [key: string]: {
+                    name: string;
+                    username: string;
+                };
+            };
         };
         PageCreationReceipt: {
             /** @enum {string} */

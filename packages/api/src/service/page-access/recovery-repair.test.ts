@@ -329,8 +329,8 @@ describe('recovery repair protocol', () => {
     });
   });
 
-  describe('head適用後history/audit前crash、anchorのみ1event、payload無principal、current headを自分のresultへ流用しない', () => {
-    it('writes one anchor history entry without principals and one repair audit row, however often it is resumed', async () => {
+  describe('head適用後history/audit前crash、anchorのみ1event、current headを自分のresultへ流用しない', () => {
+    it('writes one anchor history entry with the manager it added and one repair audit row, however often it is resumed', async () => {
       setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
       const anchorId = newId();
       const head = await publishPolicy(crowi, [binding('user', admin._id, 'read')], { kind: 'page', anchorPageId: anchorId });
@@ -364,8 +364,12 @@ describe('recovery repair protocol', () => {
         .find({ page: anchorId, kind: 'access_policy_changed' })
         .toArray();
       expect(events).toHaveLength(1);
-      expect(events[0].payload).toEqual({ action: 'replace', operationId: first.operationId });
-      expect(JSON.stringify(events[0].payload)).not.toContain(hexOf(admin._id));
+      expect(events[0].payload).toEqual({
+        action: 'replace',
+        operationId: first.operationId,
+        before: { source: 'own', bindings: [binding('user', admin._id, 'read')] },
+        after: { source: 'own', bindings: [binding('user', admin._id, 'manage')] },
+      });
       expect(await collectionOf('pagehistoryevents' as never).countDocuments({ page: child })).toBe(0);
       const audit = await readAuthorizationAuditEventByOperationId(crowi, first.operationId);
       expect(audit).toMatchObject({ kind: 'recovery.repair', outcome: 'succeeded', detail: 'add-manager' });
