@@ -88,7 +88,16 @@ export type AuthorizationPageSnapshot = {
 export type { DecisionPageEvidence } from 'src/models/page-read-evidence';
 
 export type ReadLifecycle = 'live' | 'any' | 'notification';
-export type AuthorizePageReadOptions = { lifecycle?: 'live' | 'any'; reentry?: boolean };
+export type AuthorizePageReadOptions = {
+  lifecycle?: 'live' | 'any';
+  reentry?: boolean;
+  /**
+   * `'forbidden'` answers a live, published real Page the actor holds below `read` on as forbidden rather than hidden.
+   * Only the direct read of one Page by its path or id sets it: a Page occupies its path whether or not the caller may
+   * read it (a second Page cannot be created there), so that read cannot hide it. Every other surface keeps hiding it.
+   */
+  deniedRead?: 'forbidden';
+};
 export type ReadViewerOptions = { lifecycle?: 'live' | 'any' };
 
 /**

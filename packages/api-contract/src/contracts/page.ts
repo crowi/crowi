@@ -243,11 +243,13 @@ export const getPageRoute = createRoute({
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
     },
     403: {
-      description: 'Caller cannot access the page',
+      description:
+        'PAGE_NOT_GRANTED: a live, published Page exists at the path (or id) but the caller may not read it. A Page occupies its path whether or not the caller may read it, so this direct read does not hide it; lists, search, the tree, counts and autocomplete still do.',
       content: { 'application/json': { schema: PageNotGrantedErrorSchema } },
     },
     404: {
-      description: 'Page not found',
+      description:
+        "Page not found: no Page, another user's draft, a Page in a transition, a redirect whose target the caller may not read, or a trashed Page the caller may not read",
       content: { 'application/json': { schema: PageNotFoundErrorSchema } },
     },
     // feature-live-page-sync-reconcile — separates a genuine unknown-error

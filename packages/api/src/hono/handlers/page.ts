@@ -151,6 +151,8 @@ const debug = Debug('crowi:hono:handlers:page');
 
 const VALID_GRANTS: number[] = Object.values(PageGrantEnum);
 
+const DIRECT_READ = { deniedRead: 'forbidden' } as const;
+
 const PAGE_NOT_GRANTED_BODY = {
   error: { code: 'PAGE_NOT_GRANTED' as const, message: 'Page is not granted for the user' as const },
 };
@@ -660,11 +662,12 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         try {
           let page: PageDocument | null = null;
 
-          // page_id takes precedence over path (legacy controller order).
+          // page_id takes precedence over path (legacy controller order). A live Page the caller may not read
+          // answers 403: it occupies its path whether or not it is shown, so this read cannot hide it.
           if (page_id) {
-            page = await Page.findPageByIdAndGrantedUser(page_id, user);
+            page = await Page.findPageByIdAndGrantedUser(page_id, user, DIRECT_READ);
           } else if (path) {
-            page = await Page.findPage(path, user, revision_id || null);
+            page = await Page.findPage(path, user, revision_id || null, false, DIRECT_READ);
           }
 
           if (!page) {

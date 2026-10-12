@@ -9,7 +9,7 @@ import { getActivationSnapshot } from 'src/service/page-access/activation-snapsh
 import type { PageContentCommandId } from 'src/service/page-access/page-write-registry';
 import type { ProtectedWriteBaseEvidence } from 'src/service/page-access/protected-page-write';
 import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
-import type { Decision } from 'src/service/page-authorization';
+import type { AuthorizePageReadOptions, Decision } from 'src/service/page-authorization';
 import type { PageViewer } from 'src/service/page-authorization-read';
 import type { CommittedContentPointerWrite, PageContentWriteContext, PageCreationAuthority, TerminalPageWrite } from 'src/service/page-authorization-write';
 import { type ArtifactPreWriteAccepted, PageContentTypeConflictError } from 'src/service/page-body-write';
@@ -338,6 +338,9 @@ export type ReadStartWithListOption = StartWithListSort & { excludeIds?: Types.O
 /** Options of a path-moving command's member enumeration. */
 export type StartWithListOption = StartWithListSort & { includeDeletedPage?: boolean; excludeIds?: Types.ObjectId[] };
 
+/** The read option only the direct read of one Page (`GET /pages`) passes; see `AuthorizePageReadOptions.deniedRead`. */
+export type DirectPageReadOptions = Pick<AuthorizePageReadOptions, 'deniedRead'>;
+
 export interface PageModel extends Model<PageDocument> {
   GRANT_PUBLIC: number;
   GRANT_RESTRICTED: number;
@@ -367,7 +370,7 @@ export interface PageModel extends Model<PageDocument> {
   exists(query): any;
   findUpdatedList(offset, limit, cb): any;
   findPageById(id): Promise<PageDocument>;
-  findPageByIdAndGrantedUser(id, userData): Promise<PageDocument>;
+  findPageByIdAndGrantedUser(id, userData, readOptions?: DirectPageReadOptions): Promise<PageDocument>;
   /**
    * RFC-0021 §16 — the read a re-entering path-moving command uses instead
    * of `findPageByIdAndGrantedUser`. See the implementation below (right
@@ -382,7 +385,7 @@ export interface PageModel extends Model<PageDocument> {
    * for the eligibility rule and the TOCTOU-safe atomic write.
    */
   findPageByIdForSharedLinkAccess(id, userData): Promise<{ page: PageDocument; granted: boolean }>;
-  findPage(path, userData, revisionId?, ignoreNotFound?): Promise<PageDocument | null>;
+  findPage(path, userData, revisionId?, ignoreNotFound?, readOptions?: DirectPageReadOptions): Promise<PageDocument | null>;
   findPageByPath(path): Promise<PageDocument>;
   isExistByPath(path): any;
   isExistById(id): any;
@@ -1300,7 +1303,11 @@ export default (crowi: Crowi) => {
   const loadHierarchyCreation = () => import('src/service/page-access/hierarchy-creation');
 
   /** Decide a Page this module just fetched, as the snapshot it was fetched as, for an authenticated reader. */
-  async function authorizeFetchedPage(page: PageDocument, userData: { _id: Types.ObjectId }, opts: { reentry?: boolean } = {}): Promise<Decision> {
+  async function authorizeFetchedPage(
+    page: PageDocument,
+    userData: { _id: Types.ObjectId },
+    opts: { reentry?: boolean } & DirectPageReadOptions = {},
+  ): Promise<Decision> {
     const { authorizePageRead } = await loadReadAdapter();
     return authorizePageRead(crowi, page, userData._id, 'read', { lifecycle: 'any', ...opts });
   }
@@ -1312,7 +1319,7 @@ export default (crowi: Crowi) => {
     throw pageNotFoundError();
   }
 
-  pageSchema.statics.findPageByIdAndGrantedUser = async function (id, userData) {
+  pageSchema.statics.findPageByIdAndGrantedUser = async function (id, userData, readOptions = {}) {
     const pageData = await Page.findPageById(id);
 
     // Internal callers without a user: only the draft and mid-move collapses apply, never a grant.
@@ -1321,7 +1328,7 @@ export default (crowi: Crowi) => {
       return pageData;
     }
 
-    throwUnlessAllowed(await authorizeFetchedPage(pageData, userData));
+    throwUnlessAllowed(await authorizeFetchedPage(pageData, userData, readOptions));
     return pageData;
   };
 
@@ -1385,7 +1392,7 @@ export default (crowi: Crowi) => {
   };
 
   // find page and check if granted user
-  pageSchema.statics.findPage = async function (path, userData, revisionId, ignoreNotFound) {
+  pageSchema.statics.findPage = async function (path, userData, revisionId, ignoreNotFound, readOptions = {}) {
     // RFC-0021 Phase 2c-2: skip a Page mid-move. `$nin` also matches documents
     // with no `status` field at all, so legacy pages keep resolving.
     const pageData = await Page.findOne({ path, status: { $nin: PAGE_TRANSITIONAL_STATUSES } });
@@ -1407,7 +1414,7 @@ export default (crowi: Crowi) => {
     // `page` id, never the reusable path) and be reachable in that snapshot. Anything else is not found.
     if (revisionId && Types.ObjectId.isValid(revisionId)) {
       const { authorizeRevisionPage } = await loadReadAdapter();
-      const authorized = await authorizeRevisionPage(crowi, pageData._id, userData._id, 'read', { lifecycle: 'any' });
+      const authorized = await authorizeRevisionPage(crowi, pageData._id, userData._id, 'read', { lifecycle: 'any', ...readOptions });
       if (authorized.decision !== 'allow') {
         throwUnlessAllowed(authorized.decision);
         throw pageNotFoundError();
@@ -1417,7 +1424,7 @@ export default (crowi: Crowi) => {
       return Page.populatePageData(pageData, requested);
     }
 
-    throwUnlessAllowed(await authorizeFetchedPage(pageData, userData));
+    throwUnlessAllowed(await authorizeFetchedPage(pageData, userData, readOptions));
 
     return Page.populatePageData(pageData, null);
   };
@@ -2753,12 +2760,17 @@ export interface PageModelReadView {
   readonly GRANT_SPECIFIED: number;
   readonly GRANT_OWNER: number;
   findPageById(id: Types.ObjectId | string): Promise<PageDocumentReadView>;
-  findPageByIdAndGrantedUser(id: Types.ObjectId | string, userData: UserDocument | null | undefined): Promise<PageDocumentReadView>;
+  findPageByIdAndGrantedUser(
+    id: Types.ObjectId | string,
+    userData: UserDocument | null | undefined,
+    readOptions?: DirectPageReadOptions,
+  ): Promise<PageDocumentReadView>;
   findPage(
     path: string,
     userData: UserDocument | null | undefined,
     revisionId?: Types.ObjectId | string,
     ignoreNotFound?: boolean,
+    readOptions?: DirectPageReadOptions,
   ): Promise<PageDocumentReadView | null>;
   findPageByPath(path: string): Promise<PageDocumentReadView>;
   normalizePath(path: string): string;

@@ -661,6 +661,9 @@ export function readsThroughTransitionalStatus(status: string | null, opts: { re
   return point && opts.readEntry === true && opts.reentry === true && isTransitionalPageStatus(status);
 }
 
+const isLiveRealPage = (evidence: DecisionPageEvidence): boolean =>
+  (evidence.status === null || evidence.status === 'published') && evidence.redirectTo === null && evidence.accessPolicyTransition === null;
+
 /** Decide one Page (already known real, i.e. its own redirect ignored) from a handle's captured evidence. */
 function decideEvidence(data: HandleData, evidence: DecisionPageEvidence, level: PagePermissionLevel, opts: ModelDecisionOptions): Decision {
   const statusException = readsThroughTransitionalStatus(evidence.status, opts, opts.redirect === 'pair');
@@ -671,8 +674,9 @@ function decideEvidence(data: HandleData, evidence: DecisionPageEvidence, level:
   if (!policy || policy.kind !== 'ok') return 'deny-hidden';
 
   const effective = effectiveLevel(data, policy.bindings, hex(evidence.pageId));
-  // Below READ the Page is hidden, not merely forbidden: the existing existence-hiding outcome.
-  if (compareLevel(effective, 'read') < 0) return 'deny-hidden';
+  // Below READ the Page is hidden, not merely forbidden — except to a direct read of a live real Page that asked to
+  // answer forbidden. A Page in trash, a draft or one in a transition stays hidden even then.
+  if (compareLevel(effective, 'read') < 0) return opts.deniedRead === 'forbidden' && isLiveRealPage(evidence) ? 'deny-forbidden' : 'deny-hidden';
   if (compareLevel(effective, level) < 0) return 'deny-forbidden';
   if (evidence.accessPolicyTransition !== null && !opts.reentry) return 'pending';
   return 'allow';
