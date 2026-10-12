@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -738,10 +738,71 @@ describe('AdminRolesPage', () => {
     await waitFor(() => expect(api.membersGet.mock.calls.length).toBeGreaterThan(membersBefore));
   });
 
+  it('すでにメンバーだったユーザーは失敗に数えず選択から外し、ほかの拒否でダイアログが開いたままならそう示す', async () => {
+    api.candidatesGet.mockImplementation(() => candidatePage([listedUser(NEW_USER, 'Bob', 'bob'), listedUser(THIRD_USER, 'Carol', 'carol')], 2));
+    api.memberPost.mockImplementation(({ json }: { json: { userId: string } }) =>
+      json.userId === NEW_USER
+        ? respond(409, { error: { code: 'ALREADY_A_MEMBER', message: 'member', details: {} } })
+        : respond(409, { error: { code: 'ROLE_LIMIT_EXCEEDED', message: 'limit', details: {} } }),
+    );
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
+    const dialog = await addViaDialog('Bob', 'Carol');
+    const error = await within(dialog).findByTestId('member-add-error');
+    expect(error).toHaveTextContent(m['admin.roles.add_dialog_failed_lead']({ count: 1 }));
+    expect(error).not.toHaveTextContent('Bob');
+    const already = within(dialog).getByTestId('member-add-already');
+    expect(already).toHaveTextContent('Bob');
+    expect(already).toHaveTextContent(m['admin.roles.add_dialog_already_member']());
+    const chips = within(dialog).getAllByTestId('selected-chip');
+    expect(chips).toHaveLength(1);
+    expect(chips[0]).toHaveTextContent('Carol');
+  });
+
+  it('すでにメンバーだったユーザーだけならダイアログを閉じる', async () => {
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
+    api.memberPost.mockImplementationOnce(() => respond(409, { error: { code: 'ALREADY_A_MEMBER', message: 'member', details: {} } }));
+    await addViaDialog('Bob');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('追加の送信中はチップの × も行のチェックボックスも押せない', async () => {
+    let answer: (value: unknown) => void = () => {};
+    api.memberPost.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
+    const dialog = await addViaDialog('Bob');
+    await waitFor(() => expect(api.memberPost).toHaveBeenCalledTimes(1));
+    const chip = within(dialog).getByTestId('selected-chip');
+    expect(within(chip).getByRole('button', { name: m['admin.roles.add_dialog_unselect']({ name: 'Bob (@bob)' }) })).toBeDisabled();
+    expect(within(dialog).getByRole('checkbox', { name: /Bob/ })).toBeDisabled();
+    await act(async () => answer(await respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', roleIds: [EDITORS], generation: 2 })));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('メンバーが複数ページあるときだけ、絞り込みがこのページに表示中のメンバーに限られると示す', async () => {
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
+    expect(screen.queryByText(m['admin.roles.member_filter_page_only']())).not.toBeInTheDocument();
+    cleanup();
+
+    api.membersGet.mockImplementation(() =>
+      respond(200, { items: [{ userId: USER, actorGeneration: 1, user: { _id: USER, username: 'alice', name: 'Alice', status: 2 } }], next: 'cursor' }),
+    );
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
+    expect(screen.getByText(m['admin.roles.member_filter_page_only']())).toBeInTheDocument();
+  });
+
   it.each([
     [400, 'VALIDATION_ERROR', () => m['admin.roles.add_error_invalid_user']()],
     [404, 'NOT_FOUND', () => m['admin.roles.add_error_not_found']()],
-    [409, 'ALREADY_A_MEMBER', () => m['admin.roles.add_error_already_member']()],
     [409, 'ROLE_INACTIVE', () => m['admin.roles.add_error_role_inactive']()],
     [409, 'ROLE_IMPLICIT', () => m['admin.roles.add_error_role_implicit']()],
     [409, 'ROLE_LIMIT_EXCEEDED', () => m['admin.roles.add_error_user_role_limit']()],

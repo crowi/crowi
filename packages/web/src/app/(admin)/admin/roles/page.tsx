@@ -353,8 +353,6 @@ const memberAddErrorText = (code: string): string => {
       return m['admin.roles.add_error_invalid_user']();
     case 'NOT_FOUND':
       return m['admin.roles.add_error_not_found']();
-    case 'ALREADY_A_MEMBER':
-      return m['admin.roles.add_error_already_member']();
     case 'ROLE_INACTIVE':
       return m['admin.roles.add_error_role_inactive']();
     case 'ROLE_IMPLICIT':
@@ -398,6 +396,8 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
   const items = members.data?.items ?? [];
   const shown = items.filter((member) => (member.user ? matchesText(filter, member.user.name, member.user.username) : matchesText(filter, member.userId)));
   const memberIds = new Set(items.map((member) => member.userId));
+  // The members route takes no search, so the filter and the add dialog see only the page loaded here.
+  const paged = Boolean(members.data?.next) || after !== undefined;
 
   return (
     <section className="space-y-3">
@@ -428,6 +428,7 @@ function MembersSection({ role, runner, flow }: { role: Role; runner: Runner; fl
           {m['admin.roles.add_member']()}
         </Button>
       </div>
+      {paged && <p className="text-muted-foreground text-xs">{m['admin.roles.member_filter_page_only']()}</p>}
 
       {members.isLoading && <LoadingSpinner />}
       {members.error && <ErrorAlert message={members.error instanceof Error ? members.error.message : m['admin.roles.failed_to_load']()} />}
@@ -585,6 +586,7 @@ function AddMembersForm({
   const query = useDebouncedValue(text.trim(), SEARCH_DEBOUNCE_MS);
   const [selected, setSelected] = useState<ReadonlyMap<string, PickerUser>>(() => new Map());
   const [failures, setFailures] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [alreadyMembers, setAlreadyMembers] = useState<readonly PickerUser[]>([]);
 
   // Every active user when there are few enough of them (`null` otherwise: the wiki is searched instead).
   const all = useQuery({
@@ -622,13 +624,16 @@ function AddMembersForm({
     if (selected.size === 0 || submitting) return;
     setSubmitting(true);
     const failed = new Map<string, string>();
+    const already: PickerUser[] = [];
     let answered: string | null = null;
     try {
       // One add per user, in order: there is no bulk add, and each add carries its own idempotency key and follow-up.
       for (const user of selected.values()) {
         const outcome = await flow.add(role, user._id);
         if (outcome.kind === 'succeeded' || outcome.kind === 'failed') answered = user._id;
-        if (outcome.kind === 'failed') failed.set(user._id, memberAddErrorText(outcome.code));
+        // A user who already is a member ends where the add would have left them, so it is not a failure.
+        if (outcome.kind === 'failed' && outcome.code === 'ALREADY_A_MEMBER') already.push(user);
+        else if (outcome.kind === 'failed') failed.set(user._id, memberAddErrorText(outcome.code));
       }
     } finally {
       setSubmitting(false);
@@ -638,6 +643,7 @@ function AddMembersForm({
     // A 202 or a lost answer is not a refusal: the status panel holds it for a status check, so it leaves the selection.
     setSelected((current) => new Map([...current].filter(([id]) => failed.has(id))));
     setFailures(failed);
+    setAlreadyMembers(already);
     if (failed.size === 0) onClose();
   };
 
@@ -655,6 +661,7 @@ function AddMembersForm({
               type="button"
               className="text-muted-foreground hover:text-foreground rounded-full p-0.5"
               aria-label={m['admin.roles.add_dialog_unselect']({ name: userText({ state: 'found', user }, user._id) })}
+              disabled={submitting}
               onClick={() => toggle(user)}
             >
               <X className="h-3 w-3" aria-hidden="true" />
@@ -688,6 +695,16 @@ function AddMembersForm({
             ))}
           </ul>
         </div>
+      )}
+
+      {failures.size > 0 && alreadyMembers.length > 0 && (
+        <ul className="text-muted-foreground list-disc space-y-1 pl-5 text-sm" data-testid="member-add-already">
+          {alreadyMembers.map((user) => (
+            <li key={user._id}>
+              <span className="font-medium">{nameOf(user, user._id)}</span>: {m['admin.roles.add_dialog_already_member']()}
+            </li>
+          ))}
+        </ul>
       )}
 
       <div className="space-y-1">
