@@ -16,6 +16,7 @@ import { authorizePageMutation } from '../page-authorization-write';
 import { runPageEventCommand, toPageHistoryEventSource } from '../page-history/page-event-command';
 import {
   authorizeStructuralPolicy,
+  callerManagesFor,
   listPolicyReferences,
   isTopPagePath,
   ROOT_PAGE_FOLLOWS_DEFAULT,
@@ -696,6 +697,7 @@ async function executePagePolicyEdit(
     bindings: validation.bindings,
     scope: { kind: 'page', anchorPageId: edit.pageId },
     confirmation: snapshotConfirmation(edit.confirmation),
+    callerManages: callerManagesFor(crowi, edit.actorId),
   });
   if (snapshot.kind === 'destructive-confirmation-required')
     return fail('destructive-confirmation-required', { digest: snapshot.digest, reason: snapshot.reason });

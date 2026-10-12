@@ -1,12 +1,15 @@
 import type { Types } from 'mongoose';
 import { canonicalizeBindings } from 'src/models/page-access-canonical';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
+import { readEveryoneRole } from 'src/models/role';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import {
   binding,
   clearCollections,
   collectionOf,
   hexOf,
+  joinRole,
+  makeRole,
   makeUser,
   newId,
   pageUnder,
@@ -58,6 +61,12 @@ async function headOf(policyId: Types.ObjectId | string): Promise<PolicySnapshot
   if (!head) throw new Error('policy missing');
   return head;
 }
+
+const everyoneId = async (): Promise<Types.ObjectId> => {
+  const everyone = await readEveryoneRole(crowi);
+  if (!everyone) throw new Error('no everyone Role');
+  return everyone._id;
+};
 
 const pointerOf = async (pageId: Types.ObjectId): Promise<string | null> => {
   const row = await pages().findOne({ _id: pageId });
@@ -279,10 +288,15 @@ describe('page policy commands (P)', () => {
       const anchor = await pageUnder(root, { path: '/ac4', creator: alice._id });
       const key = nextKey();
       const bindings = [binding('user', bob._id, 'manage')];
-      const first = await install(alice._id, anchor, bindings, {}, key);
+      // Giving MANAGE away is confirmed first; the confirmed request is the one this key names.
+      const asked = (await install(alice._id, anchor, bindings)) as { digest: string };
+      const confirmed = { confirmDestructive: true, confirmationDigest: asked.digest, confirmationReason: 'caller-loses-manage' as const };
+      const first = await install(alice._id, anchor, bindings, confirmed, key);
       expect(first).toMatchObject({ outcome: 'applied' });
       // Alice can no longer read the Page, yet her resend replays what she was answered.
-      expect(await command(alice._id, anchor, { kind: 'put', bindings, expectedRevision: null, expectedInheritedSource: sourceOf(root) }, key)).toEqual(first);
+      expect(
+        await command(alice._id, anchor, { kind: 'put', bindings, expectedRevision: null, expectedInheritedSource: sourceOf(root), ...confirmed }, key),
+      ).toEqual(first);
       expect(
         await command(
           alice._id,
@@ -419,6 +433,101 @@ describe('page policy commands (P)', () => {
       const resumed = await install(alice._id, anchor, [binding('user', alice._id, 'manage')], {}, key);
       expect(resumed).toMatchObject({ outcome: 'applied', policyRevision: intent.policy.policyRevision });
       expect(await manifests().countDocuments({ policyId: (await headOf(intent.policy.policyId))._id })).toBe(1);
+    });
+  });
+
+  describe('caller-loses-manage: a change that leaves someone else, but not the caller, able to manage the Page is confirmed first', () => {
+    it('asks before an install that gives MANAGE only to a Role the caller is not in, refuses another reason, and installs once confirmed', async () => {
+      const role = await makeRole(crowi);
+      await joinRole(crowi, role, bob._id);
+      const anchor = await pageUnder(root, { path: '/clm-install', creator: alice._id });
+      const bindings = [binding('role', role, 'manage'), binding('role', await everyoneId(), 'read')];
+      const refused = await install(alice._id, anchor, bindings);
+      expect(refused).toMatchObject({ outcome: 'failed', code: 'destructive-confirmation-required', reason: 'caller-loses-manage' });
+      expect(await pages().countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(0);
+      expect(await pointerOf(anchor)).toBe(hexOf(root._id));
+
+      const { digest } = refused as { digest: string };
+      expect(
+        await install(alice._id, anchor, bindings, { confirmDestructive: true, confirmationDigest: digest, confirmationReason: 'no-actionable-manager' }),
+      ).toMatchObject({
+        outcome: 'failed',
+        code: 'destructive-confirmation-required',
+        reason: 'caller-loses-manage',
+      });
+      expect(
+        await install(alice._id, anchor, bindings, { confirmDestructive: true, confirmationDigest: digest, confirmationReason: 'caller-loses-manage' }),
+      ).toMatchObject({
+        outcome: 'applied',
+      });
+    });
+
+    it('asks nothing when the caller keeps MANAGE through a Role, and asks when an exact user binding of theirs overrides that Role', async () => {
+      const role = await makeRole(crowi);
+      await joinRole(crowi, role, alice._id);
+      const kept = await pageUnder(root, { path: '/clm-role', creator: alice._id });
+      expect(await install(alice._id, kept, [binding('role', role, 'manage')])).toMatchObject({ outcome: 'applied' });
+
+      await joinRole(crowi, role, bob._id);
+      const overridden = await pageUnder(root, { path: '/clm-override', creator: alice._id });
+      expect(await install(alice._id, overridden, [binding('role', role, 'manage'), binding('user', alice._id, 'edit')])).toMatchObject({
+        outcome: 'failed',
+        code: 'destructive-confirmation-required',
+        reason: 'caller-loses-manage',
+      });
+    });
+
+    it('asks before a replacement that drops the caller below MANAGE, and keeps the head until confirmed', async () => {
+      const anchor = await pageUnder(root, { path: '/clm-replace', creator: alice._id });
+      expect(await install(alice._id, anchor, [binding('user', alice._id, 'manage')])).toMatchObject({ outcome: 'applied' });
+      const state = await readPageAccessPolicyState(crowi, anchor);
+      if (state?.kind !== 'explicit') throw new Error('not explicit');
+      const replace = (extra: Partial<PageAccessPolicyAction> = {}) =>
+        command(alice._id, anchor, {
+          kind: 'put',
+          bindings: [binding('user', bob._id, 'manage'), binding('user', alice._id, 'edit')],
+          expectedRevision: state.own.headRevision as string,
+          ...extra,
+        } as PageAccessPolicyAction);
+      const refused = await replace();
+      expect(refused).toMatchObject({ outcome: 'failed', code: 'destructive-confirmation-required', reason: 'caller-loses-manage' });
+      expect((await readCurrentPolicy(crowi, state.own._id))?.headRevision).toBe(state.own.headRevision);
+      const { digest } = refused as { digest: string };
+      expect(await replace({ confirmDestructive: true, confirmationDigest: digest, confirmationReason: 'caller-loses-manage' })).toMatchObject({
+        outcome: 'applied',
+      });
+    });
+
+    it('asks before a removal that lands the Page on a source where only someone else manages it', async () => {
+      const outerId = newId();
+      const outerHead = await publishPolicy(crowi, [binding('user', bob._id, 'manage'), binding('user', alice._id, 'read')], {
+        kind: 'page',
+        anchorPageId: outerId,
+      });
+      await pageUnder(outerHead, { _id: outerId, path: '/clm-remove' });
+      const inner = await pageUnder(outerHead, { path: '/clm-remove/inner' });
+      const innerHead = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: inner });
+      await pages().updateOne({ _id: inner }, { $set: { effectiveAccessPolicyId: innerHead._id } });
+
+      const refused = await remove(alice._id, inner);
+      expect(refused).toMatchObject({
+        outcome: 'failed',
+        code: 'destructive-confirmation-required',
+        reason: 'caller-loses-manage',
+        digest: canonicalizeBindings([
+          { principalType: 'user', principalId: hexOf(alice._id), level: 'read' },
+          { principalType: 'user', principalId: hexOf(bob._id), level: 'manage' },
+        ] as never).digest,
+      });
+      expect(await pointerOf(inner)).toBe(hexOf(innerHead._id));
+      const { digest } = refused as { digest: string };
+      expect(await remove(alice._id, inner, { confirmDestructive: true, confirmationDigest: digest, confirmationReason: 'caller-loses-manage' })).toMatchObject(
+        {
+          outcome: 'applied',
+          action: 'delete',
+        },
+      );
+      expect(await pointerOf(inner)).toBe(hexOf(outerHead._id));
     });
   });
 });

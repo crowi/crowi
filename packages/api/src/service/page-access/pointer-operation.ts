@@ -21,6 +21,7 @@ import { runPageEventCommand, toPageHistoryEventSource } from 'src/service/page-
 import { indexPageInSearchByIdStrict } from 'src/util/page-search-index';
 import {
   authorizeStructuralPolicy,
+  callerManagesFor,
   isTopPagePath,
   isWithinSegment,
   ROOT_PAGE_FOLLOWS_DEFAULT,
@@ -75,9 +76,9 @@ import {
 import {
   type CanonicalBindingDigest,
   type CompletePolicySnapshotRef,
-  computeActionableManagers,
   createSnapshot,
   type DestructiveReason,
+  managerLossReason,
   type UnvalidatedBinding,
   validatePageAccessBindings,
 } from './policy-bindings';
@@ -667,6 +668,7 @@ async function prepareSnapshot(exec: Execution): Promise<Step> {
     bindings: validation.bindings,
     scope: { kind: 'page', anchorPageId: intent.anchorPageId },
     confirmation: snapshotConfirmation(intent.confirmation),
+    ...(intent.authorization === 'manage' ? { callerManages: callerManagesFor(handle.crowi, intent.actorId) } : {}),
   });
   if (snapshot.kind === 'destructive-confirmation-required')
     return failBeforeMarkers(exec, 'destructive-confirmation-required', { digest: snapshot.digest, reason: snapshot.reason });
@@ -675,7 +677,10 @@ async function prepareSnapshot(exec: Execution): Promise<Step> {
   return recorded === 'recorded' ? CONTINUE : stop('lease-lost');
 }
 
-/** A removal's confirmation: the inherited source must keep an actionable manager, or the caller confirmed exactly its digest. */
+/**
+ * A removal's confirmation: the inherited source must keep an actionable manager and leave the caller one, or the
+ * caller confirmed exactly its digest for the reason it fails.
+ */
 async function checkRemovalConfirmation(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
   if (intent.extension || intent.mode !== 'remove') return CONTINUE;
@@ -683,10 +688,11 @@ async function checkRemovalConfirmation(exec: Execution): Promise<Step> {
   if (!head) return failBeforeMarkers(exec, 'policy-revision-stale');
   const bindings = await readVerifiedBindings(handle.crowi, head);
   if (!bindings) return failBeforeMarkers(exec, 'policy-unusable');
-  if ((await computeActionableManagers(handle.crowi, bindings)).length > 0) return CONTINUE;
+  const reason = await managerLossReason(handle.crowi, bindings, callerManagesFor(handle.crowi, intent.actorId));
+  if (!reason) return CONTINUE;
   const digest = canonicalizeBindings(bindings).digest;
-  const confirmed = intent.confirmation.destructive && intent.confirmation.digest === digest && intent.confirmation.reason === 'no-actionable-manager';
-  if (!confirmed) return failBeforeMarkers(exec, 'destructive-confirmation-required', { digest, reason: 'no-actionable-manager' });
+  const confirmed = intent.confirmation.destructive && intent.confirmation.digest === digest && intent.confirmation.reason === reason;
+  if (!confirmed) return failBeforeMarkers(exec, 'destructive-confirmation-required', { digest, reason });
   return CONTINUE;
 }
 

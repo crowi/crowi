@@ -764,6 +764,33 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
     });
   });
 
+  describe('caller-loses-manage: a PUT that leaves only someone else able to manage the Page is 409 with that reason, and goes through once confirmed', () => {
+    it('asks a caller who would drop below MANAGE, and asks nothing of one who keeps it through a Role', async () => {
+      const alice = await makeActor('clm');
+      const bob = await makeActor('clm');
+      const others = await makeRole(crowi, 'pa-clm-others');
+      await joinRole(crowi, others, bob._id);
+      const page = await pageUnder(root, { path: `${PREFIX}clm` });
+      const bindings = [binding('role', others, 'manage'), binding('user', alice._id, 'read')];
+      const refused = await install(alice, page, bindings);
+      expect(refused.status).toBe(409);
+      expect(refused.body.error).toMatchObject({
+        code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED',
+        details: { digest: expect.stringMatching(/^[0-9a-f]{64}$/), reason: 'caller-loses-manage' },
+      });
+      expect(await pointerOf(page)).toBe(hexOf(root._id));
+      const { digest } = refused.body.error?.details as { digest: string };
+      const done = await install(alice, page, bindings, { confirmDestructive: true, confirmationDigest: digest, confirmationReason: 'caller-loses-manage' });
+      expect(done.status).toBe(200);
+      expect(done.body).toMatchObject({ outcome: 'applied', action: 'put' });
+
+      const mine = await makeRole(crowi, 'pa-clm-mine');
+      await joinRole(crowi, mine, alice._id);
+      const kept = await pageUnder(root, { path: `${PREFIX}clm-kept` });
+      expect((await install(alice, kept, [binding('role', mine, 'manage')])).status).toBe(200);
+    });
+  });
+
   describe('I-4/C-2: install/reinstall/replace の zero-manager 未確認 PUT が最初の marker 前に 409 と digest/reason、marker/head/pointer 不変、pending なし。同じ key の再送は code のみ。正しい確認と新 key で完了', () => {
     it('refuses before any marker on install, replace and reinstall, replays the code alone, and completes under a new key with the exact confirmation', async () => {
       const alice = await makeActor('c2');

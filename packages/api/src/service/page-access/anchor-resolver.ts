@@ -340,6 +340,23 @@ export async function authorizeStructuralPolicy(
   return { kind: 'allow' };
 }
 
+/**
+ * The check a page policy command hands to the destructive confirmation: whether `actorId` would hold MANAGE under
+ * bindings it has not published yet, decided exactly as R-3 decides it above (the actor's Roles, `everyone`, an exact
+ * user override; never a link claim, never the admin flag). An actor that no longer resolves, or a request decided
+ * under legacy authority, has no model MANAGE to lose, so it is not asked to confirm.
+ */
+export function callerManagesFor(crowi: Crowi, actorId: Types.ObjectId): (bindings: readonly CanonicalPageAccessBinding[]) => Promise<boolean> {
+  return async (bindings) => {
+    if (readRequestAuthority(crowi).mode !== 'model') return true;
+    const service = getPageAuthorizationService(crowi);
+    const resolved = await service.resolveAccessContext(actorId, { kind: 'page', pageIds: [] });
+    if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
+    if (resolved.kind !== 'ok') return true;
+    return (await service.decidePolicyLevel(bindings, resolved.context, 'manage')) === 'allow';
+  };
+}
+
 /** The verified bindings of a head, or `null` when they cannot be trusted. */
 export async function readVerifiedBindings(crowi: Crowi, head: PolicySnapshotHead): Promise<readonly CanonicalPageAccessBinding[] | null> {
   try {
