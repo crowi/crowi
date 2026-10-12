@@ -330,7 +330,7 @@ When migrating from an existing v1 wiki, [Migrating from v1](./upgrading-from-v1
 is the authoritative source. The key points:
 
 - Move the v1 MongoDB to this Lightsail MongoDB with `mongodump` /
-  `mongorestore` ([Backup](./backup)). Do this before the api starts for the first time: start only MongoDB with `docker compose up -d mongodb`, restore, then start the rest. If the api already started on the empty database, it refuses to start after the restore with `cutover-unmigrated-data`; stop it, delete the single document of the `authorizationactivationstates` collection, then apply the upgrade migrations as [Upgrading](./upgrade) describes.
+  `mongorestore` ([Backup](./backup)). Do this before the api starts for the first time: start only MongoDB with `docker compose up -d mongodb`, restore, then start the rest. If the api already started on the empty database, it refuses to start after the restore with `cutover-unmigrated-data`; stop it, delete the single document of the `authorizationactivationstates` collection (`docker compose exec mongodb mongosh crowi --eval 'db.authorizationactivationstates.deleteMany({})'`), then apply the upgrade migrations as [Upgrading](./upgrade) describes.
 - Set `PASSWORD_SEED` in `.env` to the **same value as v1** (password
   verification).
 - If you changed the public domain, bulk-replace absolute URLs in page

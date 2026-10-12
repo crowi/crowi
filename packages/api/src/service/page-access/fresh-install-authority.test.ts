@@ -228,6 +228,36 @@ describe('fresh-install authority', () => {
     await db().collection('pages').deleteOne({ _id: restored.insertedId });
   });
 
+  it('carries the restored Pages over once the operator follows the remedy: delete the row, then apply the upgrade migrations', async () => {
+    await bootAuthority();
+    const owner = await createTestUser({ name: 'Owner', username: `fresh-restore-${Date.now()}`, email: `fresh-restore-${Date.now()}@example.com` });
+    const restored = await db()
+      .collection('pages')
+      .insertOne({ path: '/restored/owned', status: 'published', redirectTo: null, grant: 4, creator: owner.user._id, grantedUsers: [owner.user._id] });
+    await expect(bootAuthority()).rejects.toMatchObject({ code: 'cutover-unmigrated-data' });
+
+    await rows().deleteMany({});
+    // A new process: the stable Page view starts open, and the boot reads the absent row as legacy.
+    setPageWriteBoundaryMode(crowi, 'compatibility');
+    await bootAuthority();
+    expect(getCutoverSnapshot(crowi).mode).toBe('legacy');
+    for (const id of [
+      'authorization-backfill',
+      'authorization-compare',
+      'authorization-freeze',
+      'authorization-prepare-cutover',
+      'authorization-enable-revision-staging',
+      'authorization-enable-page-marker-producers',
+      'authorization-enable-model-authority',
+      'authorization-cutover',
+    ]) {
+      await applyById(crowi, id);
+    }
+    await bootAuthority();
+    expect(getCutoverSnapshot(crowi).mode).toBe('model');
+    expect((await db().collection('pages').findOne({ _id: restored.insertedId }))?.effectiveAccessPolicyId).toBeInstanceOf(Types.ObjectId);
+  });
+
   it('boots a born-model deployment whose only Pages without a pointer are trashed, redirect stubs or unpublished creations', async () => {
     await bootAuthority();
     await db()
