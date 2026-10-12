@@ -209,7 +209,7 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       });
     });
 
-    it('hides a Page the actor cannot read or that is in transition, and refuses the policy to a reader who cannot manage', async () => {
+    it('hides a Page the actor cannot read or that is in transition, and shows the policy to a reader who cannot manage', async () => {
       const alice = await makeActor('hidden');
       const bob = await makeActor('hidden');
       const carol = await makeActor('hidden');
@@ -218,7 +218,7 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       expect(await summary(carol, page)).toEqual({ status: 404, body: NOT_FOUND });
       expect(await policy(carol, page)).toEqual({ status: 404, body: NOT_FOUND });
       expect((await summary(bob, page)).body).toMatchObject({ effectiveLevel: 'read', canManage: false });
-      expect(await policy(bob, page)).toEqual({ status: 403, body: NOT_GRANTED });
+      expect((await policy(bob, page)).status).toBe(200);
       await pages().updateOne(
         { _id: page },
         { $set: { accessPolicyTransition: { operationId: newId(), kind: 'visibility', fence: 'x', sourceDigestInputs: { sourceGeneration: 0 } } } },
@@ -490,7 +490,7 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
     });
   });
 
-  describe('R-5/I-4: page/root 由来の linkClaimant:edit だけを持つ actor は policy GET/PUT install/replace/DELETE が 403、operation/snapshot/marker 増分ゼロで子孫不変。別の Role/user MANAGE を持つ actor は通常の管理可能', () => {
+  describe('R-5/I-4: page/root 由来の linkClaimant:edit だけを持つ actor は policy GET が読者向け、PUT install/replace/DELETE が 403、operation/snapshot/marker 増分ゼロで子孫不変。別の Role/user MANAGE を持つ actor は通常の管理可能', () => {
     it('refuses a link holder from a page policy and from the root, while another manager of the same Page proceeds', async () => {
       const alice = await makeActor('lcedit');
       const carol = await makeActor('lcedit');
@@ -501,7 +501,7 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       expect((await summary(carol, anchor.pageId)).body).toMatchObject({ effectiveLevel: 'edit', canManage: false });
 
       const before = await durableCounts();
-      expect(await policy(carol, anchor.pageId)).toEqual({ status: 403, body: NOT_GRANTED });
+      expect((await policy(carol, anchor.pageId)).body).toMatchObject({ policyState: 'explicit', expectedRevision: null, inheritedPolicy: null });
       expect(await put(carol, anchor.pageId, { expectedRevision: anchor.head.headRevision, bindings: [binding('user', carol._id, 'manage')] })).toEqual({
         status: 403,
         body: NOT_GRANTED,
@@ -533,7 +533,7 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       const underRoot = await pageUnder(rootHead, { path: `${PREFIX}lcroot` });
       await claimPageFor(crowi, carol._id, underRoot);
       const rootBefore = await durableCounts();
-      expect(await policy(carol, underRoot)).toEqual({ status: 403, body: NOT_GRANTED });
+      expect((await policy(carol, underRoot)).status).toBe(200);
       expect(
         await put(carol, underRoot, { expectedRevision: null, expectedInheritedSource: sourceOf(rootHead), bindings: [binding('user', carol._id, 'manage')] }),
       ).toEqual({
@@ -878,25 +878,26 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
     });
   });
 
-  describe('R-3: model policy GET の manage allow/read hidden（creator evidence 不正を含む）で 404、read allow/manage forbidden で 403、両 allow のみ bindings、拒否時 policy DTO 用の bindings/everyoneRoleId 取得なし', () => {
-    it('returns the bindings only to a manager and reads neither bindings nor everyone for a refusal', async () => {
+  describe('R-3: model policy GET は read hidden（creator evidence 不正を含む）で 404 かつ bindings 取得なし。READ があれば bindings を返し、MANAGE が無ければ編集用の revision・解除先・解除先の principal 名を返さない', () => {
+    it('hides the policy from a non-reader without reading its bindings', async () => {
+      const alice = await makeActor('r3');
+      const carol = await makeActor('r3');
+      const restricted = await publishPolicy(crowi, [binding('user', alice._id, 'manage')]);
+      const page = await pageUnder(restricted, { path: `${PREFIX}r3-hidden` });
+      const malformed = await pageUnder(restricted, { path: `${PREFIX}r3-malformed`, creator: 'not-an-object-id' });
+      const bindingsSpy = jest.spyOn(anchorResolver, 'readVerifiedBindings');
+
+      expect(await policy(carol, page)).toEqual({ status: 404, body: NOT_FOUND });
+      expect(await policy(alice, malformed)).toEqual({ status: 404, body: NOT_FOUND });
+      expect(bindingsSpy).not.toHaveBeenCalled();
+    });
+
+    it('returns the bindings to a manager and to a reader alike', async () => {
       const alice = await makeActor('r3');
       const bob = await makeActor('r3');
       const restricted = await publishPolicy(crowi, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
       const page = await pageUnder(restricted, { path: `${PREFIX}r3` });
-      const malformed = await pageUnder(restricted, { path: `${PREFIX}r3-malformed`, creator: 'not-an-object-id' });
-      const bindingsSpy = jest.spyOn(anchorResolver, 'readVerifiedBindings');
-      const everyoneSpy = jest.spyOn(roleModel, 'readEveryoneRole');
-
-      expect(await policy(bob, page)).toEqual({ status: 403, body: NOT_GRANTED });
-      expect(await policy(alice, malformed)).toEqual({ status: 404, body: NOT_FOUND });
-      expect(bindingsSpy).not.toHaveBeenCalled();
-      // The evaluator reads `everyone` to resolve the actor; the DTO's own read happens only after MANAGE.
-      const everyoneCallsAfterRefusals = everyoneSpy.mock.calls.length;
-
-      const res = await policy(alice, page);
-      expect(res.status).toBe(200);
-      expect(res.body).toEqual({
+      const expected = {
         policyState: 'inherited',
         policyId: hexOf(restricted._id),
         headRevision: restricted.headRevision,
@@ -910,9 +911,42 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
         inheritedPolicy: null,
         roleNames: {},
         userNames: { [hexOf(alice._id)]: await userNameOf(alice._id), [hexOf(bob._id)]: await userNameOf(bob._id) },
+      };
+      expect(await policy(alice, page)).toEqual({ status: 200, body: expected });
+      expect(await policy(bob, page)).toEqual({ status: 200, body: expected });
+    });
+
+    it("withholds an explicit Page's edit revision, removal target and the target's principal names from a reader, while its writes stay 403", async () => {
+      const alice = await makeActor('r3x');
+      const bob = await makeActor('r3x');
+      const outsider = await makeActor('r3x');
+      const outerRole = await makeRole(crowi, 'r3x-outer');
+      await anchorFixture(`${PREFIX}r3x`, [binding('user', alice._id, 'manage'), binding('user', outsider._id, 'read'), binding('role', outerRole, 'read')]);
+      const inner = await anchorFixture(`${PREFIX}r3x/inner`, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
+
+      const managed = await policy(alice, inner.pageId);
+      expect(managed.status).toBe(200);
+      expect(managed.body).toMatchObject({ policyState: 'explicit', expectedRevision: inner.head.headRevision, inheritedPolicy: expect.any(Object) });
+      expect(managed.body.userNames).toHaveProperty(hexOf(outsider._id));
+      expect(managed.body.roleNames).toHaveProperty(hexOf(outerRole));
+
+      const read = await policy(bob, inner.pageId);
+      expect(read.status).toBe(200);
+      expect(read.body).toEqual({
+        ...managed.body,
+        expectedRevision: null,
+        inheritedPolicy: null,
+        roleNames: {},
+        userNames: { [hexOf(alice._id)]: await userNameOf(alice._id), [hexOf(bob._id)]: await userNameOf(bob._id) },
       });
-      expect(bindingsSpy).toHaveBeenCalled();
-      expect(everyoneSpy.mock.calls.length).toBeGreaterThan(everyoneCallsAfterRefusals);
+
+      const before = await durableCounts();
+      expect(await put(bob, inner.pageId, { expectedRevision: inner.head.headRevision, bindings: [binding('user', bob._id, 'manage')] })).toEqual({
+        status: 403,
+        body: NOT_GRANTED,
+      });
+      expect(await remove(bob, inner.pageId)).toEqual({ status: 403, body: NOT_GRANTED });
+      expect(await durableCounts()).toEqual(before);
     });
   });
 

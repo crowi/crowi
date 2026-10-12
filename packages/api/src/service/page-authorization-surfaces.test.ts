@@ -781,6 +781,7 @@ describe('modelではgrant409、linkClaimant資格はpolicy、creator/admin単�
           .set(authHeaders(token))
           .send({ page_id: page.id, revision_id: page.revision, body: `edited ${token.slice(-6)}` });
       const policy = (token: string) => request(app).get(`/api/pages/${page.id}/access/policy`).set(authHeaders(token));
+      const affected = (token: string) => request(app).get(`/api/pages/${page.id}/access/affected`).set(authHeaders(token));
 
       for (const user of [creator, admin, stranger]) {
         expect([403, 404]).toContain((await readPage(user.accessToken)).status);
@@ -789,8 +790,10 @@ describe('modelではgrant409、linkClaimant資格はpolicy、creator/admin単�
       expect([403, 404]).toContain((await comment(reader.accessToken)).status);
       expect([200, 201]).toContain((await comment(commenter.accessToken)).status);
       expect([403, 404]).toContain((await update(commenter.accessToken)).status);
-      expect([403, 404]).toContain((await policy(editor.accessToken)).status);
-      expect((await policy(manager.accessToken)).status).toBe(200);
+      expect((await policy(stranger.accessToken)).status).toBe(404);
+      expect((await policy(reader.accessToken)).status).toBe(200);
+      expect([403, 404]).toContain((await affected(editor.accessToken)).status);
+      expect((await affected(manager.accessToken)).status).toBe(200);
       expect((await update(editor.accessToken)).status).toBe(200);
 
       // The legacy grant API answers 409 to everyone, a manager included.

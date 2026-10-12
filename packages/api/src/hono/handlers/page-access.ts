@@ -7,8 +7,8 @@
  * the state the caller read, the operation and everything it writes. This module only shapes requests and maps
  * outcomes; it writes nothing itself.
  *
- * The reads decide READ (then MANAGE for the policy) on one model snapshot and build their DTO from the policy head
- * that snapshot captured. The Page's current state is read again before the bindings and before the response; if
+ * The reads decide READ (then MANAGE for the affected Pages and the policy's write fields) on one model snapshot and
+ * build their DTO from the policy head that snapshot captured. The Page's current state is read again before the bindings and before the response; if
  * it no longer matches the snapshot the request answers `409 POLICY_REVISION_STALE` instead of mixing in a later
  * head.
  */
@@ -182,17 +182,22 @@ async function buildSummary(crowi: Crowi, pageId: Types.ObjectId, actorId: Types
   };
 }
 
+/**
+ * The policy any reader of the Page may see: who holds which level on it. What only an edit uses — the own revision a
+ * write compares against, and the policy a removal would land on with the principals it names — goes to a manager only.
+ */
 async function buildPolicy(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId) {
   const view = await readPageAccessView(crowi, pageId, actorId);
-  if (view === 'forbidden' || !view.canManage) return 'forbidden' as const;
+  if (view === 'forbidden') return notFound();
   const state = await readRestingState(crowi, pageId, view);
   const bindings = await readVerifiedBindings(crowi, view.head);
   if (!bindings) return notFound();
   const everyone = await readEveryoneRole(crowi);
   if (!everyone) return notFound();
 
+  const withRemovalTarget = view.canManage && state.kind === 'explicit';
   let inheritedPolicy: PageAccessInheritedPolicy | null = null;
-  if (state.kind === 'explicit') {
+  if (withRemovalTarget) {
     // The removal target, resolved with the Page itself ignored: what a DELETE lands on and what its confirmation digests.
     const target = state.inherited;
     if (!target || target.policy.headRevision === null) return notFound();
@@ -207,13 +212,13 @@ async function buildPolicy(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.
     };
   }
 
-  // Only the principals this policy (or its removal target) binds are named, and only to its manager.
+  // Only the principals this policy (or, for its manager, its removal target) binds are named.
   const named = [...bindings, ...(inheritedPolicy?.bindings ?? [])];
   const roleNames = await readBoundRoleNames(crowi, named);
   const userNames = await readBoundUserNames(crowi, named);
 
   const final = await readRestingState(crowi, pageId, view);
-  if (state.kind === 'explicit') {
+  if (withRemovalTarget) {
     const before = state.inherited;
     const after = final.kind === 'explicit' ? final.inherited : null;
     if (!before || !after || !sameHead(before.policy, after.policy)) return stale();
@@ -226,7 +231,7 @@ async function buildPolicy(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.
     authorizationEpoch: view.head.authorizationEpoch,
     bindings: bindings.map(bindingToWire),
     everyoneRoleId: objectIdHex(everyone._id),
-    expectedRevision: state.kind === 'explicit' ? view.head.headRevision : null,
+    expectedRevision: withRemovalTarget ? view.head.headRevision : null,
     inheritedPolicy,
     roleNames,
     userNames,
@@ -339,9 +344,7 @@ export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings
       const { pageId } = c.req.valid('param');
       return guard(c, pageId, async () => {
         if (readRequestAuthority(crowi).mode !== 'model') return c.json(POLICY_MODEL_REQUIRED_BODY, 409) as never;
-        const policy = await buildPolicy(crowi, new Types.ObjectId(pageId), c.get('user')._id as Types.ObjectId);
-        if (policy === 'forbidden') return c.json(PAGE_NOT_GRANTED_BODY, 403) as never;
-        return reply(c, policy, 200);
+        return reply(c, await buildPolicy(crowi, new Types.ObjectId(pageId), c.get('user')._id as Types.ObjectId), 200);
       });
     })
     .openapi(getPageAccessAffectedPagesRoute, async (c) => {
@@ -349,7 +352,7 @@ export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings
       return guard(c, pageId, async () => {
         if (readRequestAuthority(crowi).mode !== 'model') return c.json(POLICY_MODEL_REQUIRED_BODY, 409) as never;
         const actorId = c.get('user')._id as Types.ObjectId;
-        // Authorized exactly like the policy read: hidden is 404, readable without MANAGE is 403.
+        // A management view: hidden is 404, readable without MANAGE is 403.
         const view = await readPageAccessView(crowi, new Types.ObjectId(pageId), actorId);
         if (view === 'forbidden' || !view.canManage) return c.json(PAGE_NOT_GRANTED_BODY, 403) as never;
         const page = await loadPage(crowi, view.pageEvidence.pageId);
