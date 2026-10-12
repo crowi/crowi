@@ -317,6 +317,26 @@ describe('AdminAccessPage', () => {
     expect(api.rootPut).toHaveBeenCalledTimes(1);
   });
 
+  it('a confirmation a status check asks for a held publish is not offered once the form was edited since', async () => {
+    renderPage();
+    await rootRows();
+    pickLevel(0, 'read');
+    api.rootPut.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
+    fireEvent.click(screen.getByRole('button', { name: m['admin.access.save_root']() }));
+    await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_unknown']()));
+
+    pickLevel(0, 'comment');
+    api.rootPut.mockImplementationOnce(() =>
+      respond(409, {
+        error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'confirm', details: { digest: 'd'.repeat(64), reason: 'root-everyone-lowered' } },
+      }),
+    );
+    fireEvent.click(within(status()).getByRole('button', { name: m['admin.authorization.recheck']() }));
+    await waitFor(() => expect(api.rootPut).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(status()).not.toHaveTextContent(m['admin.authorization.status_unknown']()));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
   it('a held publish that later succeeds on a status check keeps an edit made after it was sent', async () => {
     renderPage();
     await rootRows();

@@ -105,6 +105,8 @@ function RootPolicySection() {
   const rows: BindingRow[] =
     draft?.rows ?? (current ? withEveryoneFirst(current.health === 'healthy' ? current.bindings : [], current.everyoneRoleId, 'read') : []);
   const baseRevision: string | null = draft ? draft.baseRevision : (current?.headRevision ?? null);
+  // A status check can ask to confirm a held publish after the form was edited again; only the edit on screen is offered.
+  const offered = confirmation && (!draft || isSameEdit(draft, confirmation.bindings, confirmation.baseRevision)) ? confirmation : null;
   const knownUsers = useKnownUsers(current?.userNames ?? NO_NAMES);
   const everyoneRequired =
     runner.outcome?.kind === 'failed' && (runner.outcome.details?.bindingErrors ?? []).some((error) => error.code === 'everyone-required');
@@ -154,8 +156,8 @@ function RootPolicySection() {
   };
 
   const confirm = async () => {
-    if (!confirmation) return;
-    const { bindings, digest, reason, baseRevision: expectedRevision } = confirmation;
+    if (!offered) return;
+    const { bindings, digest, reason, baseRevision: expectedRevision } = offered;
     setConfirmation(null);
     const outcome = await publish(bindings, expectedRevision, { confirmDestructive: true, confirmationDigest: digest, confirmationReason: reason });
     await followUp(bindings, expectedRevision, outcome);
@@ -261,10 +263,10 @@ function RootPolicySection() {
           </form>
         )}
 
-        {confirmation && (
+        {offered && (
           <div className="space-y-2 rounded-md border border-destructive p-3 text-sm" role="alertdialog" aria-label={m['admin.access.confirm_heading']()}>
             <p className="font-medium">{m['admin.access.confirm_heading']()}</p>
-            <p>{reasonText(confirmation.reason)}</p>
+            <p>{reasonText(offered.reason)}</p>
             <div className="flex gap-2">
               <Button type="button" size="sm" variant="destructive" onClick={() => void confirm()}>
                 {m['admin.access.confirm_publish']()}
