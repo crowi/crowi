@@ -16,7 +16,7 @@
   "DELETE /pages": "4b0ef61127b9c505bfd3c1e686e9d731a307a64a88e7c7b8069b901c399f0c40",
   "DELETE /pages/drafts/{id}": "17cc1b0809d20fada4570ef27b54f409c8c31973c6950e2d4946370bdcc8d3f6",
   "GET /.well-known/oauth-authorization-server": "f8b4df6f49ed2236e31ca03d6f0259410397a7c4f22f6993160199a349c65fe0",
-  "GET /admin/access/audit": "1d71b8b50b3d825aa7021d64a413a930af9ca94b5bfb231743d24f90b5c21047",
+  "GET /admin/access/audit": "1b3440101f3cfc50d2265537a77605f5e2cfab62ff3c728216f1754d5a6cde4b",
   "GET /admin/access/recovery": "672d56a9af22aea05e751113df00798be869699708dd18bcf45d20fe86eddb37",
   "GET /admin/access/root-policy": "9a324e97158fff30128cd20980c86a1e4ee3e46ab65713a4ae3eaa0fb71dc872",
   "GET /admin/app": "bc422a0cc5d1cd9baf708fb9b320ec9b6f33c29ff21559db6afc9bab71a2d090",

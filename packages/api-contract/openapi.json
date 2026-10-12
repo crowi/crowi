@@ -70123,11 +70123,30 @@
                         "null"
                       ],
                       "maxLength": 512
+                    },
+                    "userNames": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "username": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "username"
+                        ]
+                      }
                     }
                   },
                   "required": [
                     "items",
-                    "next"
+                    "next",
+                    "userNames"
                   ]
                 }
               }

@@ -949,7 +949,7 @@ const adminAuthorizationContractApp = new OpenAPIHono()
     ),
   )
   .openapi(adminAccessRoutes.updateRootPolicyRoute, (c) => c.json({ operationId: '', outcome: 'applied' as const, policyId: '', policyRevision: '' }, 200))
-  .openapi(adminAccessRoutes.listAuthorizationAuditRoute, (c) => c.json({ items: [], next: null }, 200))
+  .openapi(adminAccessRoutes.listAuthorizationAuditRoute, (c) => c.json({ items: [], next: null, userNames: {} }, 200))
   .openapi(adminAccessRoutes.getRecoveryReportRoute, (c) =>
     c.json(
       {

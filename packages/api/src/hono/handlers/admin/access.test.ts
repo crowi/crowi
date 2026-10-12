@@ -296,6 +296,28 @@ describe('Routes /api/admin/access (Hono)', () => {
     expect(JSON.stringify(failed.body)).not.toMatch(/not authorized|crowi_test|0123456789abcdef/);
   });
 
+  it('names the actor and the target user of each audit row, without an email, and leaves out a deleted user', async () => {
+    const roleId = hexOf(await makeRole(crowi));
+    const member = await makeUser(crowi);
+    const gone = await makeUser(crowi);
+    for (const userId of [member._id, gone._id]) {
+      expect((await call('POST', `/admin/roles/${roleId}/members`, { body: { userId: hexOf(userId) }, idempotencyKey: key() })).status).toBe(200);
+    }
+    await collectionOf('users').deleteOne({ _id: gone._id });
+
+    const page = await call('GET', '/admin/access/audit');
+
+    expect(page.status).toBe(200);
+    const targets = (page.body.items as { target: { userId?: string } }[]).map((item) => item.target.userId).filter(Boolean);
+    expect(targets).toEqual(expect.arrayContaining([hexOf(member._id), hexOf(gone._id)]));
+    const memberRow = (await collectionOf('users').findOne({ _id: member._id })) as { name: string; username: string };
+    expect(page.body.userNames).toEqual({
+      [hexOf(admin._id)]: { name: 'Access Admin', username: 'accessAdmin' },
+      [hexOf(member._id)]: { name: memberRow.name, username: memberRow.username },
+    });
+    expect(JSON.stringify(page.body.userNames)).not.toContain('@');
+  });
+
   it('D-7 の全カテゴリ・grant / manifest healthIssues と headRevision、scope-mismatch で一覧全体が E-1 の409となり部分結果なし、orphan / unknown / source mismatch / non-page kind の回復待ち、GET write 0回', async () => {
     const reader = await makeUser(crowi);
     // dangling-pointer

@@ -137,7 +137,7 @@ beforeEach(() => {
       bindings: [{ principalType: 'role', principalId: EVERYONE, level: 'manage' }],
     });
   });
-  api.auditGet.mockImplementation(() => respond(200, { items: [], next: null }));
+  api.auditGet.mockImplementation(() => respond(200, { items: [], next: null, userNames: {} }));
   api.recoveryGet.mockImplementation(() =>
     respond(200, {
       categories: {
@@ -651,13 +651,14 @@ describe('AdminAccessPage', () => {
               at: '2026-10-01T00:00:00.000Z',
               actorId: 'a'.repeat(24),
               kind: 'membership.add',
-              target: { roleId: EDITORS, userId: 'u'.repeat(24) },
+              target: { roleId: EDITORS, userId: 'b'.repeat(24) },
               operationId: 'o'.repeat(24),
               outcome: 'refused',
               detail: null,
             },
           ],
           next: null,
+          userNames: { ['a'.repeat(24)]: { name: '管理 太郎', username: 'taro' } },
         }),
       );
       renderPage();
@@ -666,9 +667,14 @@ describe('AdminAccessPage', () => {
       expect(event).toHaveTextContent(m['admin.access.audit_kind_membership_add']());
       expect(event).toHaveTextContent(m['admin.access.audit_outcome_refused']());
       expect(event).not.toHaveTextContent('membership.add');
+      // The actor and the target user by name, each with the id kept on hover; a user the server could not name is unknown.
+      const actor = within(event).getByText(m['admin.access.audit_actor']({ name: '管理 太郎 (@taro)' }));
+      expect(actor).toHaveAttribute('title', 'a'.repeat(24));
+      const target = within(event).getByText(m['admin.access.audit_target_user']({ name: m['user_picker.unknown_user']({ id: 'b'.repeat(24) }) }));
+      expect(target).toHaveAttribute('title', 'b'.repeat(24));
       cleanup();
 
-      api.auditGet.mockImplementation(() => respond(200, { items: [], next: null }));
+      api.auditGet.mockImplementation(() => respond(200, { items: [], next: null, userNames: {} }));
       renderPage();
       expect(await screen.findByText(m['admin.access.audit_empty']())).toBeInTheDocument();
       expect(screen.queryByRole('list', { name: m['admin.access.audit_heading']() })).not.toBeInTheDocument();

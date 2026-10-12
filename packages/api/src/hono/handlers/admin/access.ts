@@ -137,7 +137,13 @@ export const registerAdminAccessRoutes = <E extends OpenAPIHono<CrowiHonoBinding
           throw err;
         }
         const page = await readAuthorizationAuditEvents(crowi, { after, limit, ...(roleId ? { roleId } : {}) });
-        return reply(c, { items: page.items.map(auditToWire), next: page.next ? encodeAuthorizationAuditCursor(page.next) : null }, 200);
+        const items = page.items.map(auditToWire);
+        const users = items.flatMap((item) => [item.actorId, ...(item.target.userId ? [item.target.userId] : [])]);
+        const userNames = await readBoundUserNames(
+          crowi,
+          users.map((principalId) => ({ principalType: 'user', principalId })),
+        );
+        return reply(c, { items, next: page.next ? encodeAuthorizationAuditCursor(page.next) : null, userNames }, 200);
       }),
     )
     .openapi(adminAccessRoutes.getRecoveryReportRoute, async (c) =>

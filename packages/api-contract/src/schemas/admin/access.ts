@@ -128,6 +128,8 @@ export const ListAuthorizationAuditQuerySchema = z.object({
 export const ListAuthorizationAuditResponseSchema = z.object({
   items: z.array(AuthorizationAuditEventSchema),
   next: AuthorizationAuditCursorSchema.nullable(),
+  /** Name and username of each actor and target user in `items`, keyed by user id. A user missing here no longer exists. Never an email. */
+  userNames: BoundUserNamesSchema,
 });
 export type ListAuthorizationAuditResponse = z.infer<typeof ListAuthorizationAuditResponseSchema>;
 

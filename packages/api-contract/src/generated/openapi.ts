@@ -22469,6 +22469,12 @@ export interface paths {
                                 detail: string | null;
                             }[];
                             next: string | null;
+                            userNames: {
+                                [key: string]: {
+                                    name: string;
+                                    username: string;
+                                };
+                            };
                         };
                     };
                 };

@@ -30,7 +30,7 @@ import {
   RoleSelect,
 } from '@/components/page-access/binding-row-parts';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { type NamedUsers, UserPicker, useKnownUsers } from '@/components/user-picker';
+import { type NamedUsers, UserPicker, userText, useKnownUsers } from '@/components/user-picker';
 import { type BindingRow, userIdsOf, withEveryoneFirst } from '@/lib/page-access-bindings';
 import { levelsFor, principalTypeLabel } from '@/lib/page-access-labels';
 import {
@@ -347,7 +347,12 @@ function AuditSection() {
         {audit.data && audit.data.items.length > 0 && (
           <ul className="divide-y rounded-md border text-sm" aria-label={m['admin.access.audit_heading']()}>
             {audit.data.items.map((event) => (
-              <AuditRow key={event.id} event={event} roleName={event.target.roleId ? roleNames.nameOf(event.target.roleId) : null} />
+              <AuditRow
+                key={event.id}
+                event={event}
+                roleName={event.target.roleId ? roleNames.nameOf(event.target.roleId) : null}
+                userNames={audit.data?.userNames ?? NO_NAMES}
+              />
             ))}
           </ul>
         )}
@@ -368,8 +373,14 @@ function AuditSection() {
   );
 }
 
-function AuditRow({ event, roleName }: { event: AuthorizationAuditEvent; roleName: string | null }) {
-  const ids = [event.target.roleId, event.target.userId, event.target.pageId, event.target.policyId, event.target.provider].filter(Boolean);
+/** A user as the audit names them, from the names the audit read sent; the id stays on hover to tell namesakes apart. */
+function AuditUser({ id, userNames, label }: { id: string; userNames: NamedUsers; label: (name: string) => string }) {
+  const named = userNames[id];
+  return <span title={id}>{label(userText(named ? { state: 'found', user: { _id: id, ...named } } : { state: 'unknown' }, id))}</span>;
+}
+
+function AuditRow({ event, roleName, userNames }: { event: AuthorizationAuditEvent; roleName: string | null; userNames: NamedUsers }) {
+  const ids = [event.target.roleId, event.target.pageId, event.target.policyId, event.target.provider].filter(Boolean);
   return (
     <li className="grid gap-1 px-3 py-2" data-testid="audit-event">
       <span className="flex flex-wrap items-baseline gap-x-2">
@@ -380,7 +391,11 @@ function AuditRow({ event, roleName }: { event: AuthorizationAuditEvent; roleNam
         {roleName && <span>{m['admin.access.audit_target_role']({ name: roleName })}</span>}
         <span className={event.outcome === 'succeeded' ? 'text-muted-foreground' : 'text-destructive'}>{AUDIT_OUTCOME_LABELS[event.outcome]()}</span>
       </span>
-      <span className="text-muted-foreground font-mono text-xs break-all">{[m['admin.access.audit_actor']({ id: event.actorId }), ...ids].join(' · ')}</span>
+      <span className="text-muted-foreground flex flex-wrap gap-x-2 text-xs break-all">
+        <AuditUser id={event.actorId} userNames={userNames} label={(name) => m['admin.access.audit_actor']({ name })} />
+        {event.target.userId && <AuditUser id={event.target.userId} userNames={userNames} label={(name) => m['admin.access.audit_target_user']({ name })} />}
+        {ids.length > 0 && <span className="font-mono">{ids.join(' · ')}</span>}
+      </span>
     </li>
   );
 }
