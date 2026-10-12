@@ -300,6 +300,58 @@ describe('AdminAccessPage', () => {
     expect(new Set([putKey(0), putKey(2), putKey(3)]).size).toBe(3);
   });
 
+  it('editing a row after the confirmation was asked withdraws it, so the old bindings are never published', async () => {
+    renderPage();
+    await rootRows();
+    pickLevel(0, 'read');
+    api.rootPut.mockImplementationOnce(() =>
+      respond(409, {
+        error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'confirm', details: { digest: 'd'.repeat(64), reason: 'root-everyone-lowered' } },
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: m['admin.access.save_root']() }));
+    await screen.findByRole('alertdialog', { name: m['admin.access.confirm_heading']() });
+
+    pickLevel(0, 'comment');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(api.rootPut).toHaveBeenCalledTimes(1);
+  });
+
+  it('a held publish that later succeeds on a status check keeps an edit made after it was sent', async () => {
+    renderPage();
+    await rootRows();
+    pickLevel(0, 'edit');
+    api.rootPut.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
+    fireEvent.click(screen.getByRole('button', { name: m['admin.access.save_root']() }));
+    await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_unknown']()));
+
+    pickLevel(0, 'comment');
+    api.rootPut.mockImplementationOnce(() =>
+      respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', policyId: 'p'.repeat(24), policyRevision: '2'.repeat(24) }),
+    );
+    fireEvent.click(within(status()).getByRole('button', { name: m['admin.authorization.recheck']() }));
+    await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_succeeded']()));
+    expect(putBody(1)).toMatchObject({ bindings: [{ principalType: 'role', principalId: EVERYONE, level: 'edit' }] });
+    expect(levelTrigger(0)).toHaveTextContent(levelLabel('comment'));
+    expect(screen.getByRole('button', { name: m['admin.access.discard_draft']() })).toBeInTheDocument();
+  });
+
+  it('a held publish that succeeds on a status check with no edit since clears the draft', async () => {
+    renderPage();
+    await rootRows();
+    pickLevel(0, 'edit');
+    api.rootPut.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
+    fireEvent.click(screen.getByRole('button', { name: m['admin.access.save_root']() }));
+    await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_unknown']()));
+
+    api.rootPut.mockImplementationOnce(() =>
+      respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', policyId: 'p'.repeat(24), policyRevision: '2'.repeat(24) }),
+    );
+    fireEvent.click(within(status()).getByRole('button', { name: m['admin.authorization.recheck']() }));
+    await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_succeeded']()));
+    expect(screen.queryByRole('button', { name: m['admin.access.discard_draft']() })).not.toBeInTheDocument();
+  });
+
   describe('一覧→CLI案内→202/ID維持→義務再試行→保存結果、closed-unproven/partial文言、修復form無し/本文GET無し', () => {
     const REPAIR = 'r'.repeat(24);
     const PAGE = '9'.repeat(24);

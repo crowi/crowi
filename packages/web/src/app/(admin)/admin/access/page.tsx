@@ -54,6 +54,9 @@ type Draft = { rows: BindingRow[]; baseRevision: string | null };
 type Confirmation = { digest: string; reason: DestructiveReason; bindings: BindingRow[]; baseRevision: string | null } | null;
 
 const PRINCIPAL_TYPES = ['role', 'user', 'linkClaimant'] as const;
+
+const isSameEdit = (draft: Draft, bindings: BindingRow[], expectedRevision: string | null): boolean =>
+  draft.baseRevision === expectedRevision && JSON.stringify(draft.rows) === JSON.stringify(bindings);
 const NO_NAMES: NamedUsers = {};
 const ALL_ROLES = '__all__';
 
@@ -108,7 +111,11 @@ function RootPolicySection() {
   const listedUserIds = new Set(userIdsOf(rows));
   const listedRoleIds = new Set(rows.filter((row) => row.principalType === 'role').map((row) => row.principalId));
   const bindableRoles = roleNames.roles.filter((role) => role.membership !== 'implicit-all').map((role) => ({ id: role.id, name: role.displayName }));
-  const edit = (next: BindingRow[]) => setDraft({ rows: next, baseRevision });
+  // A confirmation was asked for the bindings as sent; any edit since withdraws it.
+  const edit = (next: BindingRow[]) => {
+    setDraft({ rows: next, baseRevision });
+    setConfirmation(null);
+  };
 
   const askForConfirmation = (bindings: BindingRow[], expectedRevision: string | null, outcome: AdminMutationOutcome): boolean => {
     if (outcome.kind !== 'failed' || outcome.code !== 'DESTRUCTIVE_CONFIRMATION_REQUIRED' || !outcome.details?.digest || !outcome.details.reason) return false;
@@ -131,7 +138,8 @@ function RootPolicySection() {
       askForConfirmation(bindings, expectedRevision, await publish(bindings, expectedRevision));
       return;
     }
-    if (outcome.kind === 'succeeded') setDraft(null);
+    // A held publish can succeed on a status check after the form was edited again; that newer edit stays.
+    if (outcome.kind === 'succeeded') setDraft((current) => (current && !isSameEdit(current, bindings, expectedRevision) ? current : null));
   };
 
   const save = async (event: React.FormEvent) => {
