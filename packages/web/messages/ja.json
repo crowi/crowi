@@ -1439,6 +1439,7 @@
   "page_history.detail_access_policy_install": "このページ専用の権限を設定",
   "page_history.detail_access_policy_replace": "このページ専用の権限を更新",
   "page_history.detail_access_policy_remove": "継承する権限に戻す",
+  "page_history.detail_access_change": "{principal}: {from} → {to}",
   "page_history.event_draft_published": "下書きを公開しました",
   "page_history.event_access_policy_changed": "ページの権限設定を変更しました",
   "page_history.event_page_created": "ページを作成しました",

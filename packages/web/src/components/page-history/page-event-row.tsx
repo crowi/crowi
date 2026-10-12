@@ -1,13 +1,48 @@
-import type { PageHistoryEventRow as PageHistoryEvent, PageHistoryPayloadByKind } from '@crowi/api-contract';
+import type {
+  PageHistoryAccessPolicyChange,
+  PageHistoryEventRow as PageHistoryEvent,
+  PageHistoryPayloadByKind,
+  PageHistoryPrincipalNames,
+} from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 
 import { GrantChip } from '@/components/grant-chip';
 import { UserAvatar } from '@/components/user-avatar';
+import { userText } from '@/components/user-picker';
 import { formatDateTime, formatHistoryDate } from '@/lib/date-utils';
 import { grantLabel } from '@/lib/grant-label';
+import { levelLabel, principalText, principalTypeLabel } from '@/lib/page-access-labels';
 
 interface PageEventRowProps {
   event: PageHistoryEvent;
+  principalNames?: PageHistoryPrincipalNames;
+}
+
+const NO_NAMES: PageHistoryPrincipalNames = { everyoneRoleId: null, roleNames: {}, userNames: {} };
+
+type Binding = PageHistoryAccessPolicyChange['before']['bindings'][number];
+
+const keyOf = (binding: Binding) => `${binding.principalType}:${binding.principalId}`;
+
+function principalLabel(binding: Binding, names: PageHistoryPrincipalNames): string {
+  if (binding.principalType !== 'user') return principalText(binding, names.everyoneRoleId ?? '', names.roleNames);
+  const user = names.userNames[binding.principalId];
+  if (!user) return userText({ state: 'unknown' }, binding.principalId);
+  return `${principalTypeLabel('user')} ${userText({ state: 'found', user: { _id: binding.principalId, ...user } }, binding.principalId)}`;
+}
+
+/** Each principal whose level differs between the two sides, in words. A principal a side does not bind holds none there. */
+function accessChanges(change: PageHistoryAccessPolicyChange, names: PageHistoryPrincipalNames): string[] {
+  const before = new Map(change.before.bindings.map((binding) => [keyOf(binding), binding]));
+  const after = new Map(change.after.bindings.map((binding) => [keyOf(binding), binding]));
+  const keys = [...new Set([...before.keys(), ...after.keys()])];
+  return keys.flatMap((key) => {
+    const from = before.get(key)?.level ?? 'none';
+    const to = after.get(key)?.level ?? 'none';
+    if (from === to) return [];
+    const binding = (before.get(key) ?? after.get(key)) as Binding;
+    return [m['page_history.detail_access_change']({ principal: principalLabel(binding, names), from: levelLabel(from), to: levelLabel(to) })];
+  });
 }
 
 function eventMessage(event: PageHistoryEvent) {
@@ -83,7 +118,6 @@ function eventDetail(event: PageHistoryEvent): EventDetail | null {
       return { kind: 'text', text, title: text };
     }
     case 'access_policy_changed': {
-      // The entry says only what happened to the anchor's own policy; who holds which level is never recorded here.
       const payload = event.payload as Partial<PageHistoryPayloadByKind['access_policy_changed']>;
       const text =
         payload.action === 'install'
@@ -98,10 +132,11 @@ function eventDetail(event: PageHistoryEvent): EventDetail | null {
   }
 }
 
-export function PageEventRow({ event }: PageEventRowProps) {
+export function PageEventRow({ event, principalNames = NO_NAMES }: PageEventRowProps) {
   const actorName = event.actor?.name ?? m['page_history.unknown_user']();
   const actor = event.actor ?? { name: actorName, username: 'unknown-user', image: null };
   const detail = eventDetail(event);
+  const changes = event.kind === 'access_policy_changed' && event.accessPolicyChange ? accessChanges(event.accessPolicyChange, principalNames) : [];
 
   return (
     <tr className="border-t text-xs text-muted-foreground">
@@ -137,6 +172,15 @@ export function PageEventRow({ event }: PageEventRowProps) {
             </span>
           )}
         </div>
+        {changes.length > 0 && (
+          <ul data-testid="access-policy-changes" className="mt-1 space-y-0.5 pl-8">
+            {changes.map((line) => (
+              <li key={line} className="break-words">
+                {line}
+              </li>
+            ))}
+          </ul>
+        )}
       </td>
       <td className="px-3 py-2">
         <span title={formatDateTime(event.occurredAt)}>{formatHistoryDate(event.occurredAt)}</span>

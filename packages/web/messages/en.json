@@ -1439,6 +1439,7 @@
   "page_history.detail_access_policy_install": "Set this page's own access policy",
   "page_history.detail_access_policy_replace": "Updated this page's own access policy",
   "page_history.detail_access_policy_remove": "Returned to the inherited access policy",
+  "page_history.detail_access_change": "{principal}: {from} → {to}",
   "page_history.event_draft_published": "Published the draft",
   "page_history.event_access_policy_changed": "Changed the page's access policy",
   "page_history.event_page_created": "Created the page",

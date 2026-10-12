@@ -182,3 +182,89 @@ describe('PageEventRow detail', () => {
     expect(Object.keys(jaMessages).sort()).toEqual(Object.keys(enMessages).sort());
   });
 });
+
+describe('PageEventRow access policy changes', () => {
+  const everyone = 'e'.repeat(24);
+  const board = 'b'.repeat(24);
+  const yamada = 'a'.repeat(24);
+  const gone = 'd'.repeat(24);
+  const names = {
+    everyoneRoleId: everyone,
+    roleNames: { [board]: '経営会議' },
+    userNames: { [yamada]: { name: '山田', username: 'yamada' } },
+  };
+  const policyEvent = (accessPolicyChange?: PageHistoryEventRow['accessPolicyChange']) =>
+    eventRow({
+      kind: 'access_policy_changed',
+      payload: { action: 'install', operationId: 'f'.repeat(24) },
+      ...(accessPolicyChange ? { accessPolicyChange } : {}),
+    });
+
+  function renderWithNames(event: PageHistoryEventRow) {
+    return render(
+      <table>
+        <tbody>
+          <PageEventRow event={event} principalNames={names} />
+        </tbody>
+      </table>,
+    );
+  }
+
+  it('lists each principal whose level changed, by name, and omits the unchanged ones', () => {
+    renderWithNames(
+      policyEvent({
+        before: {
+          inheritedFrom: { kind: 'root', path: null },
+          bindings: [
+            { principalType: 'role', principalId: everyone, level: 'read' },
+            { principalType: 'user', principalId: yamada, level: 'edit' },
+          ],
+        },
+        after: {
+          inheritedFrom: null,
+          bindings: [
+            { principalType: 'role', principalId: board, level: 'manage' },
+            { principalType: 'user', principalId: yamada, level: 'edit' },
+            { principalType: 'linkClaimant', principalId: '*', level: 'read' },
+            { principalType: 'user', principalId: gone, level: 'none' },
+          ],
+        },
+      }),
+    );
+
+    const lines = within(screen.getByTestId('access-policy-changes'))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent);
+    expect(lines).toEqual(['全員 (everyone): 閲覧 → なし', 'ロール 経営会議: なし → 管理', 'リンクを知っている人: なし → 閲覧']);
+    expect(screen.getByTestId('event-detail')).toHaveTextContent('このページ専用の権限を設定');
+  });
+
+  it('names a user by name and username, and a deleted user or Role as unknown with the id', () => {
+    const unknownRole = 'c'.repeat(24);
+    renderWithNames(
+      policyEvent({
+        before: { inheritedFrom: null, bindings: [{ principalType: 'user', principalId: yamada, level: 'read' }] },
+        after: {
+          inheritedFrom: null,
+          bindings: [
+            { principalType: 'user', principalId: yamada, level: 'manage' },
+            { principalType: 'user', principalId: gone, level: 'comment' },
+            { principalType: 'role', principalId: unknownRole, level: 'edit' },
+          ],
+        },
+      }),
+    );
+
+    const lines = within(screen.getByTestId('access-policy-changes'))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent);
+    expect(lines).toEqual(['ユーザー 山田 (@yamada): 閲覧 → 管理', `不明なユーザー (${gone}): なし → コメント`, `不明なロール (${unknownRole}): なし → 編集`]);
+  });
+
+  it('shows only what happened for an entry recorded without its bindings', () => {
+    renderWithNames(policyEvent());
+
+    expect(screen.getByTestId('event-detail')).toHaveTextContent('このページ専用の権限を設定');
+    expect(screen.queryByTestId('access-policy-changes')).toBeNull();
+  });
+});
