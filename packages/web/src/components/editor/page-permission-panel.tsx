@@ -505,9 +505,9 @@ function StatusRow({ label, children }: { label: string; children: ReactNode }) 
 function RecoveryGuidance({ admin }: { admin: boolean }) {
   return (
     <div className="space-y-1">
-      <p className="text-muted-foreground text-sm">{m['edit.page_access.confirm_contact_admin']()}</p>
+      <p className="text-muted-foreground text-sm">{admin ? m['edit.page_access.confirm_admin_repair']() : m['edit.page_access.confirm_contact_admin']()}</p>
       {admin && (
-        <Link href="/admin/access" className="text-sm underline">
+        <Link href="/admin/access#permission-recovery" className="text-sm underline">
           {m['edit.page_access.confirm_admin_link']()}
         </Link>
       )}

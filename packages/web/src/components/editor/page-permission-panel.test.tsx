@@ -263,13 +263,16 @@ describe('R-3/C-4: a Page whose settings cannot be verified answers 404 with the
     renderPanel();
     await waitFor(() => expect(screen.getByText(m['edit.page_access.not_found']())).toBeTruthy());
     expect(screen.getByText(m['edit.page_access.confirm_contact_admin']())).toBeTruthy();
+    expect(screen.queryByText(m['edit.page_access.confirm_admin_repair']())).toBeNull();
     expect(screen.queryByText(m['edit.page_access.confirm_admin_link']())).toBeNull();
     cleanup();
 
     useAuth.mockReturnValue({ user: { id: 'u1', admin: true }, isAuthenticated: true });
     renderPanel();
     await waitFor(() => expect(screen.getByText(m['edit.page_access.not_found']())).toBeTruthy());
-    expect(screen.getByText(m['edit.page_access.confirm_admin_link']()).closest('a')?.getAttribute('href')).toBe('/admin/access');
+    expect(screen.getByText(m['edit.page_access.confirm_admin_repair']())).toBeTruthy();
+    expect(screen.queryByText(m['edit.page_access.confirm_contact_admin']())).toBeNull();
+    expect(screen.getByText(m['edit.page_access.confirm_admin_link']()).closest('a')?.getAttribute('href')).toBe('/admin/access#permission-recovery');
   });
 });
 
@@ -422,7 +425,8 @@ describe('C-2〜C-4 の新 key、code-only 再確認、revision/source 固定、
     fireEvent.click(button(m['edit.page_access.save']()));
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText(m['edit.page_access.confirm_body']())).toBeTruthy();
-    expect(within(dialog).getByText(m['edit.page_access.confirm_admin_link']()).closest('a')?.getAttribute('href')).toBe('/admin/access');
+    expect(within(dialog).getByText(m['edit.page_access.confirm_admin_repair']())).toBeTruthy();
+    expect(within(dialog).getByText(m['edit.page_access.confirm_admin_link']()).closest('a')?.getAttribute('href')).toBe('/admin/access#permission-recovery');
     expect(dialog.textContent).not.toMatch(/閲覧権|read access is granted/);
     api.put.mockImplementationOnce(() => respond(200, SUCCESS));
     fireEvent.click(within(dialog).getByRole('button', { name: m['edit.page_access.confirm_apply']() }));

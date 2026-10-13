@@ -535,7 +535,7 @@ function RecoverySection() {
   const clear = groups.filter(({ group }) => group.total === 0);
 
   return (
-    <Card>
+    <Card id="permission-recovery">
       <CardHeader>
         <CardTitle>{m['admin.access.recovery_heading']()}</CardTitle>
         <CardDescription>{m['admin.access.recovery_lead']()}</CardDescription>
