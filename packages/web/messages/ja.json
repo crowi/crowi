@@ -791,7 +791,7 @@
   "edit.page_access.confirm_title": "このページを管理できる人がいなくなります",
   "edit.page_access.confirm_body": "この設定を保存すると、このページの権限を変更できる人が誰もいなくなります。",
   "edit.page_access.confirm_admin_link": "対応が必要な権限データを開く",
-  "edit.page_access.confirm_contact_admin": "あとで直すには、wikiの管理者に依頼してください。",
+  "edit.page_access.confirm_contact_admin": "あとで直すには、wiki の管理者に依頼してください。",
   "edit.page_access.confirm_admin_repair": "あとで直すには、「管理 > アクセス」の「対応が必要な権限データ」から修復します。",
   "edit.page_access.confirm_apply": "このまま適用する",
   "edit.page_access.confirm_self_title": "このページの権限を管理できなくなります",
