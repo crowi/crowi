@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { useForceCloseable } from '@/lib/use-force-closeable';
 import { isPortalPagePath } from '@/lib/use-page-access';
+import { PageAccessTooltip } from './page-access-tooltip';
 import { PagePermissionPanel } from './page-permission-panel';
 
 interface PagePermissionSheetProps {
@@ -23,18 +24,19 @@ export function PagePermissionSheet({ pageId, pagePath, forceClose = false }: Pa
   const [open, setOpen] = useForceCloseable(forceClose);
   return (
     <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          type="button"
-          aria-label={m['edit.page_access.open']()}
-          title={m['edit.page_access.open']()}
-          className="shrink-0 text-muted-foreground hover:text-foreground"
-        >
-          <ShieldCheck className="h-4 w-4" />
-        </Button>
-      </SheetTrigger>
+      <PageAccessTooltip pageId={pageId}>
+        <SheetTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            type="button"
+            aria-label={m['edit.page_access.open']()}
+            className="shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            <ShieldCheck className="h-4 w-4" />
+          </Button>
+        </SheetTrigger>
+      </PageAccessTooltip>
       <SheetContent side="right" className="w-full max-w-full overflow-y-auto sm:max-w-2xl" data-testid="page-permission-sheet">
         <SheetHeader className="pr-8">
           <SheetTitle>{m['edit.page_access.title']()}</SheetTitle>

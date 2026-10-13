@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { useAppInfo } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
+import { AccessEntryTooltip } from './page-access-tooltip';
 import { PagePermissionSheet } from './page-permission-sheet';
 
 /**
@@ -38,11 +39,13 @@ export function PageAccessEntry(props: PageAccessEntryProps) {
 function FolderAccessNotice({ createPortal }: { createPortal?: ReactNode }) {
   return (
     <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label={m['edit.page_access.open']()} title={m['edit.page_access.open']()}>
-          <ShieldCheck className="h-4 w-4 text-muted-foreground" />
-        </Button>
-      </DialogTrigger>
+      <AccessEntryTooltip>
+        <DialogTrigger asChild>
+          <Button variant="ghost" size="icon" aria-label={m['edit.page_access.open']()}>
+            <ShieldCheck className="h-4 w-4 text-muted-foreground" />
+          </Button>
+        </DialogTrigger>
+      </AccessEntryTooltip>
       <DialogContent>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
