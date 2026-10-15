@@ -14,7 +14,7 @@ import type { RevisionDocument } from 'src/models/revision';
 import type { UserDocument, UserModel } from 'src/models/user';
 import { requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
-import { resolveAccessPolicyChanges, type StoredAccessPolicyChange } from './access-policy-change';
+import { resolveAccessPolicyChanges, resolveAccessPolicyTriggers, type StoredAccessPolicyChange } from './access-policy-change';
 
 interface CursorBase {
   v: 1;
@@ -131,6 +131,8 @@ interface MergeRow {
   entry: EntryWithoutActor;
   /** The bindings an `access_policy_changed` entry stored, resolved for the reader when the window is built. */
   accessPolicyChange?: StoredAccessPolicyChange;
+  /** The Page a `follow` entry stored as its cause, by id, resolved for the reader when the window is built. */
+  accessPolicyCausePageId?: string;
   actorId: Types.ObjectId | null;
   savedById?: Types.ObjectId | null;
   contributorIds?: Types.ObjectId[];
@@ -149,16 +151,24 @@ type RevisionLean = Pick<RevisionDocument, '_id' | 'createdAt' | 'author' | 'his
 type UserLean = Pick<UserDocument, '_id' | 'username' | 'name' | 'email' | 'image' | 'createdAt' | 'status'>;
 
 /**
- * A validated stored payload as the wire carries it. The bindings an `access_policy_changed` entry recorded leave the
- * payload, so a stored id never reaches the reader; the row keeps them to be resolved.
+ * A validated stored payload as the wire carries it. The bindings an `access_policy_changed` entry recorded, and the
+ * Page a `follow` entry names as its cause, leave the payload, so a stored id never reaches the reader; the row keeps
+ * them to be resolved.
  */
 function toWirePayload(
   kind: PageHistoryEventKind,
   payload: StoredPageHistoryPayloadByKind[PageHistoryEventKind],
-): { payload: PageHistoryPayloadByKind[PageHistoryEventKind]; accessPolicyChange?: StoredAccessPolicyChange } {
+): Pick<MergeRow, 'accessPolicyChange' | 'accessPolicyCausePageId'> & { payload: PageHistoryPayloadByKind[PageHistoryEventKind] } {
   if (kind !== 'access_policy_changed') return { payload: payload as PageHistoryPayloadByKind[PageHistoryEventKind] };
-  const { before, after, ...rest } = payload as StoredPageHistoryPayloadByKind['access_policy_changed'];
-  return { payload: rest, ...(before && after ? { accessPolicyChange: { before, after } } : {}) };
+  const stored = payload as StoredPageHistoryPayloadByKind['access_policy_changed'];
+  const { before, after, ...rest } = stored;
+  const causePageId = 'causePageId' in rest ? rest.causePageId : undefined;
+  if ('causePageId' in rest) delete rest.causePageId;
+  return {
+    payload: rest,
+    ...(before && after ? { accessPolicyChange: { before, after } } : {}),
+    ...(causePageId ? { accessPolicyCausePageId: causePageId } : {}),
+  };
 }
 
 const isEventKind = (value: unknown): value is PageHistoryEventKind =>
@@ -186,7 +196,7 @@ export function projectPendingEntry(pending: unknown, expectedPageId: Types.Obje
   if (Number.isNaN(occurredAt.getTime())) return null;
 
   const id = String(event._id);
-  const { payload, accessPolicyChange } = toWirePayload(event.kind, event.payload);
+  const { payload, ...access } = toWirePayload(event.kind, event.payload);
   return {
     entry: {
       type: 'page_event',
@@ -200,7 +210,7 @@ export function projectPendingEntry(pending: unknown, expectedPageId: Types.Obje
       pending: true,
       ...('subtree' in payload && payload.subtree === true ? { subtree: true } : {}),
     },
-    ...(accessPolicyChange ? { accessPolicyChange } : {}),
+    ...access,
     actorId: event.actor == null ? null : new Types.ObjectId(String(event.actor)),
     sortKey: { sequence: event.sequence, kindRank: KIND_RANK_EVENT, id, createdAt: occurredAt.getTime() },
   };
@@ -389,15 +399,25 @@ export async function readPageHistory(crowi: Crowi, options: ReadPageHistoryOpti
     for (const user of users) actors.set(String(user._id), toActor(user, User));
   }
 
-  const access = await resolveAccessPolicyChanges(
-    crowi,
-    window.map((row) => row.accessPolicyChange),
-    options.viewerId,
-  );
+  const [access, triggers] = await Promise.all([
+    resolveAccessPolicyChanges(
+      crowi,
+      window.map((row) => row.accessPolicyChange),
+      options.viewerId,
+    ),
+    resolveAccessPolicyTriggers(
+      crowi,
+      window.map((row) => row.accessPolicyCausePageId),
+      { pageId: options.pageId, viewerId: options.viewerId },
+    ),
+  ]);
   const entries = window.map((row, index) => {
     const actor = row.actorId == null ? null : (actors.get(String(row.actorId)) ?? null);
     const accessPolicyChange = access.changes[index];
-    if (row.entry.type === 'page_event') return { ...row.entry, actor, ...(accessPolicyChange ? { accessPolicyChange } : {}) };
+    const accessPolicyTrigger = triggers[index];
+    if (row.entry.type === 'page_event') {
+      return { ...row.entry, actor, ...(accessPolicyChange ? { accessPolicyChange } : {}), ...(accessPolicyTrigger ? { accessPolicyTrigger } : {}) };
+    }
 
     const savedBy = row.savedById === undefined ? undefined : row.savedById === null ? null : (actors.get(String(row.savedById)) ?? null);
     const contributors = row.contributorIds?.map((id) => actors.get(String(id)) ?? null).filter((user): user is PageUser => user != null);
@@ -439,7 +459,7 @@ export async function readPageHistory(crowi: Crowi, options: ReadPageHistoryOpti
 function eventRow(event: EventLean): MergeRow {
   const id = String(event._id);
   const occurredAt = event.occurredAt instanceof Date ? event.occurredAt : new Date(event.occurredAt);
-  const { payload, accessPolicyChange } = toWirePayload(event.kind, event.payload);
+  const { payload, ...access } = toWirePayload(event.kind, event.payload);
   return {
     entry: {
       type: 'page_event',
@@ -452,7 +472,7 @@ function eventRow(event: EventLean): MergeRow {
       operationId: event.operationId,
       ...('subtree' in payload && payload.subtree === true ? { subtree: true } : {}),
     },
-    ...(accessPolicyChange ? { accessPolicyChange } : {}),
+    ...access,
     actorId: event.actor ?? null,
     sortKey: { sequence: event.sequence, kindRank: KIND_RANK_EVENT, id, createdAt: occurredAt.getTime() },
   };

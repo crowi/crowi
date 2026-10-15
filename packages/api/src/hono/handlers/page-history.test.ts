@@ -363,7 +363,67 @@ describe('GET /api/pages/:pageId/history', () => {
       const [entry] = eventsOf(res.body);
       expect(entry.payload).toEqual({ action: 'replace', operationId });
       expect(entry).not.toHaveProperty('accessPolicyChange');
+      expect(entry).not.toHaveProperty('accessPolicyTrigger');
       expect(res.body).not.toHaveProperty('principalNames');
+    });
+
+    it('names the Page that caused a follow entry only by a path the reader may read, and this Page itself as self', async () => {
+      const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}acl-follow`, '# body');
+      const hidden = await createPageViaApi(ownerToken, `${PATH_PREFIX}acl-follow-anchor`, '# private', 4);
+      const roleId = await makeRole(crowi, 'history-follow-board');
+      const followed = {
+        source: 'ancestor',
+        ancestorPageId: String(hidden._id),
+        bindings: [{ principalType: 'role', principalId: hexOf(roleId), level: 'edit' }],
+      };
+      const installId = new Types.ObjectId().toHexString();
+      const moveId = new Types.ObjectId().toHexString();
+      const recoveryId = new Types.ObjectId().toHexString();
+      const base = page.historySequence ?? 1;
+      await insertEvent(page._id, base + 1, {
+        action: 'follow',
+        operationId: installId,
+        cause: 'install',
+        causePageId: String(hidden._id),
+        before: { source: 'root', bindings: [{ principalType: 'role', principalId: hexOf(roleId), level: 'read' }] },
+        after: followed,
+      });
+      await insertEvent(page._id, base + 2, { action: 'follow', operationId: moveId, cause: 'move', causePageId: String(page._id) });
+      await insertEvent(page._id, base + 3, { action: 'follow', operationId: recoveryId, cause: 'recovery' });
+
+      const asOwner = await request(app).get(`/api/pages/${page._id}/history`).set(authHeaders(ownerToken));
+      expect(asOwner.status).toBe(200);
+      const [recovery, moved, installed] = eventsOf(asOwner.body);
+      expect(installed.payload).toEqual({ action: 'follow', operationId: installId, cause: 'install' });
+      expect(installed.accessPolicyTrigger).toEqual({ kind: 'page', path: `${PATH_PREFIX}acl-follow-anchor` });
+      expect(installed.accessPolicyChange).toEqual({
+        before: { inheritedFrom: { kind: 'root', path: null }, bindings: [{ principalType: 'role', principalId: hexOf(roleId), level: 'read' }] },
+        after: { inheritedFrom: { kind: 'page', path: `${PATH_PREFIX}acl-follow-anchor` }, bindings: followed.bindings },
+      });
+      expect(moved).toMatchObject({ payload: { action: 'follow', operationId: moveId, cause: 'move' }, accessPolicyTrigger: { kind: 'self' } });
+      expect(moved).not.toHaveProperty('accessPolicyChange');
+      expect(recovery.payload).toEqual({ action: 'follow', operationId: recoveryId, cause: 'recovery' });
+      expect(recovery).not.toHaveProperty('accessPolicyTrigger');
+
+      // A trashed anchor is named by the path it had before the trash, to a reader who may read it there.
+      const trashed = await createPageViaApi(ownerToken, `${PATH_PREFIX}acl-follow-trashed`, '# body');
+      await crowi.model('Page').collection.updateOne({ _id: trashed._id }, { $set: { path: `/trash${PATH_PREFIX}acl-follow-trashed`, status: 'deleted' } });
+      const trashId = new Types.ObjectId().toHexString();
+      await insertEvent(page._id, base + 4, { action: 'follow', operationId: trashId, cause: 'trash', causePageId: String(trashed._id) });
+      const afterTrash = await request(app).get(`/api/pages/${page._id}/history`).set(authHeaders(ownerToken));
+      expect(eventsOf(afterTrash.body)[0]).toMatchObject({
+        payload: { cause: 'trash' },
+        accessPolicyTrigger: { kind: 'page', path: `${PATH_PREFIX}acl-follow-trashed` },
+      });
+      await crowi.model('Page').deleteOne({ _id: trashed._id });
+
+      const asReader = await request(app).get(`/api/pages/${page._id}/history`).set(authHeaders(readerToken));
+      expect(asReader.status).toBe(200);
+      const readerInstalled = eventsOf(asReader.body)[3];
+      expect(readerInstalled.accessPolicyTrigger).toEqual({ kind: 'page', path: null });
+      const serialized = JSON.stringify(asReader.body);
+      expect(serialized).not.toContain('causePageId');
+      expect(serialized).not.toContain(String(hidden._id));
     });
   });
 });
