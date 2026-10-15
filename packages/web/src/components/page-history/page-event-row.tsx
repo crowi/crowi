@@ -1,4 +1,12 @@
-import type { PageHistoryAccessPolicyChange, PageHistoryEventRow as PageHistoryEvent, PageHistoryPayloadByKind, PrincipalNames } from '@crowi/api-contract';
+import type {
+  PageAccessFollowCause,
+  PageAccessInheritedFrom,
+  PageHistoryAccessPolicyChange,
+  PageHistoryAccessPolicyTrigger,
+  PageHistoryEventRow as PageHistoryEvent,
+  PageHistoryPayloadByKind,
+  PrincipalNames,
+} from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 
 import { GrantChip } from '@/components/grant-chip';
@@ -43,6 +51,48 @@ function accessChanges(change: PageHistoryAccessPolicyChange, names: PrincipalNa
   });
 }
 
+/** What a re-pointed Page follows now, in words: an anchor by a path the reader may read, or the wiki's default. */
+function followTarget(change: PageHistoryAccessPolicyChange | undefined): string {
+  const source: PageAccessInheritedFrom | null | undefined = change?.after.inheritedFrom;
+  if (!source) return m['page_history.detail_access_follow_target_unknown']();
+  if (source.kind === 'root') return m['page_history.detail_access_follow_target_root']();
+  return source.path === null
+    ? m['page_history.detail_access_follow_target_hidden']()
+    : m['page_history.detail_access_follow_target_page']({ path: source.path });
+}
+
+/** Why a Page came to follow another policy, and what it follows now, in one sentence. */
+function followText(cause: PageAccessFollowCause, trigger: PageHistoryAccessPolicyTrigger | undefined, target: string): string | null {
+  if (cause === 'recovery') return m['page_history.detail_access_follow_recovery']({ target });
+  if (trigger?.kind === 'self') {
+    if (cause === 'move') return m['page_history.detail_access_follow_move_self']({ target });
+    if (cause === 'trash') return m['page_history.detail_access_follow_trash_self']({ target });
+    if (cause === 'restore') return m['page_history.detail_access_follow_restore_self']({ target });
+  }
+  if (!trigger || trigger.kind === 'self') {
+    return cause === 'move' || cause === 'trash' || cause === 'restore' ? m['page_history.detail_access_follow_moved_unnamed']({ target }) : null;
+  }
+  const name =
+    trigger.path === null
+      ? m['page_history.detail_access_follow_trigger_hidden']()
+      : m['page_history.detail_access_follow_trigger_page']({ path: trigger.path });
+  switch (cause) {
+    case 'install':
+      return m['page_history.detail_access_follow_install']({ trigger: name, target });
+    case 'remove':
+      return m['page_history.detail_access_follow_remove']({ trigger: name, target });
+    case 'move':
+      return m['page_history.detail_access_follow_move']({ trigger: name, target });
+    case 'trash':
+      return m['page_history.detail_access_follow_trash']({ trigger: name, target });
+    case 'restore':
+      return m['page_history.detail_access_follow_restore']({ trigger: name, target });
+  }
+}
+
+const isFollow = (event: PageHistoryEvent): boolean =>
+  event.kind === 'access_policy_changed' && (event.payload as { action?: unknown } | null)?.action === 'follow';
+
 function eventMessage(event: PageHistoryEvent) {
   switch (event.kind) {
     case 'page_created':
@@ -58,7 +108,7 @@ function eventMessage(event: PageHistoryEvent) {
     case 'draft_published':
       return m['page_history.event_draft_published']();
     case 'access_policy_changed':
-      return m['page_history.event_access_policy_changed']();
+      return isFollow(event) ? m['page_history.event_access_policy_followed']() : m['page_history.event_access_policy_changed']();
   }
 }
 
@@ -116,7 +166,14 @@ function eventDetail(event: PageHistoryEvent): EventDetail | null {
       return { kind: 'text', text, title: text };
     }
     case 'access_policy_changed': {
-      const payload = event.payload as Partial<PageHistoryPayloadByKind['access_policy_changed']>;
+      const payload = event.payload as Partial<PageHistoryPayloadByKind['access_policy_changed']> & { cause?: unknown };
+      if (payload.action === 'follow') {
+        const cause = payload.cause as PageAccessFollowCause;
+        // A cause this client does not know yet shows only the row's heading.
+        // A path label carries its own spacing in Japanese, so a sentence that opens with one is trimmed.
+        const text = followText(cause, event.accessPolicyTrigger, followTarget(event.accessPolicyChange))?.trim() ?? null;
+        return text === null ? null : { kind: 'text', text, title: text };
+      }
       const text =
         payload.action === 'install'
           ? m['page_history.detail_access_policy_install']()
