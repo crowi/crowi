@@ -59,7 +59,6 @@ import {
 } from './authorization-operations';
 import {
   classifyMarkedPage,
-  clearPageAccessTransition,
   markerFenceMatches,
   markerOwnedBy,
   readPageTransitionIntent,
@@ -74,7 +73,9 @@ import {
   isPointerOperation,
   readPointerOperationFinal,
   readPreparedPolicySnapshotRef,
+  releaseMarkerWithHistory,
 } from './pointer-operation';
+import { accessPolicyFollowedEvent, createPolicySideReader, pointerChangeOf } from './policy-history-sides';
 import { createSnapshot, type DestructiveReason, isLegacyPublicGrant, validateRecoveryManagerAddition } from './policy-bindings';
 import {
   adoptionSourceOf,
@@ -1616,17 +1617,31 @@ async function adoptMarker(
     const reread = await loadRawPageVersionEvidence(crowi, pageId);
     const ownMarker = reread?.accessPolicyTransition;
     if (reread && ownMarker && markerOwnedBy(ownMarker, repair.id)) {
-      const cleared = await clearPageAccessTransition(crowi, {
+      // A Page the adoption re-pointed records it, in the release, as a repair's entry: no Page caused it.
+      const change = pointerChangeOf(ownMarker, final);
+      const event = change
+        ? await accessPolicyFollowedEvent(createPolicySideReader(crowi), {
+            operationId: objectIdHex(repair.id),
+            cause: 'recovery',
+            causePageId: null,
+            revisions: new Map([[receipt.final.policyId, receipt.final.headRevision as LowercaseObjectIdHex]]),
+            change,
+          })
+        : null;
+      const released = await releaseMarkerWithHistory(crowi, {
         pageId,
         marker: ownMarker,
-        targetDigest: transition.targetDigest,
         kind: 'pointer',
-        mode: 'applied',
+        targetDigest: transition.targetDigest,
         final,
         renew,
+        actor: id(repair.operation.actorKey),
+        source: 'system',
+        operationId: repair.id,
+        event,
       });
-      if (cleared.kind === 'lease-lost') return LEASE_LOST;
-      if (cleared.kind !== 'cleared') return pending('REPAIR_BUSY');
+      if (released === 'lease-lost') return LEASE_LOST;
+      if (released !== 'released') return pending('REPAIR_BUSY');
     }
     if (!(await step({ cleared: true }))) return LEASE_LOST;
   } else if (adoptSteps(repair.progress as RecoveryRepairProgress).cleared !== true) {

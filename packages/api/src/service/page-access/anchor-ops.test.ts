@@ -279,8 +279,10 @@ describe('page policy commands (P)', () => {
         ),
       ).toEqual(replaced);
       expect(await historyEvents().countDocuments({ page: anchor, kind: 'access_policy_changed' })).toBe(2);
-      // Only the anchor records the change: the Pages below it get no entry of their own.
-      expect(await historyEvents().countDocuments({ page: child })).toBe(0);
+      // The Page below came to follow the anchor at the install; editing the anchor's bindings in place leaves its
+      // pointer where it is, so the replace adds no entry of its own there.
+      const childEvents = await historyEvents().find({ page: child }).toArray();
+      expect(childEvents.map((event) => (event.payload as { action: string }).action)).toEqual(['follow']);
     });
   });
 
@@ -340,6 +342,141 @@ describe('page policy commands (P)', () => {
       await install(alice._id, child, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
       const [entry] = await payloadsOf(child);
       expect(entry.before).toEqual({ source: 'ancestor', ancestorPageId: hexOf(parent), bindings: sorted([binding('user', alice._id, 'manage')]) });
+    });
+  });
+
+  describe('the follow entry of every Page an install or a removal re-points', () => {
+    const tracked = () => ({ historyTracking: { state: 'ready', trackingStartedAt: new Date() }, historySequence: 0 });
+    const sorted = (bindings: { principalType: string; principalId: string; level: string }[]) =>
+      canonicalizeBindings(bindings as Parameters<typeof canonicalizeBindings>[0]).sorted.map((b) => ({ ...b }));
+    const entriesOf = async (pageId: Types.ObjectId) =>
+      (await historyEvents().find({ page: pageId, kind: 'access_policy_changed' }).sort({ sequence: 1 }).toArray()).map(
+        (event) => event.payload as Record<string, unknown>,
+      );
+    const markerOn = async (pageId: Types.ObjectId) => (await pages().findOne({ _id: pageId }))?.accessPolicyTransition ?? null;
+
+    it('records one entry per re-pointed tracked Page, with what it followed before and after and the anchor that caused it', async () => {
+      const rootBindings = sorted([...(await readCurrentPolicyGrants(crowi, root))]);
+      const anchor = await pageUnder(root, { path: '/follow', creator: alice._id, ...tracked() });
+      const child = await pageUnder(root, { path: '/follow/a', ...tracked() });
+      const grandchild = await pageUnder(root, { path: '/follow/a/b', ...tracked() });
+      const untracked = await pageUnder(root, { path: '/follow/untracked' });
+      // A nested anchor and the Page it governs keep their pointer through both operations.
+      const nestedId = newId();
+      const nestedHead = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: nestedId });
+      await pageUnder(nestedHead, { _id: nestedId, path: '/follow/nested', creator: alice._id, ...tracked() });
+      const underNested = await pageUnder(nestedHead, { path: '/follow/nested/x', ...tracked() });
+
+      expect(await install(alice._id, anchor, [binding('user', alice._id, 'manage')])).toMatchObject({ outcome: 'applied' });
+      const installedBindings = sorted([binding('user', alice._id, 'manage')]);
+      const installed = {
+        action: 'follow',
+        operationId: expect.any(String),
+        cause: 'install',
+        causePageId: hexOf(anchor),
+        before: { source: 'root', bindings: rootBindings },
+        after: { source: 'ancestor', ancestorPageId: hexOf(anchor), bindings: installedBindings },
+      };
+      for (const page of [child, grandchild]) expect(await entriesOf(page)).toEqual([installed]);
+      // The anchor keeps its own entry and no second one.
+      expect((await entriesOf(anchor)).map((entry) => entry.action)).toEqual(['install']);
+      expect(await historyEvents().countDocuments({ page: { $in: [untracked, nestedId, underNested] } })).toBe(0);
+      expect(await pointerOf(untracked)).toBe(await pointerOf(anchor));
+      expect(await pages().countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(0);
+
+      expect(await remove(alice._id, anchor)).toMatchObject({ outcome: 'applied' });
+      const removed = {
+        action: 'follow',
+        operationId: expect.any(String),
+        cause: 'remove',
+        causePageId: hexOf(anchor),
+        before: { source: 'ancestor', ancestorPageId: hexOf(anchor), bindings: installedBindings },
+        after: { source: 'root', bindings: rootBindings },
+      };
+      for (const page of [child, grandchild]) expect(await entriesOf(page)).toEqual([installed, removed]);
+      expect((await entriesOf(anchor)).map((entry) => entry.action)).toEqual(['install', 'remove']);
+      expect(await historyEvents().countDocuments({ page: { $in: [untracked, nestedId, underNested] } })).toBe(0);
+    });
+
+    it('releases the rest of the region while one Page cannot take its entry, and records that entry once on the resume', async () => {
+      const anchor = await pageUnder(root, { path: '/follow-busy', creator: alice._id, ...tracked() });
+      const busy = await pageUnder(root, { path: '/follow-busy/a', ...tracked() });
+      const other = await pageUnder(root, { path: '/follow-busy/b', ...tracked() });
+      // An outbox entry nothing can drain: the history command answers contended for this one Page.
+      await pages().updateOne(
+        { _id: busy },
+        { $set: { historySequence: 1, pendingHistoryEntry: { entryId: newId(), type: 'page_event', event: { _id: newId(), kind: 'unknown' } } } },
+      );
+      const key = nextKey();
+      const action = { kind: 'put', bindings: [binding('user', alice._id, 'manage')], expectedRevision: null, expectedInheritedSource: sourceOf(root) };
+      expect(await command(alice._id, anchor, action as PageAccessPolicyAction, key)).toMatchObject({ outcome: 'pending' });
+      expect(await markerOn(busy)).not.toBeNull();
+      expect(await markerOn(anchor)).toBeNull();
+      expect(await markerOn(other)).toBeNull();
+      expect((await entriesOf(other)).map((entry) => entry.action)).toEqual(['follow']);
+      expect(await entriesOf(busy)).toEqual([]);
+
+      // The occupant is repaired away; the resend resumes the operation and the busy Page gets its entry.
+      await pages().updateOne({ _id: busy }, { $set: { pendingHistoryEntry: null } });
+      const operation = await operations().findOne({ command: 'pages.access.policy.put', idempotencyKey: key });
+      await operations().updateOne({ _id: operation?._id }, { $set: { 'lease.until': new Date(0) } });
+      expect(await command(alice._id, anchor, action as PageAccessPolicyAction, key)).toMatchObject({ outcome: 'applied' });
+      expect(await markerOn(busy)).toBeNull();
+      const [busyEntry] = await entriesOf(busy);
+      const [otherEntry] = await entriesOf(other);
+      expect(await entriesOf(busy)).toHaveLength(1);
+      expect(await entriesOf(other)).toHaveLength(1);
+      expect(busyEntry).toEqual(otherEntry);
+      expect((await entriesOf(anchor)).map((entry) => entry.action)).toEqual(['install']);
+    });
+
+    it('flags a Page that diverged before its release for recovery instead of waiting on it as busy', async () => {
+      const anchor = await pageUnder(root, { path: '/follow-diverged', creator: alice._id, ...tracked() });
+      const diverged = await pageUnder(root, { path: '/follow-diverged/a', ...tracked() });
+      const events = await import('src/service/page-history/page-event-command');
+      const real = events.runPageEventCommand;
+      jest.spyOn(events, 'runPageEventCommand').mockImplementation(async (c, input) => {
+        // A field the marker sealed changes under the marker: the release CAS can no longer match.
+        if (input.pageId.equals(diverged)) await pages().updateOne({ _id: diverged }, { $set: { creator: newId() } });
+        return real(c, input);
+      });
+      const key = nextKey();
+      const action = { kind: 'put', bindings: [binding('user', alice._id, 'manage')], expectedRevision: null, expectedInheritedSource: sourceOf(root) };
+      expect(await command(alice._id, anchor, action as PageAccessPolicyAction, key)).toMatchObject({ outcome: 'pending' });
+      jest.restoreAllMocks();
+      const operation = await operations().findOne({ command: 'pages.access.policy.put', idempotencyKey: key });
+      expect(operation?.progress).toMatchObject({ recovery: 'required', recoveryCode: 'marker-source-mismatch', recoveryPageId: hexOf(diverged) });
+      expect(await markerOn(diverged)).not.toBeNull();
+      expect(await entriesOf(diverged)).toEqual([]);
+    });
+
+    it('writes each Page an entry exactly once when the release stops partway and resumes', async () => {
+      const anchor = await pageUnder(root, { path: '/follow-crash', creator: alice._id, ...tracked() });
+      const first = await pageUnder(root, { path: '/follow-crash/a', ...tracked() });
+      const second = await pageUnder(root, { path: '/follow-crash/b', ...tracked() });
+      const events = await import('src/service/page-history/page-event-command');
+      const real = events.runPageEventCommand;
+      jest.spyOn(events, 'runPageEventCommand').mockImplementation(async (c, input) => {
+        if (input.pageId.equals(second)) throw new Error('stopped');
+        return real(c, input);
+      });
+      const key = nextKey();
+      const action = { kind: 'put', bindings: [binding('user', alice._id, 'manage')], expectedRevision: null, expectedInheritedSource: sourceOf(root) };
+      await command(alice._id, anchor, action as PageAccessPolicyAction, key).catch(() => undefined);
+      jest.restoreAllMocks();
+      expect(await markerOn(second)).not.toBeNull();
+      expect(await entriesOf(first)).toHaveLength(1);
+
+      const operation = await operations().findOne({ command: 'pages.access.policy.put', idempotencyKey: key });
+      await operations().updateOne({ _id: operation?._id }, { $set: { 'lease.until': new Date(0) } });
+      expect(await command(alice._id, anchor, action as PageAccessPolicyAction, key)).toMatchObject({ outcome: 'applied' });
+      const [firstEntry, ...firstRest] = await entriesOf(first);
+      const [secondEntry, ...secondRest] = await entriesOf(second);
+      expect(firstRest).toEqual([]);
+      expect(secondRest).toEqual([]);
+      expect(secondEntry).toEqual(firstEntry);
+      expect(firstEntry).toMatchObject({ action: 'follow', cause: 'install', operationId: hexOf(operation?._id) });
+      expect(await entriesOf(anchor)).toHaveLength(1);
     });
   });
 

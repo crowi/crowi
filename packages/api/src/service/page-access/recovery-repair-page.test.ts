@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { beginAuthorizationOperationRow, claimOperationForRepair, readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
 import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
 import { loadRawPageVersionEvidence, setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import * as eventCommandModule from 'src/service/page-history/page-event-command';
 import {
   binding,
   clearCollections,
@@ -331,6 +332,24 @@ describe('recovery page repair', () => {
       expect(['forbidden', 'hidden']).toContain(refused.outcome);
     });
 
+    it('records on a tracked Page that a repair made it follow its canonical anchor, naming no Page as the cause', async () => {
+      const root = await rootHead();
+      const pageId = await pageUnder(root, {
+        path: uniquePath('tracked'),
+        effectiveAccessPolicyId: newId(),
+        historyTracking: { state: 'ready', trackingStartedAt: new Date() },
+        historySequence: 0,
+      });
+      const result = resultOf(await apply({ kind: 'repoint-page', pageId: hexOf(pageId), targetPolicyId: hexOf(root._id) }));
+      expect(result).toMatchObject({ outcome: 'repaired', resolution: 'applied' });
+      const entries = await collectionOf('pagehistoryevents' as never)
+        .find({ page: pageId, kind: 'access_policy_changed' })
+        .toArray();
+      // The broken pointer has no snapshot to read: the entry says what happened, without the bindings.
+      expect(entries.map((entry) => entry.payload)).toEqual([{ action: 'follow', operationId: result.targetOperationId, cause: 'recovery' }]);
+      expect(entries[0]?.actor).toEqual(admin._id);
+    });
+
     it('refuses to re-point a Page with no pointer whose legacy grant is not public, rather than publish it under the root', async () => {
       const root = await rootHead();
       for (const grant of [2, 3, 4]) {
@@ -420,7 +439,8 @@ describe('recovery page repair', () => {
       const root = await rootHead();
       const pageId = await pageUnder(root, { path: uniquePath('clear'), effectiveAccessPolicyId: newId() });
       const { request } = await requestFor({ kind: 'repoint-page', pageId: hexOf(pageId), targetPolicyId: hexOf(root._id) });
-      jest.spyOn(transitionModule, 'clearPageAccessTransition').mockRejectedValueOnce(new Error('stopped'));
+      // The re-pointed Page is released by the write that also records its history entry.
+      jest.spyOn(eventCommandModule, 'runPageEventCommand').mockRejectedValueOnce(new Error('stopped'));
       const key = nextKey();
       await expect(
         runMaintenanceRecoveryRepair(crowi, { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() }, request, capability()),
@@ -551,6 +571,23 @@ describe('recovery page repair', () => {
         ),
       ).toMatchObject({ outcome: 'repaired' });
       expect(await readAuthorizationOperationPrimary(crowi, unknown.oldOperationId)).toMatchObject({ kind: 'a-future-kind', state: 'pending', progress: {} });
+    });
+
+    it('records on a tracked Page an adoption re-pointed that a repair made it follow its canonical anchor', async () => {
+      const orphan = await orphanMarked(uniquePath('orphan-tracked'), {
+        effectiveAccessPolicyId: newId(),
+        historyTracking: { state: 'ready', trackingStartedAt: new Date() },
+        historySequence: 0,
+      });
+      const adopted = resultOf(
+        await apply({ kind: 'adopt-marker', pageId: hexOf(orphan.pageId), operationId: hexOf(orphan.oldOperationId), targetPolicyId: hexOf(orphan.root._id) }),
+      );
+      expect(adopted).toMatchObject({ outcome: 'repaired', resolution: 'applied' });
+      expect(await pages().findOne({ _id: orphan.pageId })).toMatchObject({ accessPolicyTransition: null, effectiveAccessPolicyId: orphan.root._id });
+      const entries = await collectionOf('pagehistoryevents' as never)
+        .find({ page: orphan.pageId, kind: 'access_policy_changed' })
+        .toArray();
+      expect(entries.map((entry) => entry.payload)).toEqual([{ action: 'follow', operationId: adopted.operationId, cause: 'recovery' }]);
     });
 
     it('resumes the same adoption after a stop at the receipt, at the compare-and-set and before the clear', async () => {

@@ -583,6 +583,22 @@ export async function clearPageAccessTransition(crowi: Crowi, input: ClearPageAc
   return write.matchedCount === 1 ? { kind: 'cleared' } : { kind: 'zero-match' };
 }
 
+/**
+ * What a release at the fixed final pins, as clauses a marker-pinned history command adds to its own CAS: the same
+ * predicate `clearPageAccessTransition` uses for an applied release, so a release that also records a history entry
+ * is exactly as strict as one that records none.
+ */
+export function appliedReleaseExpected(
+  pageId: Types.ObjectId,
+  marker: PageAccessTransition,
+  kind: PageTransitionKind,
+  final: PageTransitionFinal,
+): Record<string, unknown> {
+  assertFinalWithinKind(kind, final);
+  const { _id: _pageId, ...expected } = underMarkerFilter(pageId, marker, kind, final, 'final');
+  return expected;
+}
+
 // ---------------------------------------------------------------------------------------------
 // The transition intent
 // ---------------------------------------------------------------------------------------------

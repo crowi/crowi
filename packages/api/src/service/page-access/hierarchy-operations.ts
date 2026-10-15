@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { MoveStrategy } from '@crowi/api-contract';
+import type { MoveStrategy, PageAccessFollowCause } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { nullOrValue, type PageAccessTransition, type PageTransitionSourceDigestInputs, type RawFieldEvidence } from 'src/models/access-components';
@@ -71,6 +71,7 @@ import { clearPageAccessTransition, computeFence, markerOwnedBy, type PageTransi
 import {
   beginPointerOperation,
   type ExtensionMarkedPage,
+  releaseMarkerWithHistory,
   type HierarchyOperationExtension,
   isHierarchyExtensionRegistered,
   type PointerExecution,
@@ -78,7 +79,7 @@ import {
   registerHierarchyOperationExtension,
   resumeExpiredHierarchyHolder,
 } from './pointer-operation';
-import { accessPolicyChangedEvent } from './policy-history-sides';
+import { accessPolicyChangedEvent, accessPolicyFollowedEvent, type PolicyRevisions, type PolicySideReader, pointerChangeOf } from './policy-history-sides';
 
 /**
  * The path operations under the activation arm (RFC-0026 row 8b): rename, subtree move, trash, restore and hard
@@ -1108,25 +1109,32 @@ export const hierarchyMoveExtension: HierarchyOperationExtension = {
     const digest = readTransitionDigest(operation) ?? '';
     if (!(await isMover(crowi, operation, h, page.pageId))) {
       if (page.evidence.redirectTo !== null) return 'conflict';
-      const cleared = await clearPageAccessTransition(crowi, {
+      // A Page the move re-points without moving it (a remainder, an absorbed destination Page) records that it now
+      // follows another policy, in the same write that releases it.
+      const released = await releaseMarkerWithHistory(crowi, {
         pageId: page.pageId,
         marker: page.marker,
-        targetDigest: digest,
         kind: 'hierarchy',
-        mode: 'applied',
+        targetDigest: digest,
         final: page.final,
         renew: page.renew,
+        actor: h.actorId,
+        source: h.source,
+        operationId: operation._id,
+        event: await followEventOf(operation, h, page, page.sides),
       });
-      if (cleared.kind === 'lease-lost') return 'lease-lost';
-      return cleared.kind === 'cleared' ? 'released' : 'conflict';
+      if (released === 'lease-lost') return 'lease-lost';
+      if (released === 'contended') return 'pending';
+      return released === 'released' ? 'released' : 'conflict';
     }
     const role = moverRole(h) as JointChildRole;
     const child = await readChild(crowi, operation._id, role, page.pageId);
     if (!child) return 'conflict';
     const context = acquireJointHierarchyContext({ parent: operation, child, page });
     if (!context) return 'conflict';
-    // A move that kept the root's own grants installed them on the root, and a move that replaced a moved anchor's
-    // pointer removed its own policy: that entry drains first, under the marker, once per child.
+    // A move that kept the root's own grants installed them on the root, a move that replaced a moved anchor's pointer
+    // removed its own policy, and a move that changed which anchor governs any other moved Page made it follow another
+    // policy: that entry drains first, under the marker, once per child.
     const intent = operation.intent as Record<string, unknown>;
     let policyEvent: Awaited<ReturnType<typeof accessPolicyChangedEvent>> | null = null;
     if (progressOf(child).policyEventDone !== true) {
@@ -1147,30 +1155,36 @@ export const hierarchyMoveExtension: HierarchyOperationExtension = {
           before: { ...flattened.own, own: true },
           after: { ...flattened.target, own: false },
         });
+      } else {
+        policyEvent = await followEventOf(operation, h, page, page.sides);
       }
+    }
+    if (policyEvent && (await hasAccessPolicyEntry(crowi, page.pageId, operation._id))) {
+      // Written by an attempt that stopped before its latch: the entry is the durable evidence, so it is not written again.
+      await recordJointChildProgress(crowi, child, { policyEventDone: true });
+      policyEvent = null;
     }
     if (policyEvent) {
       const event = policyEvent;
+      const operationHex = objectIdHex(operation._id);
       const recorded = await runPageEventCommand(crowi, {
         pageId: page.pageId,
         actor: h.actorId,
         source: h.source,
-        operationId: objectIdHex(operation._id),
+        operationId: operationHex,
         marker: {
           'accessPolicyTransition.operationId': operation._id,
           'accessPolicyTransition.fence': page.marker.fence,
           'accessPolicyTransition.kind': 'hierarchy',
           accessGeneration: page.marker.sourceDigestInputs.sourceGeneration + 1,
         },
-        plan: () => ({
-          decision: 'write',
-          expected: { redirectTo: null },
-          set: {},
-          event,
-        }),
+        plan: (snapshot) =>
+          isOwnPendingAccessEntry(snapshot.pendingHistoryEntry, operationHex)
+            ? { decision: 'noop', reason: 'already-staged' }
+            : { decision: 'write', expected: { redirectTo: null }, set: {}, event },
       });
       if (recorded.status === 'contended') return 'pending';
-      if (recorded.status !== 'committed') return 'conflict';
+      if (recorded.status !== 'committed' && recorded.status !== 'noop') return 'conflict';
       await recordJointChildProgress(crowi, child, { policyEventDone: true });
     }
     const fromPath = child.fromPath as string;
@@ -1283,7 +1297,12 @@ export type HierarchyCommandOutcome =
   | { kind: 'failed'; code: string; replay: boolean; details: { digest?: string; reason?: string } | null }
   | { kind: 'idempotency-conflict' };
 
-function buildIntent(request: HierarchyCommandRequest, h: Omit<StoredHierarchy, 'actorId' | 'source'>, plan: MovePlan | null): Record<string, unknown> {
+function buildIntent(
+  request: HierarchyCommandRequest,
+  h: Omit<StoredHierarchy, 'actorId' | 'source'>,
+  plan: MovePlan | null,
+  policyRevisions: Record<string, string>,
+): Record<string, unknown> {
   const prefix = h.rootFrom;
   const intent: Record<string, unknown> = {
     version: 1,
@@ -1320,6 +1339,7 @@ function buildIntent(request: HierarchyCommandRequest, h: Omit<StoredHierarchy, 
         : { destructive: false },
     audit: null,
   };
+  if (Object.keys(policyRevisions).length > 0) intent.policyRevisions = policyRevisions;
   const seed = (intent.hierarchy as Record<string, unknown>).seed as string;
   // Leaf 9 maps this target to every live session; the id names the operation's correlation seed, fixed at accept.
   intent.invalidation = { kind: 'page-transition-operation', operationId: seed };
@@ -1358,6 +1378,94 @@ function buildIntent(request: HierarchyCommandRequest, h: Omit<StoredHierarchy, 
     }
   }
   return intent;
+}
+
+/** Why a move re-points a Page: the command, named as the history reads it. */
+const followCauseOf = (h: Pick<StoredHierarchy, 'command'>): PageAccessFollowCause | null => {
+  switch (h.command) {
+    case 'rename':
+    case 'subtree-rename':
+      return 'move';
+    case 'trash':
+      return 'trash';
+    case 'restore':
+      return 'restore';
+    default:
+      return null;
+  }
+};
+
+/**
+ * The policy revisions a move fixed when it was accepted, by policy id: the head of every policy its plan named, the
+ * root's source and the head it publishes, and each flattened anchor's own head and the head it lands under.
+ */
+function readIntentPolicyRevisions(intent: Record<string, unknown>): PolicyRevisions {
+  const revisions = new Map<string, LowercaseObjectIdHex>();
+  const fix = (policyId: unknown, revision: unknown) => {
+    if (isLowercaseObjectIdHex(policyId) && isLowercaseObjectIdHex(revision)) revisions.set(policyId, revision as LowercaseObjectIdHex);
+  };
+  if (isRecord(intent.policyRevisions)) for (const [policyId, revision] of Object.entries(intent.policyRevisions)) fix(policyId, revision);
+  const flattened = intent.flattened;
+  if (isRecord(flattened)) {
+    if (Array.isArray(flattened.anchors)) for (const anchor of flattened.anchors) if (isRecord(anchor)) fix(anchor.policyId, anchor.policyRevision);
+    if (isRecord(flattened.target)) fix(flattened.target.policyId, flattened.target.policyRevision);
+  }
+  if (isRecord(intent.policy)) {
+    fix(intent.policy.sourcePolicyId, intent.policy.sourceHeadRevision);
+    // The head the move publishes, not the retained policy's earlier one: that is what the moved Pages land under.
+    fix(intent.policy.policyId, intent.policy.policyRevision);
+  }
+  return revisions;
+}
+
+/** The `follow` entry of one Page this move re-points, or null when its pointer stays (or the move is not a model move). */
+async function followEventOf(
+  operation: AuthorizationOperationDocument,
+  h: StoredHierarchy,
+  page: Pick<ExtensionMarkedPage, 'marker'> & { final: PageTransitionFinal },
+  sides: PolicySideReader,
+): Promise<Awaited<ReturnType<typeof accessPolicyFollowedEvent>> | null> {
+  const cause = followCauseOf(h);
+  const change = pointerChangeOf(page.marker, page.final);
+  if (h.authority !== 'model' || !cause || !change) return null;
+  return accessPolicyFollowedEvent(sides, {
+    operationId: objectIdHex(operation._id),
+    cause,
+    causePageId: h.rootPageId,
+    revisions: readIntentPolicyRevisions(operation.intent as Record<string, unknown>),
+    change,
+  });
+}
+
+/** Whether this operation's policy entry for the Page is already durable. */
+async function hasAccessPolicyEntry(crowi: Crowi, pageId: Types.ObjectId, operationId: Types.ObjectId): Promise<boolean> {
+  const found = await crowi
+    .model('PageHistoryEvent')
+    .exists({ page: pageId, operationId: objectIdHex(operationId), kind: 'access_policy_changed' })
+    .read('primary')
+    .exec();
+  return found !== null;
+}
+
+/** Whether the Page's outbox already holds this operation's policy entry, not yet drained. */
+const isOwnPendingAccessEntry = (pending: unknown, operationHex: string): boolean =>
+  isRecord(pending) && isRecord(pending.event) && pending.event.kind === 'access_policy_changed' && pending.event.operationId === operationHex;
+
+/**
+ * The head revision of every policy a model move's plan names, read once at accept: each Page's pointer and every
+ * policy the rule re-points from or to. The history entries the move writes read their bindings at these revisions.
+ */
+async function readPlanPolicyRevisions(crowi: Crowi, plan: MovePlan): Promise<Record<string, string>> {
+  if (plan.mode !== 'model') return {};
+  const { rule } = plan;
+  const ids = new Set<string>();
+  for (const page of plan.pages) if (page.pointer) ids.add(page.pointer);
+  for (const id of [rule.movedTarget, rule.remainderFrom, rule.remainderTo, rule.absorptionFrom, rule.absorptionTo]) if (id) ids.add(id);
+  if (plan.publish) ids.add(objectIdHex(plan.publish.source.policyId));
+  const heads = await Promise.all([...ids].map((id) => readCurrentPolicy(crowi, new Types.ObjectId(id))));
+  const revisions: Record<string, string> = {};
+  for (const head of heads) if (head?.headRevision) revisions[objectIdHex(head._id)] = head.headRevision;
+  return revisions;
 }
 
 /** The own policy a moved anchor loses and the policy it lands under, as accepted; null when the move flattens nothing there. */
@@ -1533,7 +1641,7 @@ export async function executeHierarchyCommand(crowi: Crowi, request: HierarchyCo
   const regionPaths = request.command === 'trash' || request.command === 'hard-delete' ? [stored.rootFrom] : [stored.rootFrom, stored.rootTo];
   if (await isHierarchyBusy(crowi, regionPaths)) return { kind: 'refused', refusal: { status: 409, code: 'AUTHORIZATION_OPERATION_IN_PROGRESS' } };
 
-  const intent = buildIntent(request, stored, plan);
+  const intent = buildIntent(request, stored, plan, plan ? await readPlanPolicyRevisions(crowi, plan) : {});
   const begun = await beginAuthorizationOperation(crowi, {
     kind: 'page-transition',
     actorKey,

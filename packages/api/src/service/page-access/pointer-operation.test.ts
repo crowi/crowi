@@ -5,6 +5,7 @@ import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-acce
 import * as gateModule from 'src/models/pointer-operation-gate';
 import { acquirePointerOperationGate, readPointerOperationGate, releasePointerOperationGate } from 'src/models/pointer-operation-gate';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import * as eventCommandModule from 'src/service/page-history/page-event-command';
 import { openSearchMaintenanceContext, repairPageSearchWork } from 'src/service/page-search-work';
 import {
   binding,
@@ -752,6 +753,23 @@ describe('D-5: the maintenance finalizer of a finished coordinator operation', (
       expect(await readPointerOperationGate(crowi)).toMatchObject({ operationId: holder, epoch: held.kind === 'acquired' ? held.epoch : -1 });
     });
 
+    it('answers diverged, not history-pending, for a Page whose release no longer matches because it diverged', async () => {
+      const { operation, members } = await finishedWithMarkers('succeeded');
+      const repair = await repairHandle();
+      const diverged = members[0];
+      const real = eventCommandModule.runPageEventCommand;
+      // The Page moves away from its sealed source between the finalizer's check and its release write.
+      jest.spyOn(eventCommandModule, 'runPageEventCommand').mockImplementation(async (c, input) => {
+        if (input.pageId.equals(diverged)) await pagesOf().updateOne({ _id: diverged }, { $set: { creator: newId() } });
+        return real(c, input);
+      });
+      expect(await pointer.finalizePointerOperationRepair(crowi, { operation, repair, capability: capability() })).toEqual({
+        kind: 'not-repairable',
+        code: 'diverged',
+      });
+      expect((await pagesOf().findOne({ _id: diverged }))?.accessPolicyTransition).toBeTruthy();
+    });
+
     it('converges when it stops around the last marker, and refuses without the maintenance capability', async () => {
       const { operation, members } = await finishedWithMarkers('succeeded');
       const repair = await repairHandle();
@@ -759,11 +777,12 @@ describe('D-5: the maintenance finalizer of a finished coordinator operation', (
         kind: 'not-repairable',
         code: 'intent-invalid',
       });
-      const realClear = transitionModule.clearPageAccessTransition;
+      // A re-pointed Page is released by the write that also records its history entry.
+      const realRelease = eventCommandModule.runPageEventCommand;
       const last = members[members.length - 1];
-      jest.spyOn(transitionModule, 'clearPageAccessTransition').mockImplementation(async (c, input) => {
+      jest.spyOn(eventCommandModule, 'runPageEventCommand').mockImplementation(async (c, input) => {
         if (input.pageId.equals(last)) throw new Error('stopped');
-        return realClear(c, input);
+        return realRelease(c, input);
       });
       await expect(pointer.finalizePointerOperationRepair(crowi, { operation, repair, capability: capability() })).rejects.toThrow('stopped');
       expect(await markersOf(operation._id)).toBe(1);

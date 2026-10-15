@@ -417,6 +417,20 @@ describe('restore under the activation arm (RFC-0026 L-1 / L-2)', () => {
       status: 'published',
       effectiveAccessPolicyId: parent._id,
     });
+    // The restored Page records that its own restore made it follow the new anchor.
+    const followed = await collectionOf('pagehistoryevents' as never)
+      .find({ page: page._id, kind: 'access_policy_changed' })
+      .toArray();
+    expect(followed.map((entry) => entry.payload)).toEqual([
+      {
+        action: 'follow',
+        operationId: expect.any(String),
+        cause: 'restore',
+        causePageId: String(page._id),
+        before: { source: 'root', bindings: expect.any(Array) },
+        after: { source: 'ancestor', ancestorPageId: String(parentId), bindings: [{ principalType: 'user', principalId: String(alice._id), level: 'manage' }] },
+      },
+    ]);
 
     // Restoring needs the landing scope: bob, who cannot read or edit it, is refused and nothing moves.
     await collectionOf('pages').updateOne({ _id: page._id }, { $set: { path: `/trash/rj-${tag}/parent/a`, status: 'deleted' } });

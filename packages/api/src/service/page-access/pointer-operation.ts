@@ -1,3 +1,4 @@
+import type { PageAccessFollowCause } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { PageAccessTransition } from 'src/models/access-components';
@@ -15,6 +16,7 @@ import { canonicalizeBindings, isLowercaseObjectIdHex, type LowercaseObjectIdHex
 import { readSnapshotGrants } from 'src/models/page-access-grant';
 import { insertHeadedPolicy, type PolicySnapshotHead, readCurrentPolicy } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
+import type { PageHistoryEventSource, StoredPageHistoryPayloadByKind } from 'src/models/page-history-event';
 import { acquirePointerOperationGate, readPointerOperationGate, releasePointerOperationGate } from 'src/models/pointer-operation-gate';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
 import { runPageEventCommand, toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
@@ -61,6 +63,7 @@ import {
 } from './authorization-operations';
 import { fenceProvisionalCreation } from './hierarchy-creation';
 import {
+  appliedReleaseExpected,
   classifyMarkedPage,
   clearPageAccessTransition,
   markerFenceMatches,
@@ -82,7 +85,14 @@ import {
   type UnvalidatedBinding,
   validatePageAccessBindings,
 } from './policy-bindings';
-import { accessPolicyChangedEvent } from './policy-history-sides';
+import {
+  accessPolicyChangedEvent,
+  accessPolicyFollowedEvent,
+  createPolicySideReader,
+  type PolicyRevisions,
+  type PolicySideReader,
+  pointerChangeOf,
+} from './policy-history-sides';
 
 /**
  * The topology coordinator (O): every operation that moves authorization pointers across a region — installing an
@@ -315,11 +325,15 @@ export interface HierarchyOperationExtension {
   ): Promise<'written' | 'already' | 'conflict' | 'pending' | 'lease-lost'>;
   settled(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<boolean>;
   beforeClear(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<'ok' | 'pending'>;
-  /** Release one Page this operation marked, at its final: its marker goes at N + 2, with whatever history entry the Page carries. */
+  /**
+   * Release one Page this operation marked, at its final: its marker goes at N + 2, with whatever history entry the
+   * Page carries. `sides` is the release pass's shared snapshot reader. `pending` leaves this one Page marked for the
+   * next resume; the pass goes on with the rest.
+   */
   release(
     crowi: Crowi,
     operation: AuthorizationOperationDocument,
-    page: ExtensionMarkedPage & { final: PageTransitionFinal; renew: LeaseRenewer },
+    page: ExtensionMarkedPage & { final: PageTransitionFinal; renew: LeaseRenewer; sides: PolicySideReader },
   ): Promise<'released' | 'pending' | 'conflict' | 'lease-lost'>;
   /** Give back one marker of an operation that applied nothing, at its source. */
   abandon(
@@ -970,60 +984,207 @@ function pointerHistoryEvent(
   });
 }
 
-/** Release every marker at N + 2. The anchor's release carries its history entry in the same write (S-3). */
+/** The policy revisions a core operation fixed when it was accepted: the anchor's own head, the inherited head and the target head. */
+function coreRevisions(intent: PointerOperationIntent): PolicyRevisions {
+  const revisions = new Map<string, LowercaseObjectIdHex>();
+  const fix = (policyId: Types.ObjectId | null, revision: LowercaseObjectIdHex | null) => {
+    if (policyId && revision) revisions.set(objectIdHex(policyId), revision);
+  };
+  fix(intent.expected.inheritedPolicyId, intent.expected.inheritedHeadRevision);
+  fix(intent.expected.anchorPolicyId, intent.expected.anchorHeadRevision);
+  fix(intent.targetPolicyId, intent.targetHeadRevision);
+  return revisions;
+}
+
+/** Why a core operation re-points a Page other than its anchor, and the anchor that caused it (none for a repair). */
+const coreFollowCause = (intent: PointerOperationIntent): { cause: PageAccessFollowCause; causePageId: Types.ObjectId | null } =>
+  intent.mode === 'install'
+    ? { cause: 'install', causePageId: intent.anchorPageId }
+    : intent.mode === 'remove'
+      ? { cause: 'remove', causePageId: intent.anchorPageId }
+      : { cause: 'recovery', causePageId: null };
+
+/**
+ * What a history command's `contended` means for a marked Page: the command cannot tell a busy outbox from a release
+ * CAS that no longer matches, so the Page is read again. Still marked by this operation but not at its final is a
+ * divergence (`mismatch`, recovery's business); a marker already gone was released by an earlier holder; anything
+ * else is a busy outbox that a later attempt retries.
+ */
+async function judgeContendedRelease(
+  crowi: Crowi,
+  input: { pageId: Types.ObjectId; operationId: Types.ObjectId; marker: PageAccessTransition; kind: PageTransitionKind; final: PageTransitionFinal },
+): Promise<'released' | 'contended' | 'mismatch'> {
+  let current: PageVersionEvidence | null;
+  try {
+    current = await loadRawPageVersionEvidence(crowi, input.pageId);
+  } catch (err) {
+    if (err instanceof PageEvidenceMalformedError) return 'mismatch';
+    throw err;
+  }
+  if (!current) return 'mismatch';
+  const held = current.accessPolicyTransition;
+  if (!markerOwnedBy(held, input.operationId)) return 'released';
+  if (held?.fence !== input.marker.fence) return 'mismatch';
+  return classifyMarkedPage(current, input.marker, input.kind, input.final) === 'final' ? 'contended' : 'mismatch';
+}
+
+/** What a marker release that also records a Page's history entry answers. */
+export type HistoryReleaseOutcome = 'released' | 'contended' | 'mismatch' | 'lease-lost';
+
+/**
+ * Release one marked Page at its fixed final, recording `event` in the same write when there is one (S-3): the entry
+ * and the end of the marker land together, so a resumed release finds the Page released and never writes it twice.
+ * The CAS pins exactly what a release without an entry pins. A Page that records no history (not tracked) is released
+ * without the entry. `contended` (a busy outbox, a lost race) leaves the marker for the next attempt.
+ */
+export async function releaseMarkerWithHistory(
+  crowi: Crowi,
+  input: {
+    pageId: Types.ObjectId;
+    marker: PageAccessTransition;
+    kind: PageTransitionKind;
+    targetDigest: string;
+    final: PageTransitionFinal;
+    renew: LeaseRenewer;
+    actor: Types.ObjectId;
+    source: PageHistoryEventSource;
+    operationId: Types.ObjectId;
+    event: { kind: 'access_policy_changed'; payload: StoredPageHistoryPayloadByKind['access_policy_changed'] } | null;
+  },
+): Promise<HistoryReleaseOutcome> {
+  const { event } = input;
+  if (!event) {
+    const cleared = await clearPageAccessTransition(crowi, {
+      pageId: input.pageId,
+      marker: input.marker,
+      targetDigest: input.targetDigest,
+      kind: input.kind,
+      mode: 'applied',
+      final: input.final,
+      renew: input.renew,
+    });
+    return cleared.kind === 'cleared' ? 'released' : cleared.kind === 'lease-lost' ? 'lease-lost' : 'mismatch';
+  }
+  if (!markerFenceMatches(input.marker, { kind: input.kind, targetDigest: input.targetDigest, pageId: input.pageId })) return 'mismatch';
+  if ((await input.renew()) === 'lease-lost') return 'lease-lost';
+  const expected = appliedReleaseExpected(input.pageId, input.marker, input.kind, input.final);
+  const recorded = await runPageEventCommand(crowi, {
+    pageId: input.pageId,
+    actor: input.actor,
+    source: input.source,
+    operationId: objectIdHex(input.operationId),
+    marker: {
+      'accessPolicyTransition.operationId': input.operationId,
+      'accessPolicyTransition.fence': input.marker.fence,
+      'accessPolicyTransition.kind': input.kind,
+      accessGeneration: input.marker.sourceDigestInputs.sourceGeneration + 1,
+    },
+    clearMarker: true,
+    plan: (snapshot) => ({
+      decision: 'write',
+      expected,
+      set: {},
+      event: snapshot.historyTracking?.state === 'ready' ? event : null,
+    }),
+  });
+  if (recorded.status === 'committed') return 'released';
+  if (recorded.status !== 'contended') return 'mismatch';
+  return judgeContendedRelease(crowi, { pageId: input.pageId, operationId: input.operationId, marker: input.marker, kind: input.kind, final: input.final });
+}
+
+/** What releasing one core-operation Page answers; `rejected` is the anchor's own entry refused. */
+type CoreReleaseOutcome = HistoryReleaseOutcome | 'rejected';
+
+/**
+ * Release one Page a core operation marked. The anchor's release carries its install or removal entry; any other Page
+ * whose pointer the operation changed carries a `follow` entry; a Page whose pointer it left alone carries none.
+ */
+async function releaseCoreMember(
+  crowi: Crowi,
+  input: {
+    intent: PointerOperationIntent;
+    operationId: Types.ObjectId;
+    page: MarkedPage;
+    final: PageTransitionFinal;
+    sides: PolicySideReader;
+    renew: LeaseRenewer;
+  },
+): Promise<CoreReleaseOutcome> {
+  const { intent, operationId, page, final } = input;
+  const operationHex = objectIdHex(operationId);
+  if (page.pageId.equals(intent.anchorPageId) && intent.historyAction) {
+    const event = await pointerHistoryEvent(crowi, intent, intent.historyAction, operationHex);
+    const recorded = await runPageEventCommand(crowi, {
+      pageId: page.pageId,
+      actor: intent.actorId,
+      source: toPageHistoryEventSource(intent.source),
+      operationId: operationHex,
+      marker: {
+        'accessPolicyTransition.operationId': operationId,
+        'accessPolicyTransition.fence': page.marker.fence,
+        'accessPolicyTransition.kind': 'pointer',
+        accessGeneration: page.marker.sourceDigestInputs.sourceGeneration + 1,
+      },
+      clearMarker: true,
+      plan: () => ({
+        decision: 'write',
+        expected: { redirectTo: null, effectiveAccessPolicyId: final.effectiveAccessPolicyId ?? null, authorizationPath: final.authorizationPath ?? null },
+        set: {},
+        event,
+      }),
+    });
+    if (recorded.status === 'committed') return 'released';
+    if (recorded.status !== 'contended') return 'rejected';
+    return judgeContendedRelease(crowi, { pageId: page.pageId, operationId, marker: page.marker, kind: 'pointer', final });
+  }
+  const change = pointerChangeOf(page.marker, final);
+  const event = change
+    ? await accessPolicyFollowedEvent(input.sides, { operationId: operationHex, ...coreFollowCause(intent), revisions: coreRevisions(intent), change })
+    : null;
+  return releaseMarkerWithHistory(crowi, {
+    pageId: page.pageId,
+    marker: page.marker,
+    kind: 'pointer',
+    targetDigest: intent.transition.targetDigest,
+    final,
+    renew: input.renew,
+    actor: intent.actorId,
+    source: toPageHistoryEventSource(intent.source),
+    operationId,
+    event,
+  });
+}
+
+/**
+ * Release every marker at N + 2, each with the history entry its Page carries (S-3). A Page whose entry cannot be
+ * written yet (a busy outbox) stays marked while the rest are released, and the operation stays pending until a resume
+ * releases it with its entry: one busy Page neither holds the region back nor loses its entry.
+ */
 async function releaseMarkers(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
   const extension = intent.extension;
   if (extension && (await extension.beforeClear(handle.crowi, handle.operation)) === 'pending') return stop('pending');
+  const sides = createPolicySideReader(handle.crowi);
+  const renew = () => renewOperation(handle);
+  let deferred = false;
   for (const page of await loadMarkedPages(handle.crowi, handle.id)) {
     const final = await finalOf(exec, page);
     if (!final) return stopForRecovery(exec, 'marker-final-unknown', page.pageId);
     if ((await renewOperation(handle)) === 'lease-lost') return stop('lease-lost');
     if (extension) {
-      const released = await extension.release(handle.crowi, handle.operation, { ...page, final, renew: () => renewOperation(handle) });
+      const released = await extension.release(handle.crowi, handle.operation, { ...page, final, renew, sides });
       if (released === 'lease-lost') return stop('lease-lost');
-      if (released === 'pending') return stop('pending');
+      if (released === 'pending') deferred = true;
       if (released === 'conflict') return stopForRecovery(exec, 'marker-source-mismatch', page.pageId);
       continue;
     }
-    if (page.pageId.equals(intent.anchorPageId) && intent.historyAction) {
-      const event = await pointerHistoryEvent(handle.crowi, intent, intent.historyAction, objectIdHex(handle.id));
-      const recorded = await runPageEventCommand(handle.crowi, {
-        pageId: page.pageId,
-        actor: intent.actorId,
-        source: toPageHistoryEventSource(intent.source),
-        operationId: objectIdHex(handle.id),
-        marker: {
-          'accessPolicyTransition.operationId': handle.id,
-          'accessPolicyTransition.fence': page.marker.fence,
-          'accessPolicyTransition.kind': 'pointer',
-          accessGeneration: page.marker.sourceDigestInputs.sourceGeneration + 1,
-        },
-        clearMarker: true,
-        plan: () => ({
-          decision: 'write',
-          expected: { redirectTo: null, effectiveAccessPolicyId: final.effectiveAccessPolicyId ?? null, authorizationPath: final.authorizationPath ?? null },
-          set: {},
-          event,
-        }),
-      });
-      if (recorded.status === 'committed') continue;
-      // A lost race or a busy outbox is transient: the next resume tries the same write again.
-      if (recorded.status === 'contended') return stop('pending');
-      return stopForRecovery(exec, 'anchor-history-rejected', page.pageId);
-    }
-    const cleared = await clearPageAccessTransition(handle.crowi, {
-      pageId: page.pageId,
-      marker: page.marker,
-      targetDigest: intent.transition.targetDigest,
-      kind: 'pointer',
-      mode: 'applied',
-      final,
-      renew: () => renewOperation(handle),
-    });
-    if (cleared.kind === 'lease-lost') return stop('lease-lost');
-    if (cleared.kind !== 'cleared') return stopForRecovery(exec, 'marker-source-mismatch', page.pageId);
+    const released = await releaseCoreMember(handle.crowi, { intent, operationId: handle.id, page, final, sides, renew });
+    if (released === 'lease-lost') return stop('lease-lost');
+    if (released === 'contended') deferred = true;
+    if (released === 'rejected') return stopForRecovery(exec, 'anchor-history-rejected', page.pageId);
+    if (released === 'mismatch') return stopForRecovery(exec, 'marker-source-mismatch', page.pageId);
   }
+  if (deferred) return stop('pending');
   if (extension && (await extension.cleanup(handle.crowi, handle.operation)) === 'pending') return stop('pending');
   return CONTINUE;
 }
@@ -1313,6 +1474,7 @@ export async function finalizePointerOperationRepair(
   const ordered = cursor
     ? [...marked.filter((page) => objectIdHex(page.pageId) >= cursor), ...marked.filter((page) => objectIdHex(page.pageId) < cursor)]
     : marked;
+  const sides = createPolicySideReader(crowi);
   for (const page of ordered) {
     // A step starts no new Page once its budget is spent: the repair continues from here on its next run.
     if (overBudget()) {
@@ -1325,47 +1487,18 @@ export async function finalizePointerOperationRepair(
     const final = (await readPointerOperationFinal(crowi, operation, page)) as PageTransitionFinal;
     if ((await renew()) === 'lease-lost') return { kind: 'lease-lost' };
     if (intent.extension) {
-      const released = await intent.extension.release(crowi, operation, { ...page, final, renew });
+      const released = await intent.extension.release(crowi, operation, { ...page, final, renew, sides });
       if (released === 'lease-lost') return { kind: 'lease-lost' };
       if (released === 'pending') return { kind: 'pending', code: 'extension-pending' };
       if (released === 'conflict') return { kind: 'not-repairable', code: 'diverged' };
       continue;
     }
-    if (page.pageId.equals(intent.anchorPageId) && intent.historyAction) {
-      const event = await pointerHistoryEvent(crowi, intent, intent.historyAction, xHex);
-      const recorded = await runPageEventCommand(crowi, {
-        pageId: page.pageId,
-        actor: intent.actorId,
-        source: toPageHistoryEventSource(intent.source),
-        operationId: xHex,
-        marker: {
-          'accessPolicyTransition.operationId': operation._id,
-          'accessPolicyTransition.fence': page.marker.fence,
-          'accessPolicyTransition.kind': 'pointer',
-          accessGeneration: page.marker.sourceDigestInputs.sourceGeneration + 1,
-        },
-        clearMarker: true,
-        plan: () => ({
-          decision: 'write',
-          expected: { redirectTo: null, effectiveAccessPolicyId: final.effectiveAccessPolicyId ?? null, authorizationPath: final.authorizationPath ?? null },
-          set: {},
-          event,
-        }),
-      });
-      if (recorded.status === 'committed') continue;
-      return { kind: 'pending', code: 'history-pending' };
-    }
-    const cleared = await clearPageAccessTransition(crowi, {
-      pageId: page.pageId,
-      marker: page.marker,
-      targetDigest: intent.transition.targetDigest,
-      kind: 'pointer',
-      mode: 'applied',
-      final,
-      renew,
-    });
-    if (cleared.kind === 'lease-lost') return { kind: 'lease-lost' };
-    if (cleared.kind !== 'cleared') {
+    // The repair releases in order and stops at the first Page whose entry cannot be written yet: the Page it was asked
+    // about stays marked until every Page before it is released, so its next run finds the work still to do.
+    const released = await releaseCoreMember(crowi, { intent, operationId: operation._id, page, final, sides, renew });
+    if (released === 'lease-lost') return { kind: 'lease-lost' };
+    if (released === 'contended' || released === 'rejected') return { kind: 'pending', code: 'history-pending' };
+    if (released === 'mismatch') {
       // A clear whose answer was lost, or that another holder already did, counts once the marker is gone on the primary.
       const current = await loadRawPageVersionEvidence(crowi, page.pageId).catch(() => null);
       if (current && markerOwnedBy(current.accessPolicyTransition, operation._id)) return { kind: 'not-repairable', code: 'diverged' };

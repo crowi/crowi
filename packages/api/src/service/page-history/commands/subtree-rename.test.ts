@@ -1954,8 +1954,13 @@ describe('subtree move under the activation arm (RFC-0026 M / J / E-1)', () => {
     expect(removal).toMatchObject({ action: 'remove', before: { source: 'own' }, after: { source: 'ancestor' } });
     expect(String(removal.after.ancestorPageId)).toBe(String(dest.id));
     expect(removal.before.bindings.map((entry) => String(entry.principalId))).toEqual([String(alice._id)]);
-    // The moved root was not an anchor: no policy entry of its own.
-    expect(await collectionOf('pagehistoryevents' as never).countDocuments({ page: top._id, kind: 'access_policy_changed' })).toBe(0);
+    // The moved root was not an anchor: no policy of its own to remove, only the record that it now follows the destination.
+    const topEntries = await collectionOf('pagehistoryevents' as never)
+      .find({ page: top._id, kind: 'access_policy_changed' })
+      .toArray();
+    expect(topEntries.map((entry) => entry.payload)).toEqual([
+      expect.objectContaining({ action: 'follow', cause: 'move', causePageId: String(top._id), after: expect.objectContaining({ source: 'ancestor' }) }),
+    ]);
 
     // keep-original: /b (under the root) moves under /dest keeping the root's grants as its own new policy.
     await armOff();
@@ -2081,6 +2086,137 @@ describe('subtree move under the activation arm (RFC-0026 M / J / E-1)', () => {
     expect(await collectionOf('pages').findOne({ _id: anchor.id })).toMatchObject({ path: `/sj-${tag}/b`, effectiveAccessPolicyId: anchor.head._id });
     expect(await collectionOf('pages').findOne({ _id: remainder._id })).toMatchObject({ path: `/sj-${tag}/a/child`, effectiveAccessPolicyId: root._id });
     expect(await collectionOf('pages').findOne({ _id: landing._id })).toMatchObject({ effectiveAccessPolicyId: anchor.head._id });
+    // Both re-pointed Pages record what they follow now and that the anchor's move caused it; the anchor's own
+    // pointer did not change, so it records no policy entry.
+    const entriesOf = async (pageId: Types.ObjectId) =>
+      (
+        await collectionOf('pagehistoryevents' as never)
+          .find({ page: pageId, kind: 'access_policy_changed' })
+          .toArray()
+      ).map((entry) => entry.payload);
+    const anchorSide = {
+      source: 'ancestor',
+      ancestorPageId: String(anchor.id),
+      bindings: [{ principalType: 'user', principalId: String(alice._id), level: 'manage' }],
+    };
+    const rootSide = { source: 'root', bindings: expect.any(Array) };
+    const follow = { action: 'follow', operationId: expect.any(String), cause: 'move', causePageId: String(anchor.id) };
+    expect(await entriesOf(remainder._id)).toEqual([{ ...follow, before: anchorSide, after: rootSide }]);
+    expect(await entriesOf(landing._id)).toEqual([{ ...follow, before: rootSide, after: anchorSide }]);
+    expect(await entriesOf(anchor.id)).toEqual([]);
+  });
+
+  it('AC-2: a re-pointed Page whose outbox is busy waits for the resume while the rest of the move is released', async () => {
+    const tag = randomTag();
+    const anchor = await anchorAt(`/sj-${tag}/a`, alice);
+    const busy = await readyPage(`/sj-${tag}/a/busy`, alice, { head: anchor.head });
+    const other = await readyPage(`/sj-${tag}/a/other`, alice, { head: anchor.head });
+    // An outbox entry nothing can drain: the history command answers contended for this one Page.
+    await collectionOf('pages').updateOne(
+      { _id: busy._id },
+      { $set: { pendingHistoryEntry: { entryId: newId(), type: 'page_event', event: { _id: newId(), kind: 'unknown' } } } },
+    );
+    await armOn('model');
+    const request = {
+      command: 'rename' as const,
+      actor: alice,
+      pageId: anchor.id,
+      oldPath: null,
+      newPath: `/sj-${tag}/b`,
+      includeDescendants: false,
+      createRedirect: false,
+      strategy: null,
+    };
+    const plan = await planFor(request);
+    const key = hierarchy.hierarchyKey();
+    expect((await runHierarchyCommand({ ...request, idempotencyKey: key, ...confirmationOf(plan) })).kind).toBe('pending');
+    const entriesOf = async (pageId: Types.ObjectId) =>
+      collectionOf('pagehistoryevents' as never).countDocuments({ page: pageId, kind: 'access_policy_changed' });
+    expect(await collectionOf('pages').findOne({ _id: other._id })).toMatchObject({ effectiveAccessPolicyId: root._id, accessPolicyTransition: null });
+    expect(await entriesOf(other._id)).toBe(1);
+    expect((await collectionOf('pages').findOne({ _id: busy._id }))?.accessPolicyTransition).toBeTruthy();
+    expect(await entriesOf(busy._id)).toBe(0);
+    const pendingOperation = await collectionOf('authorizationoperations').findOne({ idempotencyKey: key });
+    expect(pendingOperation?.progress).not.toHaveProperty('recovery');
+
+    // The occupant is repaired away; the resend resumes and the busy Page is released with its entry, once.
+    await collectionOf('pages').updateOne({ _id: busy._id }, { $set: { pendingHistoryEntry: null } });
+    await collectionOf('authorizationoperations').updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(0) } });
+    expect((await runHierarchyCommand({ ...request, idempotencyKey: key, ...confirmationOf(plan) })).kind).toBe('completed');
+    expect(await collectionOf('pages').findOne({ _id: busy._id })).toMatchObject({ effectiveAccessPolicyId: root._id, accessPolicyTransition: null });
+    expect(await entriesOf(busy._id)).toBe(1);
+    expect(await entriesOf(other._id)).toBe(1);
+  });
+
+  it('AC-2: a re-pointed Page that diverged before its release is flagged for recovery, not waited on', async () => {
+    const tag = randomTag();
+    const anchor = await anchorAt(`/sj-${tag}/a`, alice);
+    const diverged = await readyPage(`/sj-${tag}/a/child`, alice, { head: anchor.head });
+    await armOn('model');
+    const request = {
+      command: 'rename' as const,
+      actor: alice,
+      pageId: anchor.id,
+      oldPath: null,
+      newPath: `/sj-${tag}/b`,
+      includeDescendants: false,
+      createRedirect: false,
+      strategy: null,
+    };
+    const plan = await planFor(request);
+    const events = await import('src/service/page-history/page-event-command');
+    const real = events.runPageEventCommand;
+    jest.spyOn(events, 'runPageEventCommand').mockImplementation(async (c, input) => {
+      // A field the marker sealed changes under the marker: the release CAS can no longer match.
+      if (input.pageId.equals(diverged._id)) await collectionOf('pages').updateOne({ _id: diverged._id }, { $set: { creator: newId() } });
+      return real(c, input);
+    });
+    const key = hierarchy.hierarchyKey();
+    expect((await runHierarchyCommand({ ...request, idempotencyKey: key, ...confirmationOf(plan) })).kind).toBe('pending');
+    jest.restoreAllMocks();
+    const operation = await collectionOf('authorizationoperations').findOne({ idempotencyKey: key });
+    expect(operation?.progress).toMatchObject({ recovery: 'required', recoveryCode: 'marker-source-mismatch', recoveryPageId: String(diverged._id) });
+    expect((await collectionOf('pages').findOne({ _id: diverged._id }))?.accessPolicyTransition).toBeTruthy();
+  });
+
+  it('AC-2: a moved Page that comes to follow another anchor records it once, also across a resume', async () => {
+    const tag = randomTag();
+    const dest = await anchorAt(`/sj-${tag}/dest`, alice);
+    const page = await readyPage(`/sj-${tag}/loose`, alice, { head: root });
+    await armOn('model');
+    const request = {
+      command: 'rename' as const,
+      actor: alice,
+      pageId: page._id,
+      oldPath: null,
+      newPath: `/sj-${tag}/dest/loose`,
+      includeDescendants: false,
+      createRedirect: false,
+      strategy: 'adopt-destination' as const,
+    };
+    const plan = await planFor(request);
+    // The release after the entry is written answers contended once: the operation stays pending and resumes.
+    const exit = transition.exitJointTransition;
+    jest.spyOn(transition, 'exitJointTransition').mockImplementationOnce(async () => ({ status: 'contended' }) as never);
+    const key = hierarchy.hierarchyKey();
+    expect((await runHierarchyCommand({ ...request, idempotencyKey: key, ...confirmationOf(plan) })).kind).toBe('pending');
+    jest.spyOn(transition, 'exitJointTransition').mockImplementation(exit);
+    await collectionOf('authorizationoperations').updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(0) } });
+    expect((await runHierarchyCommand({ ...request, idempotencyKey: key, ...confirmationOf(plan) })).kind).toBe('completed');
+    expect(await pageAt(`/sj-${tag}/dest/loose`)).toMatchObject({ effectiveAccessPolicyId: dest.head._id, accessPolicyTransition: null });
+    const entries = await collectionOf('pagehistoryevents' as never)
+      .find({ page: page._id, kind: 'access_policy_changed' })
+      .toArray();
+    expect(entries.map((entry) => entry.payload)).toEqual([
+      {
+        action: 'follow',
+        operationId: expect.any(String),
+        cause: 'move',
+        causePageId: String(page._id),
+        before: { source: 'root', bindings: expect.any(Array) },
+        after: { source: 'ancestor', ancestorPageId: String(dest.id), bindings: [{ principalType: 'user', principalId: String(alice._id), level: 'manage' }] },
+      },
+    ]);
   });
 
   it('AC-2: without MANAGE over a policy the move changes, nothing is written — no operation, no marker, no move', async () => {

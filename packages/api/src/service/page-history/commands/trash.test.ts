@@ -390,6 +390,26 @@ describe('trash under the activation arm (RFC-0026 L-1)', () => {
       accessPolicyTransition: null,
     });
     expect(await collectionOf('pages').findOne({ _id: child._id })).toMatchObject({ path: `/tj-${tag}/a/child`, effectiveAccessPolicyId: root?._id });
+    // The Page left behind now follows the root, and its history says the trashed anchor was why; the trashed anchor
+    // keeps its own pointer and records no policy entry.
+    const followed = await collectionOf('pagehistoryevents' as never)
+      .find({ page: child._id, kind: 'access_policy_changed' })
+      .toArray();
+    expect(followed.map((entry) => entry.payload)).toEqual([
+      {
+        action: 'follow',
+        operationId: expect.any(String),
+        cause: 'trash',
+        causePageId: String(anchorId),
+        before: {
+          source: 'ancestor',
+          ancestorPageId: String(anchorId),
+          bindings: [{ principalType: 'user', principalId: String(alice._id), level: 'manage' }],
+        },
+        after: { source: 'root', bindings: expect.any(Array) },
+      },
+    ]);
+    expect(await collectionOf('pagehistoryevents' as never).countDocuments({ page: anchorId, kind: 'access_policy_changed' })).toBe(0);
     expect(await collectionOf('pages').findOne({ _id: keptStub })).toMatchObject({ effectiveAccessPolicyId: own._id, redirectTo: `/tj-${tag}/a` });
     // The stub the trash leaves starts from the source's original pointer and authorization path.
     expect(await collectionOf('pages').findOne({ path: `/tj-${tag}/a` })).toMatchObject({
