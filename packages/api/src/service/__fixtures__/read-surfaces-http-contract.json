@@ -82,7 +82,7 @@
   "GET /pages/{id}/yjs-token": "f972ca98278faffd7a569842a73bfc78a4592f243c0055dbd8b3cfde5c297226",
   "GET /pages/{pageId}/attachments": "ec8a0bb9cd36e1414e3313037d606adf53ff94ba41bf04bcf0d3ed50c5ee858f",
   "GET /pages/{pageId}/attachments/usage": "952382a63c9d602c538c86af9605a6d0b6ec3b84d8a4aa1c80946e67f308a764",
-  "GET /pages/{pageId}/history": "96e9436eb0b666a005814f493368e45cfee98b9e527744e9c82b063cb3689034",
+  "GET /pages/{pageId}/history": "c9c0621c332ab36901f5b4aee5fb0900f98a79ee8e632bcd14ade44b7e2a3f36",
   "GET /pages/{page_id}/revisions": "e6bb9628f926b76bba8ccc0b69694d1d7b6ca710daa1f634f9e4d8fc46d53a43",
   "GET /search": "bef0fbc000f7a01eaf8f5768175536f3cf4d8bc740b239da75fb03028dab00d4",
   "GET /user/{username}": "c44c708e11aeb87ebc6e5a527898522ed508e0ddc037de9638f3a2aa1d34b99b",

@@ -26935,6 +26935,7 @@ export interface components {
             subtree?: boolean;
             pending?: boolean;
             accessPolicyChange?: components["schemas"]["PageHistoryAccessPolicyChange"];
+            accessPolicyTrigger?: components["schemas"]["PageHistoryAccessPolicyTrigger"];
         };
         PageHistoryAccessPolicyChange: {
             before: components["schemas"]["PageHistoryAccessPolicySide"];
@@ -26953,6 +26954,14 @@ export interface components {
                 /** @enum {string} */
                 level: "none" | "read" | "comment" | "edit" | "manage";
             }[];
+        };
+        PageHistoryAccessPolicyTrigger: {
+            /** @enum {string} */
+            kind: "self";
+        } | {
+            /** @enum {string} */
+            kind: "page";
+            path: string | null;
         };
         PageHistoryTracking: {
             /** @enum {string} */

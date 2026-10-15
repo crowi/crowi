@@ -8340,6 +8340,8 @@ components:
           type: boolean
         accessPolicyChange:
           $ref: '#/components/schemas/PageHistoryAccessPolicyChange'
+        accessPolicyTrigger:
+          $ref: '#/components/schemas/PageHistoryAccessPolicyTrigger'
       required:
         - id
         - sequence
@@ -8407,6 +8409,29 @@ components:
       required:
         - inheritedFrom
         - bindings
+    PageHistoryAccessPolicyTrigger:
+      oneOf:
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - self
+          required:
+            - kind
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - page
+            path:
+              type:
+                - string
+                - 'null'
+          required:
+            - kind
+            - path
     PageHistoryTracking:
       oneOf:
         - type: object

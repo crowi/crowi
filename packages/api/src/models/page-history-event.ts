@@ -1,4 +1,4 @@
-import type { PageHistoryPayloadByKind } from '@crowi/api-contract';
+import { PAGE_ACCESS_FOLLOW_CAUSES, type PageHistoryPayloadByKind } from '@crowi/api-contract';
 import { Document, Model, model, Schema, Types } from 'mongoose';
 
 import Crowi from 'src/crowi';
@@ -26,11 +26,16 @@ export type PageAccessHistorySide =
 /**
  * Each kind's payload as it is stored. `access_policy_changed` also records the bindings in effect before and after,
  * together or not at all: an entry written before they were recorded, or whose predecessor snapshot could not be
- * read, has neither. The reader turns them into the row's `accessPolicyChange`.
+ * read, has neither. The reader turns them into the row's `accessPolicyChange`. A `follow` entry also records the
+ * Page whose operation caused it, by id, when there is one; the reader turns that into the row's `accessPolicyTrigger`.
  */
 export type StoredPageHistoryPayloadByKind = Omit<PageHistoryPayloadByKind, 'access_policy_changed'> & {
-  access_policy_changed: PageHistoryPayloadByKind['access_policy_changed'] & { before?: PageAccessHistorySide; after?: PageAccessHistorySide };
+  access_policy_changed:
+    | (Extract<PageHistoryPayloadByKind['access_policy_changed'], { action: 'install' | 'replace' | 'remove' }> & StoredAccessPolicySides)
+    | (Extract<PageHistoryPayloadByKind['access_policy_changed'], { action: 'follow' }> & StoredAccessPolicySides & { causePageId?: string });
 };
+
+type StoredAccessPolicySides = { before?: PageAccessHistorySide; after?: PageAccessHistorySide };
 
 /**
  * RFC-0021 §5.1/§5.2/§5.6 — Phase 1 (`feature-page-history-phase1-model`).
@@ -86,10 +91,11 @@ const PAYLOAD_FIELDS_BY_KIND: Record<PageHistoryEventKind, readonly string[]> = 
 
 /**
  * Fields a kind may carry but need not: `access_policy_changed` records its before/after bindings, and entries
- * written before those were recorded (or whose predecessor snapshot could not be read) have neither.
+ * written before those were recorded (or whose predecessor snapshot could not be read) have neither. `cause` and
+ * `causePageId` belong to a `follow` entry alone, which the kind's own check below enforces.
  */
 const OPTIONAL_PAYLOAD_FIELDS_BY_KIND: Partial<Record<PageHistoryEventKind, readonly string[]>> = {
-  access_policy_changed: ['before', 'after'],
+  access_policy_changed: ['before', 'after', 'cause', 'causePageId'],
 };
 
 const allowedFieldsOf = (kind: PageHistoryEventKind): readonly string[] => [...PAYLOAD_FIELDS_BY_KIND[kind], ...(OPTIONAL_PAYLOAD_FIELDS_BY_KIND[kind] ?? [])];
@@ -158,8 +164,20 @@ const invalidPayloadField = (kind: PageHistoryEventKind, payload: unknown): stri
       if (payload.fromStatus !== 'draft') return 'fromStatus';
       return payload.toStatus === 'published' ? null : 'toStatus';
     case 'access_policy_changed':
-      if (payload.action !== 'install' && payload.action !== 'replace' && payload.action !== 'remove') return 'action';
+      if (payload.action !== 'install' && payload.action !== 'replace' && payload.action !== 'remove' && payload.action !== 'follow') return 'action';
       if (!isLowercaseObjectIdHex(payload.operationId)) return 'operationId';
+      {
+        const hasCause = payload.cause !== undefined && payload.cause !== null;
+        const hasCausePage = payload.causePageId !== undefined && payload.causePageId !== null;
+        if (payload.action === 'follow') {
+          if (!(PAGE_ACCESS_FOLLOW_CAUSES as readonly unknown[]).includes(payload.cause)) return 'cause';
+          // A repair names no Page: it was not caused by an operation on one.
+          if (payload.cause === 'recovery' ? hasCausePage : hasCausePage && !isLowercaseObjectIdHex(payload.causePageId)) return 'causePageId';
+        } else {
+          if (hasCause) return 'cause';
+          if (hasCausePage) return 'causePageId';
+        }
+      }
       {
         const hasBefore = payload.before !== undefined && payload.before !== null;
         const hasAfter = payload.after !== undefined && payload.after !== null;
@@ -250,8 +268,10 @@ export const pageHistoryEventPayloadSchema = new Schema(
     toGrant: { type: Number, enum: GRANTS },
     fromStatus: { type: String, enum: ['draft'] },
     toStatus: { type: String, enum: ['published'] },
-    action: { type: String, enum: ['install', 'replace', 'remove'] },
+    action: { type: String, enum: ['install', 'replace', 'remove', 'follow'] },
     operationId: { type: String },
+    cause: { type: String, enum: PAGE_ACCESS_FOLLOW_CAUSES },
+    causePageId: { type: String },
     before: { type: historySideSchema, default: undefined },
     after: { type: historySideSchema, default: undefined },
   },

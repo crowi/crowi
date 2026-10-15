@@ -50,7 +50,7 @@ async function readPolicyChangeSides(
 /** The `access_policy_changed` event every writer records: what happened, and the bindings before and after when both read. */
 export async function accessPolicyChangedEvent(
   crowi: Crowi,
-  input: { action: AccessPolicyChangedPayload['action']; operationId: string; before: PolicyHistorySideRef; after: PolicyHistorySideRef },
+  input: { action: 'install' | 'replace' | 'remove'; operationId: string; before: PolicyHistorySideRef; after: PolicyHistorySideRef },
 ): Promise<{ kind: 'access_policy_changed'; payload: AccessPolicyChangedPayload }> {
   const sides = await readPolicyChangeSides(crowi, { before: input.before, after: input.after });
   return { kind: 'access_policy_changed', payload: { action: input.action, operationId: input.operationId, ...sides } };

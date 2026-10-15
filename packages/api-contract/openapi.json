@@ -12041,6 +12041,9 @@
           },
           "accessPolicyChange": {
             "$ref": "#/components/schemas/PageHistoryAccessPolicyChange"
+          },
+          "accessPolicyTrigger": {
+            "$ref": "#/components/schemas/PageHistoryAccessPolicyTrigger"
           }
         },
         "required": [
@@ -12135,6 +12138,45 @@
         "required": [
           "inheritedFrom",
           "bindings"
+        ]
+      },
+      "PageHistoryAccessPolicyTrigger": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "self"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "page"
+                ]
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ]
+          }
         ]
       },
       "PageHistoryTracking": {

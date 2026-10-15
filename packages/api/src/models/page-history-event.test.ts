@@ -340,6 +340,27 @@ describe('PageHistoryEvent (RFC-0021 §5.1/§5.2/§5.3, feature-page-history-pha
       await expect(create(payload)).rejects.toThrow();
     });
 
+    test('accepts a follow entry with its cause, and rejects a cause on any other action or a malformed cause', async () => {
+      const pageId = new Types.ObjectId().toHexString();
+      const sides = { before: side({ source: 'root' }), after: side({ source: 'ancestor', ancestorPageId: pageId }) };
+      await expect(create({ action: 'follow', operationId: opId(), cause: 'install', causePageId: pageId, ...sides })).resolves.toMatchObject({
+        kind: 'access_policy_changed',
+      });
+      expect(isValidPageHistoryEventPayload('access_policy_changed', { action: 'follow', operationId: opId(), cause: 'recovery' })).toBe(true);
+      expect(isValidPageHistoryEventPayload('access_policy_changed', { action: 'follow', operationId: opId(), cause: 'move', causePageId: pageId })).toBe(true);
+      for (const payload of [
+        { action: 'follow', operationId: opId() },
+        { action: 'follow', operationId: opId(), cause: 'rename' },
+        { action: 'follow', operationId: opId(), cause: 'recovery', causePageId: pageId },
+        { action: 'follow', operationId: opId(), cause: 'install', causePageId: '/hr/salary' },
+        { action: 'install', operationId: opId(), cause: 'install' },
+        { action: 'remove', operationId: opId(), causePageId: pageId },
+      ]) {
+        expect(isValidPageHistoryEventPayload('access_policy_changed', payload)).toBe(false);
+        await expect(create(payload, 2)).rejects.toThrow();
+      }
+    });
+
     test('rejects a field outside the side and binding shapes', async () => {
       await expect(create({ action: 'replace', operationId: opId(), before: side({ email: 'a@example.com' }), after: side() })).rejects.toThrow();
       await expect(
