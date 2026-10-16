@@ -32,4 +32,14 @@ describe('hostile author HTML under the strict policy (RFC-0026 §13)', () => {
       expect(html).not.toMatch(/\sid="(radix-)?_[rR]_/);
     });
   }
+
+  it('a Markdown heading whose slug falls in the generated-id range keeps its text but not the id', () => {
+    const ast = {
+      type: 'root',
+      children: [{ type: 'heading', depth: 2, data: { hProperties: { id: 'radix-_r_5_' } }, children: [{ type: 'text', value: 'radix-_r_5_' }] }],
+    };
+    const html = renderStrict(ast);
+    expect(html).toContain('radix-_r_5_</h2>');
+    expect(html).not.toMatch(/\s(id|data-section-id)="radix-_r_5_"/);
+  });
 });

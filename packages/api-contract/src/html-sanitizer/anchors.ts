@@ -119,9 +119,16 @@ export function filterAuthorAnchorAttributes(tree: LNode, generatedValues: Reado
   const kept = new Set<string>();
   walkElements(tree, (element) => {
     if (provenance.generated.has(element)) return false;
-    if (provenance.owned.has(element)) return;
     const props = element.properties;
     if (!props) return;
+    if (provenance.owned.has(element)) {
+      // A heading slug is the author's text too, so the generated-id range is closed to it as well.
+      for (const key of ['id', 'name', 'dataSectionId'] as const) {
+        const value = props[key];
+        if (typeof value === 'string' && isReservedChromeId(value)) delete props[key];
+      }
+      return;
+    }
     for (const key of ['id', 'name'] as const) {
       if (!(key in props)) continue;
       const value = props[key];
