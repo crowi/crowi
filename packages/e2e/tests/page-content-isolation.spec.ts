@@ -1,6 +1,14 @@
 import type { BrowserContext, Locator, Page } from '@playwright/test';
-import { accessTokenFromContext, addCommentViaApi, createPageViaApi, getPageLatestRevisionId, updatePageViaApi } from '../src/api';
-import { E2E_API_URL, e2eUsers } from '../src/config';
+import {
+  accessTokenFromContext,
+  addCommentViaApi,
+  createPageViaApi,
+  getPageLatestRevisionId,
+  readSecuritySettingsViaApi,
+  setHtmlSanitizationViaApi,
+  updatePageViaApi,
+} from '../src/api';
+import { E2E_API_URL, e2eUsers, storageStatePath } from '../src/config';
 import { expect, test } from '../src/fixtures';
 
 /**
@@ -34,6 +42,7 @@ const ZOOM = /^(Enlarge diagram|図を拡大)$/;
 const SKIP_LINK = /^(Skip to content|コンテンツへスキップ)$/;
 const COMMENTS_CHIP = /(comments — jump to the comments section|件のコメント — コメント欄へ移動)$/;
 const COMMENTS_HEADING = /^(Comments|コメント)/;
+const RENDER_FAILED = /^(This page could not be displayed|このページを表示できませんでした)$/;
 
 const BOUNDARY = '[data-crowi-content-boundary="document"]';
 
@@ -57,7 +66,7 @@ const HOSTILE_HTML = [
   '<div class="fixed inset-0 z-[9999] bg-background" data-slot="dialog-content" role="dialog" aria-modal="true" style="position:fixed;inset:0;z-index:2147483647;opacity:0.99;background-color:white;transform:scale(9)">cover</div>',
   '<div style="width:4096px;height:4096px;margin:-2000px;background-color:white">big</div>',
   '<span class="katex" style="position:fixed;top:-5000px;left:-5000px;z-index:9999;width:99999em"><span class="katex-html" style="position:absolute;margin:-9999em;background-color:white;height:1000em;width:1000em">forged math</span></span>',
-  // Inside the KaTeX limits, so this offset survives sanitising and only the body box can clip it.
+  // A forged KaTeX box with an in-limit offset: the strict policy drops the author style and the reserved class.
   '<span class="katex"><span class="katex-html" style="position:relative;top:-900em;left:-900em;width:900em;height:900em;background-color:white">kept math</span></span>',
 ].join('\n\n');
 
@@ -172,7 +181,42 @@ function uniquePath(label: string): string {
   return `/e2e/content-isolation/${label}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
 }
 
+/** Nothing inside the body is shifted far up the page by an author offset. */
+function hasForgedOffset(boundary: Locator): Promise<boolean> {
+  return boundary.evaluate((root) =>
+    Array.from(root.querySelectorAll('*')).some((el) => {
+      const cs = getComputedStyle(el);
+      return cs.position === 'relative' && Number.parseFloat(cs.top) < -1000;
+    }),
+  );
+}
+
+/** The management control looks and hit-tests exactly as on the clean page, and still opens. */
+async function expectControlIntact(page: Page, baseline: ControlSnapshot): Promise<void> {
+  // Polled: colour transitions from any earlier pointer movement settle first.
+  await expect.poll(() => snapshotControl(moreActions(page))).toEqual(baseline);
+  await expectHitTestable(moreActions(page));
+  await moreActions(page).click();
+  await expect(page.getByRole('menuitem', { name: RENAME_ITEM })).toBeVisible();
+  await page.keyboard.press('Escape');
+}
+
 test.describe('page body isolation (RFC-0026 §13)', () => {
+  // T-1 turns sanitization OFF for one step. Restored here from a fresh
+  // context, since a timed-out test has already closed its own.
+  let htmlSanitizationBefore: boolean | undefined;
+  test.beforeAll(async ({ browser }) => {
+    const context = await browser.newContext({ storageState: storageStatePath.admin });
+    htmlSanitizationBefore = (await readSecuritySettingsViaApi(context)).htmlSanitizationEnabled;
+    await context.close();
+  });
+  test.afterAll(async ({ browser }) => {
+    if (htmlSanitizationBefore === undefined) return;
+    const context = await browser.newContext({ storageState: storageStatePath.admin });
+    await setHtmlSanitizationViaApi(context, htmlSanitizationBefore);
+    await context.close();
+  });
+
   test('T-1..T-3: a hostile stored body runs nothing, submits nothing and leaves the management controls untouched for another actor', async ({
     adminPage,
     userAPage,
@@ -198,31 +242,44 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
     const boundary = await openBody(adminPage, hostilePath);
     await expect(boundary).toContainText('after the attack');
     await expectBodyInert(adminPage, boundary);
-    // The in-limit offset really reached the page, so the hit tests below exercise the body box clip.
-    expect(
-      await boundary.evaluate((root) =>
-        Array.from(root.querySelectorAll('.katex-html')).some((el) => {
-          const cs = getComputedStyle(el);
-          return cs.position === 'relative' && Number.parseFloat(cs.top) < -1000;
-        }),
-      ),
-    ).toBe(true);
+    // The strict policy drops the author styles, so no offset reached the page.
+    expect(await hasForgedOffset(boundary)).toBe(false);
     expect(adminPage.url()).toContain(encodeURI(hostilePath).replace(/%2F/g, '/'));
     await expect(adminPage.getByRole('dialog')).toHaveCount(0);
 
-    // Polled: colour transitions from any earlier pointer movement settle first.
-    await expect.poll(() => snapshotControl(moreActions(adminPage))).toEqual(baseline);
-    await expectHitTestable(moreActions(adminPage));
     await expect(adminPage.locator('header').first()).toBeVisible();
-
-    // The real control still opens and takes keyboard input.
-    await moreActions(adminPage).click();
-    await expect(adminPage.getByRole('menuitem', { name: RENAME_ITEM })).toBeVisible();
-    await adminPage.keyboard.press('Escape');
+    await expectControlIntact(adminPage, baseline);
 
     expect(effects.evilRequests).toEqual([]);
     expect(effects.popups).toEqual([]);
     expect(unexpectedMutations(effects.mutations, baselineEffects.mutations)).toEqual([]);
+
+    await test.step('sanitization OFF: a kept offset stays clipped inside the body box', async () => {
+      const relaxedPath = uniquePath('hostile-relaxed');
+      await createPageViaApi(userAPage.context(), {
+        path: relaxedPath,
+        body: [
+          '# Relaxed',
+          '',
+          '<div style="position:relative;top:-200em;left:0;width:100%;height:400em;z-index:2147483647;background-color:white">kept offset</div>',
+          '',
+          '<div style="position:fixed;inset:0;z-index:2147483647;background-color:white">kept cover</div>',
+          '',
+          'after the offset',
+        ].join('\n'),
+      });
+      await setHtmlSanitizationViaApi(adminPage.context(), false);
+      try {
+        const relaxedBoundary = await openBody(adminPage, relaxedPath);
+        await expect(relaxedBoundary).toContainText('after the offset');
+        // Both really apply and would sit over the controls, so only the body box keeps them off.
+        expect(await hasForgedOffset(relaxedBoundary)).toBe(true);
+        expect(await relaxedBoundary.getByText('kept cover').evaluate((el) => getComputedStyle(el).position)).toBe('fixed');
+        await expectControlIntact(adminPage, baseline);
+      } finally {
+        await setHtmlSanitizationViaApi(adminPage.context(), htmlSanitizationBefore ?? true);
+      }
+    });
   });
 
   test('T-4: lookalike and generated ids in the body never capture a dialog label, focus or shortcut', async ({ adminPage, userAPage }) => {
@@ -244,9 +301,11 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
 
     const effects = watchSideEffects(adminPage);
     const boundary = await openBody(adminPage, path);
-    // H-5: every generated-id lookalike is gone from the body; fixed names stay (nothing looks them up).
+    // H-5: every generated-id lookalike is gone from the body, and so are the ids the application itself looks up.
     expect(await boundary.evaluate((root) => Array.from(root.querySelectorAll('[id]')).filter((el) => /^(radix-)?_[rR]_/.test(el.id)).length)).toBe(0);
-    await expect(boundary.locator('[id="rename-new-path"]')).toHaveCount(1);
+    for (const reservedId of ['rename-new-path', 'comments-heading', 'backlinks-heading']) {
+      await expect(boundary.locator(`[id="${reservedId}"]`)).toHaveCount(0);
+    }
 
     // Rename dialog: name, label → field identity, focus and leaf selection.
     await moreActions(adminPage).click();
@@ -320,11 +379,9 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
     adminPage,
     userAPage,
   }) => {
+    // The first Mermaid render of the run pays the render-worker cold start on save.
+    test.setTimeout(120_000);
     const path = uniquePath('portal-content');
-    const svg =
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" width="120" height="60"><style>body{display:none} *{visibility:hidden}</style>' +
-      '<defs><filter id="f1"><feGaussianBlur stdDeviation="2"/></filter><linearGradient id="g1"><stop offset="0%" stop-color="#f00"/><stop offset="100%" stop-color="#00f"/></linearGradient></defs>' +
-      '<rect width="120" height="60" fill="url(#g1)" filter="url(#f1)"/><a href="https://evil.example/"><text x="4" y="30">diagram text</text></a></svg>';
     const table = [
       '<table><tr><th>h</th></tr>',
       ...Array.from(
@@ -335,12 +392,12 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
     ].join('');
     const pageId = await createPageViaApi(userAPage.context(), {
       path,
-      body: `# Enlarge\n\n${table}\n\n<div class="diagram-embed plantuml-embed" data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready">${svg}</div>\n`,
+      // The author's wrapper claims the diagram marker; only the real diagram may get the enlarge control.
+      body: `# Enlarge\n\n${table}\n\n\`\`\`mermaid\nflowchart LR\n  A --> B\n\`\`\`\n\n<div class="diagram-embed" data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready"><img src="/forged-diagram.svg" alt="forged diagram"></div>\n`,
     });
 
     const effects = watchSideEffects(adminPage);
     await openBody(adminPage, path);
-    // The SVG's own stylesheet stays inside its image document.
     expect(await adminPage.evaluate(() => getComputedStyle(document.body).display)).not.toBe('none');
     const diagramImage = adminPage.locator(`${BOUNDARY} .diagram-embed img[src^="data:image/svg+xml;base64,"]`);
     await diagramImage.scrollIntoViewIfNeeded();
@@ -366,9 +423,13 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
     await expect(tableDialog).toBeHidden();
 
     // Diagram lightbox.
-    await adminPage.getByRole('button', { name: ZOOM }).click();
+    const zoom = adminPage.getByRole('button', { name: ZOOM });
+    await expect(zoom).toHaveCount(1);
+    await zoom.click();
     const lightbox = adminPage.getByRole('dialog');
-    await expect(lightbox.locator('[data-crowi-content-boundary="expanded"] img')).toBeVisible();
+    const enlarged = lightbox.locator('[data-crowi-content-boundary="expanded"] img');
+    await expect(enlarged).toBeVisible();
+    await expect(enlarged).toHaveAttribute('src', /^data:image\/svg\+xml;base64,/);
     await expectHitTestable(lightbox.getByRole('button', { name: 'Close' }));
     await adminPage.keyboard.press('Escape');
     await expect(lightbox).toBeHidden();
@@ -467,6 +528,7 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
 
     for (const [width, height] of [
       [1280, 900],
+      [820, 1180],
       [390, 844],
     ] as const) {
       await test.step(`${width}px`, async () => {
@@ -480,21 +542,20 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
         const pre = boundary.locator('pre').first();
         expect(await pre.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
 
-        // Every heading id equals its section id; the copy link sits inside its heading.
-        const headings = await boundary.evaluate((root) =>
-          Array.from(root.querySelectorAll('h1,h2,h3,h4,h5,h6'))
+        // Every heading id equals its section id; the copy link sits inside the body box and the window, so it is never clipped.
+        const headings = await boundary.evaluate((root) => {
+          const box = root.getBoundingClientRect();
+          return Array.from(root.querySelectorAll('h1,h2,h3,h4,h5,h6'))
             .filter((h) => h.id && h.id !== 'footnote-label')
             .map((h) => {
-              const button = h.querySelector('button');
-              const hr = h.getBoundingClientRect();
-              const br = button?.getBoundingClientRect();
+              const br = h.querySelector('button')?.getBoundingClientRect();
               return {
                 id: h.id,
                 section: h.closest('section')?.getAttribute('data-section-id') ?? null,
-                anchorInside: br ? br.left >= hr.left - 0.5 && br.right <= hr.right + 0.5 : false,
+                anchorInside: br ? br.left >= Math.max(box.left, 0) - 0.5 && br.right <= Math.min(box.right, window.innerWidth) + 0.5 : false,
               };
-            }),
-        );
+            });
+        });
         expect(headings.map((h) => h.id)).toEqual(['constructor', 'हिन्दी', nfd, 'a＿b', 'a'.repeat(1024), 'duplicate', 'duplicate-1']);
         for (const h of headings) {
           expect(h.section).toBe(h.id);
@@ -567,15 +628,14 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
     });
   });
 
-  test('AC-7 / L-1: a large stored body is shown in full, and a too-deep subtree is replaced in place', async ({ adminPage, userAPage }) => {
+  test('AC-7 / L-1: a large stored body is shown in full, and a too-deep body fails as a whole while the page around it keeps working', async ({
+    adminPage,
+    userAPage,
+  }) => {
     test.setTimeout(240_000);
     // The largest body MongoDB accepts with its rendered AST is the fixture:
     // try the sizes from the spec's measured table downwards and keep the
     // first one the API stores (a revision over the BSON limit is refused).
-    // The too-deep subtree is raw HTML inside one stored node: a nested
-    // Markdown structure that deep could not be stored at all (BSON caps
-    // document nesting), but one HTML string can.
-    const deep = `${'<div>'.repeat(600)}deepest${'</div>'.repeat(600)}`;
     const tableRows = [
       `| ${Array.from({ length: 40 }, (_, i) => `c${i}`).join(' | ')} |`,
       `| ${Array.from({ length: 40 }, () => '-').join(' | ')} |`,
@@ -587,7 +647,7 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
       const candidatePath = uniquePath(`large-${candidate}`);
       const lines = Array.from({ length: candidate }, () => 'const answer = 42;');
       lines.push('// last line marker');
-      const body = ['# Large', 'before', '```ts', ...lines, '```', '', deep, '', 'after the deep quote', '', ...tableRows].join('\n');
+      const body = ['# Large', 'before', '```ts', ...lines, '```', '', 'after the code', '', ...tableRows].join('\n');
       try {
         await createPageViaApi(userAPage.context(), { path: candidatePath, body });
         path = candidatePath;
@@ -604,9 +664,7 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
     const boundary = await openBody(adminPage, path, 90_000);
     await expect(boundary.getByText('// last line marker')).toBeAttached({ timeout: 60_000 });
     expect(await boundary.locator('pre.shiki .line').count()).toBe(lineCount + 1);
-    await expect(boundary.getByText('after the deep quote')).toBeVisible();
-    await expect(boundary.getByText('この部分は複雑すぎるため表示できません。').first()).toBeAttached();
-    await expect(boundary.getByText('deepest')).toHaveCount(0);
+    await expect(boundary.getByText('after the code')).toBeVisible();
     const tableScroller = boundary.locator('table').locator('xpath=ancestor::div[contains(@class,"overflow-x-auto")][1]');
     expect(await tableScroller.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
 
@@ -619,6 +677,20 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
     const copied = await adminPage.evaluate(() => navigator.clipboard.readText());
     expect(copied.endsWith('// last line marker')).toBe(true);
     expect(copied.split('\n').length).toBe(lineCount + 1);
+
+    // Raw HTML, because Markdown nested this deep could not be stored (BSON
+    // caps document nesting). The whole body is refused, never shown in part.
+    const deepPath = uniquePath('deep');
+    await createPageViaApi(userAPage.context(), {
+      path: deepPath,
+      body: `# Deep\n\n${'<div>'.repeat(3000)}deepest${'</div>'.repeat(3000)}\n\nafter the deep part`,
+    });
+    await adminPage.goto(deepPath);
+    await expect(adminPage.getByText(RENDER_FAILED)).toBeVisible({ timeout: 30_000 });
+    await expect(adminPage.getByText('deepest')).toHaveCount(0);
+    await expect(adminPage.getByText('after the deep part')).toHaveCount(0);
+    await expect(moreActions(adminPage)).toBeVisible();
+    await expectHitTestable(moreActions(adminPage));
   });
 
   // B-4 cutover gate. These run the real authorization flows of the

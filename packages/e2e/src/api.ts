@@ -374,3 +374,25 @@ export async function installOwnPolicyViaApi(
   }
   throw new Error(`The access policy of ${pageId} stayed pending`);
 }
+
+const SECURITY_SETTINGS_URL = `${E2E_API_URL}/api/admin/security`;
+
+export type SecuritySettings = { registrationMode: string; registrationWhiteList: string[]; linkCardEnabled: boolean; htmlSanitizationEnabled: boolean };
+
+export async function readSecuritySettingsViaApi(context: BrowserContext): Promise<SecuritySettings> {
+  const token = await accessTokenFromContext(context);
+  const response = await fetch(SECURITY_SETTINGS_URL, { headers: { authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new Error(`GET security failed: HTTP ${response.status}`);
+  return (await response.json()) as SecuritySettings;
+}
+
+/** Flips the instance-wide HTML sanitization switch as the admin backing `context`; callers restore it themselves. */
+export async function setHtmlSanitizationViaApi(context: BrowserContext, enabled: boolean): Promise<void> {
+  const token = await accessTokenFromContext(context);
+  const response = await fetch(SECURITY_SETTINGS_URL, {
+    method: 'PUT',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ htmlSanitizationEnabled: enabled }),
+  });
+  if (!response.ok) throw new Error(`PUT security failed: HTTP ${response.status} ${await response.text()}`);
+}
