@@ -404,12 +404,12 @@
   min-height: 0;
 }
 
-/* Display math (B-2): each display formula gets its own clipped,
- * horizontally scrolling box. The block padding keeps the formula's
+/* Display math (B-2): each display formula KaTeX renders gets its own
+ * clipped, horizontally scrolling box. The block padding keeps the formula's
  * normal ink (sub/superscripts, fraction bars) inside the box so it is
  * not clipped. Inline math gets no wrapper — its line breaking and
  * baseline stay exactly as KaTeX lays them out. */
-.crowi-math-boundary {
+.crowi-content-boundary .katex-display {
   position: relative;
   isolation: isolate;
   contain: paint;
@@ -419,8 +419,7 @@
   padding-block: 0.25em;
 }
 
-/* An inline SVG diagram is shown as an image (the body policy converts
- * it); the image carries no prose margins or rounding of its own. */
+/* A diagram image carries no prose margins or rounding of its own. */
 .crowi-prose .diagram-embed > img,
 .crowi-prose [data-crowi-renderer-presentation="diagram"] > img {
   margin: 0;

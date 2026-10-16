@@ -15,10 +15,9 @@ import {
   mergeImageStyle,
   stripImageDisplayTransportProps,
 } from '@/components/editor/image-display';
-import { authorFigureClassTokens, LI_CLASSNAME, mergeListClassName, OL_CLASSNAME, UL_CLASSNAME } from '@/components/editor/list-classnames';
+import { authorFigureClassTokens, classNameTokens, LI_CLASSNAME, mergeListClassName, OL_CLASSNAME, UL_CLASSNAME } from '@/components/editor/list-classnames';
 import { type RenderMdastResult, renderMdastToReactResult } from '@/components/editor/render-mdast';
 import { Button } from '@/components/ui/button';
-import { classTokens } from '@/components/editor/page-html-style';
 import { findPageContentElementById, PageContentBoundary } from '@/components/page-view/page-content-boundary';
 import { extractAttachmentId, InlineAttachmentLink, InlineAttachmentProvider } from '@/components/page-view/inline-attachment-link';
 import { MarkdownTableFullscreen } from '@/components/page-view/markdown-table-fullscreen';
@@ -218,7 +217,7 @@ function makeHeading(Tag: HeadingTag) {
   const Heading = ({ children, id, className, ...props }: ChildrenProps & { id?: string; className?: unknown }) => {
     // The GFM footnote label (`h2.sr-only#footnote-label`) stays a
     // visually hidden reading reference: no heading styling, no copy link.
-    if (classTokens(className).includes('sr-only')) {
+    if (classNameTokens(className).includes('sr-only')) {
       return (
         <Tag id={id} className="sr-only" {...props}>
           {children}
@@ -703,7 +702,7 @@ export function PageContent({ page, onEdit }: PageContentProps) {
 
     // The hash names a body heading, looked up only inside this body (an
     // application element sharing the id is never the target). An id in
-    // the reserved generated-id range never names one — the body policy
+    // the reserved generated-id range never names one — the sanitizer
     // drops those — so it is not looked up at all.
     if (isReservedChromeId(targetHash)) return;
     let aliasHandedOff = false;

@@ -297,7 +297,7 @@ test('KaTeX geometry matches the unsanitised producer output; display math is co
         }),
       };
     });
-    const display = Array.from(root.querySelectorAll('.crowi-math-boundary')).map((wrapper) => {
+    const display = Array.from(root.querySelectorAll('.crowi-content-boundary .katex-display')).map((wrapper) => {
       const katexRoot = wrapper.querySelector('.katex') as HTMLElement;
       const origin = katexRoot.getBoundingClientRect();
       const w = wrapper as HTMLElement;

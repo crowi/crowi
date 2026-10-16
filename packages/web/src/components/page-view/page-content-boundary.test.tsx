@@ -106,7 +106,7 @@ describe('PageContentBoundary (B-1)', () => {
     ]) {
       expect(block).toContain(decl);
     }
-    const math = /\.crowi-math-boundary \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    const math = /\.crowi-content-boundary \.katex-display \{([^}]*)\}/.exec(css)?.[1] ?? '';
     for (const decl of ['isolation: isolate', 'contain: paint', 'overflow-x: auto', 'display: block']) expect(math).toContain(decl);
   });
 });
