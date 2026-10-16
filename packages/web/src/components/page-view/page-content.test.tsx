@@ -1270,7 +1270,7 @@ describe('PageContent — body boundary and producer markers (RFC-0026 §13)', (
     expect(container.querySelector('a.mention')).toBeNull();
   });
 
-  it('P-7: heading ids match the stored TOC anchors and the copy link sits inside its heading', () => {
+  it('P-7: heading ids match the stored TOC anchors and the copy link hangs outside its heading only where the boundary has a gutter', () => {
     const fixture = producerHtmlFixtures['P-7 headings'];
     const { container } = renderPage(producerPage('P-7 headings'));
     for (const entry of fixture.toc ?? []) {
@@ -1279,7 +1279,9 @@ describe('PageContent — body boundary and producer markers (RFC-0026 §13)', (
       expect(heading.closest('section')?.getAttribute('data-section-id')).toBe(entry.anchorId);
       const copy = heading.querySelector('button') as HTMLButtonElement;
       expect(copy).not.toBeNull();
-      expect(copy.className).not.toMatch(/-left-|absolute/);
+      const tokens = copy.className.split(/\s+/);
+      expect(tokens).toEqual(expect.arrayContaining(['lg:absolute', 'lg:-left-6']));
+      expect(tokens.filter((t) => /^-left-|^absolute$/.test(t))).toEqual([]);
     }
   });
 

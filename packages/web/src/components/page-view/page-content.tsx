@@ -104,10 +104,10 @@ function HeadingAnchor({ id }: { id?: string }) {
       onClick={handleClick}
       aria-label={label}
       title={label}
-      // Laid out inside the heading (after its text), never hung outside
-      // it: the body boundary clips paint at its edge, and a control
-      // outside the heading box would be cut off.
-      className="ml-2 inline-flex h-6 w-6 items-center justify-center rounded align-middle text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover/heading:opacity-100"
+      // From lg up it hangs in the left gutter the document boundary reserves
+      // (`globals.css`), since the boundary clips paint at its own edge;
+      // narrower screens have no gutter, so it follows the heading text.
+      className="ml-2 inline-flex h-6 w-6 items-center justify-center rounded align-middle text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover/heading:opacity-100 lg:absolute lg:-left-6 lg:top-1/2 lg:ml-0 lg:-translate-y-1/2"
     >
       {copied ? (
         <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />

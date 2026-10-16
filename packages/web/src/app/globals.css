@@ -393,6 +393,36 @@
   display: flow-root;
 }
 
+/* The page view lets two things hang outside the body column: the
+ * section highlight (`section.is-target`, 1rem each side, with its dismiss
+ * button at the right) and, from lg up, the heading copy links in the left
+ * gutter. Paint containment would cut them off at the boundary's edge, so
+ * the document boundary reaches that far out as padding; the body keeps its
+ * position and width. The gutter is the copy link's width, which is also the
+ * gap to the page sidebar, so the link never slides under the sidebar. Below
+ * lg the column sits too close to the window edge for it, so the copy link
+ * follows the heading text instead. Same breakpoint as Tailwind's `lg`. */
+.crowi-content-boundary[data-crowi-content-boundary="document"] {
+  margin-inline: -1rem;
+  padding-inline: 1rem;
+  max-width: calc(100% + 2rem);
+}
+
+@media (min-width: 64rem) {
+  .crowi-content-boundary[data-crowi-content-boundary="document"] {
+    margin-inline-start: -1.5rem;
+    padding-inline-start: 1.5rem;
+    max-width: calc(100% + 2.5rem);
+  }
+}
+
+/* Any in-body fragment target (footnote references and their back links,
+ * author anchors), not only headings (`scroll-mt-24`), stops below the
+ * sticky page header instead of landing underneath it. */
+.crowi-content-boundary [id] {
+  scroll-margin-top: 6rem;
+}
+
 /* An enlarged table or diagram: the boundary fills the dialog below the
  * reserved close-button strip and its single child scrolls. Written here
  * rather than as utilities because the unlayered `display` above would
@@ -416,7 +446,7 @@
   max-width: 100%;
   display: block;
   overflow-x: auto;
-  padding-block: 0.25em;
+  padding-block: 0.5em;
 }
 
 /* A diagram image carries no prose margins or rounding of its own. */
