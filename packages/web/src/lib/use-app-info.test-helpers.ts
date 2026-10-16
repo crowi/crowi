@@ -30,5 +30,6 @@ export const makeAppInfo = (overrides: Partial<AppInfoResponse> = {}): AppInfoRe
   rendererStylesheets: [],
   artifactDelivery: { enabled: false, origin: null },
   authorityMode: 'legacy',
+  htmlSanitizationEnabled: true,
   ...overrides,
 });

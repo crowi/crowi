@@ -618,6 +618,7 @@ const stubSecuritySettings: GetSecuritySettingsResponse = {
   registrationMode: 'Open',
   registrationWhiteList: [],
   linkCardEnabled: true,
+  htmlSanitizationEnabled: true,
 };
 const stubArtifactSettings: GetArtifactSettingsResponse = {
   deliveryMode: 'disabled',
@@ -677,6 +678,7 @@ const appAuthMeUserChain = new OpenAPIHono()
         rendererStylesheets: [],
         artifactDelivery: { enabled: false, origin: null },
         authorityMode: 'legacy',
+        htmlSanitizationEnabled: true,
       } satisfies AppInfoResponse,
       200,
     ),

@@ -170,9 +170,9 @@ describe('RenameDialog', () => {
  */
 describe('RenameDialog — field references survive lookalike body headings', () => {
   /**
-   * The body goes through the real page pipeline: lookalike fixed names
-   * survive as heading ids (nothing looks them up any more), and every
-   * generated-id lookalike is removed by the body policy (H-5).
+   * The body goes through the real page pipeline, which removes both the
+   * lookalike fixed names and every generated-id lookalike from author
+   * HTML; the dialog does not rely on that either way.
    */
   function mountLookalikeBody() {
     const html =
@@ -187,7 +187,7 @@ describe('RenameDialog — field references survive lookalike body headings', ()
   it('focuses the new-path input and selects only the leaf, even with a same-named body heading mounted first', async () => {
     const body = mountLookalikeBody();
     render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
-    expect(body.querySelector('[id="rename-new-path"]')).not.toBeNull();
+    expect(body.querySelector('[id="rename-new-path"]')).toBeNull();
     const input = screen.getByLabelText(m['page.rename.new_path']()) as HTMLInputElement;
     await waitFor(() => expect(document.activeElement).toBe(input));
     expect(input.selectionStart).toBe('/docs/'.length);

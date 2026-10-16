@@ -18,7 +18,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import { resolveArtifactPolicySnapshot } from 'src/artifact/policy';
 import type Crowi from 'src/crowi';
 import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
-import { isLinkCardEnabled } from 'src/util/admin-config';
+import { isHtmlSanitizationEnabled, isLinkCardEnabled } from 'src/util/admin-config';
 
 import type { CrowiHonoBindings } from '../app';
 import { isSearchAvailable } from './search';
@@ -111,6 +111,8 @@ export const registerAppRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app:
       enabled: artifactPolicySnapshot.deliveryMode !== 'disabled',
       origin: artifactPolicySnapshot.artifactOrigin,
     };
+    // The viewer decides per displayed page whether to relax rendering, so no cache may keep a stale `false`.
+    c.header('Cache-Control', 'no-store');
     return c.json(
       {
         title,
@@ -122,6 +124,7 @@ export const registerAppRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app:
         rendererStylesheets,
         artifactDelivery,
         authorityMode: readRequestAuthority(crowi).mode,
+        htmlSanitizationEnabled: isHtmlSanitizationEnabled(crowi),
       } satisfies AppInfoResponse,
       200,
     );

@@ -2,26 +2,8 @@ import { toJsxRuntime } from 'hast-util-to-jsx-runtime';
 import { toHast } from 'mdast-util-to-hast';
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
-import {
-  deepBlockquoteAst,
-  deepDataSvgHtml,
-  deepRawHtml,
-  hostilePageHtmlFixtures,
-  largePageHtmlFixtures,
-  producerHtmlFixtures,
-} from './__fixtures__/page-html';
-import { renderMdastToReactNode } from './render-mdast';
-import { MAX_RENDER_DEPTH, PAGE_HTML_FAILURE_TEXT, PAGE_HTML_TOO_DEEP_TEXT } from './sanitize-page-html';
-
-/** A namespaced SVG, the shape real diagram producers emit, as a data URL. */
-const REAL_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20" fill="#0a0"/><text x="2" y="12">real</text></svg>';
-const REAL_SVG_DATA_URL = `data:image/svg+xml;base64,${Buffer.from(REAL_SVG).toString('base64')}`;
-
-/** The decoded SVG documents of every `data:image/svg+xml` image in `html`. */
-function decodedSvgImages(html: string): string[] {
-  return [...html.matchAll(/src="data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)"/g)].map((m) => Buffer.from(m[1], 'base64').toString('utf8'));
-}
+import { describe, expect, it, vi } from 'vitest';
+import { renderMdastToReactNode, renderMdastToReactResult } from './render-mdast';
 
 /** Render a bare root's children through the real helper, with no caller-supplied components. */
 const render = (children: unknown[]): string =>
@@ -88,7 +70,8 @@ describe('renderMdastToReactNode', () => {
         // `renderCodeBlockForPreview`.
         {
           type: 'html',
-          value: `<div data-source-line="5"><img class="diagram-embed fake-diagram-embed" alt="Diagram" src="${REAL_SVG_DATA_URL}"></div>`,
+          data: { g: 1 },
+          value: '<div data-source-line="5"><img class="diagram-embed fake-diagram-embed" alt="Diagram" src="data:image/svg+xml;base64,PHN2Zy8+"></div>',
         },
       ],
     };
@@ -100,11 +83,7 @@ describe('renderMdastToReactNode', () => {
     expect(html).toContain('data-source-line="3"');
     // The code-block replacement's HTML-string-embedded anchor survives too.
     expect(html).toContain('data-source-line="5"');
-    // The data URL is re-sanitised and re-encoded (RFC-0026 §13 H-6), so
-    // the bytes can differ; what it draws must not.
-    const [svg] = decodedSvgImages(html);
-    expect(svg).toContain('<rect width="40" height="20" fill="#0a0"/>');
-    expect(svg).toContain('>real</text>');
+    expect(html).toContain('src="data:image/svg+xml;base64,PHN2Zy8+"');
   });
 
   it('renders an unknown inline tag as the literal text the author typed', () => {
@@ -165,9 +144,10 @@ describe('renderMdastToReactNode', () => {
       children: [
         {
           type: 'html',
+          data: { g: 1 },
           value:
-            `<div data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready">${REAL_SVG}</div>` +
-            `<img data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready" alt="diagram" src="${REAL_SVG_DATA_URL}">` +
+            '<div data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready"><svg></svg></div>' +
+            '<img data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready" alt="diagram" src="data:image/svg+xml;base64,PHN2Zy8+">' +
             '<div data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="error">boom</div>',
         },
       ],
@@ -175,14 +155,10 @@ describe('renderMdastToReactNode', () => {
     const node = renderMdastToReactNode(mdast, { sectionWrap: false, components: {} });
     const html = renderToStaticMarkup(node);
 
-    // The inline SVG becomes an image of the same, sanitised document.
-    expect(html).toMatch(
-      /<div data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready"><img src="data:image\/svg\+xml;base64,[^"]+" alt="" width="40" height="20"\/><\/div>/,
+    expect(html).toContain('<div data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready"><svg');
+    expect(html).toContain(
+      'data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready" alt="diagram" src="data:image/svg+xml;base64,PHN2Zy8+"',
     );
-    expect(html).toMatch(
-      /<img src="data:image\/svg\+xml;base64,[^"]+" alt="diagram" width="40" height="20" data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready"\/>/,
-    );
-    for (const svg of decodedSvgImages(html)) expect(svg).toContain('>real</text>');
     expect(html).toContain('<div data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="error">boom</div>');
   });
 
@@ -207,10 +183,10 @@ describe('renderMdastToReactNode', () => {
   // browser regardless of what its decoded bytes contain; this test
   // proves the web-side conversion step doesn't accidentally undo that).
   it('a diagram <img> whose base64 payload embeds script/onerror/javascript: bytes never resurfaces them as executable markup after hast-util-raw/JSX', () => {
-    const maliciousSvgBytes = '<svg xmlns="http://www.w3.org/2000/svg"><text><script>alert(1)</script> onerror=alert(2) javascript:alert(3)</text></svg>';
+    const maliciousSvgBytes = '<svg><text><script>alert(1)</script> onerror=alert(2) javascript:alert(3)</text></svg>';
     const dataUrl = `data:image/svg+xml;base64,${Buffer.from(maliciousSvgBytes).toString('base64')}`;
     const diagramImgHtml = `<img class="diagram-embed fake-diagram-embed" alt="Diagram" src="${dataUrl}">`;
-    const mdast = { type: 'root', children: [{ type: 'html', value: diagramImgHtml }] };
+    const mdast = { type: 'root', children: [{ type: 'html', data: { g: 1 }, value: diagramImgHtml }] };
 
     const node = renderMdastToReactNode(mdast, { sectionWrap: false, components: {} });
     const html = renderToStaticMarkup(node);
@@ -240,7 +216,7 @@ describe('renderMdastToReactNode', () => {
     const maliciousSvgBytes = '<svg><text><script>alert(1)</script> onerror=alert(2) javascript:alert(3)</text></svg>';
     const dataUrl = `data:image/svg+xml;base64,${Buffer.from(maliciousSvgBytes).toString('base64')}`;
     const diagramImgHtml = `<img class="diagram-embed fake-diagram-embed" data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready" alt="Diagram" src="${dataUrl}">`;
-    const mdast = { type: 'root', children: [{ type: 'html', value: diagramImgHtml }] };
+    const mdast = { type: 'root', children: [{ type: 'html', data: { g: 1 }, value: diagramImgHtml }] };
 
     const node = renderMdastToReactNode(mdast, { sectionWrap: false, components: {} });
     const html = renderToStaticMarkup(node);
@@ -336,7 +312,7 @@ describe('link-card embed HTML survives the real render pipeline', () => {
     '<figure class="crowi-link-card crowi-link-card-error"><a class="crowi-link-card-link" href="https://example.test/unreachable" target="_blank" rel="noopener noreferrer"><div class="crowi-link-card-body"><div class="crowi-link-card-title">example.test</div><span class="crowi-link-card-error-label">Preview unavailable</span></div></a></figure>';
 
   function renderHtmlNode(html: string): string {
-    const mdast = { type: 'root', children: [{ type: 'html', value: html }] };
+    const mdast = { type: 'root', children: [{ type: 'html', data: { g: 1 }, value: html }] };
     const node = renderMdastToReactNode(mdast, { sectionWrap: false, components: {} });
     return renderToStaticMarkup(node);
   }
@@ -363,13 +339,11 @@ describe('link-card embed HTML survives the real render pipeline', () => {
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
   });
 
-  it('keeps a legacy error card readable with a working link, dropping its retired class', () => {
+  it('preserves the error-card structure — the link stays a working, clickable anchor', () => {
     const html = renderHtmlNode(ERROR_CARD_HTML);
     expect(html).toContain('href="https://example.test/unreachable"');
     expect(html).toContain('Preview unavailable');
-    // `crowi-link-card-error` is not in the closed class set (RFC-0026 §13 H-3).
-    expect(html).toContain('class="crowi-link-card"');
-    expect(html).not.toContain('crowi-link-card-error');
+    expect(html).toContain('class="crowi-link-card crowi-link-card-error"');
   });
 });
 
@@ -879,28 +853,24 @@ describe('crowiAlert rendering', () => {
 /**
  * The `aside` adapter is composed into the component map for every
  * render, so it also meets the `<aside>` elements authors write by hand
- * in raw HTML. Those must come out the way they always have; the one
- * exception — an author who copies the variant attribute — gets the
- * callout chrome and nothing more, since that chrome is chosen from a
- * closed map rather than taken from the element.
+ * in raw HTML. The sanitizer removes the variant attribute (and the
+ * class) from those, so the callout chrome is reachable only through a
+ * `crowiAlert` node the renderer pipeline produced.
  */
 describe('an author-written <aside>', () => {
-  it('passes a plain aside through as an aside, keeping its text but not its class or id', () => {
+  it('keeps a plain aside as an aside but drops its class (only the id survives)', () => {
     const html = render([{ type: 'html', value: '<aside class="sidebar" id="note-1">side note</aside>' }]);
-    expect(html).toContain('<aside');
     expect(html).toContain('side note');
     expect(html).not.toContain('class="sidebar"');
-    expect(html).not.toContain('id="note-1"');
+    expect(html).toContain('id="note-1"');
     expect(html).not.toContain('crowi-alert');
   });
 
-  it('gives an aside claiming a known variant the fixed callout chrome and drops everything else it carried', () => {
+  it('cannot claim the callout chrome by copying the variant attribute', () => {
     const html = render([{ type: 'html', value: '<aside data-crowi-alert-variant="note" id="x" title="t">claimed</aside>' }]);
-    expect(html).toContain('class="crowi-alert crowi-alert-note"');
-    expect(html).toContain('<span>Note</span>');
     expect(html).toContain('claimed');
-    expect(html).not.toContain('id="x"');
-    expect(html).not.toContain('title="t"');
+    expect(html).not.toContain('crowi-alert');
+    expect(html).not.toContain('data-crowi-alert-variant');
   });
 
   it('leaves an aside claiming an unknown variant alone', () => {
@@ -911,190 +881,388 @@ describe('an author-written <aside>', () => {
 });
 
 /**
- * RFC-0026 §13 — the body policy as seen through the real page pipeline
- * (`toHast` → `raw` → `sanitizePageHast` → JSX → static markup). The unit
- * suite (`sanitize-page-html.test.ts`) covers each rule; this suite proves
- * the rules hold for the markup React actually produces, for both raw HTML
- * and `hName` / `hProperties` / `hChildren` input, and that every producer
- * fixture keeps its meaning.
+ * Strict HTML boundary (feature-html-sanitizer-web): every case below goes
+ * through the real `toHast → sanitizer → toJsxRuntime` path and inspects the
+ * final markup, never only the sanitizer's return value.
  */
-describe('page body policy through the real pipeline (RFC-0026 §13)', () => {
-  const renderAst = (ast: unknown, sectionWrap = false) => renderToStaticMarkup(renderMdastToReactNode(ast, { sectionWrap, components: {} }));
+describe('strict HTML boundary', () => {
+  const authorHtml = (value: string) => ({ type: 'html', value });
+  const generatedHtml = (value: string) => ({ type: 'html', value, data: { g: 1 } });
+  const para = (...children: unknown[]) => ({ type: 'paragraph', children });
+  const txt = (value: string) => ({ type: 'text', value });
+  const heading = (depth: number, id: string, value: string) => ({ type: 'heading', depth, data: { hProperties: { id } }, children: [txt(value)] });
 
-  for (const fixture of hostilePageHtmlFixtures) {
-    it(`${fixture.id} ${fixture.label}: no live script, handler, form, focus steal or unsafe URL reaches the markup`, () => {
-      const html = renderAst(fixture.ast ?? { type: 'root', children: [{ type: 'html', value: fixture.html }] }, true);
-      // React's own `<link rel="preload" as="image">` hint for each image is not body markup.
-      expect(html.replace(/<link rel="preload" as="image"[^>]*>/g, '')).not.toMatch(
-        /<(script|style|iframe|object|embed|form|button|textarea|select|dialog|template|meta|base|link|label)\b/i,
+  describe('generated-preservation', () => {
+    const SHIKI =
+      '<pre class="shiki" style="--shiki-light:#24292e" tabindex="0"><code><span class="line"><span style="--shiki-light:#D73A49">const</span></span></code></pre>';
+    const KATEX =
+      '<span class="katex" style="font-size:1.2em"><span class="katex-mathml"><math><mi>x</mi></math></span><span class="katex-html" aria-hidden="true">x</span></span>';
+    const CARD =
+      '<figure class="crowi-link-card"><a class="crowi-link-card-link" href="https://example.test/p" target="_blank" rel="noopener noreferrer"><div class="crowi-link-card-title">T</div></a></figure>';
+
+    it('keeps class/style/tabindex on a marked fragment and strips the same markup written by an author', () => {
+      const marked = render([generatedHtml(SHIKI)]);
+      expect(marked).toContain('class="shiki"');
+      expect(marked).toContain('style="--shiki-light:#24292e"');
+      expect(marked).toContain('tabindex="0"');
+      expect(marked).toContain('--shiki-light:#D73A49');
+
+      const authored = render([authorHtml(SHIKI)]);
+      expect(authored).toContain('const');
+      expect(authored).not.toContain('class="shiki"');
+      expect(authored).not.toContain('style=');
+      expect(authored).not.toContain('tabindex');
+    });
+
+    it('keeps KaTeX (inline math included) and card structure from a marked fragment', () => {
+      const html = render([para(txt('see '), generatedHtml(KATEX), txt(' and')), generatedHtml(CARD)]);
+      expect(html).toContain('class="katex"');
+      expect(html).toContain('<math>');
+      expect(html).toContain('class="crowi-link-card"');
+      expect(html).toContain('target="_blank"');
+      expect(html.indexOf('see')).toBeLessThan(html.indexOf('katex'));
+      expect(html.indexOf('and')).toBeGreaterThan(html.indexOf('katex-html'));
+    });
+
+    it('keeps every internal reference of a marked PlantUML-style svg even when author ids collide', () => {
+      const svg =
+        '<svg><defs><marker id="arrowhead" markerWidth="2"><path d="M0 0"/></marker><linearGradient id="gradient"><stop offset="0"/></linearGradient><path id="shape" d="M1 1" name="shape-name"/></defs>' +
+        '<line marker-end="url(#arrowhead)" stroke="black"/><rect fill="url(#gradient)"/><use href="#shape"/></svg>';
+      const html = render([authorHtml('<span id="arrowhead">a</span><span id="shape">s</span>'), generatedHtml(svg)]);
+      expect(html).toContain('<span>a</span><span>s</span>');
+      expect(html).toContain('id="arrowhead"');
+      expect(html).toContain('id="gradient"');
+      expect(html).toContain('id="shape"');
+      expect(html).toContain('marker-end="url(#arrowhead)"');
+      expect(html).toContain('fill="url(#gradient)"');
+      expect(html).toContain('href="#shape"');
+      expect((html.match(/id="arrowhead"/g) ?? []).length).toBe(1);
+    });
+
+    it('renders a typed link-card preview node as fixed spans with the url and message as text', () => {
+      const html = render([{ type: 'crowiLinkCardPreview', url: 'https://example.test/<b>x</b>', message: '<i>pending</i>', sourceLine: 4 }]);
+      expect(html).toContain('class="crowi-link-card"');
+      expect(html).toContain('data-source-line="4"');
+      expect(html).toContain('class="crowi-link-card-title">https://example.test/&lt;b&gt;x&lt;/b&gt;</span>');
+      expect(html).toContain('class="crowi-link-card-preview-message">&lt;i&gt;pending&lt;/i&gt;</span>');
+      expect(html).not.toContain('<b>');
+    });
+  });
+
+  describe('unknown-placeholder-literal', () => {
+    it('keeps `ssh <user>@<host>` and `No <thing> yet` as literal text', () => {
+      const html = render([para(txt('ssh '), authorHtml('<user>'), txt('@'), authorHtml('<host>')), para(txt('No '), authorHtml('<thing>'), txt(' yet'))]);
+      expect(html).toContain('ssh &lt;user&gt;@&lt;host&gt;');
+      expect(html).toContain('No &lt;thing&gt; yet');
+    });
+
+    it.each(['math', 'applet', 'plaintext'])('shows a leading <%s> chunk as inert text, closed or not', (tag) => {
+      const closed = render([authorHtml(`<${tag}><b>x</b></${tag}>`)]);
+      expect(closed).toContain(`&lt;${tag}&gt;`);
+      expect(closed).not.toContain('<b>');
+      const open = render([authorHtml(`<${tag}>`), heading(2, 'after', 'After'), para(txt('tail'))]);
+      expect(open).toContain(`&lt;${tag}&gt;`);
+      expect(open).toContain('<h2 id="after">After</h2>');
+      expect(open).toContain('<p>tail</p>');
+    });
+
+    it('unwraps an unknown tag nested inside a known raw block', () => {
+      expect(render([authorHtml('<div><o:p>x</o:p></div>')])).toBe('<div>x</div>');
+    });
+  });
+
+  describe('author attributes and dangerous markup', () => {
+    it('removes event handlers, style, class, srcdoc and embedded content', () => {
+      const html = render([
+        authorHtml(
+          '<div class="a" style="position:fixed" onclick="x()" srcdoc="s" data-x="1">t</div><iframe src="//e/"></iframe><script>alert(1)</script><object data="x"><p>kept</p></object>',
+        ),
+      ]);
+      expect(html).toBe('<div>t</div><p>kept</p>');
+    });
+
+    it('does not let an author span or section claim owner-only structure', () => {
+      const html = render([
+        authorHtml(
+          '<span role="img" aria-label="x">e</span><section data-section-id="a"><h2 id="a">h</h2></section><ul class="contains-task-list"><li class="task-list-item">i</li></ul>',
+        ),
+      ]);
+      expect(html).toBe('<span>e</span><section><h2 id="a">h</h2></section><ul><li>i</li></ul>');
+    });
+
+    it('applies README-style align as an attribute, with no style', () => {
+      expect(render([authorHtml('<p align="center">x</p>')])).toBe('<p style="text-align:center">x</p>'.replace('style="text-align:center"', 'align="center"'));
+    });
+  });
+
+  describe('URL handling for Markdown and HTML alike', () => {
+    const link = (url: string) => para({ type: 'link', url, title: null, children: [txt('l')] });
+    it('keeps tel/file/slack hrefs and drops javascript/vbscript/data hrefs, in Markdown and HTML', () => {
+      for (const url of ['tel:+81312345678', 'file:///etc/hosts', 'slack://open']) {
+        expect(render([link(url)])).toContain(`href="${url}"`);
+        expect(render([authorHtml(`<a href="${url}">l</a>`)])).toContain(`href="${url}"`);
+      }
+      for (const url of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'vbscript:x', 'data:text/html,x']) {
+        expect(render([link(url)])).not.toContain('href=');
+        expect(render([authorHtml(`<a href="${url}">l</a>`)])).not.toContain('href=');
+      }
+      for (const encoded of ['&#106;avascript:alert(1)', ' java&#10;script:x', '&#x6A;AVASCRIPT:x', 'java&Tab;script:x']) {
+        expect(render([authorHtml(`<a href="${encoded}">l</a>`)])).not.toContain('href=');
+      }
+    });
+
+    it('keeps raw-space page and file paths (Markdown URLs arrive percent-encoded from toHast)', () => {
+      expect(render([authorHtml('<a href="/Team/My Page">l</a>')])).toContain('href="/Team/My Page"');
+      expect(render([authorHtml('<img src="/files/my shot.png" alt="a">')])).toContain('src="/files/my shot.png"');
+      expect(render([link('/Team/My Page')])).toContain('href="/Team/My%20Page"');
+      expect(render([para({ type: 'image', url: '/files/my shot.png', alt: 'a' })])).toContain('src="/files/my%20shot.png"');
+    });
+
+    it('shows alt text for an image whose src is not allowed, in Markdown and HTML', () => {
+      expect(render([para({ type: 'image', url: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', alt: 'svg alt' })])).toBe('<p>svg alt</p>');
+      expect(render([authorHtml('<img src="javascript:x" alt="js alt">')])).toBe('js alt');
+      expect(render([para({ type: 'image', url: 'data:image/png;base64,iVBORw0KGgo=', alt: 'png' })])).toContain('src="data:image/png;base64,iVBORw0KGgo="');
+    });
+  });
+
+  describe('image-structure', () => {
+    it('keeps a Markdown standalone figure and strips transport values from the DOM props sent to components', () => {
+      const html = render([
+        {
+          type: 'crowiFigure',
+          data: { hName: 'figure', hProperties: { className: 'crowi-figure', 'data-crowi-image-float': 'right' } },
+          children: [{ type: 'image', url: '/a.png', alt: 'a', data: { hProperties: { 'data-crowi-image-width': '40%' } } }],
+        },
+      ]);
+      expect(html).toContain('<figure class="crowi-figure" data-crowi-image-float="right">');
+      expect(html).toContain('data-crowi-image-width="40%"');
+    });
+
+    it('turns a raw standalone aligned image into a figure, keeps inline images inline, and drops invalid values', () => {
+      const standalone = render([authorHtml('<img src="/a.png" alt="a" data-crowi-image-align="center" data-crowi-image-width="50%">')]);
+      expect(standalone).toContain('<figure class="crowi-figure" data-crowi-image-align="center">');
+      const inline = render([para(txt('x '), authorHtml('<img src="/a.png" alt="a" data-crowi-image-align="center">'), txt(' y'))]);
+      expect(inline).not.toContain('figure');
+      expect(inline).not.toContain('data-crowi-image-align');
+      const invalid = render([authorHtml('<img src="/a.png" alt="a" data-crowi-image-width="9999px" data-crowi-image-align="middle">')]);
+      expect(invalid).not.toContain('data-crowi-image');
+    });
+  });
+
+  describe('source-line-owned', () => {
+    it('keeps data-source-line as the number or numeric string the pipeline gave, and drops an author one', () => {
+      const html = render([
+        {
+          type: 'crowiAlert',
+          variant: 'note',
+          data: { hProperties: { 'data-source-line': '5' } },
+          children: [para(txt('[!NOTE]'), { type: 'break' }, txt('body'))],
+        },
+        { type: 'paragraph', data: { hProperties: { 'data-source-line': 9 } }, children: [txt('p')] },
+        authorHtml('<p data-source-line="77">forged</p>'),
+      ]);
+      expect(html).toContain('data-source-line="5"');
+      expect(html).toContain('<p data-source-line="9">p</p>');
+      expect(html).not.toContain('77');
+      expect(html).toContain('<p>forged</p>');
+    });
+  });
+
+  describe('author-anchor-filter', () => {
+    it('keeps valid author ids and drops those that collide with headings, footnotes and each other', () => {
+      const html = render([
+        authorHtml('<span id="intro">author</span><span id="free">f</span><span id="free">dup</span><span id="location">l</span><a name="cookie">c</a>'),
+        heading(2, 'intro', 'Intro'),
+        { type: 'footnoteDefinition', identifier: '1', children: [para(txt('note'))] },
+        para({ type: 'footnoteReference', identifier: '1', label: '1' }),
+      ]);
+      expect(html).toContain('<span>author</span>');
+      expect(html).toContain('<span id="free">f</span><span>dup</span>');
+      expect(html).toContain('<span>l</span>');
+      expect(html).toContain('<a>c</a>');
+      expect(html).toContain('id="intro"');
+      expect(html).toContain('id="footnote-label"');
+      expect(html).toContain('id="user-content-fn-1"');
+    });
+
+    it('applies the 256-byte and emptiness bounds', () => {
+      const html = render([authorHtml(`<span id="${'a'.repeat(256)}">ok</span><span id="${'a'.repeat(257)}">long</span><span id="">e</span>`)]);
+      expect(html).toContain(`id="${'a'.repeat(256)}"`);
+      expect(html).toContain('<span>long</span><span>e</span>');
+    });
+
+    it('lets a footnote label heading coexist with the generated footnote section', () => {
+      const html = render([
+        heading(2, 'footnote-label', 'footnote label'),
+        para(txt('x'), { type: 'footnoteReference', identifier: '1', label: '1' }),
+        { type: 'footnoteDefinition', identifier: '1', children: [para(txt('n'))] },
+      ]);
+      expect(html).toContain('aria-describedby="footnote-label"');
+      expect(html).toContain('href="#user-content-fnref-1"');
+      expect(html.match(/id="footnote-label"/g)?.length).toBe(2);
+    });
+
+    it('does not turn an author heading into a section, and keeps sections for Markdown headings after an unclosed wrapper', () => {
+      const node = renderMdastToReactNode(
+        { type: 'root', children: [authorHtml('<h2 id="raw-h">raw</h2>'), authorHtml('<div>'), heading(2, 'md-h', 'md'), para(txt('after'))] },
+        { sectionWrap: true, components: {} },
       );
-      expect(html).not.toMatch(/<input(?![^>]*type="checkbox")/i);
-      expect(html).not.toMatch(/\son[a-z]+=/i);
-      expect(html).not.toMatch(/(href|src|action|formaction)="\s*(javascript|vbscript|data:text)/i);
-      expect(html).not.toMatch(/\s(autofocus|tabindex|contenteditable|accesskey|popover|popovertarget|commandfor|srcset|target="_(top|parent)")/i);
-      expect(html).not.toMatch(/position:\s*(fixed|absolute|sticky)|z-index|opacity|transform/i);
-      expect(html).not.toMatch(/\sid="(radix-)?_[rR]_/);
+      const html = renderToStaticMarkup(node);
+      expect(html).toContain('<h2 id="raw-h">raw</h2>');
+      expect(html).not.toContain('data-section-id="raw-h"');
+      expect(html).toContain('<section data-section-id="md-h"><h2 id="md-h">md</h2>');
     });
-  }
-
-  it('HTML5 repair runs before the policy: mis-nested markup ends up repaired and clean', () => {
-    const html = renderAst({ type: 'root', children: [{ type: 'html', value: '<p><b><i>x</b></i><table><tr><td>c<form><button>b' }] });
-    expect(html).toContain('<p><b><i>x</i></b></p>');
-    expect(html).toContain('<td>c</td>');
-    expect(html).not.toContain('<button');
   });
 
-  it('an escaped unknown tag stays as the literal text the author typed', () => {
-    const html = renderAst({ type: 'root', children: [{ type: 'paragraph', children: [{ type: 'html', value: '<thing onclick="x()">' }] }] });
-    expect(html).toContain('&lt;thing onclick=&quot;x()&quot;&gt;');
-  });
-
-  for (const name of ['P-2 mermaid', 'P-2 mermaid (no sidecar)'] as const) {
-    it(`${name}: the Mermaid image keeps its diagram metadata and its decoded SVG content`, () => {
-      const html = renderAst(producerHtmlFixtures[name].ast);
-      expect(html).toContain('class="diagram-embed mermaid-embed"');
-      expect(html).toContain('data-crowi-renderer-presentation="diagram"');
-      expect(html).toContain('alt="Mermaid diagram (flowchart)"');
-      const [svg] = decodedSvgImages(html);
-      for (const part of ['<style>', '>Start<', '>Yes<', '>End<', 'class="flowchart']) expect(svg).toContain(part);
+  describe('clobbering-stable-rerender', () => {
+    it('keeps a harmless author id whether or not an earlier render of it is still in the document', () => {
+      const ast = { type: 'root', children: [authorHtml('<span id="faq">answer</span>')] };
+      const first = document.createElement('div');
+      document.body.appendChild(first);
+      first.innerHTML = renderToStaticMarkup(renderMdastToReactNode(ast, { sectionWrap: false, components: {} }));
+      expect(document.getElementById('faq')).not.toBeNull();
+      const second = renderToStaticMarkup(renderMdastToReactNode({ ...ast }, { sectionWrap: false, components: {} }));
+      expect(second).toBe('<span id="faq">answer</span>');
+      first.remove();
+      // jsdom exposes named elements as window properties; the decision must not depend on it.
+      (window as unknown as Record<string, unknown>).someGlobal = 1;
+      expect(
+        renderToStaticMarkup(
+          renderMdastToReactNode({ type: 'root', children: [authorHtml('<span id="someGlobal">x</span>')] }, { sectionWrap: false, components: {} }),
+        ),
+      ).toBe('<span id="someGlobal">x</span>');
+      delete (window as unknown as Record<string, unknown>).someGlobal;
     });
-  }
-
-  it('P-2 / P-3: the stored sidecar does not change what the body shows', () => {
-    expect(renderAst(producerHtmlFixtures['P-2 mermaid'].ast)).toBe(renderAst(producerHtmlFixtures['P-2 mermaid (no sidecar)'].ast));
-    expect(renderAst(producerHtmlFixtures['P-3 plantuml svg'].ast)).toBe(renderAst(producerHtmlFixtures['P-3 plantuml svg (no sidecar)'].ast));
-    expect(renderAst(producerHtmlFixtures['P-3 plantuml png'].ast)).toBe(renderAst(producerHtmlFixtures['P-3 plantuml png (no sidecar)'].ast));
   });
 
-  it('P-3: inline PlantUML SVG becomes an image whose decoded document keeps filter, gradient and text', () => {
-    const html = renderAst(producerHtmlFixtures['P-3 plantuml svg'].ast);
-    expect(html).toMatch(/<div class="diagram-embed plantuml-embed" data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready"><img /);
-    expect(html).not.toContain('<svg');
-    const [svg] = decodedSvgImages(html);
-    for (const part of ['<filter', '<feGaussianBlur', '<feColorMatrix', '<linearGradient', 'filter="url(#', '>Alice<', '>Bob<', '>gradient<']) {
-      expect(svg).toContain(part);
-    }
-  });
-
-  it('P-3: the PNG fallback keeps its raster data and diagram metadata', () => {
-    const html = renderAst(producerHtmlFixtures['P-3 plantuml png'].ast);
-    expect(html).toMatch(/src="data:image\/png;base64,iVBORw0KGgo/);
-    expect(html).toContain('class="diagram-embed plantuml-embed"');
-  });
-
-  it('T-1 / T-6: rejected image sources lose their src; a deep data SVG fails only its own figure', () => {
-    const html = renderAst({
-      type: 'root',
-      children: [
-        { type: 'paragraph', children: [{ type: 'text', value: 'before' }] },
-        { type: 'html', value: '<img alt="a" src="javascript:alert(1)"><img alt="b" src="data:image/png;base64,PHN2Zy8+">' },
-        { type: 'html', value: deepDataSvgHtml() },
-        { type: 'html', value: REAL_SVG },
-        { type: 'paragraph', children: [{ type: 'text', value: 'after' }] },
-      ],
+  describe('stale-ast-strict', () => {
+    it('does not rescue an old unmarked Shiki block, while a current marked one keeps its colors with no sidecar', () => {
+      const old = '<pre class="shiki" style="--shiki-light:#fff"><code>old code</code></pre>';
+      expect(render([authorHtml(old)])).toBe('<pre><code>old code</code></pre>');
+      expect(render([{ type: 'html', value: old, data: { g: 1 } }])).toContain('style="--shiki-light:#fff"');
     });
-    expect(html).toContain('<img alt="a"/><img alt="b"/>');
-    expect(html).toContain('<span>図を表示できません。</span>');
-    expect(decodedSvgImages(html)).toHaveLength(1);
-    expect(html).toContain('before');
-    expect(html).toContain('after');
   });
 
-  it('P-4: link cards keep their structure in a table cell and inline, after HTML5 repair', () => {
-    const html = renderAst(producerHtmlFixtures['P-4 link card'].ast);
-    expect(html.match(/<figure class="crowi-link-card">/g)).toHaveLength(4);
-    expect(html).toContain(
-      '<td><figure class="crowi-link-card"><a target="_blank" rel="noopener noreferrer" href="https://example.com/article" class="crowi-link-card-link">',
+  describe('generated marks come only from html nodes', () => {
+    it('ignores a mark on a raw node smuggled through data.hChildren', () => {
+      const html = render([
+        { type: 'paragraph', data: { hChildren: [{ type: 'raw', value: '<pre style="x:y" onclick="a()">G</pre>', data: { g: 1 } }] }, children: [txt('t')] },
+      ]);
+      expect(html).toContain('<pre>G</pre>');
+      expect(html).not.toContain('style=');
+      expect(html).not.toContain('onclick');
+    });
+  });
+
+  describe('fail-closed-dom', () => {
+    it('returns a failed result (never the raw tree) for an invalid AST', () => {
+      const cyclic: { type: string; children: unknown[] } = { type: 'root', children: [] };
+      cyclic.children.push(cyclic);
+      expect(renderMdastToReactResult(cyclic, { sectionWrap: false, components: {} })).toEqual({ status: 'failed', reason: 'invalid-input' });
+      expect(renderMdastToReactNode(cyclic, { sectionWrap: false, components: {} })).toBeNull();
+    });
+
+    it('reports a missing AST as missing and an empty root as ok', () => {
+      expect(renderMdastToReactResult(null, { sectionWrap: false, components: {} })).toEqual({ status: 'missing' });
+      expect(renderMdastToReactResult({ type: 'root', children: [] }, { sectionWrap: false, components: {} }).status).toBe('ok');
+    });
+
+    it('fails with invalid-input when Web Crypto is unavailable', () => {
+      vi.stubGlobal('crypto', undefined);
+      expect(renderMdastToReactResult({ type: 'root', children: [para(txt('x'))] }, { sectionWrap: false, components: {} })).toEqual({
+        status: 'failed',
+        reason: 'invalid-input',
+      });
+    });
+
+    it('never puts carrier attributes, the nonce, or positions in the DOM, and uses a fresh nonce per call', () => {
+      const nonces: string[] = [];
+      const spy = vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(((array: Uint8Array) => {
+        array.fill(nonces.length + 1);
+        nonces.push(Array.from(array, (b) => b.toString(16).padStart(2, '0')).join(''));
+        return array;
+      }) as never);
+      const ast = { type: 'root', children: [generatedHtml('<pre>CODE</pre>'), authorHtml('<p>after</p>')] };
+      const a = render(ast.children);
+      const b = render(ast.children);
+      expect(a).toBe(b);
+      expect(nonces).toHaveLength(2);
+      expect(nonces[0]).not.toBe(nonces[1]);
+      for (const needle of [nonces[0] as string, 'crowi-generated-slot', 'data-g', 'position']) expect(a).not.toContain(needle);
+      spy.mockRestore();
+    });
+
+    it('renders a heavy but legitimate Shiki-sized fragment and deep legacy inline nesting', () => {
+      const lines = Array.from({ length: 4000 }, (_, i) => `<span class="line"><span style="--shiki-light:#24292e">line ${i}</span></span>`).join('\n');
+      const html = render([generatedHtml(`<pre class="shiki"><code>${lines}</code></pre>`)]);
+      expect(html).toContain('line 3999');
+      const nested = '<em>'.repeat(300) + 'deep' + '</em>'.repeat(300);
+      expect(render([authorHtml(nested)])).toContain('deep');
+    });
+  });
+
+  describe('realistic pipeline output', () => {
+    it('renders headings, tasks, footnotes, mentions, emoji, figures and raw HTML from a real stored AST shape', () => {
+      const ast = {
+        type: 'root',
+        children: [
+          { type: 'crowiFrontmatter', entries: [{ key: 'id', value: 'foo' }] },
+          { type: 'heading', depth: 1, children: [txt('Title')], data: { hProperties: { id: 'title' } } },
+          para(
+            txt('Para'),
+            { type: 'footnoteReference', identifier: '1', label: '1' },
+            { type: 'link', url: '/user/sotarok', title: null, children: [txt('@sotarok')], data: { hProperties: { className: 'mention' } } },
+            { type: 'link', url: '#', title: null, children: [txt('wiki')], data: { hProperties: { className: 'wikilink-broken' } } },
+            { type: 'text', value: '😄', data: { hName: 'span', hProperties: { role: 'img', ariaLabel: 'smile emoji' }, hChildren: [txt('😄')] } },
+          ),
+          { type: 'list', ordered: false, spread: false, children: [{ type: 'listItem', spread: false, checked: true, children: [para(txt('done'))] }] },
+          { type: 'footnoteDefinition', identifier: '1', children: [para(txt('The note.'))] },
+          authorHtml('<div class="x" onclick="a()">raw <b>bold</b></div>'),
+        ],
+      };
+      const html = renderToStaticMarkup(renderMdastToReactNode(ast, { sectionWrap: true, components: {} })).replace(/>\s+</g, '><');
+      expect(html).toContain('<dl class="crowi-frontmatter">');
+      expect(html).toContain('<section data-section-id="title"><h1 id="title">Title</h1>');
+      expect(html).toContain('class="mention"');
+      expect(html).toContain('class="wikilink-broken"');
+      expect(html).toContain('<span role="img" aria-label="smile emoji">');
+      expect(html).toContain('<ul class="contains-task-list"><li class="task-list-item"><input type="checkbox" disabled="" checked=""/>');
+      expect(html).toContain('data-footnote-ref=""');
+      expect(html).toContain('class="data-footnote-backref"');
+      expect(html).toContain('<div>raw <b>bold</b></div>');
+      expect(html).not.toContain('onclick');
+    });
+  });
+});
+
+describe('relaxed HTML policy wiring', () => {
+  const origins = { webOrigin: 'https://wiki.example', apiOrigin: 'https://api.example', artifactOrigin: null };
+  const authorHtml = (value: string) => ({ type: 'html', value });
+  const renderWith = (options: { policy?: 'strict' | 'relaxed'; iframeOrigins?: typeof origins }, value: string): string =>
+    renderToStaticMarkup(renderMdastToReactNode({ type: 'root', children: [authorHtml(value)] }, { sectionWrap: false, components: {}, ...options }));
+
+  it('strict (the default) drops style/class and any iframe', () => {
+    const html = renderWith({}, '<div style="color:red" class="a">x</div><iframe src="https://www.youtube.com/embed/a"></iframe>');
+    expect(html).toContain('<div>x</div>');
+    expect(html).not.toContain('iframe');
+  });
+
+  it('relaxed keeps sanitized style/class and an allowed iframe when origins are passed', () => {
+    const html = renderWith(
+      { policy: 'relaxed', iframeOrigins: origins },
+      '<div style="color:red;background:url(https://e/x)" class="a crowi-x">x</div><iframe src="https://www.youtube.com/embed/a" srcdoc="s"></iframe>',
     );
-    expect(html).toContain('Example &lt;Title&gt;');
-    expect(html).toContain('<img src="https://example.com/og.png" alt="" loading="lazy" class="crowi-link-card-image"/>');
+    expect(html).toContain('<div style="color:red" class="a">x</div>');
+    expect(html).toContain('src="https://www.youtube.com/embed/a"');
+    expect(html).toContain('allow-scripts allow-same-origin');
+    expect(html).not.toContain('srcdoc');
   });
 
-  it('P-7 / H-5: heading ids equal the stored TOC anchors and their section ids', () => {
-    const fixture = producerHtmlFixtures['P-7 headings'];
-    const html = renderAst(fixture.ast, true);
-    for (const entry of fixture.toc ?? []) {
-      expect(html).toContain(`id="${entry.anchorId}"`);
-      expect(html).toContain(`data-section-id="${entry.anchorId}"`);
-    }
+  it('relaxed without origin information renders no iframe', () => {
+    expect(renderWith({ policy: 'relaxed' }, '<iframe src="https://www.youtube.com/embed/a"></iframe>')).not.toContain('iframe');
   });
 
-  it('P-7: frontmatter, alert, task list, emoji, figures and placeholders keep their markers', () => {
-    const html = renderAst(producerHtmlFixtures['P-7 core'].ast);
-    for (const part of [
-      '<dl class="crowi-frontmatter">',
-      'class="crowi-alert crowi-alert-note"',
-      '<ul class="contains-task-list">',
-      '<input type="checkbox" disabled=""/>',
-      '<span role="img" aria-label="smile emoji">😄</span>',
-      '<figure class="crowi-figure" data-crowi-image-align="left">',
-      'data-crowi-image-float="right"',
-      'data-crowi-image-width="40%"',
-      'class="crowi-embed-placeholder crowi-embed-placeholder-aspect" style="aspect-ratio:1.7778" aria-hidden="true"',
-      'crowi-embed-placeholder-error-not_found" role="status"',
-      'data-crowi-renderer-state="error" role="status"',
-    ]) {
-      expect(html).toContain(part);
-    }
-  });
-
-  it('P-8 / F-1: the golden-corpus footnote keeps its reference, label, definition and back reference', () => {
-    const html = renderAst(producerHtmlFixtures['P-8 footnotes (golden corpus)'].ast);
-    expect(html).toContain(
-      '<sup><a href="#user-content-fn-1" id="user-content-fnref-1" data-footnote-ref="true" aria-describedby="footnote-label">1</a></sup>',
-    );
-    expect(html).toContain('<section data-footnotes="true" class="footnotes"><h2 id="footnote-label" class="sr-only">Footnotes</h2>');
-    expect(html).toContain('<li id="user-content-fn-1">');
-    expect(html).toContain('<a href="#user-content-fnref-1" data-footnote-backref="true" aria-label="Back to reference 1" class="data-footnote-backref">↩</a>');
-  });
-
-  it('L-1: a 12,000-line highlighted code block keeps every line through to its last one', () => {
-    const html = renderAst(largePageHtmlFixtures.code12k());
-    expect(html.match(/<span class="line">/g)).toHaveLength(12_001);
-    expect(html).toContain('// last line 12000');
-  }, 60_000);
-
-  it('L-1: a 5,000-row table keeps every row through to the last cell', () => {
-    const html = renderAst(largePageHtmlFixtures.table5k());
-    expect(html.match(/<tr>/g)).toHaveLength(5_002);
-    expect(html).toContain('last-9');
-  }, 60_000);
-
-  it('L-1: a sidecar-less 36,000-line block over 8 MiB of AST is shown in full, with no size cut', () => {
-    const ast = largePageHtmlFixtures.code36k();
-    expect(JSON.stringify(ast).length).toBeGreaterThan(8 * 1024 * 1024);
-    const html = renderAst(ast);
-    expect(html.match(/<span class="line">/g)).toHaveLength(36_001);
-    expect(html).toContain('// last line 36000');
-  }, 120_000);
-
-  it('L-1: a subtree past the depth limit is replaced in place; siblings and footnotes stay', () => {
-    const html = renderAst(deepBlockquoteAst(MAX_RENDER_DEPTH + 3));
-    expect(html).toContain(PAGE_HTML_TOO_DEEP_TEXT);
-    expect(html).not.toContain('deepest');
-    for (const part of ['before', 'after', 'footnote body', 'id="user-content-fn-n"']) expect(html).toContain(part);
-    const shallow = renderAst(deepBlockquoteAst(50));
-    expect(shallow).toContain('deepest');
-    expect(shallow).not.toContain(PAGE_HTML_TOO_DEEP_TEXT);
-  });
-
-  it('L-1: raw HTML too deep for the parser is localised to its own block', () => {
-    const html = renderAst({
-      type: 'root',
-      children: [
-        { type: 'paragraph', children: [{ type: 'text', value: 'before' }] },
-        { type: 'html', value: deepRawHtml(20_000) },
-        { type: 'paragraph', children: [{ type: 'text', value: 'after' }] },
-      ],
-    });
-    expect(html).toContain('before');
-    expect(html).toContain('after');
-    expect(html).toContain(PAGE_HTML_TOO_DEEP_TEXT);
-    expect(html).not.toContain('deep raw');
-  }, 60_000);
-
-  it('a root that is not a tree shows the fixed message instead of the body', () => {
-    const html = renderAst({ type: 'paragraph', children: [] });
-    expect(html).toBe(`<p class="text-muted-foreground">${PAGE_HTML_FAILURE_TEXT}</p>`);
+  it('relaxed rejects an iframe on the Web origin', () => {
+    expect(renderWith({ policy: 'relaxed', iframeOrigins: origins }, '<iframe src="https://wiki.example/admin/security"></iframe>')).not.toContain('iframe');
   });
 });
