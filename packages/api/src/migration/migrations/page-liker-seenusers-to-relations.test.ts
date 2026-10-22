@@ -4,7 +4,7 @@ import type { MigrationApplicationModel } from 'src/models/migration-application
 
 import { MigrationCliApi } from '../cli-api';
 import { allMigrations } from '../migrations';
-import { revisionPageRefBackfill } from './revision-page-ref-backfill';
+import { oauthTokenFamilyId } from './oauth-token-family-id';
 import { createRegistry, MigrationRegistry } from '../registry';
 import { PreflightBlockedError, runBootMigrations } from '../run-boot-migrations';
 import { MigrationRunner, noopProgress } from '../runner';
@@ -184,7 +184,7 @@ describe('AC-1: migration identity, barrel order, data-derived primary pending',
   });
 
   it('is registered in the migrations barrel, after the last migration that preceded it', () => {
-    expect(allMigrations.indexOf(pageLikerSeenUsersToRelations)).toBe(allMigrations.indexOf(revisionPageRefBackfill) + 1);
+    expect(allMigrations.indexOf(pageLikerSeenUsersToRelations)).toBe(allMigrations.indexOf(oauthTokenFamilyId) + 1);
     expect(createRegistry().get('page-liker-seenusers-to-relations')).toBe(pageLikerSeenUsersToRelations);
   });
 

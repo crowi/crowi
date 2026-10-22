@@ -1,4 +1,4 @@
-import { type ListPagesResponse, PageStatusEnum } from '@crowi/api-contract';
+import { type ListPagesResponse, type PageListRow, PageStatusEnum } from '@crowi/api-contract';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -302,6 +302,29 @@ describe('PageList of a path where a Page stands that the caller may not read', 
 
     expect(usePage.mock.calls.every(([params]) => (params as { path?: string }).path === undefined)).toBe(true);
     expect(screen.queryByText(m['page.read_forbidden_title']())).toBeNull();
+  });
+});
+
+describe('PageList — body-less rows beside full portal / content pages', () => {
+  const leanRow = (path: string): PageListRow => ({
+    ...makePage({ _id: `id:${path}`, path }),
+    revision: { _id: `rev:${path}`, path, format: 'markdown', createdAt: '2026-05-01T00:00:00.000Z', contentType: 'markdown' },
+  });
+
+  it('lists body-less rows together with a full contentPage', () => {
+    serve({ pages: [leanRow('/foo/bar')], contentPage: pageAt('/foo'), total: 1 });
+    render(<PageList initialParams={{ path: '/foo/' }} />);
+
+    expect(row('/foo/bar')?.closest('a')?.getAttribute('href')).toBe('/foo/bar');
+    expect(row('/foo')).not.toBeNull();
+  });
+
+  it('lists body-less rows below a full portalPage and renders the portal header', () => {
+    serve({ pages: [leanRow('/foo/bar')], portalPage: makePage({ _id: 'portal-1', path: '/foo/' }) as never, total: 1 });
+    render(<PageList initialParams={{ path: '/foo/' }} />);
+
+    expect(row('/foo/bar')?.closest('a')?.getAttribute('href')).toBe('/foo/bar');
+    expect(portalHeaderProps.length).toBeGreaterThan(0);
   });
 });
 

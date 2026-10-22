@@ -3,6 +3,7 @@ import { enableModelAuthority, enablePageMarkerProducers, enableRevisionStaging 
 import { authorizationBackfill, authorizationCompare, authorizationCutover, authorizationFreeze, authorizationPrepareCutover } from './authorization-cutover';
 import { collabLifecycleVersion } from './collab-lifecycle-version';
 import { filesUrlToAttachments } from './files-url-to-attachments';
+import { oauthTokenFamilyId } from './oauth-token-family-id';
 import { pageLikerSeenUsersToRelations } from './page-liker-seenusers-to-relations';
 import { pageStatusDefault } from './page-status-default';
 import { relocateReservedApiPaths } from './relocate-reserved-api-paths';
@@ -32,6 +33,7 @@ export const allMigrations: MigrationDefinition[] = [
   wikilinkHtmlRecover, // migration-html-tag-fixes (preflight) — recover </font> etc. corrupted by wikilink-format
   collabLifecycleVersion, // feature-collab-invalidate-on-rename-delete (boot) — RFC-0017 Phase 1 backfill
   revisionPageRefBackfill, // feature-revision-page-ref (boot — see migration JSDoc for the layer-deviation rationale) — DC-5 Revision.page backfill
+  oauthTokenFamilyId, // feature-oauth-token-family-id (boot) — revoke family-less refresh tokens
   pageLikerSeenUsersToRelations, // feature-page-relations-cutover (preflight, blocking) — pages.liker/seenUsers -> likes/seens
   enableRevisionStaging, // feature-rbac activation gate (preflight, explicit --id only)
   enablePageMarkerProducers, // feature-rbac activation gate (preflight, explicit --id only)

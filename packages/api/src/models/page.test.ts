@@ -29,6 +29,7 @@ import { binding, captureNativeCalls, failNativeCalls, makeUser, newDriverFailur
 import { creationFor, enableArmsForTest, pushRevisionForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { crowi, Fixture } from 'src/test/setup';
+import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
 
 /** The read viewer a reading surface would resolve for `user`. */
 const viewerOf = (user: { _id: Types.ObjectId }, lifecycle: 'live' | 'any' = 'live') => readViewer(crowi, user._id, 'read', { lifecycle });
@@ -1263,6 +1264,85 @@ describe('Page', () => {
         expect(paths).toContain('/by/published');
         expect(paths).not.toContain('/by/draft');
       });
+    });
+  });
+
+  describe('list-row revision projection', () => {
+    let author;
+    let revisionId;
+    const PATH = '/lean-model/a';
+
+    beforeAll(async () => {
+      author = createdUsers[0];
+    });
+
+    beforeEach(async () => {
+      await Page.deleteMany({});
+      const Revision = crowi.model('Revision');
+      const revision = await Revision.create({
+        path: PATH,
+        body: 'full body text',
+        author: author._id,
+        format: 'markdown',
+        meta: { toc: [{ level: 1, text: 'x', anchorId: 'x' }], wikiLinks: [], mentions: [], codeBlockLanguages: [] },
+        renderedAst: { type: 'root', children: [] },
+      });
+      revisionId = revision._id;
+      await Fixture.generate('Page', [{ path: PATH, grant: Page.GRANT_PUBLIC, creator: author, status: 'published', revision: revisionId }]);
+      await Page.updateOne({ path: PATH }, { $set: { yjsState: Buffer.from('lean-yjs') } });
+    });
+
+    afterEach(async () => {
+      await Page.deleteMany({});
+      await crowi.model('Revision').deleteMany({ path: PATH });
+    });
+
+    const expectLean = (page) => {
+      const revision = page.revision.toObject();
+      expect(String(revision._id)).toBe(String(revisionId));
+      expect(revision.path).toBe(PATH);
+      expect(String(revision.author._id)).toBe(String(author._id));
+      expect(revision.body).toBeUndefined();
+      expect(revision.meta).toBeUndefined();
+      expect(revision.renderedAst).toBeUndefined();
+    };
+
+    test('findListByCreator / findListByStartWith / findListByPageIds / findPagesByIds fetch the revision without body, meta and AST', async () => {
+      const [byCreator] = await Page.findListByCreator(author, {}, await viewerOf(author));
+      const [byStart] = await Page.findListByStartWith('/lean-model/', await viewerOf(author), {});
+      const [byIds] = await Page.findListByPageIds([byCreator._id], {});
+      const [byIdList] = await Page.findPagesByIds([byCreator._id]);
+      for (const page of [byCreator, byStart, byIds, byIdList]) expectLean(page);
+    });
+
+    test('the list finders skip yjsState when the list projection is passed', async () => {
+      const option = { select: PAGE_LIST_PAGE_SELECT };
+      const [byCreator] = await Page.findListByCreator(author, option, await viewerOf(author));
+      const [byStart] = await Page.findListByStartWith('/lean-model/', await viewerOf(author), option);
+      const [byIds] = await Page.findListByPageIds([byCreator._id], option);
+      const [byIdList] = await Page.findPagesByIds([byCreator._id], option);
+      for (const page of [byCreator, byStart, byIds, byIdList]) {
+        expect(page.isSelected('yjsState')).toBe(false);
+        expect(page.toObject()).not.toHaveProperty('yjsState');
+        expectLean(page);
+      }
+    });
+
+    test('the shared finders keep yjsState when no projection is passed', async () => {
+      const [byStart] = await Page.findListByStartWith('/lean-model/', author, { limit: 0 });
+      const [child] = await Page.findChildrenByPath('/lean-model', await viewerOf(author), {});
+      const [byIds] = await Page.findListByPageIds([byStart._id], { limit: 100 });
+      for (const page of [byStart, child, byIds]) {
+        expect(page.isSelected('yjsState')).toBe(true);
+        expect(page.yjsState.toString()).toBe('lean-yjs');
+      }
+    });
+
+    test('populatePageData keeps the full revision for single-page reads', async () => {
+      const [page] = await Page.findListByCreator(author, {}, await viewerOf(author));
+      const full = await Page.findPageById(page._id);
+      const populated = await Page.populatePageData(full, null);
+      expect(populated.revision.body).toBe('full body text');
     });
   });
 

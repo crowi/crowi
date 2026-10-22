@@ -17,6 +17,7 @@ import { allocateContentSequence } from 'src/service/page-history/content-sequen
 import { deletePageWithMode, PageCleanupIncompleteError, type PageDeletionInput } from 'src/service/page-history/deletion';
 import { assertOutboxAllowsContentSave, isWellFormedPendingEntry, PageHistoryOutboxMalformedError } from 'src/service/page-history/pending-entry-shape';
 import { escapeRegExp } from 'src/util/regex';
+import { PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
 import { type PopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
 import { type CreationReceipt, creationReceiptSchema, nullOrValue, type PageAccessTransition, pageAccessTransitionSchema } from './access-components';
 import { AuthorizationModelOperationalError, ensureCollectionAndIndexes, guarded } from './authorization-model-support';
@@ -332,7 +333,7 @@ export type CreateDraftPageResult =
    */
   | { kind: 'not-published'; pageId: Types.ObjectId; reason: 'pending' | 'scope-changed' | 'path-conflict' | 'cancelled'; code: string };
 
-type StartWithListSort = { sort?: string; desc?: number; offset?: number; limit?: number };
+type StartWithListSort = { sort?: string; desc?: number; offset?: number; limit?: number; select?: string };
 /** Options of a reading path listing; which statuses it lists is the viewer's lifecycle. */
 export type ReadStartWithListOption = StartWithListSort & { excludeIds?: Types.ObjectId[] };
 /** Options of a path-moving command's member enumeration. */
@@ -392,7 +393,7 @@ export interface PageModel extends Model<PageDocument> {
   isNonExistentUserPage(path: string): Promise<boolean>;
   isNonExistentUserTrashPage(path: string): Promise<boolean>;
   findListByPageIds(ids, options, viewer?: PageViewer): any;
-  findPagesByIds(ids): any;
+  findPagesByIds(ids, options?: { select?: string }): any;
   findListByCreator(user, option, viewer: PageViewer): any;
   getStreamOfFindAll(options?): any;
   /** A reading surface passes the viewer it resolved; a path-moving command's member enumeration passes the user. */
@@ -1506,15 +1507,17 @@ export default (crowi: Crowi) => {
     }
 
     // R-C: each Page's revision comes from its own canonical pointer, populated only when reachable for it.
-    return Page.find(query)
+    const finder = Page.find(query);
+    if (options.select) finder.select(options.select);
+    return finder
       .skip(offset)
       .limit(limit)
       .populate([{ path: 'creator', model: 'User' }])
       .exec()
-      .then((pages) => populateCanonicalRevisions(crowi, pages, { author: true }));
+      .then((pages) => populateCanonicalRevisions(crowi, pages, { author: true, select: PAGE_LIST_REVISION_SELECT }));
   };
 
-  pageSchema.statics.findPagesByIds = function (ids) {
+  pageSchema.statics.findPagesByIds = function (ids, options: { select?: string } = {}) {
     const query: any = {
       _id: { $in: ids },
       redirectTo: null,
@@ -1522,10 +1525,12 @@ export default (crowi: Crowi) => {
       status: { $nin: PAGE_TRANSITIONAL_STATUSES },
     };
 
-    return Page.find(query)
+    const finder = Page.find(query);
+    if (options.select) finder.select(options.select);
+    return finder
       .populate([{ path: 'creator', model: 'User' }])
       .exec()
-      .then((pages) => populateCanonicalRevisions(crowi, pages, { author: true }));
+      .then((pages) => populateCanonicalRevisions(crowi, pages, { author: true, select: PAGE_LIST_REVISION_SELECT }));
   };
 
   pageSchema.statics.findListByCreator = function (user, option, viewer: PageViewer) {
@@ -1533,12 +1538,14 @@ export default (crowi: Crowi) => {
     const offset = option.offset || 0;
     const conditions = creatorPageListMatch(user._id, viewer);
 
-    return Page.find(conditions)
+    const finder = Page.find(conditions);
+    if (option.select) finder.select(option.select);
+    return finder
       .sort({ createdAt: -1 })
       .skip(offset)
       .limit(limit)
       .exec()
-      .then((pages) => populateCanonicalRevisions(crowi, pages, { author: true }));
+      .then((pages) => populateCanonicalRevisions(crowi, pages, { author: true, select: PAGE_LIST_REVISION_SELECT }));
   };
 
   /**
@@ -1615,12 +1622,14 @@ export default (crowi: Crowi) => {
         : startWithPageListMatch(path, viewerOrUser._id, { includeDeletedPage: (option as StartWithListOption).includeDeletedPage || false, excludeIds });
     debug('findListByStartWith query:', JSON.stringify({ path, opt }));
 
-    return Page.find(query)
+    const finder = Page.find(query);
+    if (option.select) finder.select(option.select);
+    return finder
       .sort(sortOpt)
       .skip(opt.offset)
       .limit(opt.limit)
       .exec()
-      .then((results) => populateCanonicalRevisions(crowi, results, { author: true }))
+      .then((results) => populateCanonicalRevisions(crowi, results, { author: true, select: PAGE_LIST_REVISION_SELECT }))
       .then((results) => {
         debug('findListByStartWith results count:', results.length);
         return results;

@@ -131,7 +131,15 @@ import {
   resolvePageHistoryOperation,
 } from 'src/service/page-history/operation';
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
-import { computeRevisionRenderArtifactsAsync, type EnrichedPage, isPopulatedRevision, pageToResponse, populatePageRelationData } from 'src/util/page-response';
+import { PAGE_LIST_PAGE_SELECT, PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
+import {
+  computeRevisionRenderArtifactsAsync,
+  type EnrichedPage,
+  isPopulatedRevision,
+  pageToListRowResponse,
+  pageToResponse,
+  populatePageRelationData,
+} from 'src/util/page-response';
 import { indexPageInSearchById } from 'src/util/page-search-index';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
@@ -815,7 +823,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             // parallel (no id-exclusion dependency in this branch).
             const creatorMatch = creatorPageListMatch(targetUser._id, listViewer);
             const [rawPages, creatorTotal] = await Promise.all([
-              Page.findListByCreator(targetUser, { limit, offset }, listViewer),
+              Page.findListByCreator(targetUser, { limit, offset, select: PAGE_LIST_PAGE_SELECT }, listViewer),
               Page.countDocuments(creatorMatch),
             ]);
             pages = (await Page.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
@@ -862,7 +870,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             // the creator branch above sharing `creatorPageListMatch`.
             const excludedIds = [portalPage?._id, contentPage?._id].filter((id): id is Types.ObjectId => id != null);
             const [rawPages, pathTotal] = await Promise.all([
-              Page.findListByStartWith(path, listViewer, { limit, offset, sort, desc: sortDir, excludeIds: excludedIds }),
+              Page.findListByStartWith(path, listViewer, { limit, offset, sort, desc: sortDir, excludeIds: excludedIds, select: PAGE_LIST_PAGE_SELECT }),
               Page.countDocuments(readStartWithPageListMatch(path, listViewer, { excludeIds: excludedIds })),
             ]);
             pages = (await Page.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
@@ -895,13 +903,14 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             const [rawPages, rootTotal] = await Promise.all([
               // R-C: each row's revision is its own canonical pointer, attached only when reachable for it.
               Page.find(conditions)
+                .select(PAGE_LIST_PAGE_SELECT)
                 .sort({ [sort]: sortDir })
                 .skip(offset)
                 .limit(limit)
                 .populate('creator')
                 .populate('lastUpdateUser')
                 .exec()
-                .then((found) => populateCanonicalRevisions(crowi, found, { author: true })),
+                .then((found) => populateCanonicalRevisions(crowi, found, { author: true, select: PAGE_LIST_REVISION_SELECT })),
               Page.countDocuments(conditions),
             ]);
             pages = rawPages;
@@ -940,7 +949,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           const enrichedPortalPage = portalIndex >= 0 ? enrichedTargets[portalIndex] : null;
           const enrichedContentPage = contentIndex >= 0 ? enrichedTargets[contentIndex] : null;
 
-          const pageResponses = enrichedPages.map((page) => pageToResponse(page));
+          const pageResponses = enrichedPages.map((page) => pageToListRowResponse(page));
           // The portal document is rendered as a full page (PageContent)
           // by the web client, so — unlike the list rows — it needs
           // `renderedAst`. Mirror the getPage detail path: emit meta +

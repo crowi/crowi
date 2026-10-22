@@ -204,12 +204,13 @@ type PointerBearingPage = { _id: Types.ObjectId; revision?: unknown };
  * Populate `revision` on a list of Pages from each Page's own canonical pointer. One query reads the pointed-to
  * Revisions from the primary; a row is attached only when it is acceptable as that Page's pointer — it names no
  * other Page, and a staged one's stage names that Page. Anything else leaves the Page with the bare pointer id. `author` populates the attached rows'
- * authors; `lean` attaches plain objects (for a lean stream) instead of documents.
+ * authors; `lean` attaches plain objects (for a lean stream) instead of documents; `select` projects the attached rows (a list row passes
+ * `PAGE_LIST_REVISION_SELECT`, which keeps the fields the pointer check reads).
  */
 export async function populateCanonicalRevisions<T extends PointerBearingPage>(
   crowi: Crowi,
   pages: readonly T[],
-  opts: { author?: boolean; lean?: boolean } = {},
+  opts: { author?: boolean; lean?: boolean; select?: string } = {},
 ): Promise<T[]> {
   requireRevisionReaderSnapshot(crowi);
   const pointerOf = (page: PointerBearingPage): Types.ObjectId | null => {
@@ -223,6 +224,7 @@ export async function populateCanonicalRevisions<T extends PointerBearingPage>(
   const Revision = crowi.model('Revision');
   const rows = await guarded('revision', () => {
     const query = Revision.find({ _id: { $in: ids } }).read('primary');
+    if (opts.select) query.select(opts.select);
     return (opts.author ? query.populate({ path: 'author', model: 'User' }) : query).exec();
   });
   const byId = new Map(rows.map((row) => [row._id.toHexString(), row]));

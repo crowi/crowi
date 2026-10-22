@@ -60,7 +60,8 @@ import FileUploader from 'src/util/file-uploader';
 import { createJwtUtil } from 'src/util/jwt';
 import { mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import { createMailTokenUtil } from 'src/util/mail-token';
-import { pageToResponse, populatePageRelationData } from 'src/util/page-response';
+import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
+import { pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
@@ -572,7 +573,7 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
 
         // Only Pages the caller may still read: the list remembers every Page once viewed, including ones whose
         // access has since been lost.
-        const found = (await Page.findPagesByIds(ids)) as PageDocument[];
+        const found = (await Page.findPagesByIds(ids, { select: PAGE_LIST_PAGE_SELECT })) as PageDocument[];
         const decisions = found.length > 0 ? await authorizePagesRead(crowi, found, user._id, 'read', { lifecycle: 'any' }) : new Map();
         const byId = new Map<string, PageDocument>();
         for (const p of found) if (decisions.get(p._id.toString()) === 'allow') byId.set(p._id.toString(), p);
@@ -588,7 +589,7 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
         // D-2 — one batched enrichment call for the final (already
         // ordered / capped at 5) set, not one call per LRU id.
         const enrichedPages = await populatePageRelationData(crowi, ordered, user);
-        return c.json({ pages: enrichedPages.map((p) => pageToResponse(p)) }, 200);
+        return c.json({ pages: enrichedPages.map((p) => pageToListRowResponse(p)) }, 200);
       } catch (err) {
         debug('recentlyViewedPages: lru / populate failed: %s', (err as Error).message);
         // Legacy parity: surface lru/populate errors as an empty list

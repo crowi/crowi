@@ -64,7 +64,8 @@ import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
 import { compareSearchAuthorization } from 'src/service/page-access/cutover-compare';
 import { readSearchViewer, readViewer } from 'src/service/page-authorization-read';
-import { pageToResponse, populatePageRelationData } from 'src/util/page-response';
+import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
+import { pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
 import { isDraftHiddenFrom } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
@@ -196,7 +197,7 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
       // The re-check runs under the authority the driver filtered with; a process authority never moves mid-request.
       if (viewer.authority !== authority) return c.json(INTERNAL_ERROR_BODY, 500);
       const [pages, bookmarkCounts] = await Promise.all([
-        Page.findListByPageIds(objectIds, { limit: hits.length }, viewer) as Promise<PageDocument[]>,
+        Page.findListByPageIds(objectIds, { limit: hits.length, select: PAGE_LIST_PAGE_SELECT }, viewer) as Promise<PageDocument[]>,
         Bookmark.getCountsByPageIds(objectIds),
       ]);
 
@@ -245,7 +246,7 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
         score: hit.score,
         snippet: hit.snippet,
         bookmarkCount: bookmarkCounts.get(hit.id) ?? 0,
-        page: pageToResponse(enrichedPages[i]),
+        page: pageToListRowResponse(enrichedPages[i]),
       }));
 
       // `total` is the driver's count under the authorization filter. The
