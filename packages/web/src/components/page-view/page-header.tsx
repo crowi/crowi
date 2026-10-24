@@ -9,11 +9,13 @@ import { Breadcrumb } from '@/components/breadcrumb';
 import { PageAccessEntry, usePageAccessEntry } from '@/components/editor/page-access-entry';
 import { GrantChip } from '@/components/grant-chip';
 import { KindTag } from '@/components/kind-tag';
+import { PageGrantControl } from '@/components/page-grant-control';
 import { SidebarFlyoutTrigger } from '@/components/page-sidebar/sidebar-flyout';
 import { Button } from '@/components/ui/button';
 import { isLinkOnlyGrant, isPrivateGrant } from '@/lib/page-grant';
 import { pageDisplayName } from '@/lib/page-path';
 import { useAuth } from '@/lib/use-auth';
+import { usePageGrantControl } from '@/lib/use-page-grant-control';
 import type { UsePresenceResult } from '@/lib/use-presence';
 import { useMeasuredHeight, useStickyHeader } from '@/lib/use-sticky-header';
 import { useWideViewport } from '@/lib/use-wide-viewport';
@@ -81,6 +83,16 @@ interface PageHeaderProps {
    */
   toc?: TocEntryResponse[];
   activeTocId?: string | null;
+  /**
+   * The page is shown as a read-only view (an old revision, a live-sync snapshot of an earlier version), so the
+   * visibility chip stays a plain label.
+   */
+  grantReadOnly?: boolean;
+  /**
+   * `isFetching` / `isError` of the `usePage` query the host renders this page from. Without it the header cannot
+   * tell a settled page from a refreshing one, so the visibility chip stays a plain label.
+   */
+  pageQueryStatus?: { isFetching: boolean; isError: boolean };
 }
 
 function getPageTitle(path: string): string {
@@ -100,8 +112,10 @@ export function PageHeader({
   toc = [],
   activeTocId = null,
   presence,
+  grantReadOnly = false,
+  pageQueryStatus,
 }: PageHeaderProps) {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
 
   // feature-mobile-presence-card — the header's mobile and desktop
   // presence surfaces are DIFFERENT DOM (not one tree styled two ways),
@@ -171,7 +185,6 @@ export function PageHeader({
   // header reflects the actual sharing posture instead of collapsing
   // both into one Lock icon.
   const { showLegacyGrant } = usePageAccessEntry();
-  const legacyGrant = showLegacyGrant ? page.grant : null;
   const isLinkOnly = showLegacyGrant && isLinkOnlyGrant(page.grant);
   const isPrivate = showLegacyGrant && isPrivateGrant(page.grant);
   // Drafts (creator-only, unpublished) hide the social interactions
@@ -180,6 +193,38 @@ export function PageHeader({
   // the draft.
   const isDraft = page.status === PageStatusEnum.DRAFT;
   const isArtifact = page.revision?.contentType === 'artifact';
+
+  // Whether the visibility chip may open a menu. The top page is fixed to public under legacy authority and a
+  // deleted / redirect / old-revision view is read-only; everything else is the controller's call.
+  const grantOperable =
+    isAuthenticated && pageQueryStatus != null && !grantReadOnly && page.status !== PageStatusEnum.DELETED && !page.redirectTo && page.path !== '/';
+  const grantControl = usePageGrantControl({
+    page,
+    actorId: user?.id ?? null,
+    authorityMode: showLegacyGrant ? 'legacy' : null,
+    enabled: grantOperable,
+    isPageRefreshing: pageQueryStatus?.isFetching ?? false,
+    isPageError: pageQueryStatus?.isError ?? false,
+  });
+  // The chip stays mounted (disabled, not swapped for a span) while the page refreshes so a successful save does
+  // not unmount the trigger the user just used.
+  const renderLegacyGrant = (slot: 'expanded' | 'compact') => {
+    if (!showLegacyGrant) return null;
+    if (grantOperable) {
+      return (
+        <PageGrantControl
+          controller={grantControl}
+          appearance="chip"
+          active={slot === 'compact' || !compact}
+          forceClose={slot === 'expanded' && compact}
+          focusFallbackRef={scrollTopButtonRef}
+        />
+      );
+    }
+    return page.grant != null && (isLinkOnly || isPrivate) ? <GrantChip grant={page.grant} /> : null;
+  };
+  const expandedGrant = renderLegacyGrant('expanded');
+  const compactGrant = compact ? renderLegacyGrant('compact') : null;
   const pageTitle = getPageTitle(page.path);
 
   const editButton = onEdit && (
@@ -239,11 +284,7 @@ export function PageHeader({
             the icon-button toolbar (chip + edit live next to the title
             on md+, watch / bookmark / link surface as own buttons). */}
         <div className="flex items-center gap-2 md:gap-1 shrink-0 self-end md:self-auto">
-          {legacyGrant != null && (
-            <span className="md:hidden">
-              <GrantChip grant={legacyGrant} />
-            </span>
-          )}
+          {!isWide && expandedGrant}
           {!isDraft && isAuthenticated && <LikeButton pageId={page._id} isLiked={isLiked} />}
           {!isDraft && isAuthenticated && (
             <span className="hidden md:inline-flex">
@@ -323,15 +364,15 @@ export function PageHeader({
             {/* md+ only — mobile keeps the title row bare (chip + edit
                 live next to the breadcrumb on mobile). */}
             <div className="hidden md:flex shrink-0 items-center justify-end gap-3 empty:hidden">
-              {legacyGrant != null && <GrantChip grant={legacyGrant} />}
+              {isWide && expandedGrant}
               {editButton}
             </div>
           </div>
         </div>
       ) : (
-        (isLinkOnly || isPrivate || onEdit) && (
+        ((isWide && expandedGrant) || onEdit) && (
           <div className="flex items-center justify-end gap-3">
-            {legacyGrant != null && <GrantChip grant={legacyGrant} />}
+            {isWide && expandedGrant}
             {editButton}
           </div>
         )
@@ -473,6 +514,7 @@ export function PageHeader({
                 </button>
               </div>
               <h1 className="text-base md:text-lg font-semibold tracking-tight text-foreground flex-1 min-w-0 truncate">{pageTitle}</h1>
+              {compactGrant}
               <div className="flex items-center gap-1 shrink-0">
                 {!isDraft && isAuthenticated && <LikeButton pageId={page._id} isLiked={isLiked} iconOnly />}
                 {editIconButton}

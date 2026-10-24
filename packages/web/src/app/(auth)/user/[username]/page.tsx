@@ -34,7 +34,7 @@ export default function UserPage({ params }: UserPageProps) {
   // exists, it renders below the profile cover (same path the legacy
   // app served via the `userPage` template).
   const userPagePath = `/user/${username}`;
-  const { page: userPageDoc, notFound: userPageNotFound } = usePage({ path: userPagePath });
+  const { page: userPageDoc, notFound: userPageNotFound, isFetching: userPageFetching, isError: userPageError } = usePage({ path: userPagePath });
 
   const [activeTab, setActiveTab] = useState<UserProfileTab>('pages');
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -87,6 +87,7 @@ export default function UserPage({ params }: UserPageProps) {
             showActions
             showTitle={false}
             showMeta={false}
+            pageQueryStatus={{ isFetching: userPageFetching, isError: userPageError }}
           />
           <PageContent page={userPageDoc} />
         </article>

@@ -2,9 +2,10 @@
 
 import { m } from '@paraglide/messages.js';
 import { SlidersHorizontal } from 'lucide-react';
+import { PageGrantControl } from '@/components/page-grant-control';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
-import { GrantSelect } from './grant-select';
+import type { PageGrantController } from '@/lib/use-page-grant-control';
 import { PagePermissionPanel } from './page-permission-panel';
 
 export interface PageSettingsDrawerProps {
@@ -18,12 +19,8 @@ export interface PageSettingsDrawerProps {
   authorityMode: 'legacy' | 'model' | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Current grant value (Page model constant). */
-  grant?: number;
-  /** Persist a new grant; passed only under legacy authority. */
-  onChangeGrant?: (grant: number) => void;
-  /** `true` while a grant mutation is in flight (disables the selector). */
-  isGrantSaving?: boolean;
+  /** Shared visibility controller; the selector is drawn only under legacy authority. */
+  grantControl?: PageGrantController;
 }
 
 /**
@@ -32,16 +29,7 @@ export interface PageSettingsDrawerProps {
  * authority. Built on the bottom `Sheet` so it slides up from the bottom edge, which reads well on mobile where the
  * footer Save row lives.
  */
-export function PageSettingsDrawer({
-  pageId,
-  pagePath,
-  authorityMode,
-  open,
-  onOpenChange,
-  grant,
-  onChangeGrant,
-  isGrantSaving = false,
-}: PageSettingsDrawerProps) {
+export function PageSettingsDrawer({ pageId, pagePath, authorityMode, open, onOpenChange, grantControl }: PageSettingsDrawerProps) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetTrigger asChild>
@@ -54,7 +42,7 @@ export function PageSettingsDrawer({
           <SheetTitle>{m['edit.page_settings']()}</SheetTitle>
           <SheetDescription>{m['edit.page_settings_description']()}</SheetDescription>
         </SheetHeader>
-        {authorityMode === 'legacy' && grant !== undefined && onChangeGrant && (
+        {authorityMode === 'legacy' && grantControl && (
           <div className="flex items-center justify-between gap-4 py-2">
             <div className="min-w-0">
               <p className="text-sm font-medium">{m['edit.grant_label']()}</p>
@@ -65,7 +53,7 @@ export function PageSettingsDrawer({
                 {m['edit.grant_top_page_public']()}
               </p>
             ) : (
-              <GrantSelect value={grant} onChange={onChangeGrant} disabled={isGrantSaving} />
+              <PageGrantControl controller={grantControl} appearance="select" active />
             )}
           </div>
         )}

@@ -27,7 +27,6 @@ import { usePageAccessSummary } from '@/lib/use-page-access';
 import { usePageChildren } from '@/lib/use-page-children';
 import { commentKeys } from '@/lib/use-page-comments';
 import { usePageGrantAccent } from '@/lib/use-page-grant-accent';
-import { canConfirmReview, HierarchyReviewPanel, useReviewedRestore } from './hierarchy-review-panel';
 import { usePresence } from '@/lib/use-presence';
 import { skipRouteFocusFor } from '@/lib/use-route-focus';
 import { useMarkSeenOnView } from '@/lib/use-seen';
@@ -35,14 +34,15 @@ import { ArtifactView } from './artifact-view';
 import { AttachmentList } from './attachment-list';
 import { BacklinkList } from './backlink-list';
 import { CopyPageMarkdownButton } from './copy-page-markdown-button';
+import { canConfirmReview, HierarchyReviewPanel, useReviewedRestore } from './hierarchy-review-panel';
 import { LiveSyncBanner } from './live-sync-banner';
 import { initialLiveSyncBannerState, isDisplayingOld, type LiveSyncBannerEvent, reduceLiveSyncBanner } from './live-sync-banner-state';
 import { isHeadNewer, isLifecycleChanged, mergePageLevelFields, pageLevelFieldsChanged, pageUserDisplayName } from './live-sync-reconcile';
 import { PageContent } from './page-content';
 import { PageHeader } from './page-header';
+import { PageReadForbidden } from './page-read-forbidden';
 import { useTocScrollSpy } from './page-toc';
 import { PageTocColumns } from './page-toc-columns';
-import { PageReadForbidden } from './page-read-forbidden';
 import { PortalizeBanner } from './portalize-dialog';
 import { RestrictedShareBanner, shouldShowRestrictedShareBanner } from './restricted-share-banner';
 import { StaleRevisionBanner } from './stale-revision-banner';
@@ -97,7 +97,7 @@ interface PageViewProps {
 
 export function PageView({ path, revisionId }: PageViewProps) {
   const router = useRouter();
-  const { page, isLoading, isError, error, notFound, notGranted, redirectTo, isDeleted, refetch } = usePage({ path, revision_id: revisionId });
+  const { page, isLoading, isError, isFetching, error, notFound, notGranted, redirectTo, isDeleted, refetch } = usePage({ path, revision_id: revisionId });
   // RFC-0026 M: restore reviews first and asks for confirmation when the review does; a 202 keeps this trashed view.
   const restore = useReviewedRestore((restored) => router.replace(pagePathToHref(restored.path)));
 
@@ -845,6 +845,8 @@ export function PageView({ path, revisionId }: PageViewProps) {
         <article className="space-y-12">
           {isStaleRevision && page.revision?._id && <StaleRevisionBanner pagePath={page.path} pageId={page._id} revisionId={page.revision._id} />}
           <PageHeader
+            grantReadOnly={isStaleRevision || isDisplayingOld(bannerState)}
+            pageQueryStatus={{ isFetching, isError }}
             page={renderedPage}
             onEdit={canEditBody ? handleEdit : undefined}
             showActions={!isStaleRevision}

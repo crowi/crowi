@@ -17,6 +17,7 @@ const { useToggleLike } = vi.hoisted(() => ({ useToggleLike: vi.fn() }));
 const { useWatchStatus, useToggleWatch } = vi.hoisted(() => ({ useWatchStatus: vi.fn(), useToggleWatch: vi.fn() }));
 const { useToggleBookmark } = vi.hoisted(() => ({ useToggleBookmark: vi.fn() }));
 const { useAppInfo } = vi.hoisted(() => ({ useAppInfo: vi.fn() }));
+const { putGrant } = vi.hoisted(() => ({ putGrant: vi.fn() }));
 const { usePresence } = vi.hoisted(() => ({ usePresence: vi.fn() }));
 const { useBacklinks } = vi.hoisted(() => ({ useBacklinks: vi.fn() }));
 const { useLikers } = vi.hoisted(() => ({ useLikers: vi.fn() }));
@@ -28,6 +29,7 @@ vi.mock('@/lib/use-like', () => ({ useToggleLike }));
 vi.mock('@/lib/use-watch', () => ({ useWatchStatus, useToggleWatch }));
 vi.mock('@/lib/use-bookmark', () => ({ useToggleBookmark }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
+vi.mock('@/lib/api-client', () => ({ apiClient: { pages: { grant: { $put: putGrant } } } }));
 vi.mock('@/lib/use-presence', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/use-presence')>();
   return { ...actual, usePresence };
@@ -135,6 +137,127 @@ describe('GrantChip', () => {
     renderHeader(<PageHeader page={makePage({ grant: PageGrantEnum.PUBLIC })} />);
 
     expect(screen.queryByText('公開')).toBeNull();
+  });
+});
+
+describe('GrantChip — operable chip menu in the header', () => {
+  const QUERY_OK = { isFetching: false, isError: false };
+  const comboboxes = () => screen.queryAllByRole('combobox');
+  const okPut = (grant: number) => ({ ok: true, status: 200, json: async () => ({ page: { _id: 'page-1', grant, grantedUsers: [] } }) });
+  const click = (el: Element) =>
+    act(() => {
+      (el as HTMLElement).click();
+    });
+  const openAndPick = async (label: string) => {
+    click(comboboxes()[0]);
+    click(await screen.findByRole('option', { name: label }));
+  };
+
+  it.each([
+    PageGrantEnum.PUBLIC,
+    PageGrantEnum.RESTRICTED,
+    PageGrantEnum.SPECIFIED,
+    PageGrantEnum.OWNER,
+  ])('grant %s: exactly one operable trigger in every layout, with no edit button', (grant) => {
+    for (const wide of [false, true]) {
+      for (const showTitle of [true, false]) {
+        for (const compact of [false, true]) {
+          if (wide) mockWideViewport();
+          useStickyHeader.mockReturnValue({ compact });
+          const { unmount } = renderHeader(<PageHeader page={makePage({ grant })} sticky showTitle={showTitle} pageQueryStatus={QUERY_OK} />);
+          expect(comboboxes(), `wide=${wide} title=${showTitle} compact=${compact}`).toHaveLength(1);
+          if (compact) expect(within(screen.getByTestId('page-header-compact')).getAllByRole('combobox')).toHaveLength(1);
+          unmount();
+          vi.restoreAllMocks();
+        }
+      }
+    }
+  });
+
+  it('shows the public value as a muted chip trigger', () => {
+    renderHeader(<PageHeader page={makePage({ grant: PageGrantEnum.PUBLIC })} pageQueryStatus={QUERY_OK} />);
+    expect(comboboxes()[0].textContent).toContain(m['page.grant_chip_public']());
+  });
+
+  it('opens on the first click and sends exactly one PUT without an app-info refetch', async () => {
+    putGrant.mockResolvedValue(okPut(PageGrantEnum.RESTRICTED));
+    const refetch = vi.fn();
+    useAppInfo.mockReturnValue({ data: { authorityMode: 'legacy' }, refetch });
+    renderHeader(<PageHeader page={makePage({ grant: PageGrantEnum.PUBLIC })} pageQueryStatus={QUERY_OK} />);
+
+    await openAndPick(m['edit.grant_restricted']());
+
+    await vi.waitFor(() => expect(putGrant).toHaveBeenCalledTimes(1));
+    expect(putGrant).toHaveBeenCalledWith({ json: { page_id: 'page-1', grant: PageGrantEnum.RESTRICTED } });
+    expect(refetch).not.toHaveBeenCalled();
+  });
+
+  it('a server rejection shows the inline alert and allows another try', async () => {
+    putGrant.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({}) });
+    putGrant.mockResolvedValue(okPut(PageGrantEnum.OWNER));
+    renderHeader(<PageHeader page={makePage({ grant: PageGrantEnum.PUBLIC })} pageQueryStatus={QUERY_OK} />);
+
+    await openAndPick(m['edit.grant_owner']());
+    expect((await screen.findByRole('alert')).textContent).toContain(m['edit.grant_update_failed']());
+
+    await openAndPick(m['edit.grant_owner']());
+    await vi.waitFor(() => expect(putGrant).toHaveBeenCalledTimes(2));
+  });
+
+  it.each([
+    ['refetching', { isFetching: true, isError: false }],
+    ['errored', { isFetching: false, isError: true }],
+  ])('the trigger stays mounted but disabled while the page query is %s', (_label, status) => {
+    renderHeader(<PageHeader page={makePage({ grant: PageGrantEnum.RESTRICTED })} pageQueryStatus={status} />);
+    expect(comboboxes()).toHaveLength(1);
+    expect((comboboxes()[0] as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it.each([
+    ['no pageQueryStatus', { pageQueryStatus: undefined }],
+    ['grantReadOnly', { pageQueryStatus: QUERY_OK, grantReadOnly: true }],
+  ])('%s: a restricted page keeps a plain label with no tab stop', (_label, props) => {
+    const { container } = renderHeader(<PageHeader page={makePage({ grant: PageGrantEnum.RESTRICTED })} {...props} />);
+    expect(comboboxes()).toHaveLength(0);
+    expect(container.querySelectorAll('[data-page-grant]').length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('[data-page-grant] button')).toHaveLength(0);
+  });
+
+  it.each([
+    ['a deleted page', { status: 'deleted' }],
+    ['a redirect stub', { redirectTo: '/elsewhere' }],
+    ['the top page', { path: '/' }],
+  ])('%s is display-only', (_label, overrides) => {
+    renderHeader(<PageHeader page={makePage({ grant: PageGrantEnum.RESTRICTED, ...(overrides as Partial<PageWithRevision>) })} pageQueryStatus={QUERY_OK} />);
+    expect(comboboxes()).toHaveLength(0);
+  });
+
+  it('is display-only for a signed-out reader', () => {
+    useAuth.mockReturnValue({ user: null, isAuthenticated: false });
+    renderHeader(<PageHeader page={makePage({ grant: PageGrantEnum.RESTRICTED })} pageQueryStatus={QUERY_OK} />);
+    expect(comboboxes()).toHaveLength(0);
+  });
+
+  it.each([
+    ['model', { data: { authorityMode: 'model' } }],
+    ['loading', { data: undefined, isLoading: true }],
+    ['failed', { data: undefined, isError: true }],
+  ])('%s authority offers no visibility menu', (_label, appInfo) => {
+    useAppInfo.mockReturnValue(appInfo);
+    renderHeader(<PageHeader page={makePage({ grant: PageGrantEnum.PUBLIC })} pageQueryStatus={QUERY_OK} />);
+    expect(comboboxes()).toHaveLength(0);
+  });
+
+  it('closes an open menu when the header compacts and hands focus to the scroll-top button', async () => {
+    const view = renderHeader(<PageHeader page={makePage({ grant: PageGrantEnum.PUBLIC })} sticky pageQueryStatus={QUERY_OK} />);
+    click(comboboxes()[0]);
+    await screen.findByRole('listbox');
+
+    useStickyHeader.mockReturnValue({ compact: true });
+    view.rerender(<PageHeader page={makePage({ grant: PageGrantEnum.PUBLIC })} sticky pageQueryStatus={QUERY_OK} />);
+
+    await vi.waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: m['page.scroll_to_top']() })));
   });
 });
 

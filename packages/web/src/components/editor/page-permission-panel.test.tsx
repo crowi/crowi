@@ -675,17 +675,7 @@ describe('U-4/Q-4: Sheet/drawer と panel を組み合わせ、Esc/外側クリ�
 
   function DrawerHost({ authorityMode }: { authorityMode: 'legacy' | 'model' | null }) {
     const [open, setOpen] = useState(false);
-    return (
-      <PageSettingsDrawer
-        pageId="page1"
-        pagePath="/docs"
-        authorityMode={authorityMode}
-        open={open}
-        onOpenChange={setOpen}
-        grant={1}
-        onChangeGrant={() => undefined}
-      />
-    );
+    return <PageSettingsDrawer pageId="page1" pagePath="/docs" authorityMode={authorityMode} open={open} onOpenChange={setOpen} />;
   }
   const renderDrawer = (authorityMode: 'legacy' | 'model' | null) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

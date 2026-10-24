@@ -1,12 +1,12 @@
 'use client';
 
+import { PageGrantEnum } from '@crowi/api-contract';
+import { m } from '@paraglide/messages.js';
 import { Globe, Link2, Lock } from 'lucide-react';
 import type { Ref } from 'react';
-import { PageGrantEnum } from '@crowi/api-contract';
 import { GrantChip } from '@/components/grant-chip';
-import { grantLabel } from '@/lib/grant-label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { m } from '@paraglide/messages.js';
+import { grantLabel } from '@/lib/grant-label';
 
 /**
  * Grant (visibility) selector for the page editor.
@@ -79,7 +79,10 @@ export function GrantSelect({ value, onChange, disabled = false, appearance = 's
         {!isKnown ? (
           <span className="text-muted-foreground text-xs">{m['edit.grant_unknown']()}</span>
         ) : isChip ? (
-          <GrantChip grant={value} publicTreatment="muted" />
+          // Radix places an item-aligned menu from the value node; without a SelectValue it never positions the menu.
+          <SelectValue>
+            <GrantChip grant={value} publicTreatment="muted" />
+          </SelectValue>
         ) : (
           <SelectValue />
         )}

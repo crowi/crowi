@@ -59,9 +59,12 @@ vi.mock('@/lib/api-client', async () => {
 
 // Content leaves are irrelevant to render ORDER of the two banners — stub
 // each with an identifiable marker (their own behaviour has its own tests).
-const { pageHeaderProps } = vi.hoisted(() => ({ pageHeaderProps: [] as Array<{ wide?: boolean; onEdit?: () => void }> }));
+type HeaderProps = { wide?: boolean; onEdit?: () => void; grantReadOnly?: boolean; pageQueryStatus?: { isFetching: boolean; isError: boolean } };
+const { pageHeaderProps } = vi.hoisted(() => ({
+  pageHeaderProps: [] as Array<{ wide?: boolean; onEdit?: () => void; grantReadOnly?: boolean; pageQueryStatus?: { isFetching: boolean; isError: boolean } }>,
+}));
 vi.mock('./page-header', () => ({
-  PageHeader: (props: { wide?: boolean; onEdit?: () => void }) => {
+  PageHeader: (props: HeaderProps) => {
     pageHeaderProps.push(props);
     return createElement('div', { 'data-testid': 'page-header-stub' });
   },
@@ -661,5 +664,46 @@ describe('PageView — body edit entry points (artifact-edit-guard, AC-01)', () 
       renderPageView(makePage());
       expect(usePage).not.toHaveBeenCalledWith({ page_id: 'page-1' });
     });
+  });
+});
+
+describe('PageView — visibility chip inputs on the header', () => {
+  const state = (page: PageWithRevision, overrides: Record<string, unknown> = {}) => ({
+    page,
+    isLoading: false,
+    isError: false,
+    isFetching: false,
+    error: null,
+    notFound: false,
+    notGranted: false,
+    redirectTo: null,
+    isDeleted: false,
+    refetch: vi.fn(),
+    ...overrides,
+  });
+  const renderWith = (result: ReturnType<typeof state>) => {
+    usePage.mockReturnValue(result);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+    return render(createElement(PageView, { path: result.page.path }), { wrapper });
+  };
+
+  it.each([
+    ['a Markdown page', () => makePage()],
+    ['an artifact page', () => makePage({ revision: makeArtifactRevision(), latestRevision: 'rev-artifact-1' })],
+  ])('%s: the chip is operable and the status is the path query status', (_label, build) => {
+    renderWith(state(build(), { isFetching: true, isError: false }));
+    expect(pageHeaderProps.at(-1)?.grantReadOnly).toBe(false);
+    expect(pageHeaderProps.at(-1)?.pageQueryStatus).toEqual({ isFetching: true, isError: false });
+  });
+
+  it('a past revision view is read-only', () => {
+    renderWith(state(makePage({ revision: { ...makePage().revision, _id: 'rev-old' }, latestRevision: 'rev-now' })));
+    expect(pageHeaderProps.at(-1)?.grantReadOnly).toBe(true);
+  });
+
+  it('a deleted page header gets no query status', () => {
+    renderWith(state(makePage({ path: '/trash/docs/guide/example' }), { isDeleted: true }));
+    expect(pageHeaderProps.at(-1)?.pageQueryStatus).toBeUndefined();
   });
 });

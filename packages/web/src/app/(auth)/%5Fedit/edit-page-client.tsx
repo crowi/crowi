@@ -15,6 +15,7 @@ import { CollabSameBlockWarning } from '@/components/editor/collab-same-block-wa
 import { CollaborativeMarkdownEditor, type CollabSession, useCollabSession } from '@/components/editor/collaborative-markdown-editor';
 import { MarkdownEditor, type MarkdownEditorHandle } from '@/components/editor/markdown-editor';
 import { MarkdownPreview } from '@/components/editor/markdown-preview';
+import { usePageAccessEntry } from '@/components/editor/page-access-entry';
 import { PageSettingsDrawer } from '@/components/editor/page-settings-drawer';
 import { SessionReauthModal } from '@/components/editor/session-reauth-modal';
 import { UnsavedChangesDialog } from '@/components/editor/unsaved-changes-dialog';
@@ -46,7 +47,8 @@ import {
   useResumeDraftCreation,
 } from '@/lib/use-drafts';
 import { usePage } from '@/lib/use-page';
-import { invalidatePageContentQueries, PageRevisionConflictError, useSetPageGrant, useUpdatePage } from '@/lib/use-page-mutations';
+import { type PageGrantController, usePageGrantControl } from '@/lib/use-page-grant-control';
+import { invalidatePageContentQueries, PageRevisionConflictError, useUpdatePage } from '@/lib/use-page-mutations';
 import { usePageTitle } from '@/lib/use-page-title';
 import { usePresence } from '@/lib/use-presence';
 import { useScrollSync } from '@/lib/use-scroll-sync';
@@ -181,14 +183,11 @@ interface EditorShellProps {
    */
   useRealtimeSave?: boolean;
   /**
-   * RFC-0005 Phase 2 — page visibility (grant) controls. The settings
-   * drawer shows the `GrantSelect` and wires `onChangeGrant` only while
-   * the server reports legacy authority for the drawer's current open.
+   * Shared visibility controller. The settings drawer draws the selector
+   * only while the server reports legacy authority for the drawer's
+   * current open; its error surfaces through the shell's feedback alert.
    */
-  grant?: number;
-  onChangeGrant?: (grant: number) => void;
-  /** `true` while a grant mutation is in flight (disables the selector). */
-  isGrantSaving?: boolean;
+  grantControl?: PageGrantController;
   /**
    * Called after a successful realtime save (the `crowi:save` ack). The
    * editor QoL flow uses this to leave the editor and return to the
@@ -224,9 +223,7 @@ function EditorShell({
   onReadonlyChange,
   readonly = false,
   useRealtimeSave = false,
-  grant,
-  onChangeGrant,
-  isGrantSaving = false,
+  grantControl,
   onAfterSave,
   autoFocusOnReady = false,
 }: EditorShellProps) {
@@ -240,6 +237,8 @@ function EditorShell({
   // when this user had unsaved edits in it. Read through refs: the capture runs synchronously inside the provider
   // teardown, before any React state from this render could be trusted.
   const realtimeDirtyRef = useRef(false);
+  // A body-save problem wins over a visibility problem; the grant error is shown only while the body has nothing to say.
+  const shownFeedback: Feedback | null = feedback ?? (grantControl?.error != null ? { kind: 'error', message: grantControl.error } : null);
   const captureRef = useRef<(pageId: string, text: string) => unknown>(captureRecoveryBeforeDispose);
   const onBeforeDispose = useCallback((disposedPageId: string, text: string) => {
     if (!realtimeDirtyRef.current) return;
@@ -754,11 +753,11 @@ function EditorShell({
             </Button>
           </div>
         </div>
-        {feedback && (
+        {shownFeedback && (
           <Alert variant="destructive" className="mt-3">
             <AlertCircle className="h-4 w-4" />
-            <AlertTitle>{feedback.kind === 'conflict' ? m['edit.feedback_conflict_title']() : m['edit.feedback_error_title']()}</AlertTitle>
-            <AlertDescription>{feedback.message}</AlertDescription>
+            <AlertTitle>{shownFeedback.kind === 'conflict' ? m['edit.feedback_conflict_title']() : m['edit.feedback_error_title']()}</AlertTitle>
+            <AlertDescription>{shownFeedback.message}</AlertDescription>
           </Alert>
         )}
       </header>
@@ -840,7 +839,7 @@ function EditorShell({
         <div className="flex items-center gap-2">
           {/* Page settings drawer (visibility + future per-page settings),
               sits immediately left of Save. */}
-          <EditorSettingsDrawer pageId={pageId} pagePath={pagePath} grant={grant} onChangeGrant={onChangeGrant} isGrantSaving={isGrantSaving || readonly} />
+          <EditorSettingsDrawer pageId={pageId} pagePath={pagePath} grantControl={grantControl} />
           {useRealtimeSave ? (
             <Button
               variant="default"
@@ -883,17 +882,15 @@ function EditorShell({
 interface EditorSettingsDrawerProps {
   pageId: string | null;
   pagePath: string;
-  grant?: number;
-  onChangeGrant?: (grant: number) => void;
-  isGrantSaving?: boolean;
+  grantControl?: PageGrantController;
 }
 
 /**
  * U-4: the editor's settings drawer. Every open reads the authority again and waits for that read; until it
  * succeeds — and whenever it fails or says model — the drawer gets neither the legacy visibility selector nor
- * its callback. Saving access never rides on the body save or on the grant callback.
+ * its callback. Saving access never rides on the body save.
  */
-export function EditorSettingsDrawer({ pageId, pagePath, grant, onChangeGrant, isGrantSaving = false }: EditorSettingsDrawerProps) {
+export function EditorSettingsDrawer({ pageId, pagePath, grantControl }: EditorSettingsDrawerProps) {
   const appInfo = useAppInfo();
   const [open, setOpen] = useState(false);
   const [authorityMode, setAuthorityMode] = useState<'legacy' | 'model' | null>(null);
@@ -902,23 +899,17 @@ export function EditorSettingsDrawer({ pageId, pagePath, grant, onChangeGrant, i
     setOpen(next);
     const current = ++cycle.current;
     setAuthorityMode(null);
-    if (!next) return;
+    if (!next) {
+      grantControl?.cancelConfirmation();
+      return;
+    }
     void appInfo.refetch().then((result) => {
       if (current !== cycle.current) return;
       setAuthorityMode(result.isSuccess && result.data ? result.data.authorityMode : null);
     });
   };
   return (
-    <PageSettingsDrawer
-      pageId={pageId}
-      pagePath={pagePath}
-      authorityMode={authorityMode}
-      open={open}
-      onOpenChange={changeOpen}
-      grant={grant}
-      onChangeGrant={authorityMode === 'legacy' ? onChangeGrant : undefined}
-      isGrantSaving={isGrantSaving}
-    />
+    <PageSettingsDrawer pageId={pageId} pagePath={pagePath} authorityMode={authorityMode} open={open} onOpenChange={changeOpen} grantControl={grantControl} />
   );
 }
 
@@ -1063,7 +1054,7 @@ interface UpdatePageEditorProps {
  */
 function UpdatePageEditor({ pageId, autoFocusOnReady = false }: UpdatePageEditorProps) {
   const router = useRouter();
-  const { page, isLoading, isError, error } = usePage({ page_id: pageId });
+  const { page, isLoading, isError, isFetching, error } = usePage({ page_id: pageId });
 
   usePageTitle(page ? m['doc_title.editing']({ path: pageDisplayName(page.path) }) : null);
 
@@ -1098,18 +1089,20 @@ function UpdatePageEditor({ pageId, autoFocusOnReady = false }: UpdatePageEditor
     return <ArtifactEditBlocked path={page.path} />;
   }
 
-  return <MarkdownPageEditor page={page} autoFocusOnReady={autoFocusOnReady} />;
+  return <MarkdownPageEditor page={page} autoFocusOnReady={autoFocusOnReady} pageQueryStatus={{ isFetching, isError }} />;
 }
 
 interface MarkdownPageEditorProps {
   page: PageWithRevision;
   autoFocusOnReady: boolean;
+  /** `isFetching` / `isError` of the `usePage({page_id})` query this editor renders from. */
+  pageQueryStatus: { isFetching: boolean; isError: boolean };
 }
 
-function MarkdownPageEditor({ page, autoFocusOnReady }: MarkdownPageEditorProps) {
+function MarkdownPageEditor({ page, autoFocusOnReady, pageQueryStatus }: MarkdownPageEditorProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
   const pageId = page._id;
 
   // RFC-0005 — register the editor on the page's presence channel. The
@@ -1135,7 +1128,15 @@ function MarkdownPageEditor({ page, autoFocusOnReady }: MarkdownPageEditorProps)
   const [readonly, setReadonly] = useState<boolean>(false);
 
   const updateMutation = useUpdatePage();
-  const setGrantMutation = useSetPageGrant();
+  const { showLegacyGrant } = usePageAccessEntry();
+  const grantControl = usePageGrantControl({
+    page,
+    actorId: user?.id ?? null,
+    authorityMode: showLegacyGrant ? 'legacy' : null,
+    enabled: isAuthenticated,
+    isPageRefreshing: pageQueryStatus.isFetching,
+    isPageError: pageQueryStatus.isError,
+  });
   const handleReadonlyChange = useCallback((next: boolean) => {
     setReadonly(next);
   }, []);
@@ -1163,21 +1164,6 @@ function MarkdownPageEditor({ page, autoFocusOnReady }: MarkdownPageEditorProps)
   const handleAfterSave = () => {
     invalidatePageContentQueries(queryClient);
     router.push(pagePathToHref(page.path));
-  };
-
-  // RFC-0005 Phase 2 — persist a visibility change immediately via the
-  // grant-only endpoint (no revision push). The page query is
-  // invalidated on success, so `page.grant` re-renders with the new
-  // value. A failure surfaces inline; the selector reverts because it
-  // is driven straight off the (unchanged) `page.grant`.
-  const handleChangeGrant = async (nextGrant: number) => {
-    if (nextGrant === page.grant) return;
-    setFeedback(null);
-    try {
-      await setGrantMutation.mutateAsync({ page_id: page._id, grant: nextGrant });
-    } catch (err) {
-      setFeedback({ kind: 'error', message: err instanceof Error ? err.message : m['edit.grant_update_failed']() });
-    }
   };
 
   const handleSave = async () => {
@@ -1229,9 +1215,7 @@ function MarkdownPageEditor({ page, autoFocusOnReady }: MarkdownPageEditorProps)
         // Phase 8: in-flight edits land via `crowi:save` over Hocuspocus
         // — the HTTP path stays around for the create flow only.
         useRealtimeSave={true}
-        grant={page.grant ?? 1}
-        onChangeGrant={handleChangeGrant}
-        isGrantSaving={setGrantMutation.isPending}
+        grantControl={grantControl}
         onAfterSave={handleAfterSave}
         autoFocusOnReady={autoFocusOnReady}
       />

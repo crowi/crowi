@@ -14,7 +14,7 @@ const { useUserPage, usePage, push, headerProps } = vi.hoisted(() => ({
   useUserPage: vi.fn(),
   usePage: vi.fn(),
   push: vi.fn(),
-  headerProps: [] as Array<{ onEdit?: () => void }>,
+  headerProps: [] as Array<{ onEdit?: () => void; pageQueryStatus?: { isFetching: boolean; isError: boolean } }>,
 }));
 vi.mock('@/lib/use-user-page', () => ({ useUserPage }));
 vi.mock('@/lib/use-page', () => ({ usePage }));
@@ -28,7 +28,7 @@ vi.mock('@/components/user-page', () => ({
   UserSubpages: () => null,
 }));
 vi.mock('@/components/page-view', () => ({
-  PageHeader: (props: { onEdit?: () => void }) => {
+  PageHeader: (props: { onEdit?: () => void; pageQueryStatus?: { isFetching: boolean; isError: boolean } }) => {
     headerProps.push(props);
     return null;
   },
@@ -86,5 +86,16 @@ describe('UserPage — user home page edit entry (artifact-edit-guard, AC-01)', 
     usePage.mockReturnValue({ page: null, notFound: true });
     renderUserPage();
     expect(headerProps).toHaveLength(0);
+  });
+});
+
+describe('UserPage — visibility chip query status', () => {
+  it.each([
+    [{ isFetching: true, isError: false }],
+    [{ isFetching: false, isError: true }],
+  ])('hands the cover path query status %o to the header as is', (status) => {
+    usePage.mockReturnValue({ page: userHome('markdown'), notFound: false, ...status });
+    renderUserPage();
+    expect(headerProps.at(-1)?.pageQueryStatus).toEqual(status);
   });
 });
