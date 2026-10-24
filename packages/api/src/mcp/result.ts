@@ -138,16 +138,17 @@ export const errorResult = (err: ApiToolError): McpToolResult => {
 
 /**
  * Run a tool body and convert a thrown `ApiToolError` into an `isError`
- * result. Any other throw is rethrown — the SDK turns an uncaught throw
- * into a protocol-level error, which is the right behaviour for genuine
- * bugs (vs. an expected 4xx from the dispatched route).
+ * result (`mapError` when the tool shapes its own, `errorResult` otherwise).
+ * Any other throw is rethrown. The SDK catches a handler throw in `tools/call`
+ * and answers with a text-only `isError` result, so nothing structured survives
+ * it; a tool that must keep data in its failure result has to return it.
  */
-export const runTool = async (body: () => Promise<McpToolResult>): Promise<McpToolResult> => {
+export const runTool = async (body: () => Promise<McpToolResult>, mapError?: (err: ApiToolError) => McpToolResult): Promise<McpToolResult> => {
   try {
     return await body();
   } catch (err) {
     if (err instanceof ApiToolError) {
-      return errorResult(err);
+      return (mapError ?? errorResult)(err);
     }
     throw err;
   }

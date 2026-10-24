@@ -21,9 +21,10 @@ import { randomUUID } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ZodObject, ZodRawShape } from 'zod';
 
-import type { Dispatch, DispatchInit } from './dispatch';
+import type { ApiToolError, Dispatch, DispatchInit } from './dispatch';
 import { type McpToolResult, okResult, runTool } from './result';
 import { accessTools } from './tools/access';
+import { accessPlanTools, PLAN_TOOL_SENTENCE } from './tools/access-plans';
 import { pageTools } from './tools/page';
 import { searchTools } from './tools/search';
 
@@ -80,8 +81,7 @@ Editing:
 
 Visibility (\`grant\` on create): 1 = public, 2 = restricted, 3 = specified users,
 4 = owner only. Omit to default to public. The grant is the new page's initial
-visibility, set when it is created. An existing page's visibility is changed only
-through the dedicated \`PUT /pages/grant\` API, never through these tools.`;
+visibility, set when it is created. ${PLAN_TOOL_SENTENCE}`;
 
 /** How a tool's validated input is turned into a dispatch request. */
 export type ToolKind = 'query' | 'body';
@@ -119,6 +119,8 @@ export interface ToolDescriptor {
   scope: string;
   /** Map the dispatched route's JSON result into an MCP tool result. Also handed the validated input it was called with. */
   resultMapper: (body: unknown, args: Record<string, unknown>) => McpToolResult;
+  /** Shapes a non-2xx result; handed the validated input (idempotencyKey included) so a failure can still return the caller's key. */
+  errorMapper?: (err: ApiToolError, args: Record<string, unknown>) => McpToolResult;
   /**
    * RFC-0026 E-5 — a tool whose route takes an `Idempotency-Key`: an input `idempotencyKey` is sent as that header,
    * and when the caller gave none one is made up here before anything else reads the input, so `requestFrom` sends
@@ -179,7 +181,7 @@ export interface McpServerContext {
  */
 export const buildMcpServer = (ctx: McpServerContext): McpServer => {
   const server = new McpServer(SERVER_INFO, { instructions: SERVER_INSTRUCTIONS });
-  const descriptors: ToolDescriptor[] = [...pageTools, ...searchTools, ...accessTools];
+  const descriptors: ToolDescriptor[] = [...pageTools, ...searchTools, ...accessTools, ...accessPlanTools];
 
   for (const tool of descriptors) {
     // The SDK validates `args` against `tool.schema` before invoking the
@@ -188,35 +190,40 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
     // RFC §6). The handler return type (`McpToolResult`) is structurally
     // a `CallToolResult` but lacks the SDK type's `[x: string]: unknown`
     // index signature, so we cast at the registration boundary.
-    const handler = async (input: Record<string, unknown>): Promise<McpToolResult> =>
-      runTool(async () => {
-        const args: Record<string, unknown> = { ...(input ?? {}) };
-        if (tool.idempotencyKey === 'optional' && args.idempotencyKey === undefined) args.idempotencyKey = `mcp-${randomUUID()}`;
-        const route = tool.routeFrom?.(args);
-        // A copy: the body fields removed below must stay in `args` for `resultMapper`.
-        const { path, rest } = splicePathParams(route?.path ?? tool.path, { ...args });
-        const requestInfo = tool.requestFrom?.(args);
-        if (requestInfo) {
-          for (const key of requestInfo.omitFromBody) {
-            delete rest[key];
+    const handler = async (input: Record<string, unknown>): Promise<McpToolResult> => {
+      const args: Record<string, unknown> = { ...(input ?? {}) };
+      if (tool.idempotencyKey === 'optional' && args.idempotencyKey === undefined) args.idempotencyKey = `mcp-${randomUUID()}`;
+      const { errorMapper } = tool;
+      return runTool(
+        async () => {
+          const route = tool.routeFrom?.(args);
+          // A copy: the body fields removed below must stay in `args` for `resultMapper`.
+          const { path, rest } = splicePathParams(route?.path ?? tool.path, { ...args });
+          const requestInfo = tool.requestFrom?.(args);
+          if (requestInfo) {
+            for (const key of requestInfo.omitFromBody) {
+              delete rest[key];
+            }
           }
-        }
-        const init: DispatchInit = tool.kind === 'query' ? { query: rest as Record<string, string | number | boolean | undefined | null> } : { json: rest };
-        if (requestInfo) {
-          init.headers = requestInfo.headers;
-        }
-        let sent = init;
-        if (route && tool.kind !== 'query') {
-          // A variant's body carries only the fields it names; a variant that names none sends no body.
-          const fields = route.body;
-          sent = {
-            ...init,
-            json: fields ? Object.fromEntries(fields.filter((field) => rest[field] !== undefined).map((field) => [field, rest[field]])) : undefined,
-          };
-        }
-        const body = await ctx.dispatch(route?.method ?? tool.method, path, sent);
-        return tool.resultMapper(body, args);
-      });
+          const init: DispatchInit = tool.kind === 'query' ? { query: rest as Record<string, string | number | boolean | undefined | null> } : { json: rest };
+          if (requestInfo) {
+            init.headers = requestInfo.headers;
+          }
+          let sent = init;
+          if (route && tool.kind !== 'query') {
+            // A variant's body carries only the fields it names; a variant that names none sends no body.
+            const fields = route.body;
+            sent = {
+              ...init,
+              json: fields ? Object.fromEntries(fields.filter((field) => rest[field] !== undefined).map((field) => [field, rest[field]])) : undefined,
+            };
+          }
+          const body = await ctx.dispatch(route?.method ?? tool.method, path, sent);
+          return tool.resultMapper(body, args);
+        },
+        errorMapper ? (err) => errorMapper(err, args) : undefined,
+      );
+    };
 
     server.registerTool(
       tool.name,

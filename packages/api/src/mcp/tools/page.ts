@@ -44,6 +44,7 @@ import { z } from 'zod';
 import { ApiToolError } from '../dispatch';
 import { okResult, okResultWithBody } from '../result';
 import type { ToolDescriptor } from '../server';
+import { PLAN_TOOL_SENTENCE } from './access-plans';
 
 // --- local shapes for routes without an exported named request schema ---
 
@@ -429,7 +430,7 @@ export const pageTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_update_page',
-    description: `Update a page (\`page_id\`) with a new \`body\`. ALWAYS pass \`revision_id\` (the page's current revision, from \`crowi_get_page\`) for optimistic locking — a stale \`revision_id\` returns a 409 conflict and you must re-fetch the page and retry. The returned \`revision_id\` is the new one for chaining edits. Omitting \`content_type\` keeps the page's current kind. This changes the body only: \`grant\` and any other unknown argument are rejected, and an existing page's visibility changes only through the dedicated \`PUT /pages/grant\` API. ${ARTIFACT_DESCRIPTION_NOTE}`,
+    description: `Update a page (\`page_id\`) with a new \`body\`. ALWAYS pass \`revision_id\` (the page's current revision, from \`crowi_get_page\`) for optimistic locking — a stale \`revision_id\` returns a 409 conflict and you must re-fetch the page and retry. The returned \`revision_id\` is the new one for chaining edits. Omitting \`content_type\` keeps the page's current kind. This changes the body only: \`grant\` and any other unknown argument are rejected. ${PLAN_TOOL_SENTENCE} ${ARTIFACT_DESCRIPTION_NOTE}`,
     method: 'PUT',
     path: '/pages',
     // The whole strict object: `grant`, like any other unknown key, is refused before anything is dispatched.

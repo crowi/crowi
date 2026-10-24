@@ -7,7 +7,7 @@
  * — PAT Bearer only, see `mcp/auth.ts`), per-tool scope enforcement, and
  * in-process dispatch are all exercised end-to-end. Covers:
  *
- *   (a) `tools/list` returns all 24 tools.
+ *   (a) `tools/list` returns all 28 tools.
  *   (b) `crowi_get_page` returns a real page's body.
  *   (c) a read-only (`pages:read`) PAT calling a write tool gets the
  *       dispatched route's 403 INSUFFICIENT_SCOPE mapped to `isError`.
@@ -125,7 +125,7 @@ describe('MCP server (/api/mcp)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('lists all 24 tools via tools/list', async () => {
+  it('lists all 28 tools via tools/list', async () => {
     const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
     expect(res.status).toBe(200);
     const rpc = parseRpc(res);
@@ -157,9 +157,13 @@ describe('MCP server (/api/mcp)', () => {
         'crowi_list_role_members',
         'crowi_get_user_roles',
         'crowi_get_my_roles',
+        'crowi_preview_access_change',
+        'crowi_propose_access_change',
+        'crowi_get_access_change_plan',
+        'crowi_apply_access_change_plan',
       ].sort(),
     );
-    expect(names).toHaveLength(24);
+    expect(names).toHaveLength(28);
   });
 
   it('list tool keeps legacy input and output', async () => {
@@ -634,7 +638,7 @@ describe('MCP server (/api/mcp)', () => {
         expect(revertDescription).toContain(step);
       }
       expect(revertDescription).not.toMatch(/retry the (same )?revert/i);
-      expect(tools).toHaveLength(24);
+      expect(tools).toHaveLength(28);
       // Negative checks alone would pass on an emptied-out description too —
       // assert the replacement text actually mentions the discriminator.
       expect(byName('crowi_get_page')).not.toMatch(/^Read a wiki page \(markdown body/);
@@ -1266,6 +1270,164 @@ describe('MCP server (/api/mcp)', () => {
       const token = await patToken(user, ['write', 'roles:read']);
       const res = await callTool('crowi_list_roles', {}, token);
       expect(outcome(res).isError).toBe(true);
+    });
+
+    describe('permission-change plan tools', () => {
+      const PLAN_TOOLS = ['crowi_preview_access_change', 'crowi_propose_access_change', 'crowi_get_access_change_plan', 'crowi_apply_access_change_plan'];
+      const hex = '0123456789abcdef01234567';
+      const command = { kind: 'page-policy.inherit', pageId: hex };
+      const KEY = 'mcp-plan-key-0123456789';
+
+      const initLog = async <T>(run: () => Promise<T>) => {
+        const dispatchModule = await import('./dispatch');
+        const calls: Array<{ method: string; path: string; init: DispatchInit }> = [];
+        const original = dispatchModule.makeDispatch;
+        const spy = jest.spyOn(dispatchModule, 'makeDispatch').mockImplementation((honoAppArg, authorization, requestId) => {
+          const real = original(honoAppArg, authorization, requestId);
+          return async (method, path, init) => {
+            calls.push({ method, path, init: init ?? {} });
+            return real(method, path, init);
+          };
+        });
+        try {
+          return { result: await run(), calls };
+        } finally {
+          spy.mockRestore();
+        }
+      };
+
+      it('lists four plan tools and no approval tool, each with command and the right required fields', async () => {
+        const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+        const tools = (parseRpc(res).result?.tools ?? []) as Array<{
+          name: string;
+          inputSchema: { required?: string[]; properties: Record<string, { anyOf?: unknown[]; oneOf?: unknown[] }> };
+        }>;
+        expect(tools.map((t) => t.name).filter((n) => /approve|reject|resume/.test(n))).toEqual([]);
+        const byName = (n: string) => tools.find((t) => t.name === n);
+        for (const name of PLAN_TOOLS) expect(byName(name)).toBeDefined();
+        expect([...(byName('crowi_propose_access_change')?.inputSchema.required ?? [])].sort()).toEqual(['command', 'idempotencyKey']);
+        expect(byName('crowi_preview_access_change')?.inputSchema.required).toEqual(['command']);
+        expect(byName('crowi_get_access_change_plan')?.inputSchema.required).toEqual(['planId']);
+        expect(byName('crowi_apply_access_change_plan')?.inputSchema.required).toEqual(['planId']);
+        const union = byName('crowi_preview_access_change')?.inputSchema.properties.command;
+        const variants = (union?.anyOf ?? union?.oneOf ?? []) as Array<{ properties: { kind: { const?: string; enum?: string[] } } }>;
+        const kinds = variants.map((v) => v.properties.kind.const ?? v.properties.kind.enum?.[0]).sort();
+        expect(kinds).toEqual([
+          'membership.add',
+          'membership.remove',
+          'page-policy.inherit',
+          'page-policy.replace',
+          'role.create',
+          'role.delete',
+          'role.update',
+        ]);
+      });
+
+      it('refuses a missing key, an unknown key and a malformed plan id at the SDK boundary without dispatching', async () => {
+        const bad: Array<[string, Record<string, unknown>]> = [
+          ['crowi_propose_access_change', { command }],
+          ['crowi_propose_access_change', { command, idempotencyKey: KEY, extra: 1 }],
+          ['crowi_propose_access_change', { command, idempotencyKey: 'short' }],
+          ['crowi_preview_access_change', { command: { ...command, extra: 1 } }],
+          ['crowi_get_access_change_plan', { planId: hex.toUpperCase() }],
+          ['crowi_apply_access_change_plan', { planId: '..' }],
+        ];
+        for (const [name, args] of bad) {
+          const { result, calls } = await initLog(() => callTool(name, args));
+          expect({ name, refused: parseRpc(result).error !== undefined || outcome(result).isError === true, dispatched: calls.length }).toEqual({
+            name,
+            refused: true,
+            dispatched: 0,
+          });
+        }
+      });
+
+      it('propose sends the key as Idempotency-Key and keeps it out of the body; apply sends {}; get sends no query', async () => {
+        const { calls } = await initLog(async () => {
+          await callTool('crowi_propose_access_change', { command, previewDigest: 'dg', idempotencyKey: KEY });
+          await callTool('crowi_apply_access_change_plan', { planId: hex });
+          await callTool('crowi_get_access_change_plan', { planId: hex });
+        });
+        expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+          'POST /access-change-plans',
+          `POST /access-change-plans/${hex}/apply`,
+          `GET /access-change-plans/${hex}`,
+        ]);
+        expect(calls[0].init.headers).toEqual({ 'Idempotency-Key': KEY });
+        expect(calls[0].init.json).toEqual({ command, previewDigest: 'dg' });
+        expect(calls[1].init.json).toEqual({});
+        expect(calls[2].init.query).toEqual({});
+      });
+
+      it('a PAT without the explicit scope gets INSUFFICIENT_SCOPE as an error result that still carries the key', async () => {
+        const res = await callTool('crowi_propose_access_change', { command, idempotencyKey: KEY });
+        const result = outcome(res);
+        expect(result.isError).toBe(true);
+        expect((result.structuredContent?.error as { code: string }).code).toBe('INSUFFICIENT_SCOPE');
+        expect(result.structuredContent?.idempotencyKey).toBe(KEY);
+      });
+
+      it('two proposes with the same key return the same plan, the second marked replay', async () => {
+        const { setRequestAuthorityForTests } = await import('src/service/page-authorization-evaluator');
+        const { ensureAccessPolicyBootstrap } = await import('src/service/page-access/access-policy-bootstrap');
+        const admin = await createTestUser({ name: 'MCP Plan Admin', username: 'mcpPlanAdmin', email: 'mcp-plan-admin@example.com' });
+        admin.admin = true;
+        await admin.save();
+        setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+        try {
+          await ensureAccessPolicyBootstrap(crowi);
+          const token = await patToken(admin, ['write', 'roles:propose', 'roles:read']);
+          const args = { command: { kind: 'role.create', values: { displayName: 'MCP Plan Role' } }, idempotencyKey: 'mcp-same-key-0123456789' };
+          const first = outcome(await callTool('crowi_propose_access_change', args, token));
+          const second = outcome(await callTool('crowi_propose_access_change', args, token));
+          expect(first.isError).toBeFalsy();
+          expect(second.isError).toBeFalsy();
+          expect(first.structuredContent?.planId).toBeDefined();
+          expect(second.structuredContent?.planId).toBe(first.structuredContent?.planId);
+          expect(first.structuredContent?.replay).toBe(false);
+          expect(second.structuredContent?.replay).toBe(true);
+          expect(first.structuredContent?.creationKey).toBe(args.idempotencyKey);
+        } finally {
+          setRequestAuthorityForTests(crowi, null);
+          await crowi.model('User').deleteMany({ email: 'mcp-plan-admin@example.com' });
+        }
+      });
+
+      it('states the plan-tool guidance, not PUT /pages/grant, in the instructions and the update_page description', async () => {
+        const init = await callMcp(fullPatToken, {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'smoke', version: '0' } },
+        });
+        const instructions = (parseRpc(init).result as { instructions?: string }).instructions ?? '';
+        const list = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+        const update = ((parseRpc(list).result?.tools ?? []) as Array<{ name: string; description: string }>).find((t) => t.name === 'crowi_update_page');
+        for (const text of [instructions, update?.description ?? '']) {
+          expect(text).not.toContain('PUT /pages/grant');
+          expect(text).toContain('crowi_*_access_change');
+          expect(text).toContain('a person approves it on the Web');
+        }
+      });
+
+      it('a 2xx non-JSON answer to a propose comes back as an error result with UNEXPECTED_RESPONSE and the input key', async () => {
+        const dispatchModule = await import('./dispatch');
+        const fakeHonoApp = { request: jest.fn().mockResolvedValue(new Response('<html>', { status: 200 })) } as unknown as Parameters<
+          typeof dispatchModule.makeDispatch
+        >[0];
+        const original = dispatchModule.makeDispatch;
+        const spy = jest
+          .spyOn(dispatchModule, 'makeDispatch')
+          .mockImplementation((_app, authorization, requestId) => original(fakeHonoApp, authorization, requestId));
+        try {
+          const result = outcome(await callTool('crowi_propose_access_change', { command, idempotencyKey: KEY }));
+          expect(result.isError).toBe(true);
+          expect((result.structuredContent?.error as { code: string }).code).toBe('UNEXPECTED_RESPONSE');
+          expect(result.structuredContent?.idempotencyKey).toBe(KEY);
+        } finally {
+          spy.mockRestore();
+        }
+      });
     });
   });
 
