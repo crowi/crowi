@@ -6,7 +6,7 @@
   "scripts": {
     "build:runtime": "pnpm --workspace-root turbo run build --filter=@crowi/api --filter=@crowi/admin-cli --filter=@crowi/api-contract --filter=@crowi/collab --filter=@crowi/runner --filter=@crowi/plugin-storage-local --filter=@crowi/plugin-search-mongo --filter=@crowi/plugin-mail-smtp --filter=@crowi/plugin-renderer-katex --filter=@crowi/plugin-renderer-mermaid",
     "e2e": "pnpm build:runtime && tsx src/global-setup.ts && playwright test",
-    "e2e:model": "pnpm build:runtime && tsx src/global-setup.ts && tsx src/model-authority-setup.ts && E2E_AUTHORITY=model playwright test tests/rbac-hierarchy.spec.ts tests/page-permission.spec.ts",
+    "e2e:model": "pnpm build:runtime && tsx src/global-setup.ts && tsx src/model-authority-setup.ts && E2E_AUTHORITY=model playwright test tests/rbac-hierarchy.spec.ts tests/page-permission.spec.ts tests/access-change-plans.spec.ts",
     "e2e:headed": "pnpm build:runtime && tsx src/global-setup.ts && playwright test --headed",
     "e2e:debug": "pnpm build:runtime && tsx src/global-setup.ts && playwright test --debug",
     "e2e:prod": "pnpm build:runtime && tsx src/global-setup.ts && E2E_WEB_PROD=1 playwright test",
