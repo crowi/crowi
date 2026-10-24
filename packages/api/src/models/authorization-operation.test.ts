@@ -4,6 +4,7 @@ import { crowi } from '../test/setup';
 import {
   beginAuthorizationOperationRow,
   claimOperationForRepair,
+  listPendingPathPrefixOperations,
   mintRecoveryMaintenanceCapability,
   readAuthorizationOperationPrimary,
   reclaimExpiredLease,
@@ -235,6 +236,93 @@ describe('AuthorizationOperation', () => {
         });
         expect(claimed.kind).toBe('claimed');
       });
+    });
+  });
+  describe('plan operation progress (R-6 / R-10)', () => {
+    const leaseOf = (token = 'tok') => ({ owner: 'w', until: new Date(Date.now() + 60_000), token });
+    const receiptOf = (pages: { pageId: string; before: string | null }[]) => ({
+      version: 1,
+      kind: 'install',
+      planId: newId().toHexString(),
+      anchorPageId: newId().toHexString(),
+      policyId: newId().toHexString(),
+      headRevisionBefore: null,
+      headRevisionAfter: newId().toHexString(),
+      inheritedSource: { policyId: newId().toHexString(), headRevision: newId().toHexString() },
+      repointedStatus: 'complete',
+      unavailableReason: null,
+      pages,
+    });
+    const planIntent = (extra: Record<string, unknown> = {}) => ({
+      transition: { region: { kind: 'path-prefix', prefix: '/a' } },
+      planContext: { planId: newId().toHexString(), digest: 'd'.repeat(64), executionId: newId().toHexString(), restoreOfOperationId: null },
+      ...extra,
+    });
+
+    it('keeps a passed latch, a receipt and the gate-check record across a progress write from another handle, but not an evaluation-unavailable latch', async () => {
+      const id = newId();
+      const at = new Date();
+      await operations().insertOne({ ...envelope(), _id: id, state: 'pending', progress: null, lease: leaseOf() });
+
+      await recordProgress(crowi, {
+        id,
+        token: 'tok',
+        progress: { firstDurableStep: false, planValidation: { code: 'evaluation-unavailable', reason: 'busy', at } },
+      });
+      // Not kept: a later write replaces it (here by dropping it).
+      await recordProgress(crowi, { id, token: 'tok', progress: { firstDurableStep: false } });
+      expect((await operations().findOne({ _id: id }))?.progress).toEqual({ firstDurableStep: false });
+
+      const receipt = receiptOf([
+        { pageId: newId().toHexString(), before: newId().toHexString() },
+        { pageId: newId().toHexString(), before: null },
+      ]);
+      await recordProgress(crowi, {
+        id,
+        token: 'tok',
+        progress: { firstDurableStep: false, planValidation: { code: 'passed', at, actorGeneration: 3 }, restoreReceipt: receipt, restoreGateCheck: 'passed' },
+      });
+      // Another handle, which read the progress before any of that, writes its own view.
+      await recordProgress(crowi, { id, token: 'tok', progress: { firstDurableStep: true, step: 2 } });
+      expect((await operations().findOne({ _id: id }))?.progress).toMatchObject({
+        firstDurableStep: true,
+        step: 2,
+        planValidation: { code: 'passed', actorGeneration: 3 },
+        restoreReceipt: receipt,
+        restoreGateCheck: 'passed',
+      });
+    });
+
+    it('stores a receipt with pages in progress and in the terminal result without exceeding the envelope depth', async () => {
+      const id = newId();
+      await operations().insertOne({ ...envelope(), _id: id, state: 'pending', progress: null, lease: leaseOf() });
+      const receipt = receiptOf([
+        { pageId: newId().toHexString(), before: newId().toHexString() },
+        { pageId: newId().toHexString(), before: null },
+      ]);
+      expect(await recordProgress(crowi, { id, token: 'tok', progress: { firstDurableStep: false, restoreReceipt: receipt } })).toBe('recorded');
+      expect(await terminalize(crowi, { id, token: 'tok', result: { kind: 'applied', restoreReceipt: receipt } })).toBe('terminalized');
+      expect((await operations().findOne({ _id: id }))?.result).toMatchObject({ restoreReceipt: { pages: receipt.pages } });
+    });
+
+    it('lists a plan operation as an overlapping topology only after its latch passed, and a raw operation as before', async () => {
+      const raw = newId();
+      const unlatched = newId();
+      const latched = newId();
+      const base = { state: 'pending', lease: leaseOf() };
+      await operations().insertMany([
+        { ...envelope(), _id: raw, ...base, progress: null, intent: { transition: { region: { kind: 'path-prefix', prefix: '/raw' } } } },
+        { ...envelope(), _id: unlatched, ...base, progress: { firstDurableStep: false }, intent: planIntent() },
+        {
+          ...envelope(),
+          _id: latched,
+          ...base,
+          progress: { firstDurableStep: false, planValidation: { code: 'passed', at: new Date() } },
+          intent: planIntent({ transition: { region: { kind: 'path-prefix', prefix: '/latched' } } }),
+        },
+      ]);
+      const listed = await listPendingPathPrefixOperations(crowi, { limit: 10 });
+      expect(listed.map((item) => item.id.toHexString()).sort()).toEqual([raw, latched].map((id) => id.toHexString()).sort());
     });
   });
 });

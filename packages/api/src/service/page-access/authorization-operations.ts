@@ -250,7 +250,37 @@ export interface OperationProgress {
   repairRegionAdoptedAway?: boolean;
   /** Recovery repair (on the repaired operation): its whole domain is done; the result it ends with and the obligations it owes, fixed. */
   repairObligationCandidate?: RepairObligationCandidate;
+  /**
+   * Plan operation: the one durable latch of the validation done after the plan was accepted. Absent is not yet
+   * checked; `passed` lets the command run; `evaluation-unavailable` is a wait that a later passed latch replaces.
+   */
+  planValidation?: PlanValidationLatch;
+  /** Plan operation: the pages a pointer operation re-pointed and each one's previous pointer, written before any marker is released. */
+  restoreReceipt?: RestoreReceipt;
+  /** Plan operation: the restore source was checked under the gate before the first marker; a resume never checks again. */
+  restoreGateCheck?: 'passed';
   [key: string]: unknown;
+}
+
+export type PlanValidationLatch =
+  | { code: 'passed'; at: Date; actorGeneration?: number }
+  | { code: 'evaluation-unavailable'; reason: 'incomplete' | 'busy' | 'topology-busy'; at: Date };
+
+/** Largest number of re-pointed pages a receipt records; more is `bound-exceeded`. */
+export const RESTORE_RECEIPT_MAX_PAGES = 4000;
+
+export interface RestoreReceipt {
+  version: 1;
+  kind: 'replace' | 'install' | 'inherit';
+  planId: string;
+  anchorPageId: string;
+  policyId: string;
+  headRevisionBefore: string | null;
+  headRevisionAfter: string | null;
+  inheritedSource: { policyId: string; headRevision: string } | null;
+  repointedStatus: 'complete' | 'unavailable';
+  unavailableReason: null | 'bound-exceeded' | 'repair-completed';
+  pages: { pageId: string; before: string | null }[];
 }
 
 const MONOTONIC_FLAGS = [
@@ -350,7 +380,41 @@ export interface CommonIntent {
   invalidation: InvalidationTarget;
 }
 
-export type CommonIntentResult = { ok: true; value: CommonIntent } | { ok: false; code: 'audit-descriptor-missing' | 'invalidation-descriptor-missing' };
+export type CommonIntentResult =
+  | { ok: true; value: CommonIntent }
+  | { ok: false; code: 'audit-descriptor-missing' | 'invalidation-descriptor-missing' | 'plan-context-invalid' };
+
+/**
+ * Where an operation came from when it executes a stored permission-change plan. HTTP never supplies it: the approval
+ * flow writes it into the intent it fixes at approval, and its presence is what makes an operation a plan operation.
+ */
+export interface PlanContext {
+  planId: string;
+  digest: string;
+  executionId: string;
+  restoreOfOperationId: string | null;
+}
+
+const PLAN_DIGEST = /^[0-9a-f]{64}$/;
+
+export type PlanContextRead = { kind: 'absent' } | { kind: 'invalid' } | { kind: 'ok'; value: PlanContext };
+
+export function parsePlanContext(intent: unknown): PlanContextRead {
+  if (!isRecord(intent) || intent.planContext === undefined) return { kind: 'absent' };
+  const raw = intent.planContext;
+  if (!isRecord(raw)) return { kind: 'invalid' };
+  const restore = raw.restoreOfOperationId;
+  if (!isLowercaseObjectIdHex(raw.planId) || !isLowercaseObjectIdHex(raw.executionId)) return { kind: 'invalid' };
+  if (typeof raw.digest !== 'string' || !PLAN_DIGEST.test(raw.digest)) return { kind: 'invalid' };
+  if (restore !== null && !isLowercaseObjectIdHex(restore)) return { kind: 'invalid' };
+  return { kind: 'ok', value: { planId: raw.planId, digest: raw.digest, executionId: raw.executionId, restoreOfOperationId: restore } };
+}
+
+/** The plan context of a stored operation intent, or null for a raw request (or an unreadable context, which the common parse already refused). */
+export const readPlanContext = (intent: unknown): PlanContext | null => {
+  const read = parsePlanContext(intent);
+  return read.kind === 'ok' ? read.value : null;
+};
 
 /** Every kind's intent states whether it audits and what it invalidates; an intent that does not is refused before any state changes. */
 export function parseCommonIntent(intent: unknown): CommonIntentResult {
@@ -364,6 +428,7 @@ export function parseCommonIntent(intent: unknown): CommonIntentResult {
       (invalidation.kind === 'role' && isLowercaseObjectIdHex(invalidation.roleId)) ||
       (invalidation.kind === 'page-transition-operation' && isLowercaseObjectIdHex(invalidation.operationId)));
   if (!valid) return { ok: false, code: 'invalidation-descriptor-missing' };
+  if (parsePlanContext(intent).kind === 'invalid') return { ok: false, code: 'plan-context-invalid' };
   return { ok: true, value: { audit: intent.audit as Record<string, unknown> | null, invalidation: invalidation as unknown as InvalidationTarget } };
 }
 
@@ -461,6 +526,64 @@ export async function completeAuthorizationOperation(
   return outcome === 'terminalized' ? 'succeeded' : outcome === 'adopted-away' ? 'obligations-pending' : 'lease-lost';
 }
 
+/**
+ * The identifying part of a restore receipt, rebuilt from a page policy plan's stored intent. A repair that finishes an
+ * operation before its executor wrote a receipt still has to report, in the shape a receipt has, that none is usable.
+ */
+function repairReceiptFromIntent(intent: unknown): Omit<RestoreReceipt, 'repointedStatus' | 'unavailableReason' | 'pages'> | null {
+  const plan = readPlanContext(intent);
+  if (!plan || !isRecord(intent)) return null;
+  const hex = (value: unknown): string | null => (isLowercaseObjectIdHex(value) ? value : null);
+  const base = { version: 1 as const, planId: plan.planId };
+  if (intent.mode === 'replace' && isRecord(intent.anchor) && isRecord(intent.policy)) {
+    const anchorPageId = hex(intent.anchor.pageId);
+    const policyId = hex(intent.policy.policyId);
+    if (!anchorPageId || !policyId) return null;
+    return {
+      ...base,
+      kind: 'replace',
+      anchorPageId,
+      policyId,
+      headRevisionBefore: hex(intent.policy.expectedHeadRevision),
+      headRevisionAfter: hex(intent.policy.policyRevision),
+      inheritedSource: null,
+    };
+  }
+  if ((intent.mode === 'install' || intent.mode === 'remove') && isRecord(intent.pointer) && isRecord(intent.pointer.expected)) {
+    const pointer = intent.pointer;
+    const expected = pointer.expected as Record<string, unknown>;
+    const anchorPageId = hex(pointer.anchorPageId);
+    const install = intent.mode === 'install';
+    const policy = isRecord(intent.policy) ? intent.policy : null;
+    const policyId = install ? hex(policy?.policyId ?? pointer.targetPolicyId) : (hex(expected.anchorPolicyId) ?? hex(pointer.targetPolicyId));
+    if (!anchorPageId || !policyId) return null;
+    const sourceId = install ? hex(expected.inheritedPolicyId) : hex(pointer.targetPolicyId);
+    const sourceRevision = install ? hex(expected.inheritedHeadRevision) : hex(pointer.targetHeadRevision);
+    return {
+      ...base,
+      kind: install ? 'install' : 'inherit',
+      anchorPageId,
+      policyId,
+      headRevisionBefore: install ? hex(policy?.expectedHeadRevision) : hex(expected.anchorHeadRevision),
+      headRevisionAfter: install ? hex(policy?.policyRevision) : null,
+      inheritedSource: sourceId && sourceRevision ? { policyId: sourceId, headRevision: sourceRevision } : null,
+    };
+  }
+  return null;
+}
+
+/**
+ * Complete a plan operation with the restore receipt its executor wrote to the progress. The receipt rides on the
+ * terminal result only (never on a repair candidate, whose nesting would exceed the envelope depth).
+ */
+export function completeOperationWithReceipt(
+  handle: OperationHandle,
+  result: Record<string, unknown>,
+): Promise<'succeeded' | 'obligations-pending' | 'lease-lost'> {
+  const receipt = handle.progress.restoreReceipt;
+  return completeAuthorizationOperation(handle.crowi, handle.id, handle.token, isRecord(receipt) ? { ...result, restoreReceipt: receipt } : result);
+}
+
 /** Results a maintenance run may end a repaired operation with: exactly its stored candidate. */
 const repairCompletionTokens = new WeakSet<object>();
 
@@ -486,7 +609,10 @@ export async function completeRepairedOperation(
   if (!isRecord(candidate) || candidate.repairOperationId !== repair.repairOperationId.toHexString() || !isRecord(candidate.result))
     return 'obligations-pending';
   if (handle.progress.repairRegionAdoptedAway === true) return 'obligations-pending';
-  const result = { ...(candidate.result as Record<string, unknown>) };
+  const result: Record<string, unknown> = { ...(candidate.result as Record<string, unknown>) };
+  // A repair may have re-adopted the region, so a receipt written before it is no longer a restore source.
+  const receipt = isRecord(handle.progress.restoreReceipt) ? handle.progress.restoreReceipt : repairReceiptFromIntent(handle.operation.intent);
+  if (receipt) result.restoreReceipt = { ...receipt, repointedStatus: 'unavailable', unavailableReason: 'repair-completed', pages: [] };
   repairCompletionTokens.add(result);
   return completeAuthorizationOperation(handle.crowi, handle.id, handle.token, result);
 }
@@ -793,7 +919,7 @@ export async function settleOperationFromEvidence(
       const result = superseded
         ? await resolveSettleResult(options.results?.appliedSuperseded, { kind: 'applied-then-superseded' })
         : await resolveSettleResult(options.results?.applied, { kind: 'applied' });
-      const done = await completeAuthorizationOperation(handle.crowi, handle.id, handle.token, result);
+      const done = await completeOperationWithReceipt(handle, result);
       if (done === 'lease-lost') return { kind: 'lease-lost' };
       return done === 'succeeded' ? { kind: 'succeeded', superseded } : { kind: 'pending', reason: 'obligations' };
     }

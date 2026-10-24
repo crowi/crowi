@@ -2,6 +2,7 @@ import mongoose, { type Types } from 'mongoose';
 import { AuthorizationModelOperationalError } from 'src/models/authorization-model-support';
 import {
   AUTHORIZATION_OPERATION_LEASE_MS,
+  mintRecoveryMaintenanceCapability,
   findExpiredPendingOperations,
   markRecoveryRequired,
   readAuthorizationOperationPrimary,
@@ -50,7 +51,11 @@ import {
   type BeginAuthorizationOperationResult,
   beginAuthorizationOperation,
   completeAuthorizationOperation,
+  completeOperationWithReceipt,
+  completeRepairedOperation,
   createDefaultAuthorizationPorts,
+  parseCommonIntent,
+  parsePlanContext,
   createDefaultResumerMap,
   createOperationHandle,
   failAuthorizationOperationAfterConflict,
@@ -1994,6 +1999,132 @@ describe('authorization operations — visibility obligations and the Revision s
       // A staged row that is no pointer stays staged: nothing deletes a candidate an active writer may still own.
       for (const id of [staged[0], orphan]) expect(Object.hasOwn((await revisions.findOne({ _id: id })) ?? {}, 'authorizationStage')).toBe(true);
       await revisions.deleteMany({ page: pageId });
+    });
+  });
+  describe('plan operations: progress, receipt and plan context', () => {
+    const planContext = () => ({ planId: hexOf(newId()), digest: 'b'.repeat(64), executionId: hexOf(newId()), restoreOfOperationId: null });
+    const receipt = (over: Record<string, unknown> = {}) => ({
+      version: 1,
+      kind: 'install',
+      planId: hexOf(newId()),
+      anchorPageId: hexOf(newId()),
+      policyId: hexOf(newId()),
+      headRevisionBefore: null,
+      headRevisionAfter: hexOf(newId()),
+      inheritedSource: { policyId: hexOf(newId()), headRevision: hexOf(newId()) },
+      repointedStatus: 'complete',
+      unavailableReason: null,
+      pages: [{ pageId: hexOf(newId()), before: hexOf(newId()) }],
+      ...over,
+    });
+
+    it('records planValidation, restoreReceipt and restoreGateCheck without turning the first-durable-step latch on', async () => {
+      const c = created(await beginAuthorizationOperation(crowi, beginInput()));
+      const handle = createOperationHandle(crowi, c.operation, c.token);
+      expect(
+        await advanceOperationProgress(handle, {
+          planValidation: { code: 'passed', at: new Date(), actorGeneration: 2 },
+          restoreReceipt: receipt() as never,
+          restoreGateCheck: 'passed',
+        }),
+      ).toBe('recorded');
+      const stored = readOperationProgress((await readAuthorizationOperationPrimary(crowi, c.operation._id)) as never);
+      expect(stored.firstDurableStep).toBe(false);
+      expect(stored).toMatchObject({ planValidation: { code: 'passed', actorGeneration: 2 }, restoreGateCheck: 'passed' });
+    });
+
+    it('reads a plan context only in its exact shape, and refuses an unreadable one in the common intent', () => {
+      const valid = planContext();
+      expect(parsePlanContext(intentWith({ planContext: valid }))).toEqual({ kind: 'ok', value: valid });
+      expect(parsePlanContext(intentWith())).toEqual({ kind: 'absent' });
+      expect(parsePlanContext(intentWith({ planContext: { ...valid, restoreOfOperationId: hexOf(newId()) } })).kind).toBe('ok');
+      for (const bad of [{ ...valid, digest: 'x' }, { ...valid, planId: 'ABC' }, { ...valid, restoreOfOperationId: undefined }, 'plan', null]) {
+        expect(parsePlanContext(intentWith({ planContext: bad })).kind).toBe('invalid');
+        expect(parseCommonIntent(intentWith({ planContext: bad }))).toEqual({ ok: false, code: 'plan-context-invalid' });
+      }
+      expect(parseCommonIntent(intentWith({ planContext: valid })).ok).toBe(true);
+    });
+
+    it('puts the receipt on the terminal result of a plan operation and leaves a raw operation without one', async () => {
+      const complete = async (progress: Record<string, unknown>) => {
+        const c = created(await beginAuthorizationOperation(crowi, beginInput({ intent: intentWith({ audit: null }) })));
+        const handle = createOperationHandle(crowi, c.operation, c.token);
+        await advanceOperationProgress(handle, { invalidation: { accepted: true, attempts: 1 }, ...progress });
+        expect(await completeOperationWithReceipt(handle, { kind: 'applied', operationId: hexOf(c.operation._id) })).toBe('succeeded');
+        return operations().findOne({ _id: c.operation._id });
+      };
+      const withReceipt = receipt();
+      expect((await complete({ restoreReceipt: withReceipt }))?.result).toMatchObject({ kind: 'applied', restoreReceipt: withReceipt });
+      expect(Object.hasOwn((await complete({}))?.result ?? {}, 'restoreReceipt')).toBe(false);
+    });
+
+    describe('a repair completing a plan operation', () => {
+      const repairedRow = async (intent: Record<string, unknown>, progress: Record<string, unknown>) => {
+        const _id = newId();
+        const repairOperationId = newId();
+        const userId = hexOf(newId());
+        await operations().insertOne({
+          _id,
+          kind: 'page-transition',
+          state: 'pending',
+          actorKey: hexOf(newId()),
+          command: 'pages.access.policy.put',
+          idempotencyKey: `repaired-${hexOf(_id)}`,
+          requestFingerprint: FINGERPRINT,
+          intent: { audit: null, invalidation: { kind: 'actor', userId }, ...intent },
+          progress: {
+            firstDurableStep: true,
+            repairOperationId,
+            repairMode: 'maintenance',
+            invalidation: { accepted: true, attempts: 1 },
+            repairObligationCandidate: {
+              version: 1,
+              repairOperationId: hexOf(repairOperationId),
+              result: { kind: 'applied', operationId: hexOf(_id) },
+              audit: null,
+              invalidation: { kind: 'actor', userId },
+            },
+            ...progress,
+          },
+          lease: { owner: 'repair', until: new Date(Date.now() + 60_000), token: 'tok' },
+          result: null,
+        });
+        const operation = (await readAuthorizationOperationPrimary(crowi, _id)) as NonNullable<Awaited<ReturnType<typeof readAuthorizationOperationPrimary>>>;
+        return { _id, handle: createOperationHandle(crowi, operation, 'tok'), repair: { repairOperationId, capability: mintRecoveryMaintenanceCapability() } };
+      };
+
+      it('ends with an unavailable (repair-completed) receipt in the result and keeps it out of the candidate', async () => {
+        const { _id, handle, repair } = await repairedRow({ planContext: planContext(), mode: 'install' }, { restoreReceipt: receipt() });
+        expect(await completeRepairedOperation(handle, repair)).toBe('succeeded');
+        const row = await operations().findOne({ _id });
+        expect(row?.state).toBe('succeeded');
+        expect(row?.result).toMatchObject({
+          kind: 'applied',
+          restoreReceipt: { kind: 'install', repointedStatus: 'unavailable', unavailableReason: 'repair-completed', pages: [] },
+        });
+        expect(row?.progress.repairObligationCandidate.result).toEqual({ kind: 'applied', operationId: hexOf(_id) });
+      });
+
+      it('still reports an unavailable receipt when the repair took over before any receipt was written', async () => {
+        const policyId = hexOf(newId());
+        const intent = {
+          planContext: planContext(),
+          mode: 'replace',
+          anchor: { pageId: hexOf(newId()) },
+          policy: { policyId, policyRevision: hexOf(newId()), expectedHeadRevision: hexOf(newId()) },
+        };
+        const { _id, handle, repair } = await repairedRow(intent, {});
+        expect(await completeRepairedOperation(handle, repair)).toBe('succeeded');
+        expect((await operations().findOne({ _id }))?.result).toMatchObject({
+          restoreReceipt: { kind: 'replace', policyId, repointedStatus: 'unavailable', unavailableReason: 'repair-completed', pages: [] },
+        });
+      });
+
+      it('adds nothing to a raw operation', async () => {
+        const { _id, handle, repair } = await repairedRow({}, {});
+        expect(await completeRepairedOperation(handle, repair)).toBe('succeeded');
+        expect(Object.hasOwn((await operations().findOne({ _id }))?.result ?? {}, 'restoreReceipt')).toBe(false);
+      });
     });
   });
 });

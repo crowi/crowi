@@ -341,7 +341,8 @@ export async function recordProgress(crowi: Crowi, input: { id: Types.ObjectId; 
 
 /**
  * What a progress write can never drop, whatever the writer read before: the repair correlation (moved only by a
- * repair claim), the region-adopted latch, and an obligation candidate once it was stored.
+ * repair claim), the region-adopted latch, an obligation candidate once it was stored, and a plan operation's
+ * passed validation latch, restore receipt and restore gate check.
  */
 const PRESERVED_PROGRESS = {
   $mergeObjects: [
@@ -356,6 +357,12 @@ const PRESERVED_PROGRESS = {
     {
       $cond: [{ $eq: [{ $type: '$progress.repairObligationCandidate' }, 'object'] }, { repairObligationCandidate: '$progress.repairObligationCandidate' }, {}],
     },
+    // A plan operation's passed latch, restore receipt and gate-check record are written by the executor's own handle;
+    // a progress write from any other handle must not erase them. An evaluation-unavailable latch is deliberately
+    // not kept: a later passed latch replaces it.
+    { $cond: [{ $eq: ['$progress.planValidation.code', 'passed'] }, { planValidation: '$progress.planValidation' }, {}] },
+    { $cond: [{ $eq: [{ $type: '$progress.restoreReceipt' }, 'object'] }, { restoreReceipt: '$progress.restoreReceipt' }, {}] },
+    { $cond: [{ $eq: ['$progress.restoreGateCheck', 'passed'] }, { restoreGateCheck: 'passed' }, {}] },
   ],
 };
 
@@ -516,7 +523,13 @@ export async function listPendingPathPrefixOperations(crowi: Crowi, input: { lim
   return guarded(MODULE, async () => {
     const rows = (await compileAuthorizationOperation(crowi)
       .collection.find(
-        { state: 'pending', 'intent.transition.region.kind': 'path-prefix' },
+        {
+          state: 'pending',
+          'intent.transition.region.kind': 'path-prefix',
+          // A plan operation that has not passed its validation latch holds no gate and no marker yet, so it
+          // gives a raw topology no reason to wait.
+          $or: [{ 'intent.planContext': { $exists: false } }, { 'progress.planValidation.code': 'passed' }],
+        },
         { readPreference: 'primary', sort: { _id: 1 }, limit: input.limit, projection: { _id: 1, 'intent.transition.region.prefix': 1 } },
       )
       .toArray()) as unknown as { _id: Types.ObjectId; intent?: { transition?: { region?: { prefix?: unknown } } } }[];
