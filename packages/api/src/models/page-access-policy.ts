@@ -3,7 +3,15 @@ import { model, Schema } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { CompletePolicySnapshotRef } from 'src/service/page-access/policy-bindings';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
-import { ensureCollectionAndIndexes, guarded, resolveLimit, SnapshotIntegrityError, sameStringList } from './authorization-model-support';
+import {
+  type AuthorizationReadBudget,
+  applyReadBudget,
+  ensureCollectionAndIndexes,
+  guarded,
+  resolveLimit,
+  SnapshotIntegrityError,
+  sameStringList,
+} from './authorization-model-support';
 import { type LowercaseObjectIdHex, objectIdHex, type PrincipalKey } from './page-access-canonical';
 import { readSnapshotManifest } from './page-access-snapshot-manifest';
 
@@ -89,19 +97,27 @@ export async function ensurePageAccessPolicyIndexes(crowi: Crowi): Promise<void>
   await ensureCollectionAndIndexes(MODULE, compilePageAccessPolicy(crowi), [{ key: { scopeKey: 1 }, unique: true }, { key: { headPrincipals: 1 } }]);
 }
 
-export async function readCurrentPolicy(crowi: Crowi, policyId: Types.ObjectId): Promise<PolicySnapshotHead | null> {
-  return guarded(MODULE, async () => {
-    const row = await compilePageAccessPolicy(crowi).findById(policyId).read('primary').lean<PolicyRow | null>().exec();
-    return row ? toHead(row) : null;
-  });
+export async function readCurrentPolicy(crowi: Crowi, policyId: Types.ObjectId, budget?: AuthorizationReadBudget): Promise<PolicySnapshotHead | null> {
+  return guarded(
+    MODULE,
+    async () => {
+      const row = await applyReadBudget(compilePageAccessPolicy(crowi).findById(policyId).read('primary'), budget).lean<PolicyRow | null>().exec();
+      return row ? toHead(row) : null;
+    },
+    budget,
+  );
 }
 
-export async function readPolicyByScope(crowi: Crowi, scope: PolicyScopeInput): Promise<PolicySnapshotHead | null> {
+export async function readPolicyByScope(crowi: Crowi, scope: PolicyScopeInput, budget?: AuthorizationReadBudget): Promise<PolicySnapshotHead | null> {
   const { scopeKey } = deriveScope(scope);
-  return guarded(MODULE, async () => {
-    const row = await compilePageAccessPolicy(crowi).findOne({ scopeKey }).read('primary').lean<PolicyRow | null>().exec();
-    return row ? toHead(row) : null;
-  });
+  return guarded(
+    MODULE,
+    async () => {
+      const row = await applyReadBudget(compilePageAccessPolicy(crowi).findOne({ scopeKey }).read('primary'), budget).lean<PolicyRow | null>().exec();
+      return row ? toHead(row) : null;
+    },
+    budget,
+  );
 }
 
 /**
@@ -112,23 +128,31 @@ export async function readPolicyByScope(crowi: Crowi, scope: PolicyScopeInput): 
 export async function readPolicyHeadsByPrincipals(
   crowi: Crowi,
   input: { principalKeys: readonly PrincipalKey[]; after?: Types.ObjectId; limit?: number },
+  budget?: AuthorizationReadBudget,
 ): Promise<{ items: readonly PolicySnapshotHead[]; next: Types.ObjectId | null }> {
   const limit = resolveLimit(MODULE, input.limit, { fallback: POLICY_PAGE_LIMIT, max: POLICY_PAGE_LIMIT });
   if (input.principalKeys.length === 0) return Object.freeze({ items: Object.freeze([]), next: null });
-  return guarded(MODULE, async () => {
-    const filter: Record<string, unknown> = { headPrincipals: { $in: [...input.principalKeys] } };
-    if (input.after) filter._id = { $gt: input.after };
-    const rows = await compilePageAccessPolicy(crowi)
-      .find(filter)
-      .sort({ _id: 1 })
-      .limit(limit + 1)
-      .read('primary')
-      .lean<PolicyRow[]>()
-      .exec();
-    const page = rows.slice(0, limit);
-    const next = rows.length > limit ? page[page.length - 1]._id : null;
-    return Object.freeze({ items: Object.freeze(page.map(toHead)), next });
-  });
+  return guarded(
+    MODULE,
+    async () => {
+      const filter: Record<string, unknown> = { headPrincipals: { $in: [...input.principalKeys] } };
+      if (input.after) filter._id = { $gt: input.after };
+      const rows = await applyReadBudget(
+        compilePageAccessPolicy(crowi)
+          .find(filter)
+          .sort({ _id: 1 })
+          .limit(limit + 1)
+          .read('primary'),
+        budget,
+      )
+        .lean<PolicyRow[]>()
+        .exec();
+      const page = rows.slice(0, limit);
+      const next = rows.length > limit ? page[page.length - 1]._id : null;
+      return Object.freeze({ items: Object.freeze(page.map(toHead)), next });
+    },
+    budget,
+  );
 }
 
 /**
@@ -252,16 +276,27 @@ export async function swapHead(
  * The page-scope policies whose anchor Page is one of `anchorPageIds`, from the primary. A policy row alone does not
  * make its Page an anchor — the Page must also point at it — so the caller pairs these with the Pages it read.
  */
-export async function readPageScopePoliciesByAnchors(crowi: Crowi, anchorPageIds: readonly Types.ObjectId[]): Promise<readonly PolicySnapshotHead[]> {
+export async function readPageScopePoliciesByAnchors(
+  crowi: Crowi,
+  anchorPageIds: readonly Types.ObjectId[],
+  budget?: AuthorizationReadBudget,
+): Promise<readonly PolicySnapshotHead[]> {
   if (anchorPageIds.length === 0) return Object.freeze([]);
-  return guarded(MODULE, async () => {
-    const rows = await compilePageAccessPolicy(crowi)
-      .find({ scopeKey: { $in: anchorPageIds.map((id) => `page:${objectIdHex(id)}`) } })
-      .read('primary')
-      .lean<PolicyRow[]>()
-      .exec();
-    return Object.freeze(rows.map(toHead));
-  });
+  return guarded(
+    MODULE,
+    async () => {
+      const rows = await applyReadBudget(
+        compilePageAccessPolicy(crowi)
+          .find({ scopeKey: { $in: anchorPageIds.map((id) => `page:${objectIdHex(id)}`) } })
+          .read('primary'),
+        budget,
+      )
+        .lean<PolicyRow[]>()
+        .exec();
+      return Object.freeze(rows.map(toHead));
+    },
+    budget,
+  );
 }
 
 /** Every page-scope policy, from the primary in `_id` order with an exclusive cursor: the anchor candidates a region scan pairs with its Pages. */

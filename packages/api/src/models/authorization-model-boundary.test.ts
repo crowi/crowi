@@ -6,7 +6,12 @@ import { crowi } from 'src/test/setup';
 import * as accessChangePlanModule from './access-change-plan';
 import * as activationModule from './authorization-activation-state';
 import * as auditModule from './authorization-audit-event';
-import { AuthorizationModelError, AuthorizationModelOperationalError } from './authorization-model-support';
+import {
+  AuthorizationModelError,
+  AuthorizationModelOperationalError,
+  AuthorizationModelValidationError,
+  AuthorizationReadBudgetExceededError,
+} from './authorization-model-support';
 import * as operationModule from './authorization-operation';
 import * as grantModule from './page-access-grant';
 import * as policyModule from './page-access-policy';
@@ -305,6 +310,7 @@ describe('authorization model boundary', () => {
         'readPageLinkClaimSlotPrimary',
         'readRoleIdsCasEvidence',
         'readUserAuthorizationState',
+        'readUserAuthorizationStatesByIds',
         'reconcileActorRelations',
         'replayRoleRemoval',
         'scanUserAuthorizationStates',
@@ -836,6 +842,29 @@ describe('authorization model boundary', () => {
       }
       findFailing.restore();
       expect(thrown).toBeInstanceOf(AuthorizationModelOperationalError);
+    });
+
+    it('reads many actor states in one query: input order, empty state for a missing row, rejected sizes and duplicates, budget enforced', async () => {
+      const a = await makeUser(crowi);
+      const b = await makeUser(crowi);
+      const missing = newId();
+      const rows = await stateModule.readUserAuthorizationStatesByIds(crowi, [b._id, missing, a._id]);
+      expect(rows.map((r) => r.userId.toHexString())).toEqual([b._id, missing, a._id].map((id) => id.toHexString()));
+      expect(rows[1]).toMatchObject({ generation: 0, roleIds: [], claims: [] });
+
+      await expect(stateModule.readUserAuthorizationStatesByIds(crowi, [])).rejects.toBeInstanceOf(AuthorizationModelValidationError);
+      await expect(
+        stateModule.readUserAuthorizationStatesByIds(
+          crowi,
+          Array.from({ length: 101 }, () => newId()),
+        ),
+      ).rejects.toBeInstanceOf(AuthorizationModelValidationError);
+      await expect(stateModule.readUserAuthorizationStatesByIds(crowi, [a._id, a._id])).rejects.toBeInstanceOf(AuthorizationModelValidationError);
+      const expired = { deadline: Date.now() - 1, maxTimeMS: 1000 };
+      await expect(stateModule.readUserAuthorizationStatesByIds(crowi, [a._id], expired)).rejects.toBeInstanceOf(AuthorizationReadBudgetExceededError);
+      await expect(stateModule.readUserAuthorizationState(crowi, a._id, expired)).rejects.toBeInstanceOf(AuthorizationReadBudgetExceededError);
+      await expect(roleModule.readActiveRoles(crowi, {}, expired)).rejects.toBeInstanceOf(AuthorizationReadBudgetExceededError);
+      await expect(roleModule.readActiveRoles(crowi, {}, { deadline: Date.now() + 60_000, maxTimeMS: 1000 })).resolves.toMatchObject({ next: null });
     });
   });
 });

@@ -3,7 +3,9 @@ import { model, Schema } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import {
+  type AuthorizationReadBudget,
   AuthorizationModelValidationError,
+  applyReadBudget,
   assertRuntimeBrand,
   ensureCollectionAndIndexes,
   guarded,
@@ -78,13 +80,14 @@ export function toStoredBinding(row: { principalType?: unknown; principalId?: un
   return null;
 }
 
-async function readGrantRows(crowi: Crowi, policyId: Types.ObjectId, policyRevision: string): Promise<CanonicalPageAccessBinding[]> {
-  const rows = await compilePageAccessGrant(crowi)
-    .find({ policyId, policyRevision })
-    .sort({ principalType: 1, principalId: 1 })
-    .read('primary')
-    .lean<GrantFields[]>()
-    .exec();
+async function readGrantRows(
+  crowi: Crowi,
+  policyId: Types.ObjectId,
+  policyRevision: string,
+  bounded?: { budget: AuthorizationReadBudget; maxRows: number },
+): Promise<CanonicalPageAccessBinding[]> {
+  const query = compilePageAccessGrant(crowi).find({ policyId, policyRevision }).sort({ principalType: 1, principalId: 1 }).read('primary');
+  const rows = await (bounded ? applyReadBudget(query.limit(bounded.maxRows), bounded.budget) : query).lean<GrantFields[]>().exec();
   const bindings: CanonicalPageAccessBinding[] = [];
   for (const row of rows) {
     const binding = toStoredBinding(row);
@@ -159,12 +162,18 @@ export async function readSnapshotGrants(
 type SnapshotRef = { policyId: Types.ObjectId; policyRevision: LowercaseObjectIdHex };
 
 /** The rows of one snapshot verified against its manifest; `headPrincipals`, when given, must equal the manifest's summary. */
-async function readVerifiedRows(crowi: Crowi, ref: SnapshotRef, headPrincipals: readonly string[] | null): Promise<readonly CanonicalPageAccessBinding[]> {
-  const manifest = await readSnapshotManifest(crowi, { policyId: ref.policyId, policyRevision: ref.policyRevision });
+async function readVerifiedRows(
+  crowi: Crowi,
+  ref: SnapshotRef,
+  headPrincipals: readonly string[] | null,
+  budget?: AuthorizationReadBudget,
+): Promise<readonly CanonicalPageAccessBinding[]> {
+  const manifest = await readSnapshotManifest(crowi, { policyId: ref.policyId, policyRevision: ref.policyRevision }, budget);
   if (!manifest) throw new SnapshotIntegrityError('manifest-missing');
   if (manifest.state !== 'complete') throw new SnapshotIntegrityError('manifest-incomplete');
   if (headPrincipals !== null && !sameStringList(manifest.principalSummary, headPrincipals)) throw new SnapshotIntegrityError('principal-mismatch');
-  const bindings = await readGrantRows(crowi, ref.policyId, ref.policyRevision);
+  // One row past the manifest's count is enough to prove a mismatch without reading an unbounded set.
+  const bindings = await readGrantRows(crowi, ref.policyId, ref.policyRevision, budget ? { budget, maxRows: manifest.bindingCount + 1 } : undefined);
   if (bindings.length !== manifest.bindingCount) throw new SnapshotIntegrityError('count-mismatch');
   if (canonicalizeBindings(bindings).digest !== manifest.bindingDigest) throw new SnapshotIntegrityError('digest-mismatch');
   return Object.freeze(bindings.map((b) => Object.freeze(b)));
@@ -175,8 +184,12 @@ async function readVerifiedRows(crowi: Crowi, ref: SnapshotRef, headPrincipals: 
  * it must exist and be complete, and the rows must match its count and canonical digest. Any failure throws a
  * `SnapshotIntegrityError`. Snapshots are immutable, so the same revision always reads the same.
  */
-export async function readVerifiedSnapshotGrants(crowi: Crowi, ref: SnapshotRef): Promise<readonly CanonicalPageAccessBinding[]> {
-  return guarded(MODULE, () => readVerifiedRows(crowi, ref, null));
+export async function readVerifiedSnapshotGrants(
+  crowi: Crowi,
+  ref: SnapshotRef,
+  budget?: AuthorizationReadBudget,
+): Promise<readonly CanonicalPageAccessBinding[]> {
+  return guarded(MODULE, () => readVerifiedRows(crowi, ref, null, budget), budget);
 }
 
 /**
@@ -184,11 +197,19 @@ export async function readVerifiedSnapshotGrants(crowi: Crowi, ref: SnapshotRef)
  * against the head: it must carry a revision, and the manifest's principal summary must equal the head's. Any failure
  * throws a `SnapshotIntegrityError` instead of yielding an empty or partial set.
  */
-export async function readCurrentPolicyGrants(crowi: Crowi, head: PolicySnapshotHead): Promise<readonly CanonicalPageAccessBinding[]> {
-  return guarded(MODULE, async () => {
-    if (head.headRevision == null) throw new SnapshotIntegrityError('null-head');
-    return readVerifiedRows(crowi, { policyId: head._id, policyRevision: head.headRevision }, head.headPrincipals);
-  });
+export async function readCurrentPolicyGrants(
+  crowi: Crowi,
+  head: PolicySnapshotHead,
+  budget?: AuthorizationReadBudget,
+): Promise<readonly CanonicalPageAccessBinding[]> {
+  return guarded(
+    MODULE,
+    async () => {
+      if (head.headRevision == null) throw new SnapshotIntegrityError('null-head');
+      return readVerifiedRows(crowi, { policyId: head._id, policyRevision: head.headRevision }, head.headPrincipals, budget);
+    },
+    budget,
+  );
 }
 
 /**

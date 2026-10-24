@@ -3,7 +3,16 @@ import { model, Schema } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { CompletePolicySnapshotRef } from 'src/service/page-access/policy-bindings';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
-import { assertRuntimeBrand, ensureCollectionAndIndexes, guarded, RUNTIME_BRANDS, sameObjectId, sameStringList } from './authorization-model-support';
+import {
+  type AuthorizationReadBudget,
+  applyReadBudget,
+  assertRuntimeBrand,
+  ensureCollectionAndIndexes,
+  guarded,
+  RUNTIME_BRANDS,
+  sameObjectId,
+  sameStringList,
+} from './authorization-model-support';
 import type { CanonicalBindingDigest, LowercaseObjectIdHex, PrincipalKey } from './page-access-canonical';
 
 const MODULE = 'page-access-snapshot-manifest';
@@ -98,15 +107,21 @@ export async function ensurePageAccessSnapshotManifestIndexes(crowi: Crowi): Pro
 export async function readSnapshotManifest(
   crowi: Crowi,
   input: { policyId: Types.ObjectId; policyRevision: LowercaseObjectIdHex },
+  budget?: AuthorizationReadBudget,
 ): Promise<SnapshotManifestView | null> {
-  return guarded(MODULE, async () => {
-    const row = await compilePageAccessSnapshotManifest(crowi)
-      .findOne({ policyId: input.policyId, policyRevision: input.policyRevision })
-      .read('primary')
-      .lean<(ManifestFields & { _id: Types.ObjectId }) | null>()
-      .exec();
-    return row ? toView(row) : null;
-  });
+  return guarded(
+    MODULE,
+    async () => {
+      const row = await applyReadBudget(
+        compilePageAccessSnapshotManifest(crowi).findOne({ policyId: input.policyId, policyRevision: input.policyRevision }).read('primary'),
+        budget,
+      )
+        .lean<(ManifestFields & { _id: Types.ObjectId }) | null>()
+        .exec();
+      return row ? toView(row) : null;
+    },
+    budget,
+  );
 }
 
 const mintClaim = (input: SnapshotManifestClaimInput, state: 'writing' | 'complete'): SnapshotManifestClaim =>

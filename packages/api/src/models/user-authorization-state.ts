@@ -3,7 +3,9 @@ import type Crowi from 'src/crowi';
 import { computeActionableManagers } from 'src/service/page-access/policy-bindings';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import {
+  type AuthorizationReadBudget,
   AuthorizationModelValidationError,
+  applyReadBudget,
   ensureCollectionAndIndexes,
   guarded,
   isObjectId,
@@ -195,13 +197,15 @@ function snapshotFromRow(userId: Types.ObjectId, row: (StateFields & { _id: Type
   });
 }
 
-async function readRow(crowi: Crowi, userId: Types.ObjectId): Promise<(StateFields & { _id: Types.ObjectId }) | null> {
-  return compileUserAuthorizationState(crowi).findOne({ userId }).read('primary').lean<(StateFields & { _id: Types.ObjectId }) | null>().exec();
+async function readRow(crowi: Crowi, userId: Types.ObjectId, budget?: AuthorizationReadBudget): Promise<(StateFields & { _id: Types.ObjectId }) | null> {
+  return applyReadBudget(compileUserAuthorizationState(crowi).findOne({ userId }).read('primary'), budget)
+    .lean<(StateFields & { _id: Types.ObjectId }) | null>()
+    .exec();
 }
 
 /** The actor's authoritative snapshot from the primary; a missing row reads as generation 0 with empty sets. */
-export async function readUserAuthorizationState(crowi: Crowi, userId: Types.ObjectId): Promise<UserAuthorizationSnapshot> {
-  return guarded(MODULE, async () => snapshotFromRow(userId, await readRow(crowi, userId)));
+export async function readUserAuthorizationState(crowi: Crowi, userId: Types.ObjectId, budget?: AuthorizationReadBudget): Promise<UserAuthorizationSnapshot> {
+  return guarded(MODULE, async () => snapshotFromRow(userId, await readRow(crowi, userId, budget)), budget);
 }
 
 /** Whether any actor snapshot still lists `roleId`: the primary-pinned blocker behind Role deactivation. */
@@ -840,6 +844,36 @@ export async function scanUserAuthorizationStates(
       next,
     });
   });
+}
+
+/**
+ * The actor snapshots of 1 to `STATE_SCAN_MAX` distinct users in one primary read, in the order of `userIds`.
+ * A user with no row reads as generation 0 with empty sets, as `readUserAuthorizationState` does.
+ */
+export async function readUserAuthorizationStatesByIds(
+  crowi: Crowi,
+  userIds: readonly Types.ObjectId[],
+  budget?: AuthorizationReadBudget,
+): Promise<readonly UserAuthorizationSnapshot[]> {
+  if (userIds.length < 1 || userIds.length > STATE_SCAN_MAX) throw new AuthorizationModelValidationError(MODULE, 'user id count out of range');
+  if (new Set(userIds.map(hex)).size !== userIds.length) throw new AuthorizationModelValidationError(MODULE, 'duplicate user id');
+  return guarded(
+    MODULE,
+    async () => {
+      const rows = await applyReadBudget(
+        compileUserAuthorizationState(crowi)
+          .find({ userId: { $in: [...userIds] } })
+          .limit(userIds.length)
+          .read('primary'),
+        budget,
+      )
+        .lean<(StateFields & { _id: Types.ObjectId })[]>()
+        .exec();
+      const byUser = new Map(rows.map((row) => [hex(row.userId), row]));
+      return Object.freeze(userIds.map((userId) => snapshotFromRow(userId, byUser.get(hex(userId)) ?? null)));
+    },
+    budget,
+  );
 }
 
 /** How many claim reservations one actor holds, from the primary. */

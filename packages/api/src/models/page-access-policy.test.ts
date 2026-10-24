@@ -16,9 +16,19 @@ import {
 import { crowi } from 'src/test/setup';
 import * as loggerModule from 'src/util/logger';
 import type { LowercaseObjectIdHex, PrincipalKey } from './page-access-canonical';
-import { readCurrentPolicyGrants, SnapshotIntegrityError } from './page-access-grant';
+import { AuthorizationReadBudgetExceededError, type AuthorizationReadBudget } from './authorization-model-support';
+import { readCurrentPolicyGrants, readVerifiedSnapshotGrants, SnapshotIntegrityError } from './page-access-grant';
 import * as policyModule from './page-access-policy';
-import { insertHeadedPolicy, type PolicyScopeInput, readCurrentPolicy, readPolicyByScope, readPolicyHeadsByPrincipals, swapHead } from './page-access-policy';
+import { readSnapshotManifest } from './page-access-snapshot-manifest';
+import {
+  insertHeadedPolicy,
+  type PolicyScopeInput,
+  readCurrentPolicy,
+  readPageScopePoliciesByAnchors,
+  readPolicyByScope,
+  readPolicyHeadsByPrincipals,
+  swapHead,
+} from './page-access-policy';
 
 const policies = () => collectionOf('pageaccesspolicies');
 const manifests = () => collectionOf('pageaccesssnapshotmanifests');
@@ -434,5 +444,95 @@ describe('PageAccessPolicy', () => {
         if (pristineGrants.length > 0) await grants().insertMany(pristineGrants as never);
       }
     });
+  });
+});
+
+describe('read budgets', () => {
+  const freshBudget = (over: Partial<AuthorizationReadBudget> = {}): AuthorizationReadBudget => ({ deadline: Date.now() + 60_000, maxTimeMS: 2_000, ...over });
+
+  beforeEach(async () => {
+    await clearCollections('pageaccesspolicies', 'pageaccessgrants', 'pageaccesssnapshotmanifests');
+  });
+
+  afterEach(async () => {
+    await clearCollections('pageaccesspolicies', 'pageaccessgrants', 'pageaccesssnapshotmanifests');
+  });
+
+  const seedPolicy = async () => {
+    const user = await makeUser(crowi);
+    const anchor = newId();
+    const policy = await publishPolicy(crowi, [binding('user', user._id, 'manage')], { kind: 'page', anchorPageId: anchor });
+    return { user, anchor, policy };
+  };
+
+  it('AC-10: every budgeted policy reader sets maxTimeMS no larger than the budget, and none is set without a budget', async () => {
+    const { user, anchor, policy } = await seedPolicy();
+    const key = `user:${hexOf(user._id)}` as PrincipalKey;
+    const calls: Array<(budget?: AuthorizationReadBudget) => Promise<unknown>> = [
+      (b) => readCurrentPolicy(crowi, policy._id, b),
+      (b) => readPolicyByScope(crowi, { kind: 'page', anchorPageId: anchor }, b),
+      (b) => readPageScopePoliciesByAnchors(crowi, [anchor], b),
+      (b) => readPolicyHeadsByPrincipals(crowi, { principalKeys: [key] }, b),
+    ];
+    for (const call of calls) {
+      const budgeted = captureQueries();
+      await call(freshBudget({ maxTimeMS: 1_500 }));
+      budgeted.restore();
+      const ms = budgeted.records[0].options.maxTimeMS as number;
+      expect(ms).toBeGreaterThan(0);
+      expect(ms).toBeLessThanOrEqual(1_500);
+
+      const plain = captureQueries();
+      await call();
+      plain.restore();
+      expect(plain.records[0].options.maxTimeMS).toBeUndefined();
+    }
+  });
+
+  it('AC-10: a passed deadline or an aborted signal refuses the read before any query', async () => {
+    const { anchor, policy } = await seedPolicy();
+    const expired = freshBudget({ deadline: Date.now() - 1 });
+    const aborted = freshBudget({ signal: AbortSignal.abort() });
+    for (const budget of [expired, aborted]) {
+      const queries = captureQueries();
+      await expect(readCurrentPolicy(crowi, policy._id, budget)).rejects.toBeInstanceOf(AuthorizationReadBudgetExceededError);
+      await expect(readPolicyByScope(crowi, { kind: 'page', anchorPageId: anchor }, budget)).rejects.toBeInstanceOf(AuthorizationReadBudgetExceededError);
+      await expect(readPageScopePoliciesByAnchors(crowi, [anchor], budget)).rejects.toBeInstanceOf(AuthorizationReadBudgetExceededError);
+      queries.restore();
+      expect(queries.records).toEqual([]);
+    }
+  });
+
+  it('AC-10: a driver MaxTimeMSExpired becomes a budget error, not an operational one', async () => {
+    const { policy } = await seedPolicy();
+    const { failQueriesOf } = await import('src/test/authorization-fixtures');
+    const { default: mongoose } = await import('mongoose');
+    const failing = failQueriesOf('PageAccessPolicy', new mongoose.mongo.MongoServerError({ message: 'operation exceeded time limit', code: 50 }));
+    await expect(readCurrentPolicy(crowi, policy._id, freshBudget())).rejects.toBeInstanceOf(AuthorizationReadBudgetExceededError);
+    failing.restore();
+  });
+
+  it('AC-10: grant and manifest readers carry the budget and bound the grant query by the manifest count', async () => {
+    const { policy } = await seedPolicy();
+    const head = (await readCurrentPolicy(crowi, policy._id)) as policyModule.PolicySnapshotHead;
+    const ref = { policyId: head._id, policyRevision: head.headRevision as LowercaseObjectIdHex };
+
+    const budgeted = captureQueries();
+    const view = await readSnapshotManifest(crowi, ref, freshBudget());
+    const bindings = await readVerifiedSnapshotGrants(crowi, ref, freshBudget());
+    const current = await readCurrentPolicyGrants(crowi, head, freshBudget());
+    budgeted.restore();
+    expect(view?.state).toBe('complete');
+    expect(current).toEqual(bindings);
+    expect(budgeted.records.length).toBeGreaterThanOrEqual(5);
+    for (const record of budgeted.records) expect(record.options.maxTimeMS).toBeGreaterThan(0);
+    const grantFinds = budgeted.records.filter((r) => r.model === 'PageAccessGrant');
+    expect(grantFinds.length).toBe(2);
+    for (const record of grantFinds) expect(record.options.limit).toBe((view?.bindingCount ?? 0) + 1);
+
+    const plain = captureQueries();
+    await readVerifiedSnapshotGrants(crowi, ref);
+    plain.restore();
+    for (const record of plain.records) expect(record.options.maxTimeMS).toBeUndefined();
   });
 });

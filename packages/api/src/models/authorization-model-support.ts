@@ -90,6 +90,42 @@ export class AuthorizationIndexError extends AuthorizationModelError {
   }
 }
 
+/** A budgeted read ran past its deadline, was aborted, or hit the driver's maxTimeMS. Carries no identifier or filter. */
+export class AuthorizationReadBudgetExceededError extends AuthorizationModelError {
+  constructor() {
+    super('read-budget-exceeded', 'authorization read budget exceeded');
+  }
+}
+
+/**
+ * A read budget. `deadline` is an epoch-millisecond instant shared by every read of one evaluation;
+ * `maxTimeMS` caps one query. A query that has already started is not interrupted by `signal`, only the
+ * next one is refused.
+ */
+export interface AuthorizationReadBudget {
+  deadline: number;
+  signal?: AbortSignal;
+  maxTimeMS: number;
+}
+
+const MONGO_MAX_TIME_MS_EXPIRED = 50;
+
+/**
+ * The server-side time cap for the next query under `budget`: refuses (throws) when the deadline has passed or the
+ * signal aborted, else `min(remaining deadline, budget.maxTimeMS)` in whole milliseconds, at least 1.
+ */
+export function readBudgetMaxTimeMs(budget: AuthorizationReadBudget): number {
+  const remaining = budget.deadline - Date.now();
+  if (budget.signal?.aborted || remaining <= 0) throw new AuthorizationReadBudgetExceededError();
+  return Math.max(1, Math.floor(Math.min(remaining, budget.maxTimeMS)));
+}
+
+/** Gate a query on its budget and bound its server time. Without a budget the query is untouched. */
+export function applyReadBudget<Q extends { maxTimeMS(ms: number): Q }>(query: Q, budget: AuthorizationReadBudget | undefined): Q {
+  if (!budget) return query;
+  return query.maxTimeMS(readBudgetMaxTimeMs(budget));
+}
+
 export function mongoErrorCode(err: unknown): number | null {
   const code = typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined;
   return typeof code === 'number' ? code : null;
@@ -100,11 +136,15 @@ export function mongoErrorCode(err: unknown): number | null {
  * this family's sanitized errors to the module's operational error. The driver
  * error, its message and its filter are dropped on purpose.
  */
-export async function guarded<T>(moduleName: string, run: () => Promise<T>): Promise<T> {
+export async function guarded<T>(moduleName: string, run: () => Promise<T>, budget?: AuthorizationReadBudget): Promise<T> {
   try {
     return await run();
   } catch (err) {
     if (err instanceof AuthorizationModelError) throw err;
+    // Only a read that carried a budget can have been cut short by it; without one these stay operational failures.
+    if (budget && (mongoErrorCode(err) === MONGO_MAX_TIME_MS_EXPIRED || (err instanceof Error && err.name === 'AbortError'))) {
+      throw new AuthorizationReadBudgetExceededError();
+    }
     throw new AuthorizationModelOperationalError(moduleName);
   }
 }

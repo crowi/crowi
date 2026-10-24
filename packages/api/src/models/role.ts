@@ -3,8 +3,10 @@ import { model, Schema, Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import {
+  type AuthorizationReadBudget,
   AuthorizationModelError,
   AuthorizationModelValidationError,
+  applyReadBudget,
   assertRuntimeBrand,
   ensureCollectionAndIndexes,
   guarded,
@@ -154,25 +156,33 @@ export interface ReadActiveRolesInput {
 export async function readActiveRoles(
   crowi: Crowi,
   input: ReadActiveRolesInput = {},
+  budget?: AuthorizationReadBudget,
 ): Promise<{ items: readonly RoleSnapshot[]; next: Types.ObjectId | null }> {
   const limit = resolveLimit(MODULE, input.limit, { fallback: ROLE_PAGE_LIMIT, max: ROLE_PAGE_LIMIT });
-  return guarded(MODULE, async () => {
-    const idFilter: Record<string, unknown> = {};
-    if (input.ids) idFilter.$in = [...input.ids];
-    if (input.after) idFilter.$gt = input.after;
-    const filter: Record<string, unknown> = { status: 'active' };
-    if (Object.keys(idFilter).length > 0) filter._id = idFilter;
-    const rows = await compileRole(crowi)
-      .find(filter)
-      .sort({ _id: 1 })
-      .limit(limit + 1)
-      .read('primary')
-      .lean<RoleRow[]>()
-      .exec();
-    const page = rows.slice(0, limit);
-    const next = rows.length > limit ? page[page.length - 1]._id : null;
-    return Object.freeze({ items: Object.freeze(page.map(toSnapshot)), next });
-  });
+  return guarded(
+    MODULE,
+    async () => {
+      const idFilter: Record<string, unknown> = {};
+      if (input.ids) idFilter.$in = [...input.ids];
+      if (input.after) idFilter.$gt = input.after;
+      const filter: Record<string, unknown> = { status: 'active' };
+      if (Object.keys(idFilter).length > 0) filter._id = idFilter;
+      const rows = await applyReadBudget(
+        compileRole(crowi)
+          .find(filter)
+          .sort({ _id: 1 })
+          .limit(limit + 1)
+          .read('primary'),
+        budget,
+      )
+        .lean<RoleRow[]>()
+        .exec();
+      const page = rows.slice(0, limit);
+      const next = rows.length > limit ? page[page.length - 1]._id : null;
+      return Object.freeze({ items: Object.freeze(page.map(toSnapshot)), next });
+    },
+    budget,
+  );
 }
 
 /** Every active Role among `ids`, read page by page from the primary until the cursor ends. */
