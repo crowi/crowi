@@ -36,6 +36,7 @@ import { registerPageDeletionRoutes } from './handlers/admin/page-deletion';
 import { registerAdminPluginsRoutes } from './handlers/admin/plugins';
 import { registerAccessChangeApprovalRoutes } from './handlers/access-change-approval';
 import { registerAccessChangePlanRoutes } from './handlers/access-change-plans';
+import { registerAccessChangeRestoreRoutes } from './handlers/access-change-restore';
 import { registerAccessRoleRoutes } from './handlers/access-roles';
 import { registerAdminRolesRoutes } from './handlers/admin/roles';
 import { registerAdminSearchRoutes } from './handlers/admin/search';
@@ -337,7 +338,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withAccessChangePlans = registerAccessChangePlanRoutes(withAccessRoles, crowi);
   // The Web approval of those plans shares their auth and body limit and runs on the same dispatcher as the admin routes.
   const withAccessChangeApproval = registerAccessChangeApprovalRoutes(withAccessChangePlans, crowi, adminAuthorizationDispatcher);
-  const withNotification = registerNotificationRoutes(withAccessChangeApproval, crowi);
+  const withAccessChangeRestore = registerAccessChangeRestoreRoutes(withAccessChangeApproval, crowi);
+  const withNotification = registerNotificationRoutes(withAccessChangeRestore, crowi);
 
   // RFC-0011 — built-in MCP server. `/mcp` is a normal Hono route (not a
   // WS upgrade), so it is attached here alongside the other handler

@@ -131,13 +131,19 @@ async function readRestingState(crowi: Crowi, pageId: Types.ObjectId, view: Allo
   return state;
 }
 
-/** READ (and the levels above it) on one snapshot, or the refusal a read answers with: hidden or pending is 404. */
-export async function readPageAccessView(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId): Promise<AllowedView | 'forbidden'> {
+/** READ (and the levels above it) on one snapshot, or why not: `forbidden` when the Page is readable but not at this level, `hidden` when it is not visible at all or a pending operation holds it. */
+export async function readPageAccessViewOutcome(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId): Promise<AllowedView | 'forbidden' | 'hidden'> {
   const page = await loadLivePageEvidence(crowi, pageId);
-  if (!page) return notFound();
+  if (!page) return 'hidden';
   const view = await authorizePageAccessView(crowi, page, actorId);
   if (view.kind === 'allowed') return view;
-  return view.decision === 'deny-forbidden' ? 'forbidden' : notFound();
+  return view.decision === 'deny-forbidden' ? 'forbidden' : 'hidden';
+}
+
+/** `readPageAccessViewOutcome`, with a hidden Page answered by the not-found every hidden Page gets. */
+export async function readPageAccessView(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId): Promise<AllowedView | 'forbidden'> {
+  const outcome = await readPageAccessViewOutcome(crowi, pageId, actorId);
+  return outcome === 'hidden' ? notFound() : outcome;
 }
 
 async function buildSummary(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId) {
