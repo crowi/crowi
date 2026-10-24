@@ -297,6 +297,42 @@ These lines stay with `--quiet` and `--json`. If you lose the response, run the 
 
 `access apply` returns the result of requesting execution as an exit code. It is `0` only when the execution has completed (applied); pending and approval-required are `1`. A failed execution is `5` / `3` / `6` / `7` depending on the reason code. A proposal can also be rejected by the checks at execution time after approval; that too is reported as a failure with the reason code. `access status` is `0` whenever it can read the proposal, even a failed or expired one; the result is in the JSON state and execution. There is no command that approves, and no `--yes` that stands in for approval.
 
+### Restoring a completed permission change
+
+A page permission change that a proposal's execution completed can be undone with `access restore-plan`. The restore is stored as a new proposal too, and like any other proposal it takes effect only after a person approves it on the Web. It needs the `page-access:propose` and `pages:read` scopes, and only someone who can manage (MANAGE) the page whose permissions changed can use it.
+
+```bash
+# Find the operation ID of the change to undo
+crowi access status <planId>
+
+# Check what the restore changes and its impact without storing anything
+crowi access restore-plan <operationId> --dry-run
+
+# Store the restore proposal
+crowi access restore-plan <operationId>
+```
+
+The operation ID is on the `operationId:` line when you read a completed proposal with `access status <planId>`, and in `execution.operationId` with `--json`. The `restoreOfOperationId` of a stored proposal shows which change it undoes.
+
+- `--dry-run` stores nothing and returns the change, its impact and its risk. No key is generated and `--idempotency-key` is not used.
+- The key works as with `access plan`. The command writes `Idempotency-Key: <key>` to stderr before sending; if you lose the response, run it again with the same connection, the same operation ID and the same key, and the original stored proposal is returned. Using the same key with a different operation ID is refused with exit code `5`.
+- Only a page policy change completed by a proposal's execution can be restored. A Role or membership proposal, a permission change made without a proposal, an ID that does not exist, and a change to a page you cannot manage all answer the same `OPERATION_NOT_FOUND` (exit code `4`).
+- When the pages involved have received another change since the original one, nothing is partly restored: the request is refused with `RESTORE_CONFLICT` (exit code `5`). If such a change arrives after the proposal is stored but before approval, the proposal goes stale and cannot be approved; if it arrives after approval, the execution fails.
+- A change whose restore record cannot be used is refused with `RESTORE_UNAVAILABLE` (exit code `6`).
+- Pages that joined the area below the page after the original change also follow the restored permissions, and they appear in the proposal's diff and impact.
+
+The reasons for a refusal are on the `blockers:` line of stderr (a count in parentheses).
+
+| Reason | Meaning |
+| --- | --- |
+| `anchor-changed` | The page whose permissions changed has since been trashed or moved, or its policy has been replaced by another one |
+| `head-changed` | That page's policy has been changed again since |
+| `source-changed` | The parent permissions this page follows now come from a different page's policy |
+| `pages-repointed` / `pages-trashed` / `pages-moved` | Pages below whose permissions the original change switched have since been given other permissions, trashed, or moved out of the area |
+| `pages-hidden` | Changes like these exist on pages you cannot read (no count is shown) |
+| `retained-policy-reused` | The change set permissions by reusing an earlier policy, so it cannot be restored. Restoring a "follow the parent's permissions" change is one of these. A replacement of permissions and a change that set new permissions can be restored again, including their own restores |
+| `receipt-unavailable` / `receipt-unusable` / `snapshot-missing` | The record needed to restore the change is not available, for example because the original change switched too many pages |
+
 ## Output formats & scripting
 
 `search`, `ls` and `recent` can shape their output with `--format` / `--template`, which

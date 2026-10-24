@@ -130,6 +130,10 @@ not new infrastructure.
   `roles:read`). These scopes are explicit and outside the `read` / `write`
   umbrellas. MCP stays PAT-only, so re-authorizing means issuing a new PAT
   with the extra scopes; the OAuth token the CLI stores cannot connect.
+  Two more tools (`crowi_preview_policy_restore`,
+  `crowi_propose_policy_restore`) preview and store a plan that undoes a page
+  policy change a completed plan made, under the same `page-access:propose`
+  (plus `pages:read`) scopes and the same Web approval.
 - Changing the existing API contracts. The MCP layer adapts to them.
 
 ## §3 Architecture

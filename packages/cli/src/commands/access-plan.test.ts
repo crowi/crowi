@@ -358,24 +358,43 @@ describe('published docs (AC-04)', () => {
   it.each(locales)('%s: guide/cli and reference/cli name the commands and flags', (locale) => {
     for (const name of ['guide/cli.mdx', 'reference/cli.mdx']) {
       const text = page(locale, name);
-      for (const needle of ['access plan', 'access apply', 'access status', 'roles plan', '--dry-run', '--idempotency-key', '--preview-digest', '--file']) {
+      for (const needle of [
+        'access plan',
+        'access apply',
+        'access status',
+        'access restore-plan',
+        'roles plan',
+        '--dry-run',
+        '--idempotency-key',
+        '--preview-digest',
+        '--file',
+      ]) {
         expect(text).toContain(needle);
       }
     }
     expect(page(locale, 'guide/cli.mdx')).toContain(relogin);
   });
 
-  it.each(locales)('%s: reference/api lists the four tools and three scopes', (locale) => {
+  it.each(locales)('%s: reference/api lists the plan and restore tools and the three scopes', (locale) => {
     const text = page(locale, 'reference/api.mdx');
     for (const needle of [
       'crowi_preview_access_change',
       'crowi_propose_access_change',
       'crowi_get_access_change_plan',
       'crowi_apply_access_change_plan',
+      'crowi_preview_policy_restore',
+      'crowi_propose_policy_restore',
       'page-access:propose',
       'roles:read',
       'roles:propose',
     ]) {
+      expect(text).toContain(needle);
+    }
+  });
+
+  it.each(locales)('%s: guide/mcp names the restore tools and the operation id source', (locale) => {
+    const text = page(locale, 'guide/mcp.mdx');
+    for (const needle of ['crowi_preview_policy_restore', 'crowi_propose_policy_restore', 'execution.operationId', 'RESTORE_CONFLICT', 'RESTORE_UNAVAILABLE']) {
       expect(text).toContain(needle);
     }
   });

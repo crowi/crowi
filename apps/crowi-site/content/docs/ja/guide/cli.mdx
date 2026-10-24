@@ -296,6 +296,42 @@ Target-Page: <pageId>
 
 `access apply` は、変更案の実行を要求した結果を終了コードで返します。実行が完了した (applied) ときだけ `0` で、未完了 (pending)、承認待ち (approval-required) は `1` です。実行が失敗した (failed) ときは、理由の code に応じて `5` / `3` / `6` / `7` になります。承認後の実行時の検査で変更案が拒否されることもあり、その場合も失敗として理由の code が出ます。`access status` は、読めれば変更案が失敗や期限切れでも `0` で、結果は JSON の state と execution にあります。承認のコマンドや、承認の代わりになる `--yes` はありません。
 
+### 完了した権限の変更を元に戻す
+
+変更案の実行で完了したページの権限の変更は、`access restore-plan` で元に戻せます。元に戻す操作も新しい変更案として保存され、ほかの変更案と同じく、人が Web で承認するまで反映されません。必要な scope は `page-access:propose` と `pages:read` で、権限が変わったページを管理 (MANAGE) できる人だけが使えます。
+
+```bash
+# 元に戻したい変更の operation ID を確かめる
+crowi access status <planId>
+
+# 保存せずに、元に戻す変更の内容と影響を確認する
+crowi access restore-plan <operationId> --dry-run
+
+# 元に戻す変更案を保存する
+crowi access restore-plan <operationId>
+```
+
+operation ID は、実行が完了した変更案を `access status <planId>` で読むと `operationId:` の行に出ます。`--json` なら `execution.operationId` です。保存された変更案の `restoreOfOperationId` には、どの変更を元に戻すものかが出ます。
+
+- `--dry-run` は何も保存せず、変更の内容と影響、risk を返します。鍵は作られず、`--idempotency-key` も使われません。
+- 保存するときの鍵の扱いは `access plan` と同じです。送信の前に `Idempotency-Key: <key>` を stderr に書き、応答を失ったときは、同じ接続先・同じ operation ID・同じ鍵で再実行すると、保存済みの元の変更案が返ります。同じ鍵を別の operation ID に使うと、終了コード `5` で拒否されます。
+- 元に戻せるのは、変更案の実行で完了したページ policy の変更だけです。Role と所属の変更案、変更案を通さずに行った権限の変更、存在しない ID、管理できないページの変更は、どれも区別なく `OPERATION_NOT_FOUND` (終了コード `4`) になります。
+- 元の変更の後で、対象のページに別の変更が入っているときは、一部のページだけを戻すことはせず、`RESTORE_CONFLICT` (終了コード `5`) で拒否されます。保存した後、承認の前に変更が入った場合は変更案が古くなって (stale) 承認できなくなり、承認の後に入った場合は実行が失敗します。
+- 元に戻すための記録が使えない変更は、`RESTORE_UNAVAILABLE` (終了コード `6`) で拒否されます。
+- 元の変更の後で範囲に加わった配下のページも、元に戻した後の権限に従います。これらのページも変更案の差分と影響に出ます。
+
+拒否の理由は stderr の `blockers:` に出ます (括弧の中は件数)。
+
+| 理由 | 意味 |
+| --- | --- |
+| `anchor-changed` | 権限を変えたページが、その後ゴミ箱に入った・移動された、またはそのページの policy が別のものに替わった |
+| `head-changed` | そのページの policy が、その後さらに変更された |
+| `source-changed` | このページが従う親の権限が、その後に別のページの policy に替わった |
+| `pages-repointed` / `pages-trashed` / `pages-moved` | 元の変更で権限が切り替わった配下のページが、その後に別の権限に替わった・ゴミ箱に入った・範囲の外へ移動された |
+| `pages-hidden` | 同じような変更が、あなたが閲覧できないページにある (件数は出ません) |
+| `retained-policy-reused` | 以前の policy を再利用して権限を設定した変更で、元に戻せない。「親の権限に従う」変更を元に戻した変更もこれに当たる。権限の置き換えと、新しく権限を設定した変更は、それを元に戻した変更も含めて、もう一度元に戻せる |
+| `receipt-unavailable` / `receipt-unusable` / `snapshot-missing` | 元の変更で切り替わったページが多すぎた場合など、元に戻すのに必要な記録が残っていない |
+
 ## 出力フォーマットとスクリプティング
 
 `search` / `ls` / `recent` は `--format` / `--template` で出力を整形でき、パイプ処理に

@@ -91,6 +91,25 @@ A person approves a stored proposal at its `reviewUrl` on the Web. Before asking
 
 `crowi_apply_access_change_plan` returns without `isError` only when the execution has completed (applied). Pending, failed, or no execution result all come back with `isError`, so they are never read as complete. The same values are in the state and outcome of `structuredContent`. This tool either returns an approval-required response or reads an existing result; it never stands in for approval.
 
+#### Restoring a completed permission change
+
+A page permission change that a proposal's execution completed can be undone with the two tools below. The restore is a new proposal too, and like any other proposal it takes effect only after a person approves it at its `reviewUrl` on the Web.
+
+| Tool | Purpose | Scope |
+| --- | --- | --- |
+| `crowi_preview_policy_restore` | Check what the restore changes and its impact without storing anything | `page-access:propose` and `pages:read` |
+| `crowi_propose_policy_restore` | Store the restore proposal | Same |
+
+Both take the operation ID of the change to undo as `operationId`. It is `execution.operationId` in the `structuredContent` of a completed proposal read with `crowi_get_access_change_plan`. They work only with the token of someone who can manage (MANAGE) the page whose permissions changed.
+
+`idempotencyKey` of `crowi_propose_policy_restore` is required, as with `crowi_propose_access_change`: if the response is lost, call again with the same key and the same `operationId`, and the original stored proposal comes back.
+
+- Only a page policy change completed by a proposal's execution can be restored. A Role or membership proposal, a change made without a proposal, and a change to a page you cannot manage answer the same `OPERATION_NOT_FOUND` as an ID that does not exist.
+- When the pages involved have received another change since the original one, nothing is partly restored: the call is refused with `RESTORE_CONFLICT`. If such a change arrives after approval, the execution fails.
+- A change whose restore record cannot be used is refused with `RESTORE_UNAVAILABLE`.
+
+The reasons for a refusal are in `error.details.blockers` of `structuredContent`. The list of reasons is in [Restoring a completed permission change](./cli#restoring-a-completed-permission-change) in the CLI guide.
+
 ## Things to keep in mind
 
 - **The token is your own permissions.** A page you cannot see is invisible over MCP too — and conversely, a write-scoped token can edit anything you can edit.

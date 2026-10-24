@@ -56,6 +56,7 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `access plan <path-or-id>` | Store a proposal to change a page's permissions (approval is on the Web) | `--file <json>` (`-` for stdin) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `page-access:propose` |
 | `access apply <planId>` | Request execution of a proposal (does not approve) | — | `pages:read` / `page-access:propose` |
 | `access status <planId>` | Read the state of a proposal | — | `pages:read` / `page-access:propose` |
+| `access restore-plan <operationId>` | Store a proposal that undoes a completed page permission change (approved on the Web). The operation ID is `execution.operationId` from `access status` | `--dry-run` / `--idempotency-key <key>` | `pages:read` / `page-access:propose` |
 | `roles list` / `roles show <roleId>` / `roles usage <roleId>` / `roles members <roleId>` / `roles user <userId>` | Read Roles, where they are used, their members and a user's memberships (admin token) | `--after <id>` / `--limit <n>` (`list` / `usage` / `members`) | `roles:read` |
 | `roles plan create\|update\|delete\|member-add\|member-remove` | Store a proposal to change Roles and membership (approval is on the Web) | `--file <json>` (`-` for stdin) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `roles:read` / `roles:propose` |
 | `me roles` | Show the Roles you belong to (explicit and implicit) | — | `profile:read` |
@@ -130,6 +131,8 @@ crowi recent --template '{{path}}\t{{updatedAt}}\t{{lastUpdateUser.username}}\t{
 | `7` | Server unavailable / feature disabled (also a failed `access apply` whose applied state could not be proven; also `recent --prefix` when the server could not confirm it applied the prefix) |
 
 `access apply` is `0` only when the execution has completed (applied); pending and approval-required are `1`. A failed execution is decided by its reason code: a stale evaluation is `5`, a lost permission is `3`, a rejection you can fix by changing the proposal (including the approver losing MANAGE, or a rejection at execution time) is `6`, and a case where the applied state could not be proven (recovery-closed) is `7`. `access status` is `0` whenever it can read the proposal, even a failed or expired one.
+
+`access restore-plan` is `4` when no restorable change is found (`OPERATION_NOT_FOUND`), `5` when the page or the pages below it have changed since the original change (`RESTORE_CONFLICT`) or the same key was used with a different operation ID, and `6` when the record needed to restore the change cannot be used (`RESTORE_UNAVAILABLE`).
 
 ## Artifact pages
 

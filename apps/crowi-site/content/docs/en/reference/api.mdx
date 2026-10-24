@@ -77,6 +77,8 @@ The tools a client sees after connecting to `/api/mcp`.
 | `crowi_propose_access_change` | Store a proposal (a person approves it on the Web) | Same |
 | `crowi_get_access_change_plan` | Read the state of a proposal | Same |
 | `crowi_apply_access_change_plan` | Request execution of a proposal (does not approve) | Same |
+| `crowi_preview_policy_restore` | Check the undo of a completed page permission change without storing it | `pages:read` and `page-access:propose` |
+| `crowi_propose_policy_restore` | Store a proposal that undoes a completed page permission change (a person approves it on the Web) | `pages:read` and `page-access:propose` |
 
 ## Related pages
 

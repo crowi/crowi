@@ -91,6 +91,25 @@ AI は権限の変更を提案できますが、確定はできません。変�
 
 `crowi_apply_access_change_plan` は、実行が完了した (applied) ときだけ `isError` なしで返ります。未完了 (pending)・失敗 (failed)・実行の結果がない場合は、いずれも `isError` で返り、完了と読まれません。結果は `structuredContent` の state と outcome に同じ値があります。このツールは承認を求める応答を返すか、既存の結果を読むだけで、承認の代わりにはなりません。
 
+#### 完了した権限の変更を元に戻す
+
+変更案の実行で完了したページの権限の変更は、次の 2 つのツールで元に戻せます。元に戻す操作も新しい変更案で、ほかの変更案と同じく、人が Web の `reviewUrl` で承認するまで反映されません。
+
+| ツール | 用途 | 必要なスコープ |
+| --- | --- | --- |
+| `crowi_preview_policy_restore` | 保存せずに、元に戻す変更の内容と影響を確認する | `page-access:propose` と `pages:read` |
+| `crowi_propose_policy_restore` | 元に戻す変更案を保存する | 同上 |
+
+どちらも `operationId` に、元に戻す変更の operation ID を渡します。これは、実行が完了した変更案を `crowi_get_access_change_plan` で読んだときの `structuredContent` の `execution.operationId` です。権限が変わったページを管理 (MANAGE) できる人のトークンでだけ使えます。
+
+`crowi_propose_policy_restore` の `idempotencyKey` は `crowi_propose_access_change` と同じく必須で、応答を失ったら同じ鍵と同じ `operationId` で呼び直すと、保存済みの元の変更案が返ります。
+
+- 元に戻せるのは、変更案の実行で完了したページ policy の変更だけです。Role と所属の変更案、変更案を通さずに行った変更、管理できないページの変更は、存在しない ID と同じ `OPERATION_NOT_FOUND` になります。
+- 元の変更の後で対象のページに別の変更が入っているときは、一部だけを戻すことはせず、`RESTORE_CONFLICT` で拒否されます。承認の後に変更が入った場合は、実行が失敗します。
+- 元に戻すための記録が使えない変更は、`RESTORE_UNAVAILABLE` で拒否されます。
+
+拒否の理由は `structuredContent` の `error.details.blockers` に入ります。理由の一覧は [CLI ガイドの「完了した権限の変更を元に戻す」](./cli#完了した権限の変更を元に戻す) にあります。
+
 ## 覚えておくこと
 
 - **トークンはあなたの権限そのものです。** 見えないページは MCP からも見えません。逆に、あなたが編集できるページは書き込みスコープ付きのトークンで編集できます。

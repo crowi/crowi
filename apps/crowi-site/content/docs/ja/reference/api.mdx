@@ -77,6 +77,8 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 | `crowi_propose_access_change` | 変更案を保存する (承認は人が Web で行う) | 同上 |
 | `crowi_get_access_change_plan` | 変更案の状態を読む | 同上 |
 | `crowi_apply_access_change_plan` | 変更案の実行を要求する (承認はしない) | 同上 |
+| `crowi_preview_policy_restore` | 完了したページの権限の変更を元に戻す変更を、保存せずに確認する | `pages:read` と `page-access:propose` |
+| `crowi_propose_policy_restore` | 完了したページの権限の変更を元に戻す変更案を保存する (承認は人が Web で行う) | `pages:read` と `page-access:propose` |
 
 ## 関連ページ
 
