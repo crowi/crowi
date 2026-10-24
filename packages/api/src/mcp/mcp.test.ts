@@ -7,7 +7,7 @@
  * — PAT Bearer only, see `mcp/auth.ts`), per-tool scope enforcement, and
  * in-process dispatch are all exercised end-to-end. Covers:
  *
- *   (a) `tools/list` returns all 14 tools.
+ *   (a) `tools/list` returns all 24 tools.
  *   (b) `crowi_get_page` returns a real page's body.
  *   (c) a read-only (`pages:read`) PAT calling a write tool gets the
  *       dispatched route's 403 INSUFFICIENT_SCOPE mapped to `isError`.
@@ -125,7 +125,7 @@ describe('MCP server (/api/mcp)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('lists all 14 tools via tools/list', async () => {
+  it('lists all 24 tools via tools/list', async () => {
     const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
     expect(res.status).toBe(200);
     const rpc = parseRpc(res);
@@ -147,9 +147,19 @@ describe('MCP server (/api/mcp)', () => {
         'crowi_revert_to_revision',
         'crowi_search_pages',
         'crowi_update_page',
+        'crowi_get_page_access',
+        'crowi_get_page_access_policy',
+        'crowi_get_page_access_affected',
+        'crowi_check_page_access',
+        'crowi_list_roles',
+        'crowi_get_role',
+        'crowi_get_role_usage',
+        'crowi_list_role_members',
+        'crowi_get_user_roles',
+        'crowi_get_my_roles',
       ].sort(),
     );
-    expect(names).toHaveLength(14);
+    expect(names).toHaveLength(24);
   });
 
   it('list tool keeps legacy input and output', async () => {
@@ -624,7 +634,7 @@ describe('MCP server (/api/mcp)', () => {
         expect(revertDescription).toContain(step);
       }
       expect(revertDescription).not.toMatch(/retry the (same )?revert/i);
-      expect(tools).toHaveLength(14);
+      expect(tools).toHaveLength(24);
       // Negative checks alone would pass on an emptied-out description too —
       // assert the replacement text actually mentions the discriminator.
       expect(byName('crowi_get_page')).not.toMatch(/^Read a wiki page \(markdown body/);
@@ -1170,6 +1180,92 @@ describe('MCP server (/api/mcp)', () => {
         const latest = await crowi.model('Page').findById(target._id).populate('revision');
         expect((latest?.revision as unknown as { body: string }).body).toBe('# v2');
       });
+    });
+  });
+
+  describe('permission read tools', () => {
+    const dispatchLog = async <T>(run: () => Promise<T>): Promise<{ result: T; calls: Array<{ method: string; path: string; query?: unknown }> }> => {
+      const dispatchModule = await import('./dispatch');
+      const calls: Array<{ method: string; path: string; query?: unknown }> = [];
+      const original = dispatchModule.makeDispatch;
+      const spy = jest.spyOn(dispatchModule, 'makeDispatch').mockImplementation((honoAppArg, authorization, requestId) => {
+        const real = original(honoAppArg, authorization, requestId);
+        return async (method, path, init) => {
+          calls.push({ method, path, query: init?.query });
+          return real(method, path, init);
+        };
+      });
+      try {
+        return { result: await run(), calls };
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const callTool = (name: string, args: Record<string, unknown>, bearer = fullPatToken) =>
+      callMcp(bearer, { jsonrpc: '2.0', id: 900, method: 'tools/call', params: { name, arguments: args } });
+    const outcome = (res: request.Response) =>
+      parseRpc(res).result as { isError?: boolean; content?: Array<{ text: string }>; structuredContent?: Record<string, unknown> };
+
+    it('dispatches each tool to its route', async () => {
+      const id = '0123456789abcdef01234567';
+      const cases: Array<[string, Record<string, unknown>, string]> = [
+        ['crowi_get_page_access', { pageId: id }, `/pages/${id}/access/summary`],
+        ['crowi_get_page_access_policy', { pageId: id }, `/pages/${id}/access/policy`],
+        ['crowi_get_page_access_affected', { pageId: id }, `/pages/${id}/access/affected`],
+        ['crowi_check_page_access', { pageId: id, userId: id }, `/pages/${id}/access/check`],
+        ['crowi_list_roles', {}, '/access-roles'],
+        ['crowi_get_role', { roleId: id }, `/access-roles/${id}`],
+        ['crowi_get_role_usage', { roleId: id }, `/access-roles/${id}/usage`],
+        ['crowi_list_role_members', { roleId: id }, `/access-roles/${id}/members`],
+        ['crowi_get_user_roles', { userId: id }, `/access-roles/users/${id}`],
+        ['crowi_get_my_roles', {}, '/me/roles'],
+      ];
+      for (const [name, args, path] of cases) {
+        const { calls } = await dispatchLog(() => callTool(name, args));
+        expect({ name, calls: calls.map((c) => `${c.method} ${c.path}`) }).toEqual({ name, calls: [`GET ${path}`] });
+      }
+    });
+
+    it('passes after and limit as the query and returns the text fenced as untrusted', async () => {
+      const id = '0123456789abcdef01234567';
+      const { result, calls } = await dispatchLog(() => callTool('crowi_get_my_roles', {}));
+      expect(calls).toHaveLength(1);
+      expect(outcome(result).isError).toBeFalsy();
+      expect(outcome(result).content?.[0].text).toContain('<untrusted-data id=');
+      expect(outcome(result).structuredContent).toHaveProperty('roles');
+
+      const paged = await dispatchLog(() => callTool('crowi_list_roles', { after: id, limit: 50 }));
+      expect(paged.calls[0].query).toEqual({ after: id, limit: 50 });
+    });
+
+    it('refuses unknown keys and malformed ids at the SDK boundary without dispatching', async () => {
+      const id = '0123456789abcdef01234567';
+      const bad: Array<[string, Record<string, unknown>]> = [
+        ['crowi_get_page_access', { pageId: '..' }],
+        ['crowi_get_page_access', { pageId: id, extra: 1 }],
+        ['crowi_get_role', { roleId: `${id}/usage` }],
+        ['crowi_get_role', { roleId: id.toUpperCase() }],
+        ['crowi_list_roles', { limit: 0 }],
+        ['crowi_list_roles', { limit: 201 }],
+        ['crowi_list_roles', { after: 'zz' }],
+        ['crowi_get_my_roles', { x: 1 }],
+      ];
+      for (const [name, args] of bad) {
+        const { result, calls } = await dispatchLog(() => callTool(name, args));
+        const rpc = parseRpc(result);
+        expect({ name, args, refused: rpc.error !== undefined || outcome(result).isError === true, dispatched: calls.length }).toEqual({
+          name,
+          args,
+          refused: true,
+          dispatched: 0,
+        });
+      }
+    });
+
+    it('lets the route refuse a non-admin PAT for the role tools', async () => {
+      const token = await patToken(user, ['write', 'roles:read']);
+      const res = await callTool('crowi_list_roles', {}, token);
+      expect(outcome(res).isError).toBe(true);
     });
   });
 
