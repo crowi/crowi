@@ -34,6 +34,7 @@ import { registerAdminAuthRoutes } from './handlers/admin/auth';
 import { registerAdminMailRoutes } from './handlers/admin/mail';
 import { registerPageDeletionRoutes } from './handlers/admin/page-deletion';
 import { registerAdminPluginsRoutes } from './handlers/admin/plugins';
+import { registerAccessRoleRoutes } from './handlers/access-roles';
 import { registerAdminRolesRoutes } from './handlers/admin/roles';
 import { registerAdminSearchRoutes } from './handlers/admin/search';
 import { registerAdminSecurityRoutes } from './handlers/admin/security';
@@ -325,7 +326,9 @@ export const buildHonoApp = (crowi: Crowi) => {
   const adminAuthorizationDispatcher = createAdminAuthorizationDispatcher(crowi);
   const withAdminRoles = registerAdminRolesRoutes(withAdminArtifact, crowi, adminAuthorizationDispatcher);
   const withAdminAccess = registerAdminAccessRoutes(withAdminRoles, crowi, adminAuthorizationDispatcher);
-  const withNotification = registerNotificationRoutes(withAdminAccess, crowi);
+  // Read-only Role routes for an admin's token (`roles:read`); the raw admin routes above stay Web-session-only.
+  const withAccessRoles = registerAccessRoleRoutes(withAdminAccess, crowi);
+  const withNotification = registerNotificationRoutes(withAccessRoles, crowi);
 
   // RFC-0011 — built-in MCP server. `/mcp` is a normal Hono route (not a
   // WS upgrade), so it is attached here alongside the other handler
