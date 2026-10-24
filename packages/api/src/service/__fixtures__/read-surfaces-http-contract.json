@@ -156,8 +156,8 @@
   "PUT /admin/users/{id}/email": "eeee89b9fdec56709265ee7a572923e14e29885ee14dcfe2ca377c7c764d9b25",
   "PUT /admin/users/{id}/status/active": "2c0c6c15dadb22bc32935e888ed6461b4c1b76af162afa073a4fb5dd26c35b41",
   "PUT /admin/users/{id}/status/suspended": "9ddfb639b2d0345740bace3072be26d0a8549e43875b297c55f8dd871364bf91",
-  "PUT /me": "6d5725c0b1d5575aa95c6c3e70c58717366572c2e1b7d631aed9878f1c52f649",
-  "PUT /me/password": "cb399b281b8de64af3831b9c77137a3436a90e6c07782013b023c2bd6986c178",
+  "PUT /me": "1a710a38a2de2c38c06fd8b783980567049fe2a3c15f4bbf2bc1383340330345",
+  "PUT /me/password": "e775c26d1990d04fe32b14b887da4e7713b53e95e2e2a58e2860f1efae7ce5f9",
   "PUT /pages": "fabf1b042399bf8565ec928757b791a9bf7271a1c51bb377749ba158b1560b5f",
   "PUT /pages/grant": "b8ff12fcda89957c248eb62f426ea573d40f5139447848078e67628a1c05bb53",
   "PUT /pages/watch": "c9d9b495762136b14b61146ffb3dadf6bf05209133eea8b2c47743af53eaf908"
