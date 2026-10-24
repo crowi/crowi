@@ -15,10 +15,9 @@ import type { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
 import { objectIdHex } from 'src/models/page-access-canonical';
-import { readActiveRoles, readRoleDeactivationState } from 'src/models/role';
+import { readRoleDeactivationState } from 'src/models/role';
 import { findRoleExternalKey, type RoleExternalKeyEntry, readRoleExternalKeys } from 'src/models/role-external-key';
 import type { ExternalKeyAction } from 'src/models/role-external-key-write-state';
-import { countRoleMemberships, readRoleMemberships } from 'src/models/role-membership';
 import {
   createAdminAuthorizationDispatcher,
   EXTERNAL_KEY_PROVIDER,
@@ -26,7 +25,7 @@ import {
   runRoleDelete,
   runRoleWrite,
 } from 'src/service/page-access/admin-operations';
-import { readAdminRoleUsage } from 'src/service/page-access/admin-role-reads';
+import { adminRoleUsageToWire, readAdminRoleList, readAdminRoleMembers, readAdminRoleUsage } from 'src/service/page-access/admin-role-reads';
 import type { AuthorizationOperationDispatcher } from 'src/service/page-access/authorization-operations';
 import { createLogger } from 'src/util/logger';
 
@@ -113,22 +112,7 @@ export const registerAdminRolesRoutes = <E extends OpenAPIHono<CrowiHonoBindings
       guard(c, async () => {
         const { limit, after } = readPageQuery(c.req.valid('query'));
         if (limit === null || after === null) return validationError(c, invalidFieldNames({ limit, after }));
-        const page = await readActiveRoles(crowi, { after, limit });
-        const items = await Promise.all(
-          page.items.map(async (role) => ({
-            id: objectIdHex(role._id),
-            displayName: role.displayName,
-            normalizedName: role.normalizedName,
-            description: role.description,
-            color: role.color,
-            order: role.order,
-            membership: role.membership,
-            protected: role.protected,
-            status: 'active' as const,
-            memberCount: await countRoleMemberships(crowi, role._id),
-          })),
-        );
-        return reply(c, { items, next: nextIdOf(page.next) }, 200);
+        return reply(c, await readAdminRoleList(crowi, { after, limit }), 200);
       }),
     )
     .openapi(adminRolesRoutes.lookupRoleExternalKeyRoute, async (c) =>
@@ -195,24 +179,7 @@ export const registerAdminRolesRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         const { limit, after } = readPageQuery(c.req.valid('query'));
         if (!roleId || limit === null || after === null) return validationError(c, invalidFieldNames({ id: roleId, limit, after }));
         if ((await readRoleDeactivationState(crowi, roleId)).kind === 'missing') return reply(c, errorBody('NOT_FOUND'), 404);
-        const page = await readRoleMemberships(crowi, { roleId, after, limit });
-        // A membership outlives its User: a member whose User row is gone keeps its row, with `user: null`.
-        const users = await crowi
-          .model('User')
-          .find({ _id: { $in: page.items.map((item) => item.userId) } })
-          .select('_id username name status')
-          .lean<{ _id: Types.ObjectId; username: string; name: string; status: number }[]>()
-          .exec();
-        const byId = new Map(users.map((u) => [objectIdHex(u._id), u]));
-        const items = page.items.map((item) => {
-          const user = byId.get(objectIdHex(item.userId));
-          return {
-            userId: objectIdHex(item.userId),
-            actorGeneration: item.actorGeneration,
-            user: user ? { _id: objectIdHex(user._id), username: user.username, name: user.name, status: user.status } : null,
-          };
-        });
-        return reply(c, { items, next: nextIdOf(page.next) }, 200);
+        return reply(c, await readAdminRoleMembers(crowi, { roleId, after, limit }), 200);
       }),
     )
     .openapi(adminRolesRoutes.addRoleMemberRoute, async (c) =>
@@ -258,13 +225,7 @@ export const registerAdminRolesRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         }
         if (usage.kind === 'missing') return reply(c, errorBody('NOT_FOUND'), 404);
         if (usage.kind === 'inactive') return reply(c, errorBody('ROLE_INACTIVE'), 409);
-        const items = usage.items.map((item) => {
-          const scope = item.scope === 'root' ? ('root' as const) : { anchorPageId: objectIdHex(item.scope.anchorPageId), path: item.scope.path };
-          return item.health === 'healthy'
-            ? { health: 'healthy' as const, policyId: objectIdHex(item.policyId), headRevision: item.headRevision, level: item.level, scope }
-            : { health: 'unhealthy' as const, policyId: objectIdHex(item.policyId), headRevision: item.headRevision, code: item.code, level: null, scope };
-        });
-        return reply(c, { items, next: nextIdOf(usage.next), members: usage.members }, 200);
+        return reply(c, adminRoleUsageToWire(usage), 200);
       }),
     )
     .openapi(adminRolesRoutes.listRoleExternalKeysRoute, async (c) =>

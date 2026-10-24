@@ -7,6 +7,7 @@ import { readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
 import { PAGE_TRANSITIONAL_STATUSES } from 'src/models/page';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
 import { readActiveRoles, readRoleDeactivationState } from 'src/models/role';
+import { countRoleMemberships, readRoleMemberships } from 'src/models/role-membership';
 import { findActiveEveryoneManageWitness, hasRoleMembersPrimary } from 'src/models/user-authorization-state';
 import type { AuthorizationPageSnapshot } from 'src/service/page-authorization';
 import { authorizePagesRead } from 'src/service/page-authorization-read';
@@ -128,4 +129,71 @@ export async function readAdminRoleUsage(
       ? (await findActiveEveryoneManageWitness(crowi, { excludeUserIds: [] })) !== null
       : await hasRoleMembersPrimary(crowi, input.roleId);
   return { kind: 'ok', items: Object.freeze(items), next: page.next, members };
+}
+
+type ActiveRole = Awaited<ReturnType<typeof readActiveRoles>>['items'][number];
+
+const roleToWire = async (crowi: Crowi, role: ActiveRole) => ({
+  id: objectIdHex(role._id),
+  displayName: role.displayName,
+  normalizedName: role.normalizedName,
+  description: role.description,
+  color: role.color,
+  order: role.order,
+  membership: role.membership,
+  protected: role.protected,
+  status: 'active' as const,
+  memberCount: await countRoleMemberships(crowi, role._id),
+});
+
+/** One page of active Roles in their wire shape, each with its display-only member count. */
+export async function readAdminRoleList(crowi: Crowi, input: { after?: Types.ObjectId; limit: number }) {
+  const page = await readActiveRoles(crowi, { after: input.after, limit: input.limit });
+  const items = await Promise.all(page.items.map((role) => roleToWire(crowi, role)));
+  return { items, next: page.next ? objectIdHex(page.next) : null };
+}
+
+/** One active Role in its wire shape, or why there is none. */
+export async function readAdminRole(
+  crowi: Crowi,
+  roleId: Types.ObjectId,
+): Promise<{ kind: 'ok'; role: Awaited<ReturnType<typeof roleToWire>> } | { kind: 'missing' } | { kind: 'inactive' }> {
+  const [role] = (await readActiveRoles(crowi, { ids: [roleId] })).items;
+  if (role) return { kind: 'ok', role: await roleToWire(crowi, role) };
+  return (await readRoleDeactivationState(crowi, roleId)).kind === 'missing' ? { kind: 'missing' } : { kind: 'inactive' };
+}
+
+/**
+ * One page of a Role's members in their wire shape. A membership outlives its User: a member whose User row is gone
+ * keeps its row, with `user: null`.
+ */
+export async function readAdminRoleMembers(crowi: Crowi, input: { roleId: Types.ObjectId; after?: Types.ObjectId; limit: number }) {
+  const page = await readRoleMemberships(crowi, { roleId: input.roleId, after: input.after, limit: input.limit });
+  const users = await crowi
+    .model('User')
+    .find({ _id: { $in: page.items.map((item) => item.userId) } })
+    .select('_id username name status')
+    .lean<{ _id: Types.ObjectId; username: string; name: string; status: number }[]>()
+    .exec();
+  const byId = new Map(users.map((u) => [objectIdHex(u._id), u]));
+  const items = page.items.map((item) => {
+    const user = byId.get(objectIdHex(item.userId));
+    return {
+      userId: objectIdHex(item.userId),
+      actorGeneration: item.actorGeneration,
+      user: user ? { _id: objectIdHex(user._id), username: user.username, name: user.name, status: user.status } : null,
+    };
+  });
+  return { items, next: page.next ? objectIdHex(page.next) : null };
+}
+
+/** A usage page in its wire shape. */
+export function adminRoleUsageToWire(usage: Extract<AdminRoleUsage, { kind: 'ok' }>) {
+  const items = usage.items.map((item) => {
+    const scope = item.scope === 'root' ? ('root' as const) : { anchorPageId: objectIdHex(item.scope.anchorPageId), path: item.scope.path };
+    return item.health === 'healthy'
+      ? { health: 'healthy' as const, policyId: objectIdHex(item.policyId), headRevision: item.headRevision, level: item.level, scope }
+      : { health: 'unhealthy' as const, policyId: objectIdHex(item.policyId), headRevision: item.headRevision, code: item.code, level: null, scope };
+  });
+  return { items, next: usage.next ? objectIdHex(usage.next) : null, members: usage.members };
 }
