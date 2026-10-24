@@ -154,7 +154,7 @@ type ShapeResult =
   | { kind: 'limit-exceeded'; limit: typeof MAX_BINDINGS_PER_POLICY };
 
 /** The checks every binding set passes before any principal is looked up: count, shape, level rules and duplicates. */
-function checkBindingShapes(input: readonly UnvalidatedBinding[]): ShapeResult {
+export function checkPageAccessBindingShapes(input: readonly UnvalidatedBinding[]): ShapeResult {
   if (input.length > MAX_BINDINGS_PER_POLICY) return { kind: 'limit-exceeded', limit: MAX_BINDINGS_PER_POLICY };
   if (input.length === 0) return { kind: 'invalid', errors: [{ index: 0, code: 'no-bindings' }] };
 
@@ -232,7 +232,7 @@ export async function validatePageAccessBindings(
   input: readonly UnvalidatedBinding[],
   options: { scope?: PolicyScopeInput } = {},
 ): Promise<ValidateBindingsResult> {
-  const shapes = checkBindingShapes(input);
+  const shapes = checkPageAccessBindingShapes(input);
   if (shapes.kind !== 'ok') return shapes;
   const { candidates } = shapes;
 
@@ -363,7 +363,7 @@ export async function validateLegacyPageAccessBindings(
   const activation = await readActivationAndCutover(crowi);
   if (activation.cutover.mode === 'model' || activation.arms['model-authority']) return { kind: 'model-authority' };
 
-  const shapes = checkBindingShapes(input.bindings);
+  const shapes = checkPageAccessBindingShapes(input.bindings);
   if (shapes.kind !== 'ok') return shapes;
   const everyone = await readEveryoneRole(crowi);
   if (!everyone || !isUsableEveryone(everyone)) return { kind: 'invalid', errors: [{ index: 0, code: 'everyone-invalid' }] };

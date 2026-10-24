@@ -19,7 +19,14 @@ import {
 } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
 import * as bootstrapModule from './access-policy-bootstrap';
-import { createSnapshot, MAX_BINDINGS_PER_POLICY, type SnapshotScope, validatePageAccessBindings, validateRecoveryManagerAddition } from './policy-bindings';
+import {
+  checkPageAccessBindingShapes,
+  createSnapshot,
+  MAX_BINDINGS_PER_POLICY,
+  type SnapshotScope,
+  validatePageAccessBindings,
+  validateRecoveryManagerAddition,
+} from './policy-bindings';
 
 const everyoneId = async (): Promise<Types.ObjectId> => (await collectionOf('roles').findOne({ normalizedName: 'everyone' }))?._id as Types.ObjectId;
 
@@ -75,6 +82,31 @@ describe('policy bindings', () => {
     }
     const refused = await validatePageAccessBindings(crowi, [binding('user', owner._id, 'manage'), binding('linkClaimant', '*', 'manage')]);
     expect(refused).toEqual({ kind: 'invalid', errors: [{ index: 1, code: 'link-claimant-manage-not-allowed' }] });
+  });
+
+  it('AC-07: checkPageAccessBindingShapes agrees with the shape errors validatePageAccessBindings reports and issues no query', async () => {
+    const owner = await makeUser(crowi);
+    const cases = [
+      [],
+      [binding('linkClaimant', '*', 'manage')],
+      [{ principalType: 'linkClaimant', principalId: 'x', level: 'read' }],
+      [binding('user', owner._id, 'manage'), binding('user', owner._id, 'read')],
+      [binding('role', newId(), 'none')],
+      [binding('user', owner._id, 'manage'), binding('linkClaimant', '*', 'edit')],
+    ];
+    const shapes = cases.map((input) => {
+      const queries = captureQueries();
+      const shape = checkPageAccessBindingShapes(input);
+      queries.restore();
+      expect(queries.records).toEqual([]);
+      return shape;
+    });
+    for (const [i, input] of cases.entries()) {
+      const shape = shapes[i];
+      const full = await validatePageAccessBindings(crowi, input);
+      if (shape.kind === 'ok') expect(full.kind).toBe('ok');
+      else expect(full).toEqual(shape);
+    }
   });
 
   afterEach(async () => {

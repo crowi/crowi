@@ -6,7 +6,7 @@ import { type PageDocument, type PageHistoryTransition, readRawPageRowForAuthori
 import { type CanonicalPageAccessBinding, objectIdHex as hex, principalKeyOf } from 'src/models/page-access-canonical';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
-import { compareLevel, maxLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
+import { compareLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
 import {
   buildReadEvidenceClause,
   DECISION_PAGE_FIELDS,
@@ -21,6 +21,7 @@ import { readAllActiveRoles, readEveryoneRole } from 'src/models/role';
 import { readUserAuthorizationState, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
 import type { AccessScope, Decision, PageDecisionOptions, ReadLifecycle } from './page-authorization';
 import { getCutoverSnapshot } from './page-access/cutover-state';
+import { evaluateBindingLevel } from './page-access/effective-binding-level';
 
 export { normalizeDecisionPageEvidence };
 
@@ -632,18 +633,7 @@ export function describeModelHandle(handle: ModelAccessHandle): { actorId: Types
 
 /** The actor's effective level under one policy: an exact user binding replaces everything, else the maximum over their Roles, `everyone` and — for a claimed Page — `linkClaimant`. */
 function effectiveLevel(data: HandleData, bindings: readonly CanonicalPageAccessBinding[], pageHex: string | null): PagePermissionLevel {
-  let max: PagePermissionLevel = 'none';
-  let exact: PagePermissionLevel | null = null;
-  for (const binding of bindings) {
-    if (binding.principalType === 'role') {
-      if (data.roleHexes.has(binding.principalId)) max = maxLevel(max, binding.level);
-    } else if (binding.principalType === 'linkClaimant') {
-      if (pageHex !== null && data.claimHexes.has(pageHex)) max = maxLevel(max, binding.level);
-    } else if (binding.principalId === data.actorHex) {
-      exact = binding.level;
-    }
-  }
-  return exact ?? max;
+  return evaluateBindingLevel({ userId: data.actorHex, roleIds: data.roleHexes, claimPageIds: data.claimHexes }, bindings, pageHex);
 }
 
 export interface ModelDecisionOptions extends Omit<PageDecisionOptions, 'lifecycle'> {
