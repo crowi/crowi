@@ -23,14 +23,17 @@ import {
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
+import { loadLivePageEvidence } from './page-access/inherited-from';
 import { readPolicyByScope } from 'src/models/page-access-policy';
 import { buildReadEvidenceClause } from 'src/models/page-read-evidence';
 import type { Decision } from './page-authorization';
-import { setRequestAuthorityForTests } from './page-authorization-evaluator';
+import { describeModelPage, resolveModelAccessContext, setRequestAuthorityForTests } from './page-authorization-evaluator';
 import {
   assertAuthorizationFragmentWithinBudget,
+  authorizePageAccessView,
   authorizePageRead,
   authorizePagesRead,
+  evaluatePageAccessLevel,
   AuthorizationQueryTooLargeError,
   MAX_AUTHORIZATION_QUERY_BSON_BYTES,
   readSearchViewer,
@@ -942,5 +945,67 @@ describe('readViewer/readSearchViewerのlegacy/model/compareとmodel deniedの�
     });
     expect(await count(denied.readFilter)).toBe(0);
     expect(await count(deniedSearch.viewer.readFilter)).toBe(0);
+  });
+});
+
+describe('evaluatePageAccessLevel', () => {
+  let manager: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    manager = await makeUser(crowi);
+  });
+
+  afterEach(async () => {
+    setRequestAuthorityForTests(crowi, null);
+    await clearCollections('pages', 'userauthorizationstates', 'rolememberships');
+    await collectionOf('roles').deleteMany({ normalizedName: { $ne: 'everyone' } });
+    await resetNonRootPolicies();
+  });
+
+  const viewOf = async (pageId: Types.ObjectId, caller: Types.ObjectId) => {
+    const evidence = await loadLivePageEvidence(crowi, pageId);
+    if (!evidence) throw new Error('page missing');
+    const view = await authorizePageAccessView(crowi, evidence, caller);
+    if (view.kind !== 'allowed') throw new Error('caller cannot read');
+    return view;
+  };
+
+  beforeEach(() => setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 }));
+
+  it('answers none for an exact-user none and for a draft of someone else, and the Role level for a Role member', async () => {
+    const denied = await makeUser(crowi);
+    const member = await makeUser(crowi);
+    const role = await makeRole(crowi, 'eval-editors');
+    await joinRole(crowi, role, member._id);
+    const head = await publishPolicy(crowi, [binding('user', manager._id, 'manage'), binding('user', denied._id, 'none'), binding('role', role, 'edit')]);
+    const page = await pageUnder(head, { path: `/eval-${hexOf(newId())}` });
+    const view = await viewOf(page, manager._id);
+
+    expect(await evaluatePageAccessLevel(crowi, view, denied._id)).toEqual({ kind: 'ok', effectiveLevel: 'none', canManage: false });
+    expect(await evaluatePageAccessLevel(crowi, view, member._id)).toEqual({ kind: 'ok', effectiveLevel: 'edit', canManage: false });
+    expect(await evaluatePageAccessLevel(crowi, view, manager._id)).toEqual({ kind: 'ok', effectiveLevel: 'manage', canManage: true });
+
+    // A draft is visible to its creator only; the creator's own snapshot supplies the head and evidence to pin to.
+    const draft = await pageUnder(head, { path: `/eval-draft-${hexOf(newId())}`, status: 'draft', creator: manager._id });
+    const resolved = await resolveModelAccessContext(crowi, manager._id, { kind: 'page', pageIds: [draft] });
+    if (resolved.kind !== 'ok') throw new Error('unresolved');
+    const description = describeModelPage(resolved.handle, draft);
+    if (description.kind !== 'ok') throw new Error('undescribed');
+    expect(await evaluatePageAccessLevel(crowi, description, member._id)).toEqual({ kind: 'ok', effectiveLevel: 'none', canManage: false });
+    expect(await evaluatePageAccessLevel(crowi, description, manager._id)).toMatchObject({ kind: 'ok', effectiveLevel: expect.any(String) });
+  });
+
+  it('is actor-unavailable for a non-active target and moved when the Page or head differs from the caller view', async () => {
+    const gone = await makeUser(crowi, { status: 3 });
+    const other = await makeUser(crowi);
+    const head = await publishPolicy(crowi, [binding('user', manager._id, 'manage'), binding('user', other._id, 'read')]);
+    const page = await pageUnder(head, { path: `/eval-${hexOf(newId())}` });
+    const view = await viewOf(page, manager._id);
+    expect(await evaluatePageAccessLevel(crowi, view, gone._id)).toEqual({ kind: 'actor-unavailable' });
+
+    const otherHead = await publishPolicy(crowi, [binding('user', manager._id, 'manage')]);
+    expect(await evaluatePageAccessLevel(crowi, { ...view, head: otherHead }, other._id)).toEqual({ kind: 'moved' });
+    await collectionOf('pages').updateOne({ _id: page }, { $inc: { accessGeneration: 1 } });
+    expect(await evaluatePageAccessLevel(crowi, view, other._id)).toEqual({ kind: 'moved' });
   });
 });

@@ -9,6 +9,7 @@ import * as anchorOps from 'src/service/page-access/anchor-ops';
 import * as anchorResolver from 'src/service/page-access/anchor-resolver';
 import * as operationsModule from 'src/service/page-access/authorization-operations';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import * as authorizationRead from 'src/service/page-authorization-read';
 import {
   binding,
   claimPageFor,
@@ -1464,6 +1465,118 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       setRequestAuthorityForTests(crowi, null);
       const legacy = await affected(alice, portal);
       expect([legacy.status, legacy.body.error?.code]).toEqual([409, 'POLICY_MODEL_REQUIRED']);
+    });
+  });
+
+  describe('GET /pages/{pageId}/access/check', () => {
+    const check = (actor: Actor | string | null, pageId: Types.ObjectId | string, query = '') =>
+      call(actor, 'GET', `/pages/${String(pageId)}/access/check${query}`);
+    const adminActor = async (tag: string): Promise<Actor> => {
+      const n = seq++;
+      const created = await createTestUser({
+        name: `PA ${tag} ${n}`,
+        username: `pa${tag}${n}${Date.now().toString(36)}`,
+        email: `pa-${tag}-${n}-${Date.now()}@example.com`,
+        admin: true,
+      });
+      return { _id: created.user._id as Types.ObjectId, token: created.accessToken };
+    };
+    const tokenWith = (actor: Actor, scopes: string[]) =>
+      createJwtUtil(crowi).signOauthAccessToken({ user: { _id: actor._id } as never, scopes: scopes as never, clientId: 'crowi-cli' });
+
+    it('answers the target level, including none, from the caller-readable snapshot and matches the summary for the caller', async () => {
+      const admin = await adminActor('chk');
+      const bob = await makeActor('chk');
+      const carol = await makeActor('chk');
+      const role = await makeRole(crowi, 'pa-chk-managers');
+      await joinRole(crowi, role, carol._id);
+      const head = await publishPolicy(crowi, [binding('user', admin._id, 'manage'), binding('user', bob._id, 'none'), binding('role', role, 'manage')]);
+      const page = await pageUnder(head, { path: `${PREFIX}chk` });
+
+      const own = await check(admin, page);
+      expect(own.status).toBe(200);
+      expect(own.body).toMatchObject({ pageId: hexOf(page), userId: hexOf(admin._id), effectiveLevel: 'manage', canManage: true, policyState: 'inherited' });
+      expect((await summary(admin, page)).body).toMatchObject({ effectiveLevel: 'manage', canManage: true });
+
+      const none = await check(admin, page, `?userId=${hexOf(bob._id)}`);
+      expect(none).toMatchObject({ status: 200, body: { userId: hexOf(bob._id), effectiveLevel: 'none', canManage: false } });
+      const viaRole = await check(admin, page, `?userId=${hexOf(carol._id)}`);
+      expect(viaRole).toMatchObject({ status: 200, body: { effectiveLevel: 'manage', canManage: true } });
+      const self = await check(admin, page, `?userId=${hexOf(admin._id)}`);
+      expect(self.body).toEqual(own.body);
+    });
+
+    it('needs the explicit roles:read scope and an active admin for another user, but not for the caller', async () => {
+      const admin = await adminActor('gate');
+      const bob = await makeActor('gate');
+      const head = await publishPolicy(crowi, [binding('user', admin._id, 'manage'), binding('user', bob._id, 'manage')]);
+      const page = await pageUnder(head, { path: `${PREFIX}gate` });
+      const other = `?userId=${hexOf(admin._id)}`;
+
+      expect([(await check(bob, page, other)).status, (await check(bob, page, other)).body.error?.code]).toEqual([403, 'ADMIN_REQUIRED']);
+      const pagesOnly = tokenWith(admin, ['pages:read']);
+      const umbrella = tokenWith(admin, ['read']);
+      for (const token of [pagesOnly, umbrella]) {
+        const res = await check(token, page, `?userId=${hexOf(bob._id)}`);
+        expect([res.status, res.body.error?.code, res.body.error?.details]).toEqual([403, 'INSUFFICIENT_SCOPE', { requiredScope: 'roles:read' }]);
+        expect((await check(token, page)).status).toBe(200);
+      }
+      const reader = tokenWith(admin, ['pages:read', 'roles:read']);
+      expect((await check(reader, page, `?userId=${hexOf(bob._id)}`)).status).toBe(200);
+      const nonAdminWithScope = tokenWith(bob, ['pages:read', 'roles:read']);
+      expect((await check(nonAdminWithScope, page, other)).body.error?.code).toBe('ADMIN_REQUIRED');
+    });
+
+    it('answers 404 to a caller who cannot read the Page, and 404 USER_NOT_FOUND for a missing or inactive target', async () => {
+      const admin = await adminActor('nf');
+      const bob = await makeActor('nf');
+      const outsider = await adminActor('nf');
+      const head = await publishPolicy(crowi, [binding('user', admin._id, 'manage'), binding('user', bob._id, 'read')]);
+      const page = await pageUnder(head, { path: `${PREFIX}nf` });
+
+      expect(await check(outsider, page, `?userId=${hexOf(bob._id)}`)).toEqual({ status: 404, body: NOT_FOUND });
+      expect(await check(outsider, newId())).toEqual({ status: 404, body: NOT_FOUND });
+      const userNotFound = { status: 404, body: { error: { code: 'USER_NOT_FOUND', message: 'User not found' } } };
+      expect(await check(admin, page, `?userId=${hexOf(newId())}`)).toEqual(userNotFound);
+      await suspend(bob._id);
+      expect(await check(admin, page, `?userId=${hexOf(bob._id)}`)).toEqual(userNotFound);
+    });
+
+    it('names an inherited ancestor path only when the caller may read it', async () => {
+      const admin = await adminActor('inh');
+      const anchor = await anchorFixture(`${PREFIX}inh`, [binding('user', admin._id, 'manage')]);
+      const child = await pageUnder(anchor.head, { path: `${PREFIX}inh/child` });
+      expect((await check(admin, child)).body).toMatchObject({ policyState: 'inherited', inheritedFrom: { kind: 'page', path: `${PREFIX}inh` } });
+
+      const orphanHead = await publishPolicy(crowi, [binding('user', admin._id, 'manage')], { kind: 'page', anchorPageId: newId() });
+      const orphan = await pageUnder(orphanHead, { path: `${PREFIX}inh-orphan` });
+      expect((await check(admin, orphan)).body).toMatchObject({ inheritedFrom: { kind: 'page', path: null } });
+    });
+
+    it('rejects a malformed userId and unknown query keys with 400, and answers POLICY_MODEL_REQUIRED under legacy authority', async () => {
+      const admin = await adminActor('val');
+      const page = await pageUnder(root, { path: `${PREFIX}val` });
+      for (const query of ['?userId=nope', `?userId=${hexOf(admin._id).toUpperCase()}`, '?foo=1']) {
+        expect((await check(admin, page, query)).status).toBe(400);
+      }
+      setRequestAuthorityForTests(crowi, null);
+      for (const query of ['', `?userId=${hexOf(newId())}`]) {
+        const res = await check(admin, page, query);
+        expect([res.status, res.body.error?.code]).toEqual([409, 'POLICY_MODEL_REQUIRED']);
+      }
+    });
+
+    it('answers 409 POLICY_REVISION_STALE when the target evaluation did not rest on the caller snapshot', async () => {
+      const admin = await adminActor('stale');
+      const bob = await makeActor('stale');
+      const head = await publishPolicy(crowi, [binding('user', admin._id, 'manage'), binding('user', bob._id, 'read')]);
+      const page = await pageUnder(head, { path: `${PREFIX}stale` });
+      for (const kind of ['moved', 'unstable'] as const) {
+        const spy = jest.spyOn(authorizationRead, 'evaluatePageAccessLevel').mockResolvedValueOnce({ kind });
+        const res = await check(admin, page, `?userId=${hexOf(bob._id)}`);
+        expect([res.status, res.body.error?.code]).toEqual([409, 'POLICY_REVISION_STALE']);
+        spy.mockRestore();
+      }
     });
   });
 });

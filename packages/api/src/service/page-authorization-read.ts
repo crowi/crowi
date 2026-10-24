@@ -334,3 +334,48 @@ export async function authorizePageAccessView(
     authorityVersion: facts.authorityVersion,
   };
 }
+
+export type PageAccessLevelEvaluation =
+  | { kind: 'ok'; effectiveLevel: PagePermissionLevel; canManage: boolean }
+  | { kind: 'actor-unavailable' }
+  | { kind: 'unstable' }
+  | { kind: 'moved' };
+
+/**
+ * Model authority only: the level another user holds on a Page the caller already read, evaluated from that user's own
+ * current state without impersonating them. Unlike `authorizePageAccessView`, a user who cannot read the Page is a
+ * result (`none`), not a refusal. The evaluation is pinned to the caller's snapshot: it is `moved` unless the target's
+ * own snapshot rests on the same Page evidence and the same policy head the caller's view captured.
+ */
+export async function evaluatePageAccessLevel(
+  crowi: Crowi,
+  view: { head: PolicySnapshotHead; pageEvidence: DecisionPageEvidence },
+  targetId: Types.ObjectId,
+): Promise<PageAccessLevelEvaluation> {
+  const pageId = view.pageEvidence.pageId;
+  const resolved = await resolveModelAccessContext(crowi, targetId, { kind: 'page', pageIds: [pageId] });
+  if (resolved.kind === 'denied') return { kind: 'actor-unavailable' };
+  if (resolved.kind === 'unstable') return { kind: 'unstable' };
+  const { handle } = resolved;
+  if (!modelHandleRestsOnEvidence(handle, pageId, view.pageEvidence)) return { kind: 'moved' };
+  const description = describeModelPage(handle, pageId);
+  if (
+    description.kind !== 'ok' ||
+    !description.head._id.equals(view.head._id) ||
+    description.head.headRevision !== view.head.headRevision ||
+    description.head.authorizationEpoch !== view.head.authorizationEpoch
+  ) {
+    return { kind: 'moved' };
+  }
+
+  const read = decideByModel(pageId, handle, 'read', { readEntry: true, lifecycle: 'live', redirect: 'pair', deniedRead: 'forbidden' });
+  if (read === 'deny-forbidden' || read === 'deny-hidden') return { kind: 'ok', effectiveLevel: 'none', canManage: false };
+  if (read !== 'allow') return { kind: 'moved' };
+
+  for (const level of VIEW_LEVELS_ABOVE_READ) {
+    const decision = decideByModel(pageId, handle, level, { lifecycle: 'live', redirect: 'pair' });
+    if (decision === 'allow') return { kind: 'ok', effectiveLevel: level, canManage: level === 'manage' };
+    if (decision !== 'deny-forbidden') return { kind: 'moved' };
+  }
+  return { kind: 'ok', effectiveLevel: 'read', canManage: false };
+}

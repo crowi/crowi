@@ -15,6 +15,7 @@
 import {
   getPageAccessAffectedPagesRoute,
   getPageAccessPolicyRoute,
+  checkPageAccessRoute,
   getPageAccessSummaryRoute,
   type PageAccessInheritedFrom,
   type PageAccessInheritedPolicy,
@@ -47,14 +48,16 @@ import {
   loadRawPageVersionEvidence,
   PageEvidenceMalformedError,
   type PageVersionEvidence,
+  readActiveUserPrimary,
   readRequestAuthority,
 } from 'src/service/page-authorization-evaluator';
-import { authorizePageAccessView, authorizePageRead, type PageAccessViewAuthorization } from 'src/service/page-authorization-read';
+import { authorizePageAccessView, authorizePageRead, evaluatePageAccessLevel, type PageAccessViewAuthorization } from 'src/service/page-authorization-read';
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
 import { createLogger } from 'src/util/logger';
 import type { CrowiHonoBindings } from '../app';
 import { applyScope } from '../middleware/require-scope';
 import { errorBody, internalError, publicCodeOf, readIdempotencyKey, reply, validationError } from './_helpers/admin-authorization';
+import { refuseUnlessRolesReader } from './_helpers/access-read-gate';
 import { PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 import { PAGE_NOT_GRANTED_BODY } from './page-hierarchy-responses';
 
@@ -160,6 +163,41 @@ async function buildSummary(crowi: Crowi, pageId: Types.ObjectId, actorId: Types
   };
 }
 
+const USER_NOT_FOUND_BODY = { error: { code: 'USER_NOT_FOUND' as const, message: 'User not found' as const } };
+
+/**
+ * A user's level on a Page, explained by the caller's own view of it: the caller must read the Page (otherwise 404),
+ * `inheritedFrom` shows only the ancestor paths the caller may read, and another user is evaluated from their own
+ * current state on the snapshot the caller read. Returns a response body for a refusal the handler passes through.
+ */
+async function buildCheck(crowi: Crowi, pageId: Types.ObjectId, callerId: Types.ObjectId, targetId: Types.ObjectId) {
+  const view = await readPageAccessView(crowi, pageId, callerId);
+  if (view === 'forbidden') return notFound();
+  const state = await readRestingState(crowi, pageId, view);
+  const inheritedFrom = state.kind === 'explicit' ? null : await readInheritedFrom(crowi, view.head.anchorPageId, callerId);
+
+  let level: { effectiveLevel: AllowedView['effectiveLevel']; canManage: boolean };
+  if (targetId.equals(callerId)) {
+    level = view;
+  } else {
+    if (!(await readActiveUserPrimary(crowi, targetId))) return 'user-not-found' as const;
+    const evaluation = await evaluatePageAccessLevel(crowi, view, targetId);
+    if (evaluation.kind === 'actor-unavailable') return 'user-not-found' as const;
+    if (evaluation.kind !== 'ok') return stale();
+    level = evaluation;
+  }
+
+  await readRestingState(crowi, pageId, view);
+  return {
+    pageId: objectIdHex(pageId),
+    userId: objectIdHex(targetId),
+    policyState: state.kind,
+    inheritedFrom,
+    effectiveLevel: level.effectiveLevel,
+    canManage: level.canManage,
+  };
+}
+
 type RemovalTarget = NonNullable<Extract<PageAccessPolicyState, { kind: 'explicit' }>['inherited']>;
 
 /** The policy a removal lands on and its confirmation digests, resolved with the Page itself ignored. */
@@ -262,6 +300,7 @@ export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings
   applyScope(app, getPageAccessSummaryRoute, 'pages:read');
   applyScope(app, getPageAccessPolicyRoute, 'pages:read');
   applyScope(app, getPageAccessAffectedPagesRoute, 'pages:read');
+  applyScope(app, checkPageAccessRoute, 'pages:read');
   applyScope(app, replacePageAccessPolicyRoute, 'pages:write');
   applyScope(app, removePageAccessPolicyRoute, 'pages:write');
 
@@ -315,6 +354,22 @@ export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings
       return guard(c, pageId, async () => {
         if (readRequestAuthority(crowi).mode !== 'model') return c.json(POLICY_MODEL_REQUIRED_BODY, 409) as never;
         return reply(c, await buildPolicy(crowi, new Types.ObjectId(pageId), c.get('user')._id as Types.ObjectId), 200);
+      });
+    })
+    .openapi(checkPageAccessRoute, async (c) => {
+      const { pageId } = c.req.valid('param');
+      const { userId } = c.req.valid('query');
+      return guard(c, pageId, async () => {
+        const callerId = c.get('user')._id as Types.ObjectId;
+        const targetId = userId === undefined ? callerId : new Types.ObjectId(userId);
+        if (!targetId.equals(callerId)) {
+          const refusal = refuseUnlessRolesReader(c);
+          if (refusal) return refusal as never;
+        }
+        if (readRequestAuthority(crowi).mode !== 'model') return c.json(POLICY_MODEL_REQUIRED_BODY, 409) as never;
+        const check = await buildCheck(crowi, new Types.ObjectId(pageId), callerId, targetId);
+        if (check === 'user-not-found') return c.json(USER_NOT_FOUND_BODY, 404) as never;
+        return reply(c, check, 200);
       });
     })
     .openapi(getPageAccessAffectedPagesRoute, async (c) => {
