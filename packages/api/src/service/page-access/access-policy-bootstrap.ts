@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
+import { ensureAccessChangePlanIndexes } from 'src/models/access-change-plan';
 import { ensureAuthorizationAuditEventIndexes } from 'src/models/authorization-audit-event';
 import { AuthorizationModelError } from 'src/models/authorization-model-support';
 import { ensureAuthorizationOperationIndexes } from 'src/models/authorization-operation';
@@ -90,6 +91,7 @@ export async function ensureAccessPolicyBootstrap(crowi: Crowi): Promise<AccessP
   await ensureAuthorizationAuditEventIndexes(crowi);
   await ensureRoleExternalKeyWriteStateIndexes(crowi);
   await ensurePointerOperationGateIndexes(crowi);
+  await ensureAccessChangePlanIndexes(crowi);
   await ensurePageSearchWorkIndexes(crowi);
   await ensurePageIndexes(crowi);
 

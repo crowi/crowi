@@ -36,6 +36,7 @@ export const collectionOf = (
     | 'roleexternalkeys'
     | 'roleexternalkeywritestates'
     | 'authorizationactivationstates'
+    | 'accesschangeplans'
     | 'pages'
     | 'users',
 ) => mongoose.connection.collection(name);

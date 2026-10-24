@@ -3,6 +3,7 @@ import path from 'node:path';
 import mongoose from 'mongoose';
 import { clearCollections, collectionOf, makeUser, newId } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
+import * as accessChangePlanModule from './access-change-plan';
 import * as activationModule from './authorization-activation-state';
 import * as auditModule from './authorization-audit-event';
 import { AuthorizationModelError, AuthorizationModelOperationalError } from './authorization-model-support';
@@ -30,6 +31,7 @@ const authorizationModelNames = [
   'AuthorizationAuditEvent',
   'RoleExternalKeyWriteState',
   'AuthorizationActivationState',
+  'AccessChangePlan',
 ] as const;
 
 /** Owner module of each authority model: the only file allowed one two-argument compile of it. */
@@ -45,6 +47,7 @@ const OWNERS: Record<(typeof authorizationModelNames)[number], string> = {
   AuthorizationAuditEvent: 'packages/api/src/models/authorization-audit-event.ts',
   RoleExternalKeyWriteState: 'packages/api/src/models/role-external-key-write-state.ts',
   AuthorizationActivationState: 'packages/api/src/models/authorization-activation-state.ts',
+  AccessChangePlan: 'packages/api/src/models/access-change-plan.ts',
 };
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
@@ -361,6 +364,21 @@ describe('authorization model boundary', () => {
       'terminalize',
       'validateEnvelopeField',
     ]);
+    // The plan module's sanctioned persistence: the closed CAS functions only, never a filter or a handle.
+    expect(exportsOf(accessChangePlanModule)).toEqual([
+      'attachAccessChangeOperation',
+      'claimAccessChangeExecution',
+      'countOpenAccessChangePlans',
+      'createAccessChangePlan',
+      'ensureAccessChangePlanIndexes',
+      'expireAccessChangePlan',
+      'readAccessChangePlan',
+      'readAccessChangePlanByCreationKey',
+      'rejectAccessChangePlan',
+      'settleAccessChangePlan',
+      'staleAccessChangePlan',
+      'storeAccessChangeReview',
+    ]);
     // No module exports a Model, a schema, a compile function or a default factory.
     for (const module of [
       roleModule,
@@ -374,6 +392,7 @@ describe('authorization model boundary', () => {
       auditModule,
       externalKeyWriteModule,
       activationModule,
+      accessChangePlanModule,
     ]) {
       expect(exportsOf(module).filter((name) => /^(default|compile\w*|\w*Schema|\w*Model)$/.test(name))).toEqual([]);
     }

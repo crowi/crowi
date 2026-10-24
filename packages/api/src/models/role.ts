@@ -1,5 +1,5 @@
-import type { Model, Types } from 'mongoose';
-import { model, Schema } from 'mongoose';
+import type { Model } from 'mongoose';
+import { model, Schema, Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import {
@@ -49,6 +49,7 @@ interface RoleFields {
   createdAt: Date;
   adminWrite?: RoleAdminWrite | null;
   deactivatedByOperationId?: Types.ObjectId | null;
+  stateRevision?: Types.ObjectId | null;
 }
 
 type RoleRow = RoleFields & { _id: Types.ObjectId };
@@ -64,6 +65,8 @@ export type RoleSnapshot = Readonly<{
   description: string;
   color: string | null;
   order: number;
+  /** Issued anew by every write that changes the Role's attributes or status; `null` on a row no such write has touched since. */
+  stateRevision: Types.ObjectId | null;
 }>;
 
 declare const roleDeactivationPermitBrand: unique symbol;
@@ -90,6 +93,7 @@ const roleSchema = new Schema<RoleFields>(
     createdAt: { type: Date, default: Date.now },
     adminWrite: { type: Schema.Types.Mixed, default: null },
     deactivatedByOperationId: { type: Schema.Types.ObjectId, default: null },
+    stateRevision: { type: Schema.Types.ObjectId, default: null },
   },
   { autoIndex: false, autoCreate: false, minimize: false },
 );
@@ -124,6 +128,7 @@ function toSnapshot(row: RoleRow): RoleSnapshot {
     description: row.description ?? '',
     color: row.color ?? null,
     order: row.order ?? 0,
+    stateRevision: row.stateRevision ?? null,
   });
 }
 
@@ -227,6 +232,7 @@ export async function createRole(crowi: Crowi, input: CreateRoleInput): Promise<
         membership: 'explicit',
         protected: false,
         status: 'active',
+        stateRevision: new Types.ObjectId(),
       });
       return { kind: 'created' as const, role: toSnapshot(created.toObject() as RoleRow) };
     } catch (err) {
@@ -274,7 +280,7 @@ export async function renameRole(crowi: Crowi, input: RenameRoleInput): Promise<
     try {
       const result = await Role.updateOne(
         { _id: input.roleId, protected: false, status: 'active', normalizedName: input.expectedNormalizedName },
-        { $set: { displayName: input.displayName, normalizedName: normalized } },
+        { $set: { displayName: input.displayName, normalizedName: normalized, stateRevision: new Types.ObjectId() } },
       );
       if (result.matchedCount === 1) return { kind: 'renamed' };
     } catch (err) {
@@ -299,6 +305,7 @@ export async function updateRolePresentation(crowi: Crowi, input: UpdateRolePres
   if (input.description !== undefined) set.description = input.description;
   if (input.color !== undefined) set.color = input.color;
   if (input.order !== undefined) set.order = input.order;
+  if (Object.keys(set).length > 0) set.stateRevision = new Types.ObjectId();
 
   return guarded(MODULE, async () => {
     const Role = compileRole(crowi);
@@ -380,6 +387,7 @@ export async function deactivateRole(
           status: 'inactive',
           normalizedName: tombstoneName(roleId),
           deactivatedByOperationId: operationId,
+          stateRevision: new Types.ObjectId(),
           adminWrite: { operationId, phase: 'applied', result: { roleId: objectIdHex(roleId), status: 'inactive' } },
         },
       },
@@ -604,6 +612,7 @@ async function applyRoleCreate(
         createdAt: new Date(),
         adminWrite: { operationId, phase: 'applied', result },
         deactivatedByOperationId: null,
+        stateRevision: new Types.ObjectId(),
       });
       return { kind: 'applied' as const, result: Object.freeze({ ...result }) };
     } catch (err) {
@@ -664,6 +673,7 @@ async function applyRoleUpdate(
     if (values.color !== undefined) set.color = values.color;
     if (values.order !== undefined) set.order = values.order;
     const result = toAdminRoleResult({ ...row, ...set } as RoleRow);
+    if (Object.keys(set).length > 0) set.stateRevision = new Types.ObjectId();
     set.adminWrite = { operationId, phase: 'applied', result };
 
     try {
@@ -768,6 +778,7 @@ export async function ensureEveryoneRoleAtBoot(crowi: Crowi): Promise<EnsureEver
             protected: true,
             status: 'active',
             createdAt: new Date(),
+            stateRevision: new Types.ObjectId(),
           },
         },
         { upsert: true },

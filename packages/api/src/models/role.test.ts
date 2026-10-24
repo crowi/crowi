@@ -590,4 +590,103 @@ describe('Role', () => {
       }
     });
   });
+  describe('stateRevision', () => {
+    const operations = () => collectionOf('authorizationoperations');
+    const revisionOf = async (roleId: Types.ObjectId) => ((await roles().findOne({ _id: roleId })) as { stateRevision?: Types.ObjectId | null }).stateRevision;
+    const pendingOperation = async (): Promise<Types.ObjectId> => {
+      const _id = newId();
+      await operations().insertOne({
+        _id,
+        kind: 'role-write',
+        state: 'pending',
+        actorKey: 'a',
+        command: 'c',
+        idempotencyKey: hexOf(_id),
+        requestFingerprint: 'f'.repeat(64),
+        intent: {},
+      });
+      return _id;
+    };
+    afterEach(async () => {
+      await clearCollections('authorizationoperations');
+    });
+
+    it('every writer that changes attributes or status issues a new revision, and reads project it', async () => {
+      const everyone = await roles().findOne({ normalizedName: 'everyone' });
+      expect(everyone).toHaveProperty('stateRevision');
+
+      const created = await createRole(crowi, { displayName: 'Revisioned' });
+      if (created.kind !== 'created') throw new Error('create failed');
+      const roleId = created.role._id;
+      const afterCreate = await revisionOf(roleId);
+      expect(afterCreate).toBeTruthy();
+      expect(created.role.stateRevision?.equals(afterCreate as Types.ObjectId)).toBe(true);
+
+      expect(await renameRole(crowi, { roleId, expectedNormalizedName: 'revisioned', displayName: 'Revisioned 2' })).toEqual({ kind: 'renamed' });
+      const afterRename = await revisionOf(roleId);
+      expect(afterRename?.equals(afterCreate as Types.ObjectId)).toBe(false);
+
+      await updateRolePresentation(crowi, { roleId, order: 3 });
+      const afterPresentation = await revisionOf(roleId);
+      expect(afterPresentation?.equals(afterRename as Types.ObjectId)).toBe(false);
+
+      // An empty presentation update writes nothing.
+      await updateRolePresentation(crowi, { roleId });
+      expect((await revisionOf(roleId))?.equals(afterPresentation as Types.ObjectId)).toBe(true);
+
+      const active = (await readActiveRoles(crowi, { ids: [roleId] })).items[0];
+      expect(active.stateRevision?.equals(afterPresentation as Types.ObjectId)).toBe(true);
+
+      const op = await pendingOperation();
+      const pre = await preflightRoleDeactivation(crowi, roleId);
+      if (pre.kind !== 'clear') throw new Error('preflight');
+      expect(await reserveRoleAdminWrite(crowi, { roleId, operationId: op })).toBe('reserved');
+      expect((await revisionOf(roleId))?.equals(afterPresentation as Types.ObjectId)).toBe(true);
+      expect(await deactivateRole(crowi, { permit: pre.permit, operationId: op })).toEqual({ kind: 'deactivated' });
+      expect((await revisionOf(roleId))?.equals(afterPresentation as Types.ObjectId)).toBe(false);
+    });
+
+    it('applyRoleWrite create and update issue revisions; reserve, release and a replay do not', async () => {
+      const creator = await pendingOperation();
+      const roleId = newId();
+      const create = { action: 'create' as const, roleId, values: { displayName: 'Applied Rev' } };
+      await applyRoleWrite(crowi, { operationId: creator, intent: create });
+      const created = await revisionOf(roleId);
+      expect(created).toBeTruthy();
+      await applyRoleWrite(crowi, { operationId: creator, intent: create });
+      expect((await revisionOf(roleId))?.equals(created as Types.ObjectId)).toBe(true);
+
+      await operations().updateOne({ _id: creator }, { $set: { state: 'succeeded' } });
+      const updater = await pendingOperation();
+      expect(await reserveRoleAdminWrite(crowi, { roleId, operationId: updater })).toBe('reserved');
+      expect((await revisionOf(roleId))?.equals(created as Types.ObjectId)).toBe(true);
+      await releaseRoleAdminReservation(crowi, { roleId, operationId: updater });
+      expect((await revisionOf(roleId))?.equals(created as Types.ObjectId)).toBe(true);
+
+      expect(await reserveRoleAdminWrite(crowi, { roleId, operationId: updater })).toBe('reserved');
+      const update = { action: 'update' as const, roleId, expectedNormalizedName: 'applied rev', values: { order: 9 } };
+      expect(await applyRoleWrite(crowi, { operationId: updater, intent: update })).toMatchObject({ kind: 'applied' });
+      const updated = await revisionOf(roleId);
+      expect(updated?.equals(created as Types.ObjectId)).toBe(false);
+      await applyRoleWrite(crowi, { operationId: updater, intent: update });
+      expect((await revisionOf(roleId))?.equals(updated as Types.ObjectId)).toBe(true);
+    });
+
+    it('a row no writer has touched reads stateRevision null', async () => {
+      const _id = newId();
+      await roles().insertOne({
+        _id,
+        normalizedName: 'legacy-row',
+        displayName: 'legacy-row',
+        description: '',
+        color: null,
+        order: 0,
+        membership: 'explicit',
+        protected: false,
+        status: 'active',
+        createdAt: new Date(),
+      });
+      expect((await readActiveRoles(crowi, { ids: [_id] })).items[0].stateRevision).toBeNull();
+    });
+  });
 });

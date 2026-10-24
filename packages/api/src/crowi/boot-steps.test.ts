@@ -441,6 +441,7 @@ describe('accessPolicyBootstrap boot step (RFC-0026)', () => {
       'authorizationauditevents',
       'roleexternalkeywritestates',
       'pointeroperationgates',
+      'accesschangeplans',
       'pagesearchworks',
       'pages',
     ]);
