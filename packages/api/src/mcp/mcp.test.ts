@@ -7,7 +7,7 @@
  * — PAT Bearer only, see `mcp/auth.ts`), per-tool scope enforcement, and
  * in-process dispatch are all exercised end-to-end. Covers:
  *
- *   (a) `tools/list` returns all 28 tools.
+ *   (a) `tools/list` returns all 30 tools.
  *   (b) `crowi_get_page` returns a real page's body.
  *   (c) a read-only (`pages:read`) PAT calling a write tool gets the
  *       dispatched route's 403 INSUFFICIENT_SCOPE mapped to `isError`.
@@ -125,7 +125,7 @@ describe('MCP server (/api/mcp)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('lists all 28 tools via tools/list', async () => {
+  it('lists all 30 tools via tools/list', async () => {
     const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
     expect(res.status).toBe(200);
     const rpc = parseRpc(res);
@@ -161,9 +161,11 @@ describe('MCP server (/api/mcp)', () => {
         'crowi_propose_access_change',
         'crowi_get_access_change_plan',
         'crowi_apply_access_change_plan',
+        'crowi_preview_policy_restore',
+        'crowi_propose_policy_restore',
       ].sort(),
     );
-    expect(names).toHaveLength(28);
+    expect(names).toHaveLength(30);
   });
 
   it('list tool keeps legacy input and output', async () => {
@@ -638,7 +640,7 @@ describe('MCP server (/api/mcp)', () => {
         expect(revertDescription).toContain(step);
       }
       expect(revertDescription).not.toMatch(/retry the (same )?revert/i);
-      expect(tools).toHaveLength(28);
+      expect(tools).toHaveLength(30);
       // Negative checks alone would pass on an emptied-out description too —
       // assert the replacement text actually mentions the discriminator.
       expect(byName('crowi_get_page')).not.toMatch(/^Read a wiki page \(markdown body/);
@@ -1427,6 +1429,62 @@ describe('MCP server (/api/mcp)', () => {
         } finally {
           spy.mockRestore();
         }
+      });
+
+      describe('policy restore tools', () => {
+        it('moves idempotencyKey into the header, sends only operationId in the body, and previews without a key', async () => {
+          const { calls } = await initLog(async () => {
+            await callTool('crowi_propose_policy_restore', { operationId: hex, idempotencyKey: KEY });
+            await callTool('crowi_preview_policy_restore', { operationId: hex });
+          });
+          expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+            'POST /access-change-plans/restore-policy',
+            'POST /access-change-plans/restore-policy/preview',
+          ]);
+          expect(calls[0].init.headers).toEqual({ 'Idempotency-Key': KEY });
+          expect(calls[0].init.json).toEqual({ operationId: hex });
+          expect(calls[1].init.headers).toBeUndefined();
+          expect(calls[1].init.json).toEqual({ operationId: hex });
+        });
+
+        it('refuses a missing key, an unknown key and a malformed operationId without dispatching', async () => {
+          const bad: Array<[string, Record<string, unknown>]> = [
+            ['crowi_propose_policy_restore', { operationId: hex }],
+            ['crowi_propose_policy_restore', { operationId: hex, idempotencyKey: KEY, extra: 1 }],
+            ['crowi_propose_policy_restore', { operationId: 'nope', idempotencyKey: KEY }],
+            ['crowi_preview_policy_restore', { operationId: hex.toUpperCase() }],
+          ];
+          for (const [name, args] of bad) {
+            const { result, calls } = await initLog(() => callTool(name, args));
+            expect({ name, refused: parseRpc(result).error !== undefined || outcome(result).isError === true, dispatched: calls.length }).toEqual({
+              name,
+              refused: true,
+              dispatched: 0,
+            });
+          }
+        });
+
+        it('keeps a RESTORE_CONFLICT as an error result with details.blockers', async () => {
+          const dispatchModule = await import('./dispatch');
+          const body = { error: { code: 'RESTORE_CONFLICT', message: 'conflict', details: { blockers: [{ reason: 'pages-trashed', count: 2 }] } } };
+          const fakeHonoApp = {
+            request: jest.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 409, headers: { 'content-type': 'application/json' } })),
+          } as unknown as Parameters<typeof dispatchModule.makeDispatch>[0];
+          const original = dispatchModule.makeDispatch;
+          const spy = jest
+            .spyOn(dispatchModule, 'makeDispatch')
+            .mockImplementation((_app, authorization, requestId) => original(fakeHonoApp, authorization, requestId));
+          try {
+            const result = outcome(await callTool('crowi_propose_policy_restore', { operationId: hex, idempotencyKey: KEY }));
+            expect(result.isError).toBe(true);
+            const error = result.structuredContent?.error as { code: string; details?: { blockers?: unknown[] } };
+            expect(error.code).toBe('RESTORE_CONFLICT');
+            expect(error.details?.blockers).toEqual([{ reason: 'pages-trashed', count: 2 }]);
+            expect(result.structuredContent?.idempotencyKey).toBe(KEY);
+          } finally {
+            spy.mockRestore();
+          }
+        });
       });
     });
   });
