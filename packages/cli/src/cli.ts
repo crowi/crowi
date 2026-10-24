@@ -8,6 +8,7 @@ import { version as CLI_VERSION } from '../package.json';
 
 import { registerAccess } from './commands/access';
 import { registerAccessPlan } from './commands/access-plan';
+import { registerAccessRestore } from './commands/access-restore';
 import { registerAttach } from './commands/attach';
 import { registerBookmark } from './commands/bookmark';
 import { registerComment } from './commands/comment';
@@ -190,6 +191,7 @@ export function createProgram(): Command {
   registerRoles(program);
   registerMe(program);
   registerAccessPlan(program);
+  registerAccessRestore(program);
   registerRolesPlan(program);
 
   // Phase 3 polish: shell-completion script generator (introspects the tree
