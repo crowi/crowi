@@ -21,11 +21,15 @@ import {
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import * as searchIndexModule from 'src/util/page-search-index';
+import { expireLease } from 'src/test/authorization-operation-fixtures';
 import { createAdminAuthorizationDispatcher } from './admin-operations';
 import { type PageAccessPolicyAction, type PageAccessPolicyCommandOutcome, readPageAccessPolicyState, writePageAccessPolicyCommand } from './anchor-ops';
 import * as operationsModule from './authorization-operations';
+import type { BeginAuthorizationOperationInput } from './authorization-operations';
 import { CreationNotPublishedError, finishHierarchyCreation } from './hierarchy-creation';
 import * as transitionModule from './page-transition';
+import { previewRecoveryRepair } from './recovery-repair';
+import { openRecoveryMaintenance, runMaintenanceRecoveryRepair } from './recovery-repair-maintenance';
 
 /**
  * O (pointer operations): an install or removal marks every member of the anchor's region in `_id` batches, writes
@@ -899,5 +903,211 @@ describe('the coordinator refuses an install anchored at `/`', () => {
     expect(String((await pages().findOne({ _id: top }))?.effectiveAccessPolicyId)).toBe(hexOf(root._id));
     expect(String((await pages().findOne({ _id: other }))?.effectiveAccessPolicyId)).toBe(hexOf(root._id));
     expect((await readPointerOperationGate(crowi)).operationId).toBeNull();
+  });
+});
+
+describe('R-10: the restore receipt a plan install records before it releases the markers', () => {
+  let alice: { _id: Types.ObjectId };
+  let root: PolicySnapshotHead;
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+    await collectionOf('users').updateOne({ _id: alice._id }, { $set: { admin: true } });
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    root = await rootHead();
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections('pages', 'authorizationoperations');
+    await gates().deleteMany({});
+    await collectionOf('pagesearchworks' as never).deleteMany({});
+    await resetNonRootPolicies();
+  });
+
+  const planContext = () => ({ planId: hexOf(newId()), digest: 'c'.repeat(64), executionId: hexOf(newId()), restoreOfOperationId: null });
+  const hex = /^[0-9a-f]{24}$/;
+  const byPage = (a: { pageId: string }, b: { pageId: string }) => (a.pageId < b.pageId ? -1 : 1);
+
+  async function installAction(anchor: Types.ObjectId): Promise<PageAccessPolicyAction> {
+    const state = await readPageAccessPolicyState(crowi, anchor);
+    if (!state || state.kind !== 'inherited') throw new Error('not inherited');
+    return {
+      kind: 'put',
+      bindings: [binding('user', alice._id, 'manage')],
+      expectedRevision: null,
+      expectedInheritedSource: { policyId: hexOf(state.effective._id), headRevision: state.effective.headRevision as string },
+    };
+  }
+
+  /** The intent and fingerprint a raw install would be accepted with, taken without creating the operation. */
+  async function accept(anchor: Types.ObjectId, action: PageAccessPolicyAction): Promise<BeginAuthorizationOperationInput> {
+    let captured: BeginAuthorizationOperationInput | null = null;
+    const spy = jest.spyOn(operationsModule, 'beginAuthorizationOperation').mockImplementationOnce(async (_crowi, input) => {
+      captured = input;
+      return { kind: 'invalid-envelope', code: 'captured' };
+    });
+    await writePageAccessPolicyCommand(crowi, {
+      pageId: anchor,
+      actorId: alice._id,
+      idempotencyKey: nextKey(),
+      dispatcher: dispatcher(),
+      source: 'web',
+      action,
+    });
+    spy.mockRestore();
+    if (!captured) throw new Error('nothing was accepted');
+    return captured;
+  }
+
+  const runPlan = (
+    anchor: Types.ObjectId,
+    action: PageAccessPolicyAction,
+    accepted: BeginAuthorizationOperationInput,
+    context: ReturnType<typeof planContext>,
+    key: string,
+  ) =>
+    writePageAccessPolicyCommand(crowi, {
+      pageId: anchor,
+      actorId: alice._id,
+      idempotencyKey: key,
+      action,
+      dispatcher: dispatcher(),
+      source: 'web',
+      planContext: {
+        kind: accepted.kind as 'policy-edit' | 'page-transition',
+        intent: { ...accepted.intent, planContext: context },
+        fingerprint: accepted.requestFingerprint,
+      },
+    });
+
+  const rowOf = (key: string) => operations().findOne({ idempotencyKey: key });
+
+  async function setup(path: string, withChild = true) {
+    const anchor = await pageUnder(root, { path, creator: alice._id });
+    const child = withChild ? await pageUnder(root, { path: `${path}/b` }) : null;
+    const action = await installAction(anchor);
+    return { anchor, child, action, accepted: await accept(anchor, action) };
+  }
+
+  it('lists both pages of /a and /a/b with the previous pointer as lowercase hex, and the receipt passes the envelope checks in progress and result', async () => {
+    const { anchor, child, action, accepted } = await setup('/r10a');
+    const context = planContext();
+    const key = `accessplan_${hexOf(newId())}`;
+    expect(await runPlan(anchor, action, accepted, context, key)).toMatchObject({ outcome: 'applied' });
+    const row = await rowOf(key);
+    const receipt = row?.result.restoreReceipt;
+    expect(receipt).toMatchObject({ version: 1, kind: 'install', planId: context.planId, repointedStatus: 'complete', unavailableReason: null });
+    expect([...receipt.pages].sort(byPage)).toEqual(
+      [
+        { pageId: hexOf(anchor), before: hexOf(root._id) },
+        { pageId: hexOf(child as Types.ObjectId), before: hexOf(root._id) },
+      ].sort(byPage),
+    );
+    for (const page of receipt.pages) expect(page.pageId).toMatch(hex);
+    expect(row?.progress.restoreReceipt).toEqual(receipt);
+    expect(validateEnvelopeField(row?.progress)).toBeNull();
+    expect(validateEnvelopeField(row?.result)).toBeNull();
+  });
+
+  it('builds the receipt from real markers that a strict failure kept, and a resume after the receipt was recorded releases them with that same receipt', async () => {
+    const { anchor, action, accepted } = await setup('/r10b');
+    const context = planContext();
+    const key = `accessplan_${hexOf(newId())}`;
+    const real = operationsModule.advanceOperationProgress;
+    jest.spyOn(operationsModule, 'advanceOperationProgress').mockImplementation(async (handle, patch) => {
+      const recorded = await real(handle, patch);
+      if ('restoreReceipt' in patch) throw new Error('stopped after the receipt');
+      return recorded;
+    });
+    await expect(runPlan(anchor, action, accepted, context, key)).rejects.toThrow('stopped after the receipt');
+    jest.restoreAllMocks();
+    const stopped = await rowOf(key);
+    const recorded = stopped?.progress.restoreReceipt;
+    expect(recorded.pages).toHaveLength(2);
+    expect(await markerCount()).toBe(2);
+    expect(validateEnvelopeField(stopped?.progress)).toBeNull();
+    for (const page of recorded.pages) expect(page.before).toBe(hexOf(root._id));
+    await expireLease(operations(), stopped?._id);
+    expect(await runPlan(anchor, action, accepted, context, key)).toMatchObject({ outcome: 'applied' });
+    expect((await rowOf(key))?.result.restoreReceipt).toEqual(recorded);
+    expect(await markerCount()).toBe(0);
+  });
+
+  it('recomputes the same receipt from the markers when it stopped before recording it', async () => {
+    const { anchor, action, accepted } = await setup('/r10c');
+    const context = planContext();
+    const key = `accessplan_${hexOf(newId())}`;
+    const real = operationsModule.advanceOperationProgress;
+    jest.spyOn(operationsModule, 'advanceOperationProgress').mockImplementation(async (handle, patch) => {
+      if ('restoreReceipt' in patch) throw new Error('stopped before the receipt');
+      return real(handle, patch);
+    });
+    await expect(runPlan(anchor, action, accepted, context, key)).rejects.toThrow('stopped before the receipt');
+    jest.restoreAllMocks();
+    const stopped = await rowOf(key);
+    expect(stopped?.progress.restoreReceipt).toBeUndefined();
+    await expireLease(operations(), stopped?._id);
+    expect(await runPlan(anchor, action, accepted, context, key)).toMatchObject({ outcome: 'applied' });
+    const receipt = (await rowOf(key))?.result.restoreReceipt;
+    expect(receipt).toMatchObject({ kind: 'install', repointedStatus: 'complete' });
+    expect(receipt.pages).toHaveLength(2);
+  });
+
+  it('records bound-exceeded with no pages when the re-pointed Pages pass the bound', async () => {
+    const { anchor, action, accepted } = await setup('/r10d');
+    jest.replaceProperty(operationsModule, 'RESTORE_RECEIPT_MAX_PAGES', 1);
+    const key = `accessplan_${hexOf(newId())}`;
+    expect(await runPlan(anchor, action, accepted, planContext(), key)).toMatchObject({ outcome: 'applied' });
+    expect((await rowOf(key))?.result.restoreReceipt).toMatchObject({ repointedStatus: 'unavailable', unavailableReason: 'bound-exceeded', pages: [] });
+  });
+
+  it.each([
+    'after',
+    'before',
+  ] as const)('ends an install a maintenance repair completed (receipt %s the repair) with no receipt in the candidate and an unavailable repair-completed receipt in the result', async (when) => {
+    const { anchor, action, accepted } = await setup(`/r10e-${when}`);
+    const key = `accessplan_${hexOf(newId())}`;
+    const real = operationsModule.advanceOperationProgress;
+    jest.spyOn(operationsModule, 'advanceOperationProgress').mockImplementation(async (handle, patch) => {
+      if (when === 'before' && 'restoreReceipt' in patch) throw new Error('stopped');
+      const recorded = await real(handle, patch);
+      if (when === 'after' && 'restoreReceipt' in patch) throw new Error('stopped');
+      return recorded;
+    });
+    await expect(runPlan(anchor, action, accepted, planContext(), key)).rejects.toThrow('stopped');
+    jest.restoreAllMocks();
+    const stopped = await rowOf(key);
+    expect(Boolean(stopped?.progress.restoreReceipt)).toBe(when === 'after');
+    await expireLease(operations(), stopped?._id);
+
+    const command = { kind: 'resume-operation', operationId: hexOf(stopped?._id) } as const;
+    const preview = await previewRecoveryRepair(crowi, command);
+    const capability = openRecoveryMaintenance({ maintenance: true, confirmQuiesced: true });
+    if (!capability) throw new Error('capability');
+    const outcome = await runMaintenanceRecoveryRepair(
+      crowi,
+      { actorId: alice._id, idempotencyKey: nextKey(), dispatcher: dispatcher() },
+      { command, expected: preview.expected, confirmationDigest: preview.confirmationDigest, confirm: true },
+      capability,
+    );
+    expect(outcome).toMatchObject({ kind: 'result', result: { outcome: 'repaired' } });
+    const done = await rowOf(key);
+    expect(done?.state).toBe('succeeded');
+    expect(done?.progress.repairObligationCandidate.result).not.toHaveProperty('restoreReceipt');
+    expect(done?.result.restoreReceipt).toMatchObject({ kind: 'install', repointedStatus: 'unavailable', unavailableReason: 'repair-completed', pages: [] });
+  });
+
+  it('writes no receipt for a raw install', async () => {
+    const anchor = await pageUnder(root, { path: '/r10f', creator: alice._id });
+    await pageUnder(root, { path: '/r10f/b' });
+    const key = nextKey();
+    expect(await install(alice._id, anchor, key)).toMatchObject({ outcome: 'applied' });
+    const row = await operations().findOne({ idempotencyKey: key });
+    expect(Object.hasOwn(row?.result ?? {}, 'restoreReceipt')).toBe(false);
+    expect(Object.hasOwn(row?.progress ?? {}, 'restoreReceipt')).toBe(false);
   });
 });

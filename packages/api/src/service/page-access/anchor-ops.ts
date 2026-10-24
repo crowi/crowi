@@ -6,6 +6,7 @@ import {
   type AuthorizationOperationDocument,
   readAuthorizationOperationByIdentity,
   readAuthorizationOperationPrimary,
+  readRepairCorrelation,
 } from 'src/models/authorization-operation';
 import { canonicalizeBindings, isLowercaseObjectIdHex, type LowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
@@ -43,8 +44,10 @@ import {
   inspectPolicyIntentEvidence,
   type OperationHandle,
   parseCommonIntent,
+  readPlanContext,
   readPolicyEditIntent,
   renewOperation,
+  type RestoreReceipt,
   runPolicyHeadStep,
   type SettleResult,
   settleOperationFromEvidence,
@@ -105,6 +108,18 @@ export interface PageAccessPolicyCommandInput {
   source?: string;
   /** The dispatcher the request shares with the admin sweep; it carries the registered ports. */
   dispatcher?: AuthorizationOperationDispatcher;
+  /**
+   * Set only by the approval of a stored permission-change plan, never from HTTP: the intent and fingerprint fixed at
+   * approval. The operation is accepted from them as they are; the new-request reads, authorization and comparisons
+   * below do not run, because the post-acceptance validation owns them.
+   */
+  planContext?: PageAccessPolicyPlanContext;
+}
+
+export interface PageAccessPolicyPlanContext {
+  kind: 'page-transition' | 'policy-edit';
+  intent: Record<string, unknown>;
+  fingerprint: string;
 }
 
 export type PageAccessPolicyCommandOutcome =
@@ -334,7 +349,7 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
   if (action.confirmationDigest !== undefined && !CONFIRMATION_DIGEST.test(action.confirmationDigest))
     return { outcome: 'invalid-request', code: 'confirmation-digest' };
   const command = action.kind === 'put' ? PAGE_POLICY_PUT : PAGE_POLICY_DELETE;
-  const fingerprint = pageAccessPolicyFingerprint({ pageId: input.pageId, action });
+  const fingerprint = input.planContext?.fingerprint ?? pageAccessPolicyFingerprint({ pageId: input.pageId, action });
 
   // A request whose key already names an operation is answered by that operation, whatever the state reads now.
   const existing = await readAuthorizationOperationByIdentity(crowi, { actorKey: objectIdHex(input.actorId), command, idempotencyKey: input.idempotencyKey });
@@ -346,6 +361,10 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
       fingerprint,
       intent: isRecord(existing.intent) ? existing.intent : {},
     });
+  }
+
+  if (input.planContext) {
+    return startOperation(crowi, input, { kind: input.planContext.kind, command, fingerprint, intent: input.planContext.intent });
   }
 
   // A new request: READ, then MANAGE.
@@ -663,6 +682,25 @@ export async function recordRecoveryPolicyHistory(
   return 'pending';
 }
 
+/** R-10 for a replacement: it re-points no page, so the receipt names the policy and the head it moved from and to. */
+function replaceReceipt(handle: OperationHandle, edit: PagePolicyEditIntent): RestoreReceipt {
+  const planContext = readPlanContext(handle.operation.intent);
+  const repaired = readRepairCorrelation(handle.operation) !== null;
+  return {
+    version: 1,
+    kind: 'replace',
+    planId: planContext?.planId ?? '',
+    anchorPageId: objectIdHex(edit.pageId),
+    policyId: objectIdHex(edit.policyId),
+    headRevisionBefore: edit.expectedHeadRevision,
+    headRevisionAfter: edit.policyRevision,
+    inheritedSource: null,
+    repointedStatus: repaired ? 'unavailable' : 'complete',
+    unavailableReason: repaired ? 'repair-completed' : null,
+    pages: [],
+  };
+}
+
 function pagePolicyResults(handle: OperationHandle, edit: PagePolicyEditIntent): { applied: SettleResult; appliedSuperseded: SettleResult } {
   const base = { operationId: objectIdHex(handle.id), action: 'put', policyId: objectIdHex(edit.policyId), policyRevision: edit.policyRevision };
   return { applied: { kind: 'applied', ...base }, appliedSuperseded: { kind: 'applied-then-superseded', ...base } };
@@ -689,7 +727,12 @@ async function executePagePolicyEdit(
     if (outcome === 'failed') return { outcome: 'failed', details: details ?? null };
     return { outcome: outcome === 'lease-lost' ? 'lease-lost' : 'pending', details: null };
   };
+  const planned = readPlanContext(operation.intent) !== null;
   const finish = async (): Promise<ExecutorResult> => {
+    if (planned && !isRecord(handle.progress.restoreReceipt)) {
+      const recorded = await advanceOperationProgress(handle, { restoreReceipt: replaceReceipt(handle, edit) });
+      if (recorded === 'lease-lost') return { outcome: 'lease-lost', details: null };
+    }
     const history = await recordReplacement(handle, edit);
     if (history !== 'done') return { outcome: history === 'lease-lost' ? 'lease-lost' : 'pending', details: null };
     const settled = await settleOperationFromEvidence(handle, context, inspectPolicyIntentEvidence, {
@@ -717,8 +760,12 @@ async function executePagePolicyEdit(
     scope: { kind: 'page', anchorPageId: edit.pageId, publisher: { actorId: edit.actorId } },
     confirmation: snapshotConfirmation(edit.confirmation),
   });
-  if (snapshot.kind === 'destructive-confirmation-required')
-    return fail('destructive-confirmation-required', { digest: snapshot.digest, reason: snapshot.reason });
+  if (snapshot.kind === 'destructive-confirmation-required') {
+    // The terminal result keeps only the failure code, so a plan's missing self-loss acknowledgement is told apart from
+    // the manager-less case by the code itself.
+    const code = planned && snapshot.reason === 'caller-loses-manage' ? 'caller-loses-manage' : 'destructive-confirmation-required';
+    return fail(code, { digest: snapshot.digest, reason: snapshot.reason });
+  }
   if (snapshot.kind === 'conflict') return fail('policy-snapshot-conflict');
 
   if ((await renewOperation(handle)) === 'lease-lost') return { outcome: 'lease-lost', details: null };

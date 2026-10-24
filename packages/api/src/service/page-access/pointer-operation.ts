@@ -37,7 +37,7 @@ import {
   type AuthorizationOperationDispatcher,
   type AuthorizationOperationResumer,
   advanceOperationProgress,
-  completeAuthorizationOperation,
+  completeOperationWithReceipt,
   completeRepairedOperation,
   consumeFreshStartPermit,
   createDefaultAuthorizationPorts,
@@ -50,10 +50,14 @@ import {
   isRepairContext,
   type OperationHandle,
   parseCommonIntent,
+  type PlanContext,
   prepareRepairObligations,
+  RESTORE_RECEIPT_MAX_PAGES,
   type RepairDispatch,
   type ResumeOutcome,
+  type RestoreReceipt,
   readOperationProgress,
+  readPlanContext,
   reclaimAuthorizationOperation,
   renewOperation,
   requireRecovery,
@@ -164,6 +168,8 @@ export interface PointerOperationIntent {
   authorization: 'manage' | typeof RECOVERY_POINTER_AUTHORIZATION;
   /** `recovery-pointer` only: the pointer the repair observed, as the marker's source, and the repair that owns it. */
   recovery: { observedPointer: Types.ObjectId | null; repairOperationId: Types.ObjectId; expectedGeneration: number } | null;
+  /** Set when the operation executes a stored permission-change plan; null for a raw request. */
+  planContext: PlanContext | null;
 }
 
 export const RECOVERY_POINTER_AUTHORIZATION = 'recovery-pointer' as const;
@@ -265,6 +271,7 @@ export function readPointerOperationIntent(operation: Pick<AuthorizationOperatio
     historyAction,
     authorization,
     recovery,
+    planContext: readPlanContext(intent),
   };
 }
 
@@ -519,6 +526,7 @@ type CoordinatorIntent =
         historyAction: null;
         authorization: 'manage';
         recovery: null;
+        planContext: null;
       });
 
 interface Execution {
@@ -673,6 +681,13 @@ async function recheckExpected(exec: Execution): Promise<Step> {
 const publisherOf = (intent: Pick<CoordinatorIntent, 'authorization' | 'extension' | 'actorId'>): PolicyPublisher =>
   intent.authorization === 'manage' && !intent.extension ? { actorId: intent.actorId } : 'system';
 
+/**
+ * The terminal result keeps only a failure's code, never the reason of a missing confirmation. A plan operation that
+ * the approver did not acknowledge as losing their own MANAGE is told apart from a manager-less result by the code.
+ */
+const confirmationFailureCode = (intent: Pick<PointerOperationIntent, 'planContext'>, reason: string): string =>
+  intent.planContext !== null && reason === 'caller-loses-manage' ? 'caller-loses-manage' : 'destructive-confirmation-required';
+
 /** P-5 for an install: the snapshot it will publish, confirmed before the first marker. Idempotent per operation. */
 async function prepareSnapshot(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
@@ -692,7 +707,7 @@ async function prepareSnapshot(exec: Execution): Promise<Step> {
     confirmation: snapshotConfirmation(intent.confirmation),
   });
   if (snapshot.kind === 'destructive-confirmation-required')
-    return failBeforeMarkers(exec, 'destructive-confirmation-required', { digest: snapshot.digest, reason: snapshot.reason });
+    return failBeforeMarkers(exec, confirmationFailureCode(intent, snapshot.reason), { digest: snapshot.digest, reason: snapshot.reason });
   if (snapshot.kind === 'conflict') return failBeforeMarkers(exec, 'policy-snapshot-conflict');
   const recorded = await advanceOperationProgress(handle, { snapshot: { complete: true } });
   return recorded === 'recorded' ? CONTINUE : stop('lease-lost');
@@ -713,7 +728,7 @@ async function checkRemovalConfirmation(exec: Execution): Promise<Step> {
   if (!reason) return CONTINUE;
   const digest = canonicalizeBindings(bindings).digest;
   const confirmed = intent.confirmation.destructive && intent.confirmation.digest === digest && intent.confirmation.reason === reason;
-  if (!confirmed) return failBeforeMarkers(exec, 'destructive-confirmation-required', { digest, reason });
+  if (!confirmed) return failBeforeMarkers(exec, confirmationFailureCode(intent, reason), { digest, reason });
   return CONTINUE;
 }
 
@@ -1156,6 +1171,46 @@ async function releaseCoreMember(
 }
 
 /**
+ * R-10: the Pages this operation re-pointed and each one's previous pointer, read from the markers still standing.
+ * Past the page bound, or on an operation a repair holds, only the unavailability is recorded: a repair may adopt or
+ * re-point the region again, so a receipt would no longer say what the operation did.
+ */
+async function buildRestoreReceipt(exec: Execution, intent: PointerOperationIntent, plan: PlanContext): Promise<RestoreReceipt> {
+  const { handle } = exec;
+  const inherit = intent.mode === 'remove';
+  const publish = intent.publish;
+  const source = inherit
+    ? { policyId: intent.targetPolicyId, headRevision: intent.targetHeadRevision }
+    : { policyId: intent.expected.inheritedPolicyId, headRevision: intent.expected.inheritedHeadRevision };
+  const base = {
+    version: 1 as const,
+    kind: inherit ? ('inherit' as const) : ('install' as const),
+    planId: plan.planId,
+    anchorPageId: objectIdHex(intent.anchorPageId),
+    policyId: objectIdHex(inherit ? (intent.expected.anchorPolicyId ?? intent.targetPolicyId) : (publish?.policyId ?? intent.targetPolicyId)),
+    headRevisionBefore: inherit ? intent.expected.anchorHeadRevision : (publish?.expectedHeadRevision ?? null),
+    headRevisionAfter: inherit ? null : (publish?.policyRevision ?? null),
+    inheritedSource: source.policyId && source.headRevision ? { policyId: objectIdHex(source.policyId), headRevision: source.headRevision } : null,
+  };
+  const unavailable = (reason: 'bound-exceeded' | 'repair-completed'): RestoreReceipt => ({
+    ...base,
+    repointedStatus: 'unavailable',
+    unavailableReason: reason,
+    pages: [],
+  });
+  if (readRepairCorrelation(handle.operation) !== null) return unavailable('repair-completed');
+  const pages: RestoreReceipt['pages'] = [];
+  for (const page of await loadMarkedPages(handle.crowi, handle.id)) {
+    const final = await finalOf(exec, page);
+    const change = final ? pointerChangeOf(page.marker, final) : null;
+    if (!change) continue;
+    if (pages.length >= RESTORE_RECEIPT_MAX_PAGES) return unavailable('bound-exceeded');
+    pages.push({ pageId: objectIdHex(page.pageId), before: change.before?.toHexString() ?? null });
+  }
+  return { ...base, repointedStatus: 'complete', unavailableReason: null, pages };
+}
+
+/**
  * Release every marker at N + 2, each with the history entry its Page carries (S-3). A Page whose entry cannot be
  * written yet (a busy outbox) stays marked while the rest are released, and the operation stays pending until a resume
  * releases it with its entry: one busy Page neither holds the region back nor loses its entry.
@@ -1164,6 +1219,11 @@ async function releaseMarkers(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
   const extension = intent.extension;
   if (extension && (await extension.beforeClear(handle.crowi, handle.operation)) === 'pending') return stop('pending');
+  // The markers carry each Page's previous pointer and vanish as they are released, so the receipt is durable first.
+  if (!extension && intent.planContext !== null && !isRecord(handle.progress.restoreReceipt)) {
+    const recorded = await advanceOperationProgress(handle, { restoreReceipt: await buildRestoreReceipt(exec, intent, intent.planContext) });
+    if (recorded === 'lease-lost') return stop('lease-lost');
+  }
   const sides = createPolicySideReader(handle.crowi);
   const renew = () => renewOperation(handle);
   let deferred = false;
@@ -1250,7 +1310,7 @@ async function execute(exec: Execution): Promise<ResumeOutcome> {
     if (repaired === 'lease-lost') return 'lease-lost';
     return repaired === 'succeeded' ? 'completed' : 'pending';
   }
-  const done = await completeAuthorizationOperation(handle.crowi, handle.id, handle.token, successResult(exec));
+  const done = await completeOperationWithReceipt(handle, successResult(exec));
   if (done === 'lease-lost') return 'lease-lost';
   return done === 'succeeded' ? 'completed' : 'pending';
 }
@@ -1534,7 +1594,7 @@ function readCoordinatorIntent(operation: AuthorizationOperationDocument): Coord
   if (extension) {
     const read = readExtensionOperationIntent(operation, extension);
     return read
-      ? { ...read, extension, anchorPath: null, historyAction: null, authorization: 'manage' as const, recovery: null }
+      ? { ...read, extension, anchorPath: null, historyAction: null, authorization: 'manage' as const, recovery: null, planContext: null }
       : { invalid: 'pointer-intent-invalid' };
   }
   const core = readPointerOperationIntent(operation);

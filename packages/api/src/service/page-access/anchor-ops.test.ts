@@ -16,10 +16,13 @@ import {
   pageUnder,
   publishPolicy,
   resetNonRootPolicies,
+  withPointerGateHeld,
 } from 'src/test/authorization-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import { createAdminAuthorizationDispatcher } from './admin-operations';
+import * as opsModule from './authorization-operations';
+import type { BeginAuthorizationOperationInput } from './authorization-operations';
 import { type PageAccessPolicyAction, type PageAccessPolicyCommandOutcome, readPageAccessPolicyState, writePageAccessPolicyCommand } from './anchor-ops';
 
 /**
@@ -802,5 +805,285 @@ describe('page policy commands — the top page follows the wiki-wide default', 
     expect(outcome).toEqual({ outcome: 'failed', code: 'root-page-follows-default', replay: false });
     expect(await durableCounts()).toEqual(before);
     expect(await pointerOf(top)).toBe(hexOf(root._id));
+  });
+});
+
+describe('page policy commands — plan operations', () => {
+  let alice: { _id: Types.ObjectId };
+  let bob: { _id: Types.ObjectId };
+  let root: PolicySnapshotHead;
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+    bob = await makeUser(crowi);
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    root = await rootHead();
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections('pages', 'authorizationoperations');
+    await historyEvents().deleteMany({});
+    await collectionOf('pointeroperationgates' as never).deleteMany({});
+    await resetNonRootPolicies();
+  });
+
+  const planContext = () => ({ planId: hexOf(newId()), digest: 'c'.repeat(64), executionId: hexOf(newId()), restoreOfOperationId: null });
+  const planKey = () => `accessplan_${hexOf(newId())}`;
+
+  /** The intent and fingerprint a request would be accepted with, taken without creating the operation. */
+  async function captureAccepted(run: () => Promise<unknown>): Promise<BeginAuthorizationOperationInput> {
+    let captured: BeginAuthorizationOperationInput | null = null;
+    const spy = jest.spyOn(opsModule, 'beginAuthorizationOperation').mockImplementationOnce(async (_crowi, input) => {
+      captured = input;
+      return { kind: 'invalid-envelope', code: 'captured' };
+    });
+    await run();
+    spy.mockRestore();
+    if (!captured) throw new Error('nothing was accepted');
+    return captured;
+  }
+
+  /** Run a request as the approval of a stored plan would: the intent and fingerprint fixed, the new-request path skipped. */
+  async function runPlan(
+    actorId: Types.ObjectId,
+    pageId: Types.ObjectId,
+    action: PageAccessPolicyAction,
+    accepted: BeginAuthorizationOperationInput,
+    context = planContext(),
+    key = planKey(),
+  ) {
+    const outcome = await writePageAccessPolicyCommand(crowi, {
+      pageId,
+      actorId,
+      idempotencyKey: key,
+      action,
+      dispatcher: dispatcher(),
+      source: 'web',
+      planContext: {
+        kind: accepted.kind as 'policy-edit' | 'page-transition',
+        intent: { ...accepted.intent, planContext: context },
+        fingerprint: accepted.requestFingerprint,
+      },
+    });
+    const row = await operations().findOne({ actorKey: hexOf(actorId), idempotencyKey: key });
+    return { outcome, row, context, key };
+  }
+
+  const replaceAction = (state: { own: PolicySnapshotHead }, bindings: ReturnType<typeof binding>[]): PageAccessPolicyAction => ({
+    kind: 'put',
+    bindings,
+    expectedRevision: state.own.headRevision as string,
+  });
+
+  it('accepts a replacement from its stored intent without the new-request reads, writes a replace receipt that stays out of the outcome, and leaves a raw replacement without one', async () => {
+    const anchor = await pageUnder(root, { path: '/plan-replace', creator: alice._id });
+    expect(await install(alice._id, anchor, [binding('user', alice._id, 'manage')])).toMatchObject({ outcome: 'applied' });
+    const state = await readPageAccessPolicyState(crowi, anchor);
+    if (state?.kind !== 'explicit') throw new Error('not explicit');
+    const action = replaceAction(state, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'edit')]);
+    const accepted = await captureAccepted(() => command(alice._id, anchor, action));
+
+    // bob holds no MANAGE over the page: the plan admission does not look, because the approval already did.
+    const { outcome, row, context } = await runPlan(bob._id, anchor, action, accepted);
+    expect(outcome).toMatchObject({ outcome: 'applied', action: 'put' });
+    expect(Object.keys(outcome)).not.toContain('restoreReceipt');
+    const policyRevision = (outcome as { policyRevision: string }).policyRevision;
+    const expected = {
+      version: 1,
+      kind: 'replace',
+      planId: context.planId,
+      anchorPageId: hexOf(anchor),
+      policyId: hexOf(state.own._id),
+      headRevisionBefore: state.own.headRevision,
+      headRevisionAfter: policyRevision,
+      inheritedSource: null,
+      repointedStatus: 'complete',
+      unavailableReason: null,
+      pages: [],
+    };
+    expect(row?.state).toBe('succeeded');
+    expect(row?.result).toMatchObject({ kind: 'applied', restoreReceipt: expected });
+    expect(row?.progress.restoreReceipt).toEqual(expected);
+
+    // The same replacement as a raw request leaves no receipt anywhere.
+    const raw = await command(alice._id, anchor, replaceAction({ own: await headOf(state.own._id) }, [binding('user', alice._id, 'manage')]));
+    expect(raw).toMatchObject({ outcome: 'applied' });
+    const rawRow = await operations().findOne({ _id: new (await import('mongoose')).Types.ObjectId((raw as { operationId: string }).operationId) });
+    expect(Object.hasOwn(rawRow?.result ?? {}, 'restoreReceipt')).toBe(false);
+    expect(Object.hasOwn(rawRow?.progress ?? {}, 'restoreReceipt')).toBe(false);
+  });
+
+  it('applies a plan replacement while another topology holds the pointer gate, as a raw replacement does', async () => {
+    const anchor = await pageUnder(root, { path: '/plan-gate', creator: alice._id });
+    expect(await install(alice._id, anchor, [binding('user', alice._id, 'manage')])).toMatchObject({ outcome: 'applied' });
+    const state = await readPageAccessPolicyState(crowi, anchor);
+    if (state?.kind !== 'explicit') throw new Error('not explicit');
+    const action = replaceAction(state, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
+    const accepted = await captureAccepted(() => command(alice._id, anchor, action));
+    const { outcome } = await withPointerGateHeld(crowi, () => runPlan(alice._id, anchor, action, accepted));
+    expect(outcome).toMatchObject({ outcome: 'applied' });
+  });
+
+  it('still answers a key that already names a different request as an idempotency conflict', async () => {
+    const anchor = await pageUnder(root, { path: '/plan-conflict', creator: alice._id });
+    expect(await install(alice._id, anchor, [binding('user', alice._id, 'manage')])).toMatchObject({ outcome: 'applied' });
+    const state = await readPageAccessPolicyState(crowi, anchor);
+    if (state?.kind !== 'explicit') throw new Error('not explicit');
+    const action = replaceAction(state, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
+    const accepted = await captureAccepted(() => command(alice._id, anchor, action));
+    const key = planKey();
+    // A raw request of another body got to the plan's key first.
+    expect(await command(alice._id, anchor, replaceAction(state, [binding('user', alice._id, 'manage')]), key)).toMatchObject({ outcome: 'applied' });
+    const { outcome } = await runPlan(alice._id, anchor, action, accepted, planContext(), key);
+    expect(outcome).toEqual({ outcome: 'idempotency-conflict' });
+  });
+
+  it('ends a replacement that drops the approver below MANAGE without an acknowledgement as caller-loses-manage, applying nothing', async () => {
+    const anchor = await pageUnder(root, { path: '/plan-clm-replace', creator: alice._id });
+    expect(await install(alice._id, anchor, [binding('user', alice._id, 'manage')])).toMatchObject({ outcome: 'applied' });
+    const state = await readPageAccessPolicyState(crowi, anchor);
+    if (state?.kind !== 'explicit') throw new Error('not explicit');
+    const action = replaceAction(state, [binding('user', bob._id, 'manage'), binding('user', alice._id, 'edit')]);
+    const accepted = await captureAccepted(() => command(alice._id, anchor, action));
+    const { outcome, row } = await runPlan(alice._id, anchor, action, accepted);
+    expect(outcome).toMatchObject({ outcome: 'failed', code: 'caller-loses-manage' });
+    expect(row).toMatchObject({ state: 'failed', result: { failure: { code: 'caller-loses-manage' } } });
+    expect((await readCurrentPolicy(crowi, state.own._id))?.headRevision).toBe(state.own.headRevision);
+
+    // A raw request for the same change keeps its code.
+    expect(await command(alice._id, anchor, action)).toMatchObject({
+      outcome: 'failed',
+      code: 'destructive-confirmation-required',
+      reason: 'caller-loses-manage',
+    });
+  });
+
+  it('records, before any marker is released, every re-pointed Page with its previous pointer for an install and for a removal', async () => {
+    const anchor = await pageUnder(root, { path: '/plan-install', creator: alice._id });
+    const child = await pageUnder(root, { path: '/plan-install/child' });
+    const outside = await pageUnder(root, { path: '/plan-installx' });
+    const state = await readPageAccessPolicyState(crowi, anchor);
+    if (state?.kind !== 'inherited') throw new Error('not inherited');
+    const install = (): PageAccessPolicyAction => ({
+      kind: 'put',
+      bindings: [binding('user', alice._id, 'manage')],
+      expectedRevision: null,
+      expectedInheritedSource: sourceOf(state.effective),
+    });
+    const accepted = await captureAccepted(() => command(alice._id, anchor, install()));
+    const { outcome, row, context } = await runPlan(alice._id, anchor, install(), accepted);
+    expect(outcome).toMatchObject({ outcome: 'applied', action: 'put' });
+    const policyId = (outcome as { policyId: string }).policyId;
+    const policyRevision = (outcome as { policyRevision: string }).policyRevision;
+    const receipt = row?.result?.restoreReceipt;
+    expect(receipt).toMatchObject({
+      version: 1,
+      kind: 'install',
+      planId: context.planId,
+      anchorPageId: hexOf(anchor),
+      policyId,
+      headRevisionBefore: null,
+      headRevisionAfter: policyRevision,
+      inheritedSource: sourceOf(state.effective),
+      repointedStatus: 'complete',
+      unavailableReason: null,
+    });
+    expect([...receipt.pages].sort((a: { pageId: string }, b: { pageId: string }) => (a.pageId < b.pageId ? -1 : 1))).toEqual(
+      [
+        { pageId: hexOf(anchor), before: hexOf(root._id) },
+        { pageId: hexOf(child), before: hexOf(root._id) },
+      ].sort((a, b) => (a.pageId < b.pageId ? -1 : 1)),
+    );
+    expect(row?.progress.restoreReceipt).toEqual(receipt);
+    expect(await pointerOf(outside)).toBe(hexOf(root._id));
+
+    // The removal back to the inherited source: the receipt names the anchor's policy as the previous pointer.
+    const own = await readPageAccessPolicyState(crowi, anchor);
+    if (own?.kind !== 'explicit' || !own.inherited) throw new Error('not explicit');
+    const removal = (): PageAccessPolicyAction => ({
+      kind: 'delete',
+      expectedRevision: own.own.headRevision as string,
+      expectedInheritedSource: sourceOf(own.inherited!.policy),
+    });
+    const removalAccepted = await captureAccepted(() => command(alice._id, anchor, removal()));
+    const removed = await runPlan(alice._id, anchor, removal(), removalAccepted);
+    expect(removed.outcome).toMatchObject({ outcome: 'applied', action: 'delete' });
+    expect(removed.row?.result.restoreReceipt).toMatchObject({
+      kind: 'inherit',
+      policyId,
+      headRevisionBefore: policyRevision,
+      headRevisionAfter: null,
+      inheritedSource: sourceOf(root),
+      repointedStatus: 'complete',
+    });
+    expect(removed.row?.result.restoreReceipt.pages.map((p: { before: string }) => p.before)).toEqual([policyId, policyId]);
+  });
+
+  it('does not recompute the receipt a stopped install already recorded, and rebuilds the same one from the markers when it stopped before recording', async () => {
+    const run = async (path: string, crashAt: 'after' | 'before') => {
+      const anchor = await pageUnder(root, { path, creator: alice._id });
+      await pageUnder(root, { path: `${path}/child` });
+      const state = await readPageAccessPolicyState(crowi, anchor);
+      if (state?.kind !== 'inherited') throw new Error('not inherited');
+      const action: PageAccessPolicyAction = {
+        kind: 'put',
+        bindings: [binding('user', alice._id, 'manage')],
+        expectedRevision: null,
+        expectedInheritedSource: sourceOf(state.effective),
+      };
+      const accepted = await captureAccepted(() => command(alice._id, anchor, action));
+      const real = opsModule.advanceOperationProgress;
+      const spy = jest.spyOn(opsModule, 'advanceOperationProgress').mockImplementation(async (handle, patch) => {
+        if (!('restoreReceipt' in patch)) return real(handle, patch);
+        if (crashAt === 'before') throw new Error('stopped before the receipt');
+        const recorded = await real(handle, patch);
+        throw new Error(`stopped after the receipt (${recorded})`);
+      });
+      const context = planContext();
+      const key = planKey();
+      await expect(runPlan(alice._id, anchor, action, accepted, context, key)).rejects.toThrow(/stopped/);
+      spy.mockRestore();
+      const stopped = await operations().findOne({ idempotencyKey: key });
+      await operations().updateOne({ _id: stopped?._id }, { $set: { 'lease.until': new Date(Date.now() - 1000) } });
+      const resumed = await runPlan(alice._id, anchor, action, accepted, context, key);
+      return { stopped, resumed, anchor };
+    };
+
+    const after = await run('/plan-stop-after', 'after');
+    const recorded = after.stopped?.progress.restoreReceipt;
+    expect(recorded).toBeDefined();
+    expect(after.resumed.outcome).toMatchObject({ outcome: 'applied' });
+    expect(after.resumed.row?.result.restoreReceipt).toEqual(recorded);
+
+    const before = await run('/plan-stop-before', 'before');
+    expect(before.stopped?.progress.restoreReceipt).toBeUndefined();
+    expect(before.resumed.outcome).toMatchObject({ outcome: 'applied' });
+    expect(before.resumed.row?.result.restoreReceipt).toMatchObject({ kind: 'install', repointedStatus: 'complete', pages: expect.any(Array) });
+    expect(before.resumed.row?.result.restoreReceipt.pages).toHaveLength(2);
+  });
+
+  it('ends an install that leaves only someone else able to manage the Page, without an acknowledgement, as caller-loses-manage with no marker', async () => {
+    const role = await makeRole(crowi);
+    await joinRole(crowi, role, bob._id);
+    const anchor = await pageUnder(root, { path: '/plan-clm-install', creator: alice._id });
+    const state = await readPageAccessPolicyState(crowi, anchor);
+    if (state?.kind !== 'inherited') throw new Error('not inherited');
+    const action: PageAccessPolicyAction = {
+      kind: 'put',
+      bindings: [binding('role', role, 'manage'), binding('role', await everyoneId(), 'read')],
+      expectedRevision: null,
+      expectedInheritedSource: sourceOf(state.effective),
+    };
+    const accepted = await captureAccepted(() => command(alice._id, anchor, action));
+    const { outcome, row } = await runPlan(alice._id, anchor, action, accepted);
+    expect(outcome).toMatchObject({ outcome: 'failed', code: 'caller-loses-manage' });
+    expect(row).toMatchObject({ state: 'failed', result: { failure: { code: 'caller-loses-manage' } } });
+    expect(await pages().countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(0);
+    expect(await pointerOf(anchor)).toBe(hexOf(root._id));
+    expect(await command(alice._id, anchor, action)).toMatchObject({ outcome: 'failed', code: 'destructive-confirmation-required' });
   });
 });
