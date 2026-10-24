@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Check, Copy, Key, Plus, Trash2 } from 'lucide-react';
-import { ISSUABLE_SCOPES, isReadOnlyDelegationScope } from '@crowi/api-contract';
+import { ISSUABLE_SCOPES, isExplicitPermissionScope, isReadOnlyDelegationScope } from '@crowi/api-contract';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -44,6 +44,12 @@ function expiresAtFromPreset(value: string): string | null {
  * stays an explicit opt-in.
  */
 const READ_ONLY_SCOPES: string[] = ISSUABLE_SCOPES.filter(isReadOnlyDelegationScope);
+
+function explicitScopeHint(scope: string): string {
+  if (scope === 'roles:read') return m['oauth.consent.scope_roles_read']();
+  if (scope === 'roles:propose') return m['oauth.consent.scope_roles_propose']();
+  return m['oauth.consent.scope_page_access_propose']();
+}
 
 export function AccessTokensSection() {
   const dateLocale = getLocale() === 'ja' ? 'ja-JP' : 'en-US';
@@ -192,6 +198,7 @@ export function AccessTokensSection() {
                         onChange={() => toggleScope(scope)}
                       />
                       <span className="font-mono">{scope}</span>
+                      {isExplicitPermissionScope(scope) && <span className="text-xs text-muted-foreground">{explicitScopeHint(scope)}</span>}
                     </label>
                   ))}
                 </div>
