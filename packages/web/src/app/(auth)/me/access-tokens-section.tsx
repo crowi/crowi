@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Check, Copy, Key, Plus, Trash2 } from 'lucide-react';
-import { ISSUABLE_SCOPES } from '@crowi/api-contract';
+import { ISSUABLE_SCOPES, isReadOnlyDelegationScope } from '@crowi/api-contract';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -39,15 +39,11 @@ function expiresAtFromPreset(value: string): string | null {
 }
 
 /**
- * A scope is read-only if it is the umbrella `read` or any `*:read` resource
- * scope. These are pre-selected so the default token cannot be turned into a
- * destructive one by a prompt-injection attack; `*:write` stays an explicit
- * opt-in (RFC-0011 §10.7).
+ * Read-only scopes from the issuable catalog, pre-selected by default so a
+ * default token cannot be made destructive by prompt injection; `*:write`
+ * stays an explicit opt-in.
  */
-const isReadOnlyScope = (scope: string): boolean => scope === 'read' || scope.endsWith(':read');
-
-/** Read-only scopes from the issuable catalog, pre-selected by default. */
-const READ_ONLY_SCOPES: string[] = ISSUABLE_SCOPES.filter(isReadOnlyScope);
+const READ_ONLY_SCOPES: string[] = ISSUABLE_SCOPES.filter(isReadOnlyDelegationScope);
 
 export function AccessTokensSection() {
   const dateLocale = getLocale() === 'ja' ? 'ja-JP' : 'en-US';
