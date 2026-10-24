@@ -23,6 +23,7 @@ export * from './notification';
 export * from './page';
 export * from './page-access';
 export * from './access-change-plans';
+export * from './access-change-approval';
 export * from './access-roles';
 export * from './page-history';
 export * from './page-preview';

@@ -41,6 +41,7 @@ export * from './schemas/oauth-session';
 export * from './schemas/page';
 export * from './schemas/page-access';
 export * from './schemas/access-change-plans';
+export * from './schemas/access-change-approval';
 export * from './schemas/access-roles';
 export * from './schemas/page-history';
 export * from './schemas/page-preview';

@@ -108,6 +108,7 @@ import { notificationRoutes } from './contracts/notification';
 import { oauthRoutes } from './contracts/oauth';
 import { oauthSessionRoutes } from './contracts/oauth-session';
 import { pageRoutes } from './contracts/page';
+import { accessChangeApprovalRoutes } from './contracts/access-change-approval';
 import { accessChangePlanRoutes } from './contracts/access-change-plans';
 import { accessRoleRoutes } from './contracts/access-roles';
 import { pageAccessRoutes } from './contracts/page-access';
@@ -1045,6 +1046,34 @@ const stubAccessChangePlan = {
   capabilities: { canReview: false, canApprove: false, canResume: false, canReject: false },
   details: null,
 };
+const stubAccessChangeImpact = {
+  complete: true,
+  truncated: false,
+  unstable: false,
+  evaluatedAt: '',
+  limits: { activeUsers: 500 as const, policies: 256 as const, pages: 5000 as const, userPolicyPairs: 128000 as const, userPagePairs: 500000 as const },
+  counts: {
+    usersLosingRead: null,
+    usersGainingRead: null,
+    usersLosingManage: null,
+    policyUserPairsLosingRead: null,
+    policyUserPairsGainingRead: null,
+    pageUserPairsLosingRead: null,
+    pageUserPairsGainingRead: null,
+    governedPageCount: null,
+    descendantPageCount: null,
+    trashPageCount: null,
+    draftPageCount: null,
+    retainedChildAnchorCount: null,
+    affectedPolicyCount: null,
+  },
+  countsVisibility: 'admin-only' as const,
+  blockers: [],
+  pages: [],
+  hiddenCount: 0,
+  displayTruncated: false,
+  alreadyManagerlessPolicyIds: [],
+};
 const accessChangePlanContractApp = new OpenAPIHono()
   .openapi(accessChangePlanRoutes.previewAccessChangeRoute, (c) =>
     c.json(
@@ -1052,34 +1081,7 @@ const accessChangePlanContractApp = new OpenAPIHono()
         command: { kind: 'role.delete' as const, roleId: '' },
         hasChanges: false,
         diff: { kind: 'role' as const, roleId: '', attributes: { before: null, after: null } },
-        impact: {
-          complete: true,
-          truncated: false,
-          unstable: false,
-          evaluatedAt: '',
-          limits: { activeUsers: 500 as const, policies: 256 as const, pages: 5000 as const, userPolicyPairs: 128000 as const, userPagePairs: 500000 as const },
-          counts: {
-            usersLosingRead: null,
-            usersGainingRead: null,
-            usersLosingManage: null,
-            policyUserPairsLosingRead: null,
-            policyUserPairsGainingRead: null,
-            pageUserPairsLosingRead: null,
-            pageUserPairsGainingRead: null,
-            governedPageCount: null,
-            descendantPageCount: null,
-            trashPageCount: null,
-            draftPageCount: null,
-            retainedChildAnchorCount: null,
-            affectedPolicyCount: null,
-          },
-          countsVisibility: 'admin-only' as const,
-          blockers: [],
-          pages: [],
-          hiddenCount: 0,
-          displayTruncated: false,
-          alreadyManagerlessPolicyIds: [],
-        },
+        impact: stubAccessChangeImpact,
         risk: { expands: false, contracts: false, changesInheritance: false, proposerLosesManage: null, approverLosesManage: null, noActionableManager: null },
         approvable: false,
         everyoneRoleId: '',
@@ -1093,6 +1095,33 @@ const accessChangePlanContractApp = new OpenAPIHono()
   .openapi(accessChangePlanRoutes.createAccessChangePlanRoute, (c) => c.json(stubAccessChangePlan, 201))
   .openapi(accessChangePlanRoutes.getAccessChangePlanRoute, (c) => c.json(stubAccessChangePlan, 200))
   .openapi(accessChangePlanRoutes.applyAccessChangePlanRoute, (c) => c.json(stubAccessChangePlan, 200));
+
+/** The Web review / approve / resume / reject routes of a plan, on their own chain (TS2589 mitigation, see the file header). */
+const accessChangeApprovalContractApp = new OpenAPIHono()
+  .openapi(accessChangeApprovalRoutes.reviewAccessChangePlanRoute, (c) =>
+    c.json(
+      {
+        planId: '',
+        digest: '',
+        reviewId: '',
+        reviewDigest: '',
+        hasChanges: false,
+        diff: { kind: 'role' as const, roleId: '', attributes: { before: null, after: null } },
+        impact: stubAccessChangeImpact,
+        risk: { expands: false, contracts: false, changesInheritance: false, proposerLosesManage: null, approverLosesManage: null, noActionableManager: null },
+        approvable: false,
+        everyoneRoleId: '',
+        roleNames: {},
+        userNames: {},
+        requiredAcknowledgements: [],
+        validUntil: '',
+      },
+      200,
+    ),
+  )
+  .openapi(accessChangeApprovalRoutes.approveAccessChangePlanRoute, (c) => c.json(stubAccessChangePlan, 200))
+  .openapi(accessChangeApprovalRoutes.resumeAccessChangePlanRoute, (c) => c.json(stubAccessChangePlan, 200))
+  .openapi(accessChangeApprovalRoutes.rejectAccessChangePlanRoute, (c) => c.json({ planId: '', state: 'rejected' as const }, 200));
 
 /** The read-only Role routes (`/access-roles`), on their own chain (TS2589 mitigation, see the file header). */
 const stubAccessRole = {
@@ -1192,6 +1221,7 @@ export type AdminUsersPluginsContractApp = typeof adminUsersPluginsContractApp;
 export type AdminPageDeletionContractApp = typeof adminPageDeletionContractApp;
 export type PageAccessContractApp = typeof pageAccessContractApp;
 export type AccessChangePlanContractApp = typeof accessChangePlanContractApp;
+export type AccessChangeApprovalContractApp = typeof accessChangeApprovalContractApp;
 export type AccessRolesContractApp = typeof accessRolesContractApp;
 export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp;
 export type OAuthContractApp = typeof oauthContractApp;
@@ -1237,6 +1267,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<AdminPageDeletionContractApp>> &
   ReturnType<typeof hc<PageAccessContractApp>> &
   ReturnType<typeof hc<AccessChangePlanContractApp>> &
+  ReturnType<typeof hc<AccessChangeApprovalContractApp>> &
   ReturnType<typeof hc<AccessRolesContractApp>> &
   ReturnType<typeof hc<AdminAuthorizationContractApp>> &
   ReturnType<typeof hc<OAuthContractApp>> &
