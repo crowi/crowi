@@ -46,6 +46,7 @@ import {
   uploadPictureRoute,
   deletePictureRoute,
 } from '@crowi/api-contract';
+import type { ForbiddenError } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
@@ -67,8 +68,18 @@ import { pageToListRowResponse, populatePageRelationData } from 'src/util/page-r
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
+import { isWebSession } from './federated-auth';
 
 const debug = Debug('crowi:hono:handlers:me');
+
+// Setting a password or moving the email hands out (or recovers) a Web credential, so a PAT / OAuth token
+// must never reach either, whatever scopes it holds.
+const PASSWORD_WEB_ONLY_BODY: ForbiddenError = {
+  error: { code: 'FORBIDDEN', message: 'The password can only be set or changed from a web session.' },
+};
+const EMAIL_WEB_ONLY_BODY: ForbiddenError = {
+  error: { code: 'FORBIDDEN', message: 'The email address can only be changed from a web session.' },
+};
 
 // Profile schema declares `image: z.string().nullable()` (Mongoose
 // `null | string`), so we forward `user.image` verbatim — no
@@ -184,6 +195,10 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
       const user = c.get('user');
       const { name, email, lang } = c.req.valid('json').userForm;
 
+      // Before the allowlist check and the duplicate pre-check, so a token learns nothing about other addresses.
+      const emailChangeRequested = email !== user.email;
+      if (emailChangeRequested && !isWebSession(c)) return c.json(EMAIL_WEB_ONLY_BODY, 403);
+
       if (!User.isEmailValid(email)) {
         return c.json(
           {
@@ -195,8 +210,6 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
           400,
         );
       }
-
-      const emailChangeRequested = email !== user.email;
 
       // The duplicate pre-check only has a possible "yes" answer when the
       // request is actually trying to move the address: the unique index on
@@ -469,6 +482,7 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
       });
     })
     .openapi(updatePasswordRoute, async (c) => {
+      if (!isWebSession(c)) return c.json(PASSWORD_WEB_ONLY_BODY, 403);
       const user = c.get('user');
       const { oldPassword, newPassword } = c.req.valid('json');
 
