@@ -2,6 +2,7 @@ import type { Model } from 'mongoose';
 import { model, Schema, Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { AuthorizationModelValidationError, ensureCollectionAndIndexes, guarded, isObjectId, resolveLimit } from './authorization-model-support';
+import { type AuthorizationAuditProposal, isAuthorizationAuditProposal } from './authorization-audit-proposal';
 
 const MODULE = 'authorization-audit-event';
 
@@ -55,6 +56,7 @@ interface AuditFields {
   operationId: string;
   outcome: AuthorizationAuditOutcome;
   detail?: string | null;
+  proposal?: AuthorizationAuditProposal | null;
 }
 
 type AuditRow = AuditFields & { _id: Types.ObjectId };
@@ -75,6 +77,7 @@ const auditSchema = new Schema<AuditFields>(
     operationId: { type: String, required: true },
     outcome: { type: String, enum: ['succeeded', 'failed', 'refused'], required: true },
     detail: { type: String, default: null },
+    proposal: { type: Schema.Types.Mixed, default: null },
   },
   { autoIndex: false, autoCreate: false },
 );
@@ -107,6 +110,7 @@ export type AuthorizationAuditEventEntry = Readonly<{
   operationId: string;
   outcome: AuthorizationAuditOutcome;
   detail: string | null;
+  proposal: Readonly<AuthorizationAuditProposal> | null;
 }>;
 
 export interface AppendAuthorizationAuditEventInput {
@@ -117,6 +121,7 @@ export interface AppendAuthorizationAuditEventInput {
   target: AuditTargetInput;
   outcome: AuthorizationAuditOutcome;
   detail?: string;
+  proposal?: AuthorizationAuditProposal;
 }
 
 const OPERATION_ID = /^[0-9a-f]{24}$/;
@@ -132,6 +137,7 @@ function validateAppend(entry: AppendAuthorizationAuditEventInput): void {
   if (!(AUTHORIZATION_AUDIT_KINDS as readonly string[]).includes(entry.kind)) reject('kind');
   if (!['succeeded', 'failed', 'refused'].includes(entry.outcome)) reject('outcome');
   if (entry.detail !== undefined && (typeof entry.detail !== 'string' || !DETAIL.test(entry.detail))) reject('detail');
+  if (entry.proposal !== undefined && !isAuthorizationAuditProposal(entry.proposal)) reject('proposal');
   const target = entry.target;
   if (typeof target !== 'object' || target === null) reject('target');
   for (const [key, value] of Object.entries(target)) {
@@ -166,6 +172,7 @@ export async function appendAuthorizationAuditEvent(crowi: Crowi, entry: AppendA
           operationId: entry.operationId,
           outcome: entry.outcome,
           detail: entry.detail ?? null,
+          ...(entry.proposal ? { proposal: { ...entry.proposal } } : {}),
         },
       },
       { upsert: true },
@@ -236,6 +243,7 @@ const toEntry = (row: AuditRow): AuthorizationAuditEventEntry => {
     operationId: row.operationId,
     outcome: row.outcome,
     detail: row.detail ?? null,
+    proposal: isAuthorizationAuditProposal(row.proposal) ? Object.freeze({ ...row.proposal }) : null,
   });
 };
 

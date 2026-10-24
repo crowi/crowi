@@ -27,6 +27,7 @@ import {
   type StructuralTarget,
   scanRegion,
 } from './anchor-resolver';
+import { runPlanValidationGate } from './access-change-execution';
 import type { AuthorizationOperationPorts, DurableIntentEvidenceInspector } from './authorization-operation-types';
 import {
   type AuthorizationOperationDispatcher,
@@ -743,6 +744,12 @@ async function executePagePolicyEdit(
     if (settled.kind === 'failed') return { outcome: 'failed', details: null };
     return { outcome: settled.kind === 'lease-lost' ? 'lease-lost' : 'pending', details: null };
   };
+
+  // A plan operation takes nothing before its post-acceptance validation has passed; a raw one goes straight on.
+  const gate = await runPlanValidationGate(handle, { permit, inspector: inspectPolicyIntentEvidence });
+  if (gate.kind === 'failed') return { outcome: 'failed', details: null };
+  if (gate.kind === 'pending') return { outcome: 'pending', details: null };
+  if (gate.kind === 'lease-lost') return { outcome: 'lease-lost', details: null };
 
   const evidence = permit ? { kind: 'absent' as const } : await inspectPolicyIntentEvidence(crowi, operation);
   if (evidence.kind === 'applied-current' || evidence.kind === 'applied-superseded') return finish();

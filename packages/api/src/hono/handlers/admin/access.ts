@@ -66,6 +66,7 @@ const auditToWire = (entry: AuthorizationAuditEventEntry) => ({
   operationId: entry.operationId,
   outcome: entry.outcome,
   detail: entry.detail,
+  ...(entry.proposal ? { proposal: entry.proposal } : {}),
 });
 
 export const registerAdminAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(

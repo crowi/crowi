@@ -17,9 +17,17 @@ import {
   pageUnder,
   publishPolicy,
   resetNonRootPolicies,
+  withPointerGateHeld,
 } from 'src/test/authorization-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
+import { resumeAccessChangeExecution } from './access-change-approval';
+import { bypassPlanValidationGateForTests, registerRestoreSourceCheck, resetRestoreSourceCheckForTests } from './access-change-execution';
+import * as impactModule from './access-change-impact';
+import { acquireImpactEvaluationSlot } from './access-change-impact';
+import * as anchorOps from './anchor-ops';
+import * as pointerOperations from './pointer-operation';
+import { adminUser, approvalBody, approve, okOf, plans, principal, propose, reload, replace, review } from 'src/test/access-change-plan-helpers';
 import * as searchIndexModule from 'src/util/page-search-index';
 import { expireLease } from 'src/test/authorization-operation-fixtures';
 import { createAdminAuthorizationDispatcher } from './admin-operations';
@@ -911,6 +919,8 @@ describe('R-10: the restore receipt a plan install records before it releases th
   let root: PolicySnapshotHead;
 
   beforeEach(async () => {
+    // These cases exercise the command after the validation gate; the gate itself is covered with the approval service.
+    bypassPlanValidationGateForTests(true);
     alice = await makeUser(crowi);
     await collectionOf('users').updateOne({ _id: alice._id }, { $set: { admin: true } });
     await enableArmsForTest('page-marker-producers');
@@ -919,6 +929,7 @@ describe('R-10: the restore receipt a plan install records before it releases th
   });
 
   afterEach(async () => {
+    bypassPlanValidationGateForTests(false);
     jest.restoreAllMocks();
     setRequestAuthorityForTests(crowi, null);
     await resetArmsForTest();
@@ -1109,5 +1120,171 @@ describe('R-10: the restore receipt a plan install records before it releases th
     const row = await operations().findOne({ idempotencyKey: key });
     expect(Object.hasOwn(row?.result ?? {}, 'restoreReceipt')).toBe(false);
     expect(Object.hasOwn(row?.progress ?? {}, 'restoreReceipt')).toBe(false);
+  });
+});
+
+describe('plan install: the validation gate and the restore source (AC-07, AC-08, AC-13)', () => {
+  let alice: { _id: Types.ObjectId };
+  let pageId: Types.ObjectId;
+
+  beforeEach(async () => {
+    alice = await adminUser();
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    pageId = newId();
+    await pageUnder(await rootHead(), { _id: pageId, path: '/authz-plan-gate' });
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    resetRestoreSourceCheckForTests();
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections('pages', 'authorizationoperations', 'accesschangeplans');
+    await gates().deleteMany({});
+    await collectionOf('pagesearchworks' as never).deleteMany({});
+    await resetNonRootPolicies();
+  });
+
+  /** A reviewed install plan whose execution was fixed but whose operation was never created, as a crash after the approval leaves it. */
+  async function approvedButNotAccepted() {
+    const who = principal(alice._id, { admin: true });
+    const plan = await propose(who, replace(pageId, [binding('user', alice._id, 'manage')]));
+    const reviewed = await review(who, plan);
+    jest.spyOn(anchorOps, 'writePageAccessPolicyCommand').mockResolvedValueOnce({ outcome: 'busy' });
+    expect(okOf(await approve(who, plan, approvalBody(plan, reviewed)))).toMatchObject({ state: 'executing' });
+    jest.restoreAllMocks();
+    return { who, plan };
+  }
+
+  const operationOf = async (plan: { _id: Types.ObjectId }) => {
+    const row = await operations().findOne({ idempotencyKey: `accessplan_${hexOf(plan._id)}` });
+    return row as unknown as { _id: Types.ObjectId; progress: Record<string, unknown> | null; state: string; result: Record<string, any> | null };
+  };
+
+  it('keeps the gate, a snapshot and every marker untaken while the validation cannot finish, and installs from the latch once it can', async () => {
+    const { who, plan } = await approvedButNotAccepted();
+    const manifestsBefore = await collectionOf('pageaccesssnapshotmanifests').countDocuments({});
+
+    const held = acquireImpactEvaluationSlot() as () => void;
+    const waiting = okOf(await resumeAccessChangeExecution(crowi, who, await reload(plan), dispatcher()));
+    held();
+    expect(waiting).toMatchObject({ state: 'executing', execution: { outcome: 'pending', pendingReason: 'evaluation-unavailable' } });
+    const waitingOperation = await operationOf(plan);
+    expect(waitingOperation.progress).toMatchObject({ planValidation: { code: 'evaluation-unavailable', reason: 'busy' } });
+    expect(waitingOperation.progress).not.toHaveProperty('gate');
+    expect(waitingOperation.progress).not.toHaveProperty('snapshot');
+    expect((await readPointerOperationGate(crowi)).operationId).toBeNull();
+    expect(await collectionOf('pageaccesssnapshotmanifests').countDocuments({})).toBe(manifestsBefore);
+    expect(await markerCount()).toBe(0);
+
+    await expireLease(operations(), waitingOperation._id);
+    const done = okOf(await resumeAccessChangeExecution(crowi, who, await reload(plan), dispatcher()));
+    expect(done).toMatchObject({ state: 'completed', execution: { outcome: 'applied' } });
+    expect((await operationOf(plan)).progress).toMatchObject({ planValidation: { code: 'passed' } });
+    expect((await readPointerOperationGate(crowi)).operationId).toBeNull();
+  });
+
+  it('waits as topology-busy while another operation holds the gate, without resuming that holder, then runs once the gate is free', async () => {
+    const { who, plan } = await approvedButNotAccepted();
+    const resumeHolder = jest.spyOn(pointerOperations, 'resumeExpiredHierarchyHolder');
+
+    const waiting = await withPointerGateHeld(crowi, async () => okOf(await resumeAccessChangeExecution(crowi, who, await reload(plan), dispatcher())));
+    expect(waiting).toMatchObject({ state: 'executing', execution: { outcome: 'pending', pendingReason: 'evaluation-unavailable' } });
+    const operation = await operationOf(plan);
+    expect(operation.progress).toMatchObject({ planValidation: { code: 'evaluation-unavailable', reason: 'topology-busy' } });
+    expect(operation.progress).not.toHaveProperty('gate');
+    expect(resumeHolder).not.toHaveBeenCalled();
+
+    await expireLease(operations(), operation._id);
+    expect(okOf(await resumeAccessChangeExecution(crowi, who, await reload(plan), dispatcher()))).toMatchObject({ state: 'completed' });
+  });
+
+  it('does not validate again when a resume finds the latch passed, and continues from the first step', async () => {
+    const { who, plan } = await approvedButNotAccepted();
+    jest.spyOn(gateModule, 'acquirePointerOperationGate').mockResolvedValueOnce({ kind: 'busy' } as never);
+    const stopped = okOf(await resumeAccessChangeExecution(crowi, who, await reload(plan), dispatcher()));
+    expect(stopped).toMatchObject({ state: 'executing', execution: { outcome: 'pending', pendingReason: 'in-progress' } });
+    const operation = await operationOf(plan);
+    expect(operation.progress).toMatchObject({ planValidation: { code: 'passed' } });
+
+    const evaluate = jest.spyOn(impactModule, 'evaluateAccessChangeImpactInSlot');
+    await expireLease(operations(), operation._id);
+    expect(okOf(await resumeAccessChangeExecution(crowi, who, await reload(plan), dispatcher()))).toMatchObject({ state: 'completed' });
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
+  it('ends a restore install with its gate handed back and no marker when the source conflicts or cannot be read under the gate', async () => {
+    for (const verdict of ['conflict', 'incomplete'] as const) {
+      const calls: Array<{ restoreOf: string; budget: object }> = [];
+      let call = 0;
+      resetRestoreSourceCheckForTests();
+      registerRestoreSourceCheck(async (_crowi, restoreOf, budget) => {
+        calls.push({ restoreOf, budget });
+        call += 1;
+        return call === 3 ? { kind: verdict } : { kind: 'ok' };
+      });
+      const who = principal(alice._id, { admin: true });
+      const plan = await propose(who, replace(pageId, [binding('user', alice._id, 'manage')]));
+      const restoreOf = hexOf(newId());
+      await plans().updateOne({ _id: plan._id }, { $set: { restoreOfOperationId: restoreOf } });
+      const reviewed = await review(who, plan);
+      const failed = okOf(await approve(who, plan, approvalBody(plan, reviewed)));
+
+      expect(failed).toMatchObject({
+        state: 'failed',
+        execution: { outcome: 'failed', failureCode: verdict === 'conflict' ? 'plan-stale' : 'evaluation-unavailable' },
+      });
+      // Review, validation and the gate each checked once, with the same limits and a budget object of their own.
+      expect(calls.map((c) => c.restoreOf)).toEqual([restoreOf, restoreOf, restoreOf]);
+      for (const { budget } of calls) expect(budget).toMatchObject({ batchSize: 100, remainingRows: 4256, remainingBytes: 2 * 1024 * 1024 });
+      expect(new Set(calls.map((c) => c.budget)).size).toBe(3);
+      expect(await markerCount()).toBe(0);
+      expect((await readPointerOperationGate(crowi)).operationId).toBeNull();
+      expect((await operationOf(plan)).progress).not.toHaveProperty('restoreGateCheck');
+
+      // The gate is free: a raw install on another page takes it.
+      const other = newId();
+      await pageUnder(await rootHead(), { _id: other, path: `/authz-plan-gate-other-${verdict}` });
+      expect(await install(alice._id, other)).toMatchObject({ outcome: 'applied' });
+      await clearCollections('accesschangeplans', 'authorizationoperations');
+      await resetNonRootPolicies();
+    }
+  });
+
+  it('records the passed source check before the first marker and never checks again on a resume, nor for an install that restores nothing', async () => {
+    let verdict: 'ok' | 'conflict' = 'ok';
+    const check = jest.fn(async () => ({ kind: verdict }));
+    registerRestoreSourceCheck(check as never);
+    const who = principal(alice._id, { admin: true });
+    const plan = await propose(who, replace(pageId, [binding('user', alice._id, 'manage')]));
+    await plans().updateOne({ _id: plan._id }, { $set: { restoreOfOperationId: hexOf(newId()) } });
+    const reviewed = await review(who, plan);
+
+    // The process stops right after the gate step recorded its pass, before the first marker.
+    const real = operationsModule.advanceOperationProgress;
+    jest.spyOn(operationsModule, 'advanceOperationProgress').mockImplementation(async (handle, patch) => {
+      const recorded = await real(handle, patch);
+      if ('restoreGateCheck' in patch) throw new Error('stopped after the gate check');
+      return recorded;
+    });
+    await expect(approve(who, plan, approvalBody(plan, reviewed))).rejects.toThrow('stopped after the gate check');
+    jest.restoreAllMocks();
+    expect(check).toHaveBeenCalledTimes(3);
+    const operation = await operationOf(plan);
+    expect(operation.progress).toMatchObject({ restoreGateCheck: 'passed', planValidation: { code: 'passed' } });
+    expect(await markerCount()).toBe(0);
+
+    verdict = 'conflict';
+    await expireLease(operations(), operation._id);
+    expect(okOf(await resumeAccessChangeExecution(crowi, who, await reload(plan), dispatcher()))).toMatchObject({ state: 'completed' });
+    expect(check).toHaveBeenCalledTimes(3);
+
+    // An ordinary plan and a raw install never reach the check.
+    check.mockClear();
+    const other = newId();
+    await pageUnder(await rootHead(), { _id: other, path: '/authz-plan-gate-raw' });
+    expect(await install(alice._id, other)).toMatchObject({ outcome: 'applied' });
+    expect(check).not.toHaveBeenCalled();
   });
 });

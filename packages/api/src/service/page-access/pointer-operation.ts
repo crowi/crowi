@@ -65,6 +65,7 @@ import {
   runInvalidationObligation,
   runPolicyHeadStep,
 } from './authorization-operations';
+import { checkRestoreSource, newRestoreCheckBudget, runPlanValidationGate } from './access-change-execution';
 import { fenceProvisionalCreation } from './hierarchy-creation';
 import {
   appliedReleaseExpected,
@@ -671,7 +672,23 @@ async function recheckExpected(exec: Execution): Promise<Step> {
       return failBeforeMarkers(exec, 'policy-revision-stale');
     }
   }
-  return CONTINUE;
+  return (await checkRestoreSourceUnderGate(exec)) ?? CONTINUE;
+}
+
+/**
+ * A restore plan's source is checked once under the gate, after the anchor and source comparisons and before the first
+ * marker. The pass is recorded before any marker exists, so a resume that finds markers already placed never checks
+ * again. A conflict or an unfinished check ends the operation here, with the gate handed back.
+ */
+async function checkRestoreSourceUnderGate(exec: Execution): Promise<Step | null> {
+  const { handle, intent } = exec;
+  const restoreOfOperationId = intent.planContext?.restoreOfOperationId ?? null;
+  if (restoreOfOperationId === null || (intent.mode !== 'install' && intent.mode !== 'remove')) return null;
+  if (handle.progress.restoreGateCheck === 'passed') return null;
+  const checked = await checkRestoreSource(handle.crowi, { restoreOfOperationId }, newRestoreCheckBudget());
+  if (checked.kind === 'conflict') return failBeforeMarkers(exec, 'plan-stale');
+  if (checked.kind === 'incomplete') return failBeforeMarkers(exec, 'evaluation-unavailable');
+  return (await advanceOperationProgress(handle, { restoreGateCheck: 'passed' })) === 'recorded' ? null : stop('lease-lost');
 }
 
 /**
@@ -1261,6 +1278,14 @@ function successResult(exec: Execution): Record<string, unknown> {
   };
 }
 
+/** A plan's install or removal cannot start while another topology holds the gate or still owes work over its region. */
+async function topologyBusy(exec: Execution): Promise<'ok' | 'busy'> {
+  const { handle, intent } = exec;
+  if ((await readPointerOperationGate(handle.crowi)).operationId) return 'busy';
+  if (intent.extension || !intent.anchorPath) return 'ok';
+  return (await findOverlappingPendingTopology(handle.crowi, intent.anchorPath)) ? 'busy' : 'ok';
+}
+
 async function execute(exec: Execution): Promise<ResumeOutcome> {
   const { handle, context } = exec;
   const steps: Array<() => Promise<Step>> = [];
@@ -1291,6 +1316,19 @@ async function execute(exec: Execution): Promise<ResumeOutcome> {
   if (handle.progress.repairRegionAdoptedAway === true) return 'pending';
   // An operation a repair holds is driven only by that repair's maintenance run.
   if (readRepairCorrelation(handle.operation) !== null && !isRepairContext(context, handle.operation)) return 'pending';
+  // A plan operation takes no gate, snapshot or marker before its post-acceptance validation has passed. Install and
+  // removal also wait while another topology holds the gate or overlaps; the gate holder is not resumed from here.
+  const planned = exec.intent.planContext !== null;
+  const gate = await runPlanValidationGate(handle, {
+    permit: exec.permit,
+    inspector: inspectPointerOperationEvidence,
+    ...(planned && !exec.intent.extension && (exec.intent.mode === 'install' || exec.intent.mode === 'remove')
+      ? { beforeLatch: () => topologyBusy(exec) }
+      : {}),
+  });
+  if (gate.kind === 'failed') return 'failed';
+  if (gate.kind === 'pending') return 'pending';
+  if (gate.kind === 'lease-lost') return 'lease-lost';
   for (const step of steps) {
     const result = await step();
     if (result.kind === 'stop') return result.outcome;

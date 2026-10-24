@@ -1,7 +1,9 @@
+import type { AccessChangeCommand } from '@crowi/api-contract';
 import { randomBytes } from 'node:crypto';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { type AuthorizationAuditKind, appendAuthorizationAuditEvent } from 'src/models/authorization-audit-event';
+import { type AuthorizationAuditProposal, isAuthorizationAuditProposal } from 'src/models/authorization-audit-proposal';
 import { AuthorizationModelValidationError, canonicalJson, isRecord, SnapshotIntegrityError, sha256Hex } from 'src/models/authorization-model-support';
 import {
   type AuthorizationOperationDocument,
@@ -75,6 +77,7 @@ import {
   settleOperationFromEvidence,
 } from './authorization-operations';
 import { createClaimChangeResumer, createVisibilityResumer } from './mutation-operations';
+import { runPlanValidationGate, wrapResumerWithPlanSettlement } from './access-change-execution';
 import { registerPageAccessOperationResumers } from './operation-registration';
 import {
   type CanonicalBindingDigest,
@@ -116,6 +119,8 @@ export type AdminAuditDescriptor = {
   target: { roleId?: string; userId?: string; policyId?: string; provider?: string };
   outcome: 'succeeded';
   detail?: string;
+  /** Set only when the operation executes an approved permission-change plan. */
+  proposal?: AuthorizationAuditProposal;
 };
 
 const AUDIT_KIND_OF: Record<AdminAction, AuthorizationAuditKind> = {
@@ -174,11 +179,12 @@ export function validateAdminAuditDescriptor(kind: AdminOperationKind, intent: u
   if (!isRecord(audit)) return null;
   const expected = expectedAuditTarget(kind, intent);
   if (!expected) return null;
-  const allowedKeys = new Set(['at', 'actorId', 'kind', 'target', 'outcome', 'detail']);
+  const allowedKeys = new Set(['at', 'actorId', 'kind', 'target', 'outcome', 'detail', 'proposal']);
   if (Object.keys(audit).some((key) => !allowedKeys.has(key))) return null;
   if (!isCanonicalIso(audit.at) || !isLowercaseObjectIdHex(audit.actorId)) return null;
   if (audit.kind !== AUDIT_KIND_OF[expected.action] || audit.outcome !== 'succeeded') return null;
   if (audit.detail !== undefined && (typeof audit.detail !== 'string' || !DETAIL_CODE.test(audit.detail))) return null;
+  if (audit.proposal !== undefined && !isAuthorizationAuditProposal(audit.proposal)) return null;
   const target = audit.target;
   if (!isRecord(target)) return null;
   const targetKeys = Object.keys(target).sort();
@@ -193,6 +199,7 @@ function isWellFormedDescriptor(audit: unknown): audit is AdminAuditDescriptor {
   if (!isCanonicalIso(audit.at) || !isLowercaseObjectIdHex(audit.actorId) || audit.outcome !== 'succeeded') return false;
   if (!Object.values(AUDIT_KIND_OF).includes(audit.kind as AuthorizationAuditKind)) return false;
   if (audit.detail !== undefined && (typeof audit.detail !== 'string' || !DETAIL_CODE.test(audit.detail))) return false;
+  if (audit.proposal !== undefined && !isAuthorizationAuditProposal(audit.proposal)) return false;
   if (!isRecord(audit.target)) return false;
   for (const [key, value] of Object.entries(audit.target)) {
     if (key === 'provider') {
@@ -229,6 +236,7 @@ export function createAdminAuditAppender(): AuditAppender {
       target,
       outcome: audit.outcome,
       ...(audit.detail ? { detail: audit.detail } : {}),
+      ...(audit.proposal ? { proposal: audit.proposal } : {}),
     });
   };
 }
@@ -1253,6 +1261,11 @@ async function executeHeld(
     return failed === 'failed' ? { kind: 'failed', code: parsed.code } : { kind: 'lease-lost' };
   }
   const exec: Exec = { handle: createOperationHandle(crowi, operation, token), context, inspect: INSPECTORS[kind], permit };
+  // A plan operation takes nothing before its post-acceptance validation has passed; a raw one goes straight on.
+  const gate = await runPlanValidationGate(exec.handle, { permit, inspector: INSPECTORS[kind] });
+  if (gate.kind === 'failed') return { kind: 'failed', code: gate.code };
+  if (gate.kind === 'pending') return { kind: 'pending', pendingReason: gate.pendingReason, retryAt: gate.retryAt };
+  if (gate.kind === 'lease-lost') return { kind: 'lease-lost' };
   return EXECUTORS[kind](exec);
 }
 
@@ -1300,24 +1313,24 @@ function createAdminDispatcherPorts(ports: Partial<AuthorizationOperationPorts>)
  */
 export function createAdminAuthorizationDispatcher(crowi: Crowi, ports: Partial<AuthorizationOperationPorts> = {}): AuthorizationOperationDispatcher {
   const resolvedPorts: AuthorizationOperationPorts = { ...createDefaultAuthorizationPorts(), ...createAdminDispatcherPorts(ports) };
-  return createAuthorizationOperationDispatcher(crowi, {
-    resumers: {
-      'role-write': createRoleWriteResumer(),
-      'role-delete': createRoleDeleteResumer(),
-      'membership-change': createMembershipChangeResumer(),
-      // The page access operations route by their stored command: the root replacement, the page policy commands and
-      // the hierarchy operations, the visibility change (with its shared transition fallback) and the link claim.
-      ...registerPageAccessOperationResumers(
-        {
-          rootPolicyEdit: createPolicyEditResumer(),
-          visibility: createVisibilityResumer({ ports: resolvedPorts }),
-          claimChange: createClaimChangeResumer({ ports: resolvedPorts }),
-        },
-        { ports: resolvedPorts },
-      ),
-    },
-    ports: resolvedPorts,
-  });
+  const resumers = {
+    'role-write': createRoleWriteResumer(),
+    'role-delete': createRoleDeleteResumer(),
+    'membership-change': createMembershipChangeResumer(),
+    // The page access operations route by their stored command: the root replacement, the page policy commands and
+    // the hierarchy operations, the visibility change (with its shared transition fallback) and the link claim.
+    ...registerPageAccessOperationResumers(
+      {
+        rootPolicyEdit: createPolicyEditResumer(),
+        visibility: createVisibilityResumer({ ports: resolvedPorts }),
+        claimChange: createClaimChangeResumer({ ports: resolvedPorts }),
+      },
+      { ports: resolvedPorts },
+    ),
+  };
+  // A plan operation's row follows its operation to a terminal wherever the operation is driven from (request or sweep).
+  const wrapped = Object.fromEntries(Object.entries(resumers).map(([kind, resumer]) => [kind, wrapResumerWithPlanSettlement(resumer)])) as typeof resumers;
+  return createAuthorizationOperationDispatcher(crowi, { resumers: wrapped, ports: resolvedPorts });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1613,4 +1626,102 @@ export async function runRootPolicyEdit(crowi: Crowi, context: AdminOperationCon
       invalidation: { kind: 'policy', policyId: policyHex },
     },
   });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Plan admission
+// ---------------------------------------------------------------------------------------------
+
+/** What an approved permission-change plan fixes about one Role or membership command. */
+export interface PlanAdminCommand {
+  command: Extract<AccessChangeCommand, { kind: 'role.create' | 'role.update' | 'role.delete' | 'membership.add' | 'membership.remove' }>;
+  /** The Role id a `role.create` plan generated when it was proposed. */
+  generatedRoleId: string | null;
+  /** The Role's normalized name when the plan was captured (a rename compares it). */
+  expectedNormalizedName: string | null;
+  /** The Role's `stateRevision` when the plan was captured, as lowercase hex (`null` for a Role that never had one). */
+  expectedStateRevision: string | null;
+  /** The target user's Role ids and generation when the plan was captured. */
+  expectedRoleIds: readonly string[];
+  expectedGeneration: number;
+  approverId: Types.ObjectId;
+  at: Date;
+  planContext: { planId: string; digest: string; executionId: string; restoreOfOperationId: string | null };
+  proposal: AuthorizationAuditProposal;
+}
+
+/**
+ * The request `startAdminOperation` accepts for an approved plan. The intent is built once, at approval, from what the
+ * plan captured; a resume replays the stored intent and never calls this again. The request fingerprint covers the
+ * plan and its execution, never anything read from the database.
+ */
+export function buildPlanAdminRequest(input: PlanAdminCommand): AdminOperationRequest {
+  const { command } = input;
+  const audit = (kind: AuthorizationAuditKind, target: AdminAuditDescriptor['target']): AdminAuditDescriptor => ({
+    at: input.at.toISOString(),
+    actorId: objectIdHex(input.approverId),
+    kind,
+    target,
+    outcome: 'succeeded',
+    proposal: input.proposal,
+  });
+  const request = { planId: input.planContext.planId, executionId: input.planContext.executionId };
+  const common = { planContext: input.planContext };
+  switch (command.kind) {
+    case 'role.create':
+    case 'role.update': {
+      const roleHex = command.kind === 'role.create' ? (input.generatedRoleId as string) : command.roleId;
+      const action = command.kind === 'role.create' ? 'create' : 'update';
+      const roleWrite: Record<string, unknown> = { action, roleId: roleHex, values: { ...command.values } };
+      if (command.kind === 'role.update') {
+        if (input.expectedNormalizedName !== null) roleWrite.expectedNormalizedName = input.expectedNormalizedName;
+        roleWrite.expectedStateRevision = input.expectedStateRevision;
+      }
+      return {
+        kind: 'role-write',
+        action,
+        command: ROLE_WRITE_COMMAND[action],
+        request,
+        intent: { roleWrite, audit: audit(AUDIT_KIND_OF[action], { roleId: roleHex }), invalidation: { kind: 'role', roleId: roleHex }, ...common },
+      };
+    }
+    case 'role.delete':
+      return {
+        kind: 'role-delete',
+        action: 'delete',
+        command: 'admin.roles.delete',
+        request,
+        intent: {
+          roleId: command.roleId,
+          expectedStateRevision: input.expectedStateRevision,
+          audit: audit('role.delete', { roleId: command.roleId }),
+          invalidation: { kind: 'role', roleId: command.roleId },
+          ...common,
+        },
+      };
+    case 'membership.add':
+    case 'membership.remove': {
+      const action = command.kind === 'membership.add' ? 'add' : 'remove';
+      const membership: Record<string, unknown> = {
+        userId: command.userId,
+        roleId: command.roleId,
+        action,
+        expectedGeneration: input.expectedGeneration,
+        expectedRoleIds: [...input.expectedRoleIds].sort(),
+      };
+      if (action === 'add') membership.nextRoleIds = [...new Set([...input.expectedRoleIds, command.roleId])].sort();
+      return {
+        kind: 'membership-change',
+        action,
+        command: action === 'add' ? 'admin.roles.members.add' : 'admin.roles.members.remove',
+        request,
+        intent: {
+          membership,
+          audit: audit(action === 'add' ? 'membership.add' : 'membership.remove', { roleId: command.roleId, userId: command.userId }),
+          invalidation: { kind: 'actor', userId: command.userId },
+          ...common,
+        },
+      };
+    }
+  }
 }

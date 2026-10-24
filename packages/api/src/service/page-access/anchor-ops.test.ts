@@ -20,6 +20,7 @@ import {
 } from 'src/test/authorization-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
+import { bypassPlanValidationGateForTests } from './access-change-execution';
 import { createAdminAuthorizationDispatcher } from './admin-operations';
 import * as opsModule from './authorization-operations';
 import type { BeginAuthorizationOperationInput } from './authorization-operations';
@@ -814,6 +815,8 @@ describe('page policy commands — plan operations', () => {
   let root: PolicySnapshotHead;
 
   beforeEach(async () => {
+    // These cases exercise the command after the validation gate; the gate itself is covered with the approval service.
+    bypassPlanValidationGateForTests(true);
     alice = await makeUser(crowi);
     bob = await makeUser(crowi);
     await enableArmsForTest('page-marker-producers');
@@ -822,6 +825,7 @@ describe('page policy commands — plan operations', () => {
   });
 
   afterEach(async () => {
+    bypassPlanValidationGateForTests(false);
     jest.restoreAllMocks();
     setRequestAuthorityForTests(crowi, null);
     await resetArmsForTest();

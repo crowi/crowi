@@ -318,6 +318,53 @@ describe('Routes /api/admin/access (Hono)', () => {
     expect(JSON.stringify(page.body.userNames)).not.toContain('@');
   });
 
+  it('AC-10: returns the plan an audited change executed as a proposal block, with no credential secret, and leaves a raw change without one', async () => {
+    const { appendAuthorizationAuditEvent } = await import('src/models/authorization-audit-event');
+    const roleId = await makeRole(crowi);
+    const proposal = {
+      planId: hexOf(newId()),
+      digest: 'c'.repeat(64),
+      proposerId: hexOf(newId()),
+      approverId: hexOf(admin._id),
+      credentialKind: 'pat' as const,
+      tokenId: hexOf(newId()),
+    };
+    const planned = hexOf(newId());
+    const raw = hexOf(newId());
+    for (const [operationId, withProposal] of [
+      [planned, true],
+      [raw, false],
+    ] as const) {
+      await appendAuthorizationAuditEvent(crowi, {
+        operationId,
+        at: new Date(),
+        actorId: admin._id,
+        kind: 'role.update',
+        target: { roleId },
+        outcome: 'succeeded',
+        ...(withProposal ? { proposal } : {}),
+      });
+    }
+    await expect(
+      appendAuthorizationAuditEvent(crowi, {
+        operationId: hexOf(newId()),
+        at: new Date(),
+        actorId: admin._id,
+        kind: 'role.update',
+        target: { roleId },
+        outcome: 'succeeded',
+        proposal: { ...proposal, token: 'crowi_pat_secret' } as never,
+      }),
+    ).rejects.toThrow();
+
+    const page = await call('GET', '/admin/access/audit');
+    expect(page.status).toBe(200);
+    const items = page.body.items as { operationId: string; proposal?: Record<string, unknown> }[];
+    expect(items.find((item) => item.operationId === planned)?.proposal).toEqual(proposal);
+    expect(items.find((item) => item.operationId === raw)).not.toHaveProperty('proposal');
+    expect(JSON.stringify(page.body)).not.toMatch(/crowi_pat_|cookie|verifier/i);
+  });
+
   it('D-7 の全カテゴリ・grant / manifest healthIssues と headRevision、scope-mismatch で一覧全体が E-1 の409となり部分結果なし、orphan / unknown / source mismatch / non-page kind の回復待ち、GET write 0回', async () => {
     const reader = await makeUser(crowi);
     // dangling-pointer

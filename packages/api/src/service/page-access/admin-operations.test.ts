@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import { readAuthorizationAuditEvents } from 'src/models/authorization-audit-event';
+import { validateEnvelopeField } from 'src/models/authorization-operation';
 import { readAuthorizationOperationPrimary, recordProgress, scanRecoveryRequiredOperations } from 'src/models/authorization-operation';
 import * as manifestModel from 'src/models/page-access-snapshot-manifest';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
@@ -10,7 +11,7 @@ import * as externalKeyWriteModel from 'src/models/role-external-key-write-state
 import * as membershipModel from 'src/models/role-membership';
 import * as actorModel from 'src/models/user-authorization-state';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
-import { binding, clearCollections, collectionOf, hexOf, makeUser, newId, publishPolicy } from 'src/test/authorization-fixtures';
+import { binding, clearCollections, collectionOf, hexOf, makeUser, newId, publishPolicy, withPointerGateHeld } from 'src/test/authorization-fixtures';
 import { createRecordingPorts, expireLease } from 'src/test/authorization-operation-fixtures';
 import { crowi } from 'src/test/setup';
 import { ensureAccessPolicyBootstrap } from './access-policy-bootstrap';
@@ -18,6 +19,7 @@ import {
   type AdminOperationContext,
   type AdminOperationOutcome,
   createAdminAuditAppender,
+  buildPlanAdminRequest,
   createAdminAuthorizationDispatcher,
   createMembershipChangeResumer,
   createRoleDeleteResumer,
@@ -30,6 +32,7 @@ import {
   runRoleWrite,
   runRootPolicyEdit,
   startAdminOperation,
+  validateAdminAuditDescriptor,
 } from './admin-operations';
 import * as opsModule from './authorization-operations';
 import {
@@ -1466,7 +1469,9 @@ describe('plan operations: fixed domain expectations', () => {
       owner: 'plan-test',
     });
     if (begun.kind !== 'created') throw new Error(`begin: ${begun.kind}`);
-    if (latch) await recordProgress(crowi, { id: begun.operation._id, token: begun.token, progress: { firstDurableStep: false, planValidation: latch } });
+    // These cases exercise the command after the validation gate; the gate itself is covered with the approval service.
+    const planValidation = latch ?? { code: 'passed', at: new Date() };
+    await recordProgress(crowi, { id: begun.operation._id, token: begun.token, progress: { firstDurableStep: false, planValidation } });
     const operation = (await readAuthorizationOperationPrimary(crowi, begun.operation._id)) as NonNullable<
       Awaited<ReturnType<typeof readAuthorizationOperationPrimary>>
     >;
@@ -1628,5 +1633,70 @@ describe('plan operations: fixed domain expectations', () => {
       intent: raw,
     });
     expect(ok.kind).toBe('succeeded');
+  });
+});
+
+describe('plan admission requests (AC-05, AC-10)', () => {
+  const planContext = () => ({ planId: hexOf(newId()), digest: 'b'.repeat(64), executionId: hexOf(newId()), restoreOfOperationId: null });
+  const proposal = (approverId: Types.ObjectId) => ({
+    planId: hexOf(newId()),
+    digest: 'b'.repeat(64),
+    proposerId: hexOf(newId()),
+    approverId: hexOf(approverId),
+    credentialKind: 'oauth' as const,
+    clientId: 'crowi-cli',
+  });
+
+  it('AC-05: a Web root replacement does not take the pointer gate, so another topology holding it does not hold the edit back', async () => {
+    const everyone = await everyoneId();
+    const bindings = [binding('role', everyone, 'manage'), binding('user', admin._id, 'manage')];
+    const expectedRevision = (await rootHead()).headRevision;
+    const response = await withPointerGateHeld(crowi, async () => succeeded(await runRootPolicyEdit(crowi, contextOf(), { expectedRevision, bindings })));
+    expect(response.body).toMatchObject({ outcome: 'applied' });
+  });
+
+  it('AC-10: builds the Role request with the plan, its proposer and approver in the audit descriptor and the intent inside the envelope depth', async () => {
+    const roleId = newId();
+    const request = buildPlanAdminRequest({
+      command: { kind: 'role.update', roleId: hexOf(roleId), values: { order: 3 } },
+      generatedRoleId: null,
+      expectedNormalizedName: 'editors',
+      expectedStateRevision: null,
+      expectedRoleIds: [],
+      expectedGeneration: 0,
+      approverId: admin._id,
+      at: new Date(),
+      planContext: planContext(),
+      proposal: proposal(admin._id),
+    });
+    expect(request).toMatchObject({ kind: 'role-write', action: 'update', command: 'admin.roles.update' });
+    expect(validateAdminAuditDescriptor('role-write', request.intent)).toMatchObject({ proposal: { credentialKind: 'oauth', clientId: 'crowi-cli' } });
+    expect(validateEnvelopeField(request.intent)).toBeNull();
+    expect(JSON.stringify(request.intent)).not.toMatch(/token|cookie|verifier/i);
+
+    // A proposal block with anything but the closed keys is no descriptor at all, so the operation never starts.
+    const forged = { ...request.intent, audit: { ...(request.intent.audit as object), proposal: { ...proposal(admin._id), token: 'secret' } } };
+    expect(validateAdminAuditDescriptor('role-write', forged)).toBeNull();
+  });
+
+  it('AC-10: an operation whose plan row does not exist fails as never started and leaves no audit row or Role change', async () => {
+    const created = await createRoleOp();
+    const auditsBefore = await audits().countDocuments({});
+    const request = buildPlanAdminRequest({
+      command: { kind: 'role.update', roleId: hexOf(created.roleId), values: { order: 5 } },
+      generatedRoleId: null,
+      expectedNormalizedName: null,
+      expectedStateRevision: null,
+      expectedRoleIds: [],
+      expectedGeneration: 0,
+      approverId: admin._id,
+      at: new Date(),
+      planContext: planContext(),
+      proposal: proposal(admin._id),
+    });
+    const outcome = await startAdminOperation(crowi, { ...contextOf(), idempotencyKey: `accessplan_${hexOf(newId())}` }, request);
+    expect(outcome).toMatchObject({ kind: 'failed', code: 'plan-stale' });
+    expect(await audits().countDocuments({})).toBe(auditsBefore);
+    expect(await roles().findOne({ _id: created.roleId })).not.toMatchObject({ order: 5 });
   });
 });
