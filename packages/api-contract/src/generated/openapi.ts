@@ -32268,6 +32268,16 @@ export interface paths {
                                 /** @enum {string} */
                                 outcome: "succeeded" | "failed" | "refused";
                                 detail: string | null;
+                                proposal?: {
+                                    planId: string;
+                                    digest: string;
+                                    proposerId: string;
+                                    approverId: string;
+                                    /** @enum {string} */
+                                    credentialKind: "web" | "pat" | "oauth";
+                                    clientId?: string;
+                                    tokenId?: string;
+                                };
                             }[];
                             next: string | null;
                             userNames: {
@@ -35865,6 +35875,16 @@ export interface components {
             /** @enum {string} */
             outcome: "succeeded" | "failed" | "refused";
             detail: string | null;
+            proposal?: {
+                planId: string;
+                digest: string;
+                proposerId: string;
+                approverId: string;
+                /** @enum {string} */
+                credentialKind: "web" | "pat" | "oauth";
+                clientId?: string;
+                tokenId?: string;
+            };
         };
         RecoveryReport: {
             categories: {

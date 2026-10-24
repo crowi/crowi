@@ -5819,6 +5819,37 @@ components:
           type:
             - string
             - 'null'
+        proposal:
+          type: object
+          properties:
+            planId:
+              type: string
+              pattern: ^[0-9a-f]{24}$
+            digest:
+              type: string
+            proposerId:
+              type: string
+              pattern: ^[0-9a-f]{24}$
+            approverId:
+              type: string
+              pattern: ^[0-9a-f]{24}$
+            credentialKind:
+              type: string
+              enum:
+                - web
+                - pat
+                - oauth
+            clientId:
+              type: string
+            tokenId:
+              type: string
+              pattern: ^[0-9a-f]{24}$
+          required:
+            - planId
+            - digest
+            - proposerId
+            - approverId
+            - credentialKind
       required:
         - id
         - at
@@ -79221,6 +79252,37 @@ paths:
                           type:
                             - string
                             - 'null'
+                        proposal:
+                          type: object
+                          properties:
+                            planId:
+                              type: string
+                              pattern: ^[0-9a-f]{24}$
+                            digest:
+                              type: string
+                            proposerId:
+                              type: string
+                              pattern: ^[0-9a-f]{24}$
+                            approverId:
+                              type: string
+                              pattern: ^[0-9a-f]{24}$
+                            credentialKind:
+                              type: string
+                              enum:
+                                - web
+                                - pat
+                                - oauth
+                            clientId:
+                              type: string
+                            tokenId:
+                              type: string
+                              pattern: ^[0-9a-f]{24}$
+                          required:
+                            - planId
+                            - digest
+                            - proposerId
+                            - approverId
+                            - credentialKind
                       required:
                         - id
                         - at
