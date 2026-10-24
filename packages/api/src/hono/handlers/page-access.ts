@@ -25,6 +25,7 @@ import {
 } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { Context } from 'hono';
+import { createMiddleware } from 'hono/factory';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { type CanonicalPageAccessBinding, objectIdHex } from 'src/models/page-access-canonical';
@@ -55,7 +56,9 @@ import { authorizePageAccessView, authorizePageRead, evaluatePageAccessLevel, ty
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
 import { createLogger } from 'src/util/logger';
 import type { CrowiHonoBindings } from '../app';
+import { AUTH_REQUIRED_BODY } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
+import { isWebSession } from './federated-auth';
 import { errorBody, internalError, publicCodeOf, readIdempotencyKey, reply, validationError } from './_helpers/admin-authorization';
 import { refuseUnlessRolesReader } from './_helpers/access-read-gate';
 import { PAGE_NOT_FOUND_BODY } from './_helpers/errors';
@@ -296,7 +299,22 @@ function respondToCommand(c: Context, outcome: PageAccessPolicyCommandOutcome): 
   }
 }
 
+/**
+ * A token proposes a policy change as a plan; only a Web session writes the policy itself. Registered ahead of the
+ * writes' scope guard so a token without the scope, or with a malformed body, is still told it needs a Web approval.
+ */
+const requireWebCredential = createMiddleware<CrowiHonoBindings>(async (c, next) => {
+  if (!c.get('authContext')) return c.json(AUTH_REQUIRED_BODY, 401);
+  if (!isWebSession(c)) return c.json(WEB_APPROVAL_REQUIRED_BODY, 403);
+  await next();
+});
+
+const WEB_APPROVAL_REQUIRED_BODY = {
+  error: { code: 'WEB_APPROVAL_REQUIRED' as const, message: 'A page access policy is changed from a Web session; propose it as an access change plan' },
+};
+
 export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+  for (const route of [replacePageAccessPolicyRoute, removePageAccessPolicyRoute]) app.on(route.method, route.getRoutingPath(), requireWebCredential);
   applyScope(app, getPageAccessSummaryRoute, 'pages:read');
   applyScope(app, getPageAccessPolicyRoute, 'pages:read');
   applyScope(app, getPageAccessAffectedPagesRoute, 'pages:read');

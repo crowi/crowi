@@ -23,7 +23,7 @@ import { makePluginRouterScope } from '../plugin/registries';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
 import { createAuthRegistrationTerminal } from '../services/auth-registration';
 import { resolveRedisKeyspaceIfEnabled } from '../util/redis-keyspace';
-import { createHonoApp } from './app';
+import { createHonoApp, createJwtAuth } from './app';
 import { registerAccessTokenRoutes } from './handlers/access-token';
 import { registerActivationRoutes } from './handlers/activation';
 import { createAdminAuthorizationDispatcher } from '../service/page-access/admin-operations';
@@ -34,6 +34,7 @@ import { registerAdminAuthRoutes } from './handlers/admin/auth';
 import { registerAdminMailRoutes } from './handlers/admin/mail';
 import { registerPageDeletionRoutes } from './handlers/admin/page-deletion';
 import { registerAdminPluginsRoutes } from './handlers/admin/plugins';
+import { registerAccessChangePlanRoutes } from './handlers/access-change-plans';
 import { registerAccessRoleRoutes } from './handlers/access-roles';
 import { registerAdminRolesRoutes } from './handlers/admin/roles';
 import { registerAdminSearchRoutes } from './handlers/admin/search';
@@ -328,7 +329,12 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withAdminAccess = registerAdminAccessRoutes(withAdminRoles, crowi, adminAuthorizationDispatcher);
   // Read-only Role routes for an admin's token (`roles:read`); the raw admin routes above stay Web-session-only.
   const withAccessRoles = registerAccessRoleRoutes(withAdminAccess, crowi);
-  const withNotification = registerNotificationRoutes(withAccessRoles, crowi);
+  // Permission-change plans. Auth is installed on both the bare path and `/*` (a `/*` apply alone does not match
+  // `POST /access-change-plans`), once, ahead of the routes' own body limit.
+  withAccessRoles.use('/access-change-plans', createJwtAuth(crowi));
+  withAccessRoles.use('/access-change-plans/*', createJwtAuth(crowi));
+  const withAccessChangePlans = registerAccessChangePlanRoutes(withAccessRoles, crowi);
+  const withNotification = registerNotificationRoutes(withAccessChangePlans, crowi);
 
   // RFC-0011 — built-in MCP server. `/mcp` is a normal Hono route (not a
   // WS upgrade), so it is attached here alongside the other handler

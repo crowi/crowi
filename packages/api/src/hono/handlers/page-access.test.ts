@@ -172,24 +172,38 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
   });
 
   describe('R-2〜R-4 の JWT/scope、model 認可、hidden/forbidden/pending、DB 例外', () => {
-    it('answers 401 without a JWT and 403 INSUFFICIENT_SCOPE to a read-only token on the writes, before any read', async () => {
+    it('answers 401 without a JWT and 403 WEB_APPROVAL_REQUIRED to every token on the writes, before the scope and the body are looked at', async () => {
       const alice = await makeActor('scope');
       const page = await pageUnder(root, { path: `${PREFIX}scope` });
       for (const res of [await summary(null, page), await policy(null, page), await put(null, page, {}), await del(null, page, {})]) {
         expect(res.status).toBe(401);
       }
-      const readOnly = createJwtUtil(crowi).signOauthAccessToken({ user: { _id: alice._id } as never, scopes: ['pages:read'], clientId: 'crowi-cli' });
+      const tokenOf = (scopes: string[]) =>
+        createJwtUtil(crowi).signOauthAccessToken({ user: { _id: alice._id } as never, scopes: scopes as never, clientId: 'crowi-cli' });
+      const readOnly = tokenOf(['pages:read']);
       expect((await summary(readOnly, page)).status).toBe(200);
       expect((await policy(readOnly, page)).status).toBe(200);
       const before = await durableCounts();
-      const putRes = await put(readOnly, page, {
+      const writes = {
         expectedRevision: null,
         expectedInheritedSource: sourceOf(root),
         bindings: [binding('user', alice._id, 'manage')],
-      });
-      const delRes = await del(readOnly, page, { expectedRevision: hexOf(newId()), expectedInheritedSource: sourceOf(root) });
-      for (const res of [putRes, delRes]) expect([res.status, res.body.error?.code]).toEqual([403, 'INSUFFICIENT_SCOPE']);
+      };
+      for (const scopes of [['pages:read'], ['pages:write'], ['write'], ['read', 'write'], ['page-access:propose', 'pages:read']]) {
+        const token = tokenOf(scopes);
+        const putRes = await put(token, page, writes);
+        const delRes = await del(token, page, { expectedRevision: hexOf(newId()), expectedInheritedSource: sourceOf(root) });
+        const malformed = await put(token, page, { nonsense: true });
+        for (const res of [putRes, delRes, malformed]) expect([res.status, res.body.error?.code]).toEqual([403, 'WEB_APPROVAL_REQUIRED']);
+      }
       expect(await durableCounts()).toEqual(before);
+    });
+
+    it('keeps the Web session write working for a Page manager who is not an admin', async () => {
+      const alice = await makeActor('web-write');
+      const page = await pageUnder(root, { path: `${PREFIX}web-write` });
+      const res = await install(alice, page, [binding('user', alice._id, 'manage')]);
+      expect([res.status, res.body.outcome]).toEqual([200, 'applied']);
     });
 
     it('answers a model summary with the level, the inherited source and nothing that names a principal', async () => {
