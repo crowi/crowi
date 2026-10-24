@@ -24,6 +24,7 @@ import { crowi } from 'src/test/setup';
 import { resumeAccessChangeExecution } from './access-change-approval';
 import { bypassPlanValidationGateForTests, registerRestoreSourceCheck, resetRestoreSourceCheckForTests } from './access-change-execution';
 import * as impactModule from './access-change-impact';
+import * as restoreModule from './access-change-restore';
 import { acquireImpactEvaluationSlot } from './access-change-impact';
 import * as anchorOps from './anchor-ops';
 import * as pointerOperations from './pointer-operation';
@@ -1128,6 +1129,7 @@ describe('plan install: the validation gate and the restore source (AC-07, AC-08
   let pageId: Types.ObjectId;
 
   beforeEach(async () => {
+    jest.spyOn(restoreModule, 'registerPolicyRestoreSourceCheck').mockImplementation(() => undefined);
     alice = await adminUser();
     await enableArmsForTest('page-marker-producers');
     setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
@@ -1270,6 +1272,7 @@ describe('plan install: the validation gate and the restore source (AC-07, AC-08
     });
     await expect(approve(who, plan, approvalBody(plan, reviewed))).rejects.toThrow('stopped after the gate check');
     jest.restoreAllMocks();
+    jest.spyOn(restoreModule, 'registerPolicyRestoreSourceCheck').mockImplementation(() => undefined);
     expect(check).toHaveBeenCalledTimes(3);
     const operation = await operationOf(plan);
     expect(operation.progress).toMatchObject({ restoreGateCheck: 'passed', planValidation: { code: 'passed' } });

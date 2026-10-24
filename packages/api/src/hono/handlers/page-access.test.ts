@@ -31,7 +31,7 @@ import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
 import { createHonoApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
-import { registerPageAccessRoutes } from './page-access';
+import { readPageAccessViewOutcome, registerPageAccessRoutes } from './page-access';
 
 type Body = Record<string, unknown> & { error?: { code: string; message?: string; details?: Record<string, unknown>; operationId?: string; retryAt?: string } };
 type Call = { status: number; body: Body };
@@ -259,6 +259,24 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       );
       expect(await summary(alice, page)).toEqual({ status: 404, body: NOT_FOUND });
       expect(await policy(alice, page)).toEqual({ status: 404, body: NOT_FOUND });
+    });
+
+    it('reports a hidden Page as a value, a readable one with whether the actor manages it, and leaves the routes answering the same', async () => {
+      const alice = await makeActor('outcome');
+      const bob = await makeActor('outcome');
+      const carol = await makeActor('outcome');
+      const restricted = await publishPolicy(crowi, [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
+      const page = await pageUnder(restricted, { path: `${PREFIX}outcome` });
+      expect(await readPageAccessViewOutcome(crowi, page, carol._id)).toBe('hidden');
+      expect(await readPageAccessViewOutcome(crowi, newId(), alice._id)).toBe('hidden');
+      expect(await readPageAccessViewOutcome(crowi, page, bob._id)).toMatchObject({ kind: 'allowed', canManage: false });
+      expect(await readPageAccessViewOutcome(crowi, page, alice._id)).toMatchObject({ kind: 'allowed', canManage: true });
+      await pages().updateOne(
+        { _id: page },
+        { $set: { accessPolicyTransition: { operationId: newId(), kind: 'visibility', fence: 'x', sourceDigestInputs: { sourceGeneration: 0 } } } },
+      );
+      expect(await readPageAccessViewOutcome(crowi, page, alice._id)).toBe('hidden');
+      expect(await summary(carol, page)).toEqual({ status: 404, body: NOT_FOUND });
     });
 
     it('turns a database failure into a redacted 500, never a 404', async () => {

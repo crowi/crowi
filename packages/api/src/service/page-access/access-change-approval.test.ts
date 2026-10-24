@@ -44,6 +44,7 @@ import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { AccessChangeRefusal, type AccessChangePrincipal, proposeAccessChange } from './access-change-plans';
 import { approveAccessChange, rejectAccessChange, resumeAccessChangeExecution, reviewAccessChange } from './access-change-approval';
 import * as executionModule from './access-change-execution';
+import * as restoreModule from './access-change-restore';
 import { type RestoreSourceCheck, projectAccessChangeExecution, registerRestoreSourceCheck, resetRestoreSourceCheckForTests } from './access-change-execution';
 import { acquireImpactEvaluationSlot } from './access-change-impact';
 import { createAdminAuthorizationDispatcher } from './admin-operations';
@@ -57,6 +58,7 @@ import * as adminOperations from './admin-operations';
 
 describe('access change approval (service)', () => {
   beforeEach(async () => {
+    jest.spyOn(restoreModule, 'registerPolicyRestoreSourceCheck').mockImplementation(() => undefined);
     setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
     await enableArmsForTest('page-marker-producers');
   });
@@ -880,6 +882,7 @@ describe('access change approval (service)', () => {
   });
 
   describe('restore source check (AC-13)', () => {
+    beforeEach(() => resetRestoreSourceCheckForTests());
     afterEach(() => resetRestoreSourceCheckForTests());
 
     /** A replacement plan that restores something, with the check registered as `check`. */
