@@ -12075,13 +12075,19 @@ export interface paths {
                         };
                     };
                 };
-                /** @description PAGE_NOT_GRANTED (the caller may read the Page but not manage it) / INSUFFICIENT_SCOPE */
+                /** @description WEB_APPROVAL_REQUIRED (any OAuth / PAT credential; a token proposes the change as an access-change plan) / PAGE_NOT_GRANTED (the caller may read the Page but not manage it) / INSUFFICIENT_SCOPE */
                 403: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "WEB_APPROVAL_REQUIRED";
+                                message: string;
+                            };
+                        } | {
                             error: {
                                 /** @enum {string} */
                                 code: "PAGE_NOT_GRANTED";
@@ -12290,13 +12296,19 @@ export interface paths {
                         };
                     };
                 };
-                /** @description PAGE_NOT_GRANTED (the caller may read the Page but not manage it) / INSUFFICIENT_SCOPE */
+                /** @description WEB_APPROVAL_REQUIRED (any OAuth / PAT credential; a token proposes the change as an access-change plan) / PAGE_NOT_GRANTED (the caller may read the Page but not manage it) / INSUFFICIENT_SCOPE */
                 403: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "WEB_APPROVAL_REQUIRED";
+                                message: string;
+                            };
+                        } | {
                             error: {
                                 /** @enum {string} */
                                 code: "PAGE_NOT_GRANTED";
@@ -13909,6 +13921,4398 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access-change-plans/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Evaluate one permission change without storing it */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        command: {
+                            /** @enum {string} */
+                            kind: "page-policy.replace";
+                            pageId: string;
+                            bindings: {
+                                principalType: string;
+                                principalId: string;
+                                level: string;
+                            }[];
+                        } | {
+                            /** @enum {string} */
+                            kind: "page-policy.inherit";
+                            pageId: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "role.create";
+                            values: {
+                                displayName: string;
+                                description?: string;
+                                color?: string | null;
+                                order?: number;
+                            };
+                        } | {
+                            /** @enum {string} */
+                            kind: "role.update";
+                            roleId: string;
+                            values: {
+                                displayName?: string;
+                                description?: string;
+                                color?: string | null;
+                                order?: number;
+                            };
+                        } | {
+                            /** @enum {string} */
+                            kind: "role.delete";
+                            roleId: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "membership.add";
+                            roleId: string;
+                            userId: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "membership.remove";
+                            roleId: string;
+                            userId: string;
+                        };
+                        previewDigest?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The evaluation. A change that cannot be stored is `approvable: false` with `impact.blockers` */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            command: {
+                                /** @enum {string} */
+                                kind: "page-policy.replace";
+                                pageId: string;
+                                bindings: {
+                                    principalType: string;
+                                    principalId: string;
+                                    level: string;
+                                }[];
+                            } | {
+                                /** @enum {string} */
+                                kind: "page-policy.inherit";
+                                pageId: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "role.create";
+                                values: {
+                                    displayName: string;
+                                    description?: string;
+                                    color?: string | null;
+                                    order?: number;
+                                };
+                            } | {
+                                /** @enum {string} */
+                                kind: "role.update";
+                                roleId: string;
+                                values: {
+                                    displayName?: string;
+                                    description?: string;
+                                    color?: string | null;
+                                    order?: number;
+                                };
+                            } | {
+                                /** @enum {string} */
+                                kind: "role.delete";
+                                roleId: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "membership.add";
+                                roleId: string;
+                                userId: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "membership.remove";
+                                roleId: string;
+                                userId: string;
+                            };
+                            hasChanges: boolean;
+                            diff: {
+                                /** @enum {string} */
+                                kind: "page-policy";
+                                pageId: string;
+                                path: string | null;
+                                policyState: {
+                                    /** @enum {string} */
+                                    before: "inherited" | "explicit";
+                                    /** @enum {string} */
+                                    after: "inherited" | "explicit";
+                                };
+                                bindings: {
+                                    before: {
+                                        /** @enum {string} */
+                                        principalType: "role" | "user" | "linkClaimant";
+                                        principalId: string;
+                                        /** @enum {string} */
+                                        level: "none" | "read" | "comment" | "edit" | "manage";
+                                    }[];
+                                    after: {
+                                        /** @enum {string} */
+                                        principalType: "role" | "user" | "linkClaimant";
+                                        principalId: string;
+                                        /** @enum {string} */
+                                        level: "none" | "read" | "comment" | "edit" | "manage";
+                                    }[];
+                                };
+                                inheritedSource: {
+                                    before: {
+                                        policyId: string;
+                                        /** @enum {string} */
+                                        kind: "root" | "page";
+                                        path: string | null;
+                                    } | null;
+                                    after: {
+                                        policyId: string;
+                                        /** @enum {string} */
+                                        kind: "root" | "page";
+                                        path: string | null;
+                                    } | null;
+                                };
+                                linkShare: {
+                                    /** @enum {string|null} */
+                                    before: "read" | "comment" | "edit" | null;
+                                    /** @enum {string|null} */
+                                    after: "read" | "comment" | "edit" | null;
+                                    /** @enum {string} */
+                                    change: "enabled" | "raised" | "lowered" | "disabled" | "unchanged";
+                                    explanation: string | null;
+                                };
+                            } | {
+                                /** @enum {string} */
+                                kind: "role";
+                                roleId: string;
+                                attributes: {
+                                    before: {
+                                        displayName: string;
+                                        description: string | null;
+                                        color: string | null;
+                                        order: number;
+                                        /** @enum {string} */
+                                        status: "active" | "inactive";
+                                    } | null;
+                                    after: {
+                                        displayName: string;
+                                        description: string | null;
+                                        color: string | null;
+                                        order: number;
+                                        /** @enum {string} */
+                                        status: "active" | "inactive";
+                                    } | null;
+                                };
+                            } | {
+                                /** @enum {string} */
+                                kind: "membership";
+                                userId: string;
+                                roleId: string;
+                                roleIds: {
+                                    before: string[];
+                                    after: string[];
+                                };
+                            };
+                            impact: {
+                                complete: boolean;
+                                truncated: boolean;
+                                unstable: boolean;
+                                /** Format: date-time */
+                                evaluatedAt: string;
+                                limits: {
+                                    /** @enum {number} */
+                                    activeUsers: 500;
+                                    /** @enum {number} */
+                                    policies: 256;
+                                    /** @enum {number} */
+                                    pages: 5000;
+                                    /** @enum {number} */
+                                    userPolicyPairs: 128000;
+                                    /** @enum {number} */
+                                    userPagePairs: 500000;
+                                };
+                                counts: {
+                                    usersLosingRead: number | null;
+                                    usersGainingRead: number | null;
+                                    usersLosingManage: number | null;
+                                    policyUserPairsLosingRead: number | null;
+                                    policyUserPairsGainingRead: number | null;
+                                    pageUserPairsLosingRead: number | null;
+                                    pageUserPairsGainingRead: number | null;
+                                    governedPageCount: number | null;
+                                    descendantPageCount: number | null;
+                                    trashPageCount: number | null;
+                                    draftPageCount: number | null;
+                                    retainedChildAnchorCount: number | null;
+                                    affectedPolicyCount: number | null;
+                                };
+                                /** @enum {string} */
+                                countsVisibility: "admin" | "admin-only";
+                                blockers: ({
+                                    /** @enum {string} */
+                                    code: "NO_ACTIONABLE_MANAGER";
+                                    /** @enum {string} */
+                                    reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                    policyId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    code: "IMPACT_INCOMPLETE";
+                                    /** @enum {string} */
+                                    limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                } | {
+                                    /** @enum {string} */
+                                    code: "NO_CHANGES";
+                                } | {
+                                    /** @enum {string} */
+                                    reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                    count?: number;
+                                })[];
+                                pages: {
+                                    pageId: string;
+                                    path: string;
+                                }[];
+                                hiddenCount: number;
+                                displayTruncated: boolean;
+                                alreadyManagerlessPolicyIds: string[];
+                            };
+                            risk: {
+                                expands: boolean;
+                                contracts: boolean;
+                                changesInheritance: boolean;
+                                proposerLosesManage: boolean | null;
+                                approverLosesManage: boolean | null;
+                                noActionableManager: boolean | null;
+                            };
+                            approvable: boolean;
+                            everyoneRoleId: string;
+                            roleNames: {
+                                [key: string]: string;
+                            };
+                            userNames: {
+                                [key: string]: {
+                                    name: string;
+                                    username: string;
+                                };
+                            };
+                            previewDigest: string;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR (request shape, creation key, binding index / code) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description INSUFFICIENT_SCOPE (details.requiredScope) / ADMIN_REQUIRED / PAGE_NOT_GRANTED / a non-active user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_FOUND / NOT_FOUND: the target is missing or not readable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT / IDEMPOTENCY_KEY_CONFLICT / PLAN_STALE (previewDigest no longer matches) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description REQUEST_TOO_LARGE */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NO_ACTIONABLE_MANAGER / IMPACT_INCOMPLETE (details.blockers) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description RATE_LIMITED / PLAN_LIMIT_EXCEEDED (Retry-After) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description INTERNAL_ERROR */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description IMPACT_BUSY (Retry-After) / AUTHORIZATION_UNAVAILABLE */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access-change-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Store one permission change as a plan that waits for a Web approval
+         * @description The `Idempotency-Key` is the plan's creation key (16..128 of `A-Za-z0-9_-`). A resend with the same key and request returns the stored plan with `replay: true`. An optional `previewDigest` makes the create fail with `409 PLAN_STALE` if the evaluation changed since the preview.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    "idempotency-key": string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        command: {
+                            /** @enum {string} */
+                            kind: "page-policy.replace";
+                            pageId: string;
+                            bindings: {
+                                principalType: string;
+                                principalId: string;
+                                level: string;
+                            }[];
+                        } | {
+                            /** @enum {string} */
+                            kind: "page-policy.inherit";
+                            pageId: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "role.create";
+                            values: {
+                                displayName: string;
+                                description?: string;
+                                color?: string | null;
+                                order?: number;
+                            };
+                        } | {
+                            /** @enum {string} */
+                            kind: "role.update";
+                            roleId: string;
+                            values: {
+                                displayName?: string;
+                                description?: string;
+                                color?: string | null;
+                                order?: number;
+                            };
+                        } | {
+                            /** @enum {string} */
+                            kind: "role.delete";
+                            roleId: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "membership.add";
+                            roleId: string;
+                            userId: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "membership.remove";
+                            roleId: string;
+                            userId: string;
+                        };
+                        previewDigest?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The same request was stored before: that plan, `replay: true` */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            planId: string;
+                            /** @enum {string} */
+                            state: "proposed" | "stale" | "rejected" | "expired" | "executing" | "completed" | "failed";
+                            /** @enum {string|null} */
+                            staleReason: "no-actionable-manager" | "evidence-changed" | "restore-source-conflict" | null;
+                            proposerId: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                            /** Format: date-time */
+                            expiresAt: string;
+                            reviewUrl: string | null;
+                            creationKey: string;
+                            replay: boolean;
+                            digest: string;
+                            restoreOfOperationId: string | null;
+                            execution: {
+                                operationId?: string;
+                                /** @enum {string} */
+                                outcome: "pending" | "applied" | "applied-then-superseded" | "failed";
+                                /** @enum {string|null} */
+                                pendingReason: "in-progress" | "evaluation-unavailable" | "recovery-required" | null;
+                                /** @enum {string|null} */
+                                failureCode: "plan-stale" | "authorization-lost" | "no-actionable-manager" | "approver-loses-manage" | "evaluation-unavailable" | "command-rejected" | "recovery-closed" | null;
+                                operationFailureCode: string | null;
+                                /** Format: date-time */
+                                retryAt: string | null;
+                            } | null;
+                            capabilities: {
+                                canReview: boolean;
+                                canApprove: boolean;
+                                canResume: boolean;
+                                canReject: boolean;
+                            };
+                            details: {
+                                command: {
+                                    /** @enum {string} */
+                                    kind: "page-policy.replace";
+                                    pageId: string;
+                                    bindings: {
+                                        principalType: string;
+                                        principalId: string;
+                                        level: string;
+                                    }[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "page-policy.inherit";
+                                    pageId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.create";
+                                    values: {
+                                        displayName: string;
+                                        description?: string;
+                                        color?: string | null;
+                                        order?: number;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.update";
+                                    roleId: string;
+                                    values: {
+                                        displayName?: string;
+                                        description?: string;
+                                        color?: string | null;
+                                        order?: number;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.delete";
+                                    roleId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership.add";
+                                    roleId: string;
+                                    userId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership.remove";
+                                    roleId: string;
+                                    userId: string;
+                                };
+                                hasChanges: boolean;
+                                diff: {
+                                    /** @enum {string} */
+                                    kind: "page-policy";
+                                    pageId: string;
+                                    path: string | null;
+                                    policyState: {
+                                        /** @enum {string} */
+                                        before: "inherited" | "explicit";
+                                        /** @enum {string} */
+                                        after: "inherited" | "explicit";
+                                    };
+                                    bindings: {
+                                        before: {
+                                            /** @enum {string} */
+                                            principalType: "role" | "user" | "linkClaimant";
+                                            principalId: string;
+                                            /** @enum {string} */
+                                            level: "none" | "read" | "comment" | "edit" | "manage";
+                                        }[];
+                                        after: {
+                                            /** @enum {string} */
+                                            principalType: "role" | "user" | "linkClaimant";
+                                            principalId: string;
+                                            /** @enum {string} */
+                                            level: "none" | "read" | "comment" | "edit" | "manage";
+                                        }[];
+                                    };
+                                    inheritedSource: {
+                                        before: {
+                                            policyId: string;
+                                            /** @enum {string} */
+                                            kind: "root" | "page";
+                                            path: string | null;
+                                        } | null;
+                                        after: {
+                                            policyId: string;
+                                            /** @enum {string} */
+                                            kind: "root" | "page";
+                                            path: string | null;
+                                        } | null;
+                                    };
+                                    linkShare: {
+                                        /** @enum {string|null} */
+                                        before: "read" | "comment" | "edit" | null;
+                                        /** @enum {string|null} */
+                                        after: "read" | "comment" | "edit" | null;
+                                        /** @enum {string} */
+                                        change: "enabled" | "raised" | "lowered" | "disabled" | "unchanged";
+                                        explanation: string | null;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role";
+                                    roleId: string;
+                                    attributes: {
+                                        before: {
+                                            displayName: string;
+                                            description: string | null;
+                                            color: string | null;
+                                            order: number;
+                                            /** @enum {string} */
+                                            status: "active" | "inactive";
+                                        } | null;
+                                        after: {
+                                            displayName: string;
+                                            description: string | null;
+                                            color: string | null;
+                                            order: number;
+                                            /** @enum {string} */
+                                            status: "active" | "inactive";
+                                        } | null;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership";
+                                    userId: string;
+                                    roleId: string;
+                                    roleIds: {
+                                        before: string[];
+                                        after: string[];
+                                    };
+                                };
+                                impact: {
+                                    complete: boolean;
+                                    truncated: boolean;
+                                    unstable: boolean;
+                                    /** Format: date-time */
+                                    evaluatedAt: string;
+                                    limits: {
+                                        /** @enum {number} */
+                                        activeUsers: 500;
+                                        /** @enum {number} */
+                                        policies: 256;
+                                        /** @enum {number} */
+                                        pages: 5000;
+                                        /** @enum {number} */
+                                        userPolicyPairs: 128000;
+                                        /** @enum {number} */
+                                        userPagePairs: 500000;
+                                    };
+                                    counts: {
+                                        usersLosingRead: number | null;
+                                        usersGainingRead: number | null;
+                                        usersLosingManage: number | null;
+                                        policyUserPairsLosingRead: number | null;
+                                        policyUserPairsGainingRead: number | null;
+                                        pageUserPairsLosingRead: number | null;
+                                        pageUserPairsGainingRead: number | null;
+                                        governedPageCount: number | null;
+                                        descendantPageCount: number | null;
+                                        trashPageCount: number | null;
+                                        draftPageCount: number | null;
+                                        retainedChildAnchorCount: number | null;
+                                        affectedPolicyCount: number | null;
+                                    };
+                                    /** @enum {string} */
+                                    countsVisibility: "admin" | "admin-only";
+                                    blockers: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    pages: {
+                                        pageId: string;
+                                        path: string;
+                                    }[];
+                                    hiddenCount: number;
+                                    displayTruncated: boolean;
+                                    alreadyManagerlessPolicyIds: string[];
+                                };
+                                risk: {
+                                    expands: boolean;
+                                    contracts: boolean;
+                                    changesInheritance: boolean;
+                                    proposerLosesManage: boolean | null;
+                                    approverLosesManage: boolean | null;
+                                    noActionableManager: boolean | null;
+                                };
+                                approvable: boolean;
+                                everyoneRoleId: string;
+                                roleNames: {
+                                    [key: string]: string;
+                                };
+                                userNames: {
+                                    [key: string]: {
+                                        name: string;
+                                        username: string;
+                                    };
+                                };
+                            } | null;
+                        };
+                    };
+                };
+                /** @description The plan was stored */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            planId: string;
+                            /** @enum {string} */
+                            state: "proposed" | "stale" | "rejected" | "expired" | "executing" | "completed" | "failed";
+                            /** @enum {string|null} */
+                            staleReason: "no-actionable-manager" | "evidence-changed" | "restore-source-conflict" | null;
+                            proposerId: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                            /** Format: date-time */
+                            expiresAt: string;
+                            reviewUrl: string | null;
+                            creationKey: string;
+                            replay: boolean;
+                            digest: string;
+                            restoreOfOperationId: string | null;
+                            execution: {
+                                operationId?: string;
+                                /** @enum {string} */
+                                outcome: "pending" | "applied" | "applied-then-superseded" | "failed";
+                                /** @enum {string|null} */
+                                pendingReason: "in-progress" | "evaluation-unavailable" | "recovery-required" | null;
+                                /** @enum {string|null} */
+                                failureCode: "plan-stale" | "authorization-lost" | "no-actionable-manager" | "approver-loses-manage" | "evaluation-unavailable" | "command-rejected" | "recovery-closed" | null;
+                                operationFailureCode: string | null;
+                                /** Format: date-time */
+                                retryAt: string | null;
+                            } | null;
+                            capabilities: {
+                                canReview: boolean;
+                                canApprove: boolean;
+                                canResume: boolean;
+                                canReject: boolean;
+                            };
+                            details: {
+                                command: {
+                                    /** @enum {string} */
+                                    kind: "page-policy.replace";
+                                    pageId: string;
+                                    bindings: {
+                                        principalType: string;
+                                        principalId: string;
+                                        level: string;
+                                    }[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "page-policy.inherit";
+                                    pageId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.create";
+                                    values: {
+                                        displayName: string;
+                                        description?: string;
+                                        color?: string | null;
+                                        order?: number;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.update";
+                                    roleId: string;
+                                    values: {
+                                        displayName?: string;
+                                        description?: string;
+                                        color?: string | null;
+                                        order?: number;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.delete";
+                                    roleId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership.add";
+                                    roleId: string;
+                                    userId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership.remove";
+                                    roleId: string;
+                                    userId: string;
+                                };
+                                hasChanges: boolean;
+                                diff: {
+                                    /** @enum {string} */
+                                    kind: "page-policy";
+                                    pageId: string;
+                                    path: string | null;
+                                    policyState: {
+                                        /** @enum {string} */
+                                        before: "inherited" | "explicit";
+                                        /** @enum {string} */
+                                        after: "inherited" | "explicit";
+                                    };
+                                    bindings: {
+                                        before: {
+                                            /** @enum {string} */
+                                            principalType: "role" | "user" | "linkClaimant";
+                                            principalId: string;
+                                            /** @enum {string} */
+                                            level: "none" | "read" | "comment" | "edit" | "manage";
+                                        }[];
+                                        after: {
+                                            /** @enum {string} */
+                                            principalType: "role" | "user" | "linkClaimant";
+                                            principalId: string;
+                                            /** @enum {string} */
+                                            level: "none" | "read" | "comment" | "edit" | "manage";
+                                        }[];
+                                    };
+                                    inheritedSource: {
+                                        before: {
+                                            policyId: string;
+                                            /** @enum {string} */
+                                            kind: "root" | "page";
+                                            path: string | null;
+                                        } | null;
+                                        after: {
+                                            policyId: string;
+                                            /** @enum {string} */
+                                            kind: "root" | "page";
+                                            path: string | null;
+                                        } | null;
+                                    };
+                                    linkShare: {
+                                        /** @enum {string|null} */
+                                        before: "read" | "comment" | "edit" | null;
+                                        /** @enum {string|null} */
+                                        after: "read" | "comment" | "edit" | null;
+                                        /** @enum {string} */
+                                        change: "enabled" | "raised" | "lowered" | "disabled" | "unchanged";
+                                        explanation: string | null;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role";
+                                    roleId: string;
+                                    attributes: {
+                                        before: {
+                                            displayName: string;
+                                            description: string | null;
+                                            color: string | null;
+                                            order: number;
+                                            /** @enum {string} */
+                                            status: "active" | "inactive";
+                                        } | null;
+                                        after: {
+                                            displayName: string;
+                                            description: string | null;
+                                            color: string | null;
+                                            order: number;
+                                            /** @enum {string} */
+                                            status: "active" | "inactive";
+                                        } | null;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership";
+                                    userId: string;
+                                    roleId: string;
+                                    roleIds: {
+                                        before: string[];
+                                        after: string[];
+                                    };
+                                };
+                                impact: {
+                                    complete: boolean;
+                                    truncated: boolean;
+                                    unstable: boolean;
+                                    /** Format: date-time */
+                                    evaluatedAt: string;
+                                    limits: {
+                                        /** @enum {number} */
+                                        activeUsers: 500;
+                                        /** @enum {number} */
+                                        policies: 256;
+                                        /** @enum {number} */
+                                        pages: 5000;
+                                        /** @enum {number} */
+                                        userPolicyPairs: 128000;
+                                        /** @enum {number} */
+                                        userPagePairs: 500000;
+                                    };
+                                    counts: {
+                                        usersLosingRead: number | null;
+                                        usersGainingRead: number | null;
+                                        usersLosingManage: number | null;
+                                        policyUserPairsLosingRead: number | null;
+                                        policyUserPairsGainingRead: number | null;
+                                        pageUserPairsLosingRead: number | null;
+                                        pageUserPairsGainingRead: number | null;
+                                        governedPageCount: number | null;
+                                        descendantPageCount: number | null;
+                                        trashPageCount: number | null;
+                                        draftPageCount: number | null;
+                                        retainedChildAnchorCount: number | null;
+                                        affectedPolicyCount: number | null;
+                                    };
+                                    /** @enum {string} */
+                                    countsVisibility: "admin" | "admin-only";
+                                    blockers: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    pages: {
+                                        pageId: string;
+                                        path: string;
+                                    }[];
+                                    hiddenCount: number;
+                                    displayTruncated: boolean;
+                                    alreadyManagerlessPolicyIds: string[];
+                                };
+                                risk: {
+                                    expands: boolean;
+                                    contracts: boolean;
+                                    changesInheritance: boolean;
+                                    proposerLosesManage: boolean | null;
+                                    approverLosesManage: boolean | null;
+                                    noActionableManager: boolean | null;
+                                };
+                                approvable: boolean;
+                                everyoneRoleId: string;
+                                roleNames: {
+                                    [key: string]: string;
+                                };
+                                userNames: {
+                                    [key: string]: {
+                                        name: string;
+                                        username: string;
+                                    };
+                                };
+                            } | null;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR (request shape, creation key, binding index / code) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description INSUFFICIENT_SCOPE (details.requiredScope) / ADMIN_REQUIRED / PAGE_NOT_GRANTED / a non-active user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_FOUND / NOT_FOUND: the target is missing or not readable */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT / IDEMPOTENCY_KEY_CONFLICT / PLAN_STALE (previewDigest no longer matches) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description REQUEST_TOO_LARGE */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NO_ACTIONABLE_MANAGER / IMPACT_INCOMPLETE (details.blockers) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description RATE_LIMITED / PLAN_LIMIT_EXCEEDED (Retry-After) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description INTERNAL_ERROR */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description IMPACT_BUSY (Retry-After) / AUTHORIZATION_UNAVAILABLE */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access-change-plans/{planId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a plan: its state, execution outcome and, while the reader still holds the right, its evaluation */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    planId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The plan as the caller may see it; `details` is `null` once the caller lost the right to see the evaluation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            planId: string;
+                            /** @enum {string} */
+                            state: "proposed" | "stale" | "rejected" | "expired" | "executing" | "completed" | "failed";
+                            /** @enum {string|null} */
+                            staleReason: "no-actionable-manager" | "evidence-changed" | "restore-source-conflict" | null;
+                            proposerId: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                            /** Format: date-time */
+                            expiresAt: string;
+                            reviewUrl: string | null;
+                            creationKey: string;
+                            replay: boolean;
+                            digest: string;
+                            restoreOfOperationId: string | null;
+                            execution: {
+                                operationId?: string;
+                                /** @enum {string} */
+                                outcome: "pending" | "applied" | "applied-then-superseded" | "failed";
+                                /** @enum {string|null} */
+                                pendingReason: "in-progress" | "evaluation-unavailable" | "recovery-required" | null;
+                                /** @enum {string|null} */
+                                failureCode: "plan-stale" | "authorization-lost" | "no-actionable-manager" | "approver-loses-manage" | "evaluation-unavailable" | "command-rejected" | "recovery-closed" | null;
+                                operationFailureCode: string | null;
+                                /** Format: date-time */
+                                retryAt: string | null;
+                            } | null;
+                            capabilities: {
+                                canReview: boolean;
+                                canApprove: boolean;
+                                canResume: boolean;
+                                canReject: boolean;
+                            };
+                            details: {
+                                command: {
+                                    /** @enum {string} */
+                                    kind: "page-policy.replace";
+                                    pageId: string;
+                                    bindings: {
+                                        principalType: string;
+                                        principalId: string;
+                                        level: string;
+                                    }[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "page-policy.inherit";
+                                    pageId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.create";
+                                    values: {
+                                        displayName: string;
+                                        description?: string;
+                                        color?: string | null;
+                                        order?: number;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.update";
+                                    roleId: string;
+                                    values: {
+                                        displayName?: string;
+                                        description?: string;
+                                        color?: string | null;
+                                        order?: number;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.delete";
+                                    roleId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership.add";
+                                    roleId: string;
+                                    userId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership.remove";
+                                    roleId: string;
+                                    userId: string;
+                                };
+                                hasChanges: boolean;
+                                diff: {
+                                    /** @enum {string} */
+                                    kind: "page-policy";
+                                    pageId: string;
+                                    path: string | null;
+                                    policyState: {
+                                        /** @enum {string} */
+                                        before: "inherited" | "explicit";
+                                        /** @enum {string} */
+                                        after: "inherited" | "explicit";
+                                    };
+                                    bindings: {
+                                        before: {
+                                            /** @enum {string} */
+                                            principalType: "role" | "user" | "linkClaimant";
+                                            principalId: string;
+                                            /** @enum {string} */
+                                            level: "none" | "read" | "comment" | "edit" | "manage";
+                                        }[];
+                                        after: {
+                                            /** @enum {string} */
+                                            principalType: "role" | "user" | "linkClaimant";
+                                            principalId: string;
+                                            /** @enum {string} */
+                                            level: "none" | "read" | "comment" | "edit" | "manage";
+                                        }[];
+                                    };
+                                    inheritedSource: {
+                                        before: {
+                                            policyId: string;
+                                            /** @enum {string} */
+                                            kind: "root" | "page";
+                                            path: string | null;
+                                        } | null;
+                                        after: {
+                                            policyId: string;
+                                            /** @enum {string} */
+                                            kind: "root" | "page";
+                                            path: string | null;
+                                        } | null;
+                                    };
+                                    linkShare: {
+                                        /** @enum {string|null} */
+                                        before: "read" | "comment" | "edit" | null;
+                                        /** @enum {string|null} */
+                                        after: "read" | "comment" | "edit" | null;
+                                        /** @enum {string} */
+                                        change: "enabled" | "raised" | "lowered" | "disabled" | "unchanged";
+                                        explanation: string | null;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role";
+                                    roleId: string;
+                                    attributes: {
+                                        before: {
+                                            displayName: string;
+                                            description: string | null;
+                                            color: string | null;
+                                            order: number;
+                                            /** @enum {string} */
+                                            status: "active" | "inactive";
+                                        } | null;
+                                        after: {
+                                            displayName: string;
+                                            description: string | null;
+                                            color: string | null;
+                                            order: number;
+                                            /** @enum {string} */
+                                            status: "active" | "inactive";
+                                        } | null;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership";
+                                    userId: string;
+                                    roleId: string;
+                                    roleIds: {
+                                        before: string[];
+                                        after: string[];
+                                    };
+                                };
+                                impact: {
+                                    complete: boolean;
+                                    truncated: boolean;
+                                    unstable: boolean;
+                                    /** Format: date-time */
+                                    evaluatedAt: string;
+                                    limits: {
+                                        /** @enum {number} */
+                                        activeUsers: 500;
+                                        /** @enum {number} */
+                                        policies: 256;
+                                        /** @enum {number} */
+                                        pages: 5000;
+                                        /** @enum {number} */
+                                        userPolicyPairs: 128000;
+                                        /** @enum {number} */
+                                        userPagePairs: 500000;
+                                    };
+                                    counts: {
+                                        usersLosingRead: number | null;
+                                        usersGainingRead: number | null;
+                                        usersLosingManage: number | null;
+                                        policyUserPairsLosingRead: number | null;
+                                        policyUserPairsGainingRead: number | null;
+                                        pageUserPairsLosingRead: number | null;
+                                        pageUserPairsGainingRead: number | null;
+                                        governedPageCount: number | null;
+                                        descendantPageCount: number | null;
+                                        trashPageCount: number | null;
+                                        draftPageCount: number | null;
+                                        retainedChildAnchorCount: number | null;
+                                        affectedPolicyCount: number | null;
+                                    };
+                                    /** @enum {string} */
+                                    countsVisibility: "admin" | "admin-only";
+                                    blockers: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    pages: {
+                                        pageId: string;
+                                        path: string;
+                                    }[];
+                                    hiddenCount: number;
+                                    displayTruncated: boolean;
+                                    alreadyManagerlessPolicyIds: string[];
+                                };
+                                risk: {
+                                    expands: boolean;
+                                    contracts: boolean;
+                                    changesInheritance: boolean;
+                                    proposerLosesManage: boolean | null;
+                                    approverLosesManage: boolean | null;
+                                    noActionableManager: boolean | null;
+                                };
+                                approvable: boolean;
+                                everyoneRoleId: string;
+                                roleNames: {
+                                    [key: string]: string;
+                                };
+                                userNames: {
+                                    [key: string]: {
+                                        name: string;
+                                        username: string;
+                                    };
+                                };
+                            } | null;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR (plan id) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description INSUFFICIENT_SCOPE (details.requiredScope) / a non-active user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND: an unknown plan, or a plan the caller has no relation to */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description PLAN_EXPIRED / PLAN_STALE / PLAN_REJECTED / APPROVAL_REQUIRED */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description REQUEST_TOO_LARGE */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description RATE_LIMITED (Retry-After) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description INTERNAL_ERROR */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description AUTHORIZATION_UNAVAILABLE */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access-change-plans/{planId}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for a plan's outcome; this never runs the plan
+         * @description A plan waiting for approval answers `409 APPROVAL_REQUIRED` with its Web review URL, an expired one `409 PLAN_EXPIRED`. A plan that is running answers 202 and a finished one 200 with its outcome.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    planId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            responses: {
+                /** @description The plan finished (completed or failed) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            planId: string;
+                            /** @enum {string} */
+                            state: "proposed" | "stale" | "rejected" | "expired" | "executing" | "completed" | "failed";
+                            /** @enum {string|null} */
+                            staleReason: "no-actionable-manager" | "evidence-changed" | "restore-source-conflict" | null;
+                            proposerId: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                            /** Format: date-time */
+                            expiresAt: string;
+                            reviewUrl: string | null;
+                            creationKey: string;
+                            replay: boolean;
+                            digest: string;
+                            restoreOfOperationId: string | null;
+                            execution: {
+                                operationId?: string;
+                                /** @enum {string} */
+                                outcome: "pending" | "applied" | "applied-then-superseded" | "failed";
+                                /** @enum {string|null} */
+                                pendingReason: "in-progress" | "evaluation-unavailable" | "recovery-required" | null;
+                                /** @enum {string|null} */
+                                failureCode: "plan-stale" | "authorization-lost" | "no-actionable-manager" | "approver-loses-manage" | "evaluation-unavailable" | "command-rejected" | "recovery-closed" | null;
+                                operationFailureCode: string | null;
+                                /** Format: date-time */
+                                retryAt: string | null;
+                            } | null;
+                            capabilities: {
+                                canReview: boolean;
+                                canApprove: boolean;
+                                canResume: boolean;
+                                canReject: boolean;
+                            };
+                            details: {
+                                command: {
+                                    /** @enum {string} */
+                                    kind: "page-policy.replace";
+                                    pageId: string;
+                                    bindings: {
+                                        principalType: string;
+                                        principalId: string;
+                                        level: string;
+                                    }[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "page-policy.inherit";
+                                    pageId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.create";
+                                    values: {
+                                        displayName: string;
+                                        description?: string;
+                                        color?: string | null;
+                                        order?: number;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.update";
+                                    roleId: string;
+                                    values: {
+                                        displayName?: string;
+                                        description?: string;
+                                        color?: string | null;
+                                        order?: number;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.delete";
+                                    roleId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership.add";
+                                    roleId: string;
+                                    userId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership.remove";
+                                    roleId: string;
+                                    userId: string;
+                                };
+                                hasChanges: boolean;
+                                diff: {
+                                    /** @enum {string} */
+                                    kind: "page-policy";
+                                    pageId: string;
+                                    path: string | null;
+                                    policyState: {
+                                        /** @enum {string} */
+                                        before: "inherited" | "explicit";
+                                        /** @enum {string} */
+                                        after: "inherited" | "explicit";
+                                    };
+                                    bindings: {
+                                        before: {
+                                            /** @enum {string} */
+                                            principalType: "role" | "user" | "linkClaimant";
+                                            principalId: string;
+                                            /** @enum {string} */
+                                            level: "none" | "read" | "comment" | "edit" | "manage";
+                                        }[];
+                                        after: {
+                                            /** @enum {string} */
+                                            principalType: "role" | "user" | "linkClaimant";
+                                            principalId: string;
+                                            /** @enum {string} */
+                                            level: "none" | "read" | "comment" | "edit" | "manage";
+                                        }[];
+                                    };
+                                    inheritedSource: {
+                                        before: {
+                                            policyId: string;
+                                            /** @enum {string} */
+                                            kind: "root" | "page";
+                                            path: string | null;
+                                        } | null;
+                                        after: {
+                                            policyId: string;
+                                            /** @enum {string} */
+                                            kind: "root" | "page";
+                                            path: string | null;
+                                        } | null;
+                                    };
+                                    linkShare: {
+                                        /** @enum {string|null} */
+                                        before: "read" | "comment" | "edit" | null;
+                                        /** @enum {string|null} */
+                                        after: "read" | "comment" | "edit" | null;
+                                        /** @enum {string} */
+                                        change: "enabled" | "raised" | "lowered" | "disabled" | "unchanged";
+                                        explanation: string | null;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role";
+                                    roleId: string;
+                                    attributes: {
+                                        before: {
+                                            displayName: string;
+                                            description: string | null;
+                                            color: string | null;
+                                            order: number;
+                                            /** @enum {string} */
+                                            status: "active" | "inactive";
+                                        } | null;
+                                        after: {
+                                            displayName: string;
+                                            description: string | null;
+                                            color: string | null;
+                                            order: number;
+                                            /** @enum {string} */
+                                            status: "active" | "inactive";
+                                        } | null;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership";
+                                    userId: string;
+                                    roleId: string;
+                                    roleIds: {
+                                        before: string[];
+                                        after: string[];
+                                    };
+                                };
+                                impact: {
+                                    complete: boolean;
+                                    truncated: boolean;
+                                    unstable: boolean;
+                                    /** Format: date-time */
+                                    evaluatedAt: string;
+                                    limits: {
+                                        /** @enum {number} */
+                                        activeUsers: 500;
+                                        /** @enum {number} */
+                                        policies: 256;
+                                        /** @enum {number} */
+                                        pages: 5000;
+                                        /** @enum {number} */
+                                        userPolicyPairs: 128000;
+                                        /** @enum {number} */
+                                        userPagePairs: 500000;
+                                    };
+                                    counts: {
+                                        usersLosingRead: number | null;
+                                        usersGainingRead: number | null;
+                                        usersLosingManage: number | null;
+                                        policyUserPairsLosingRead: number | null;
+                                        policyUserPairsGainingRead: number | null;
+                                        pageUserPairsLosingRead: number | null;
+                                        pageUserPairsGainingRead: number | null;
+                                        governedPageCount: number | null;
+                                        descendantPageCount: number | null;
+                                        trashPageCount: number | null;
+                                        draftPageCount: number | null;
+                                        retainedChildAnchorCount: number | null;
+                                        affectedPolicyCount: number | null;
+                                    };
+                                    /** @enum {string} */
+                                    countsVisibility: "admin" | "admin-only";
+                                    blockers: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    pages: {
+                                        pageId: string;
+                                        path: string;
+                                    }[];
+                                    hiddenCount: number;
+                                    displayTruncated: boolean;
+                                    alreadyManagerlessPolicyIds: string[];
+                                };
+                                risk: {
+                                    expands: boolean;
+                                    contracts: boolean;
+                                    changesInheritance: boolean;
+                                    proposerLosesManage: boolean | null;
+                                    approverLosesManage: boolean | null;
+                                    noActionableManager: boolean | null;
+                                };
+                                approvable: boolean;
+                                everyoneRoleId: string;
+                                roleNames: {
+                                    [key: string]: string;
+                                };
+                                userNames: {
+                                    [key: string]: {
+                                        name: string;
+                                        username: string;
+                                    };
+                                };
+                            } | null;
+                        };
+                    };
+                };
+                /** @description The plan is running */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            planId: string;
+                            /** @enum {string} */
+                            state: "proposed" | "stale" | "rejected" | "expired" | "executing" | "completed" | "failed";
+                            /** @enum {string|null} */
+                            staleReason: "no-actionable-manager" | "evidence-changed" | "restore-source-conflict" | null;
+                            proposerId: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                            /** Format: date-time */
+                            expiresAt: string;
+                            reviewUrl: string | null;
+                            creationKey: string;
+                            replay: boolean;
+                            digest: string;
+                            restoreOfOperationId: string | null;
+                            execution: {
+                                operationId?: string;
+                                /** @enum {string} */
+                                outcome: "pending" | "applied" | "applied-then-superseded" | "failed";
+                                /** @enum {string|null} */
+                                pendingReason: "in-progress" | "evaluation-unavailable" | "recovery-required" | null;
+                                /** @enum {string|null} */
+                                failureCode: "plan-stale" | "authorization-lost" | "no-actionable-manager" | "approver-loses-manage" | "evaluation-unavailable" | "command-rejected" | "recovery-closed" | null;
+                                operationFailureCode: string | null;
+                                /** Format: date-time */
+                                retryAt: string | null;
+                            } | null;
+                            capabilities: {
+                                canReview: boolean;
+                                canApprove: boolean;
+                                canResume: boolean;
+                                canReject: boolean;
+                            };
+                            details: {
+                                command: {
+                                    /** @enum {string} */
+                                    kind: "page-policy.replace";
+                                    pageId: string;
+                                    bindings: {
+                                        principalType: string;
+                                        principalId: string;
+                                        level: string;
+                                    }[];
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "page-policy.inherit";
+                                    pageId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.create";
+                                    values: {
+                                        displayName: string;
+                                        description?: string;
+                                        color?: string | null;
+                                        order?: number;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.update";
+                                    roleId: string;
+                                    values: {
+                                        displayName?: string;
+                                        description?: string;
+                                        color?: string | null;
+                                        order?: number;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role.delete";
+                                    roleId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership.add";
+                                    roleId: string;
+                                    userId: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership.remove";
+                                    roleId: string;
+                                    userId: string;
+                                };
+                                hasChanges: boolean;
+                                diff: {
+                                    /** @enum {string} */
+                                    kind: "page-policy";
+                                    pageId: string;
+                                    path: string | null;
+                                    policyState: {
+                                        /** @enum {string} */
+                                        before: "inherited" | "explicit";
+                                        /** @enum {string} */
+                                        after: "inherited" | "explicit";
+                                    };
+                                    bindings: {
+                                        before: {
+                                            /** @enum {string} */
+                                            principalType: "role" | "user" | "linkClaimant";
+                                            principalId: string;
+                                            /** @enum {string} */
+                                            level: "none" | "read" | "comment" | "edit" | "manage";
+                                        }[];
+                                        after: {
+                                            /** @enum {string} */
+                                            principalType: "role" | "user" | "linkClaimant";
+                                            principalId: string;
+                                            /** @enum {string} */
+                                            level: "none" | "read" | "comment" | "edit" | "manage";
+                                        }[];
+                                    };
+                                    inheritedSource: {
+                                        before: {
+                                            policyId: string;
+                                            /** @enum {string} */
+                                            kind: "root" | "page";
+                                            path: string | null;
+                                        } | null;
+                                        after: {
+                                            policyId: string;
+                                            /** @enum {string} */
+                                            kind: "root" | "page";
+                                            path: string | null;
+                                        } | null;
+                                    };
+                                    linkShare: {
+                                        /** @enum {string|null} */
+                                        before: "read" | "comment" | "edit" | null;
+                                        /** @enum {string|null} */
+                                        after: "read" | "comment" | "edit" | null;
+                                        /** @enum {string} */
+                                        change: "enabled" | "raised" | "lowered" | "disabled" | "unchanged";
+                                        explanation: string | null;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "role";
+                                    roleId: string;
+                                    attributes: {
+                                        before: {
+                                            displayName: string;
+                                            description: string | null;
+                                            color: string | null;
+                                            order: number;
+                                            /** @enum {string} */
+                                            status: "active" | "inactive";
+                                        } | null;
+                                        after: {
+                                            displayName: string;
+                                            description: string | null;
+                                            color: string | null;
+                                            order: number;
+                                            /** @enum {string} */
+                                            status: "active" | "inactive";
+                                        } | null;
+                                    };
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "membership";
+                                    userId: string;
+                                    roleId: string;
+                                    roleIds: {
+                                        before: string[];
+                                        after: string[];
+                                    };
+                                };
+                                impact: {
+                                    complete: boolean;
+                                    truncated: boolean;
+                                    unstable: boolean;
+                                    /** Format: date-time */
+                                    evaluatedAt: string;
+                                    limits: {
+                                        /** @enum {number} */
+                                        activeUsers: 500;
+                                        /** @enum {number} */
+                                        policies: 256;
+                                        /** @enum {number} */
+                                        pages: 5000;
+                                        /** @enum {number} */
+                                        userPolicyPairs: 128000;
+                                        /** @enum {number} */
+                                        userPagePairs: 500000;
+                                    };
+                                    counts: {
+                                        usersLosingRead: number | null;
+                                        usersGainingRead: number | null;
+                                        usersLosingManage: number | null;
+                                        policyUserPairsLosingRead: number | null;
+                                        policyUserPairsGainingRead: number | null;
+                                        pageUserPairsLosingRead: number | null;
+                                        pageUserPairsGainingRead: number | null;
+                                        governedPageCount: number | null;
+                                        descendantPageCount: number | null;
+                                        trashPageCount: number | null;
+                                        draftPageCount: number | null;
+                                        retainedChildAnchorCount: number | null;
+                                        affectedPolicyCount: number | null;
+                                    };
+                                    /** @enum {string} */
+                                    countsVisibility: "admin" | "admin-only";
+                                    blockers: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    pages: {
+                                        pageId: string;
+                                        path: string;
+                                    }[];
+                                    hiddenCount: number;
+                                    displayTruncated: boolean;
+                                    alreadyManagerlessPolicyIds: string[];
+                                };
+                                risk: {
+                                    expands: boolean;
+                                    contracts: boolean;
+                                    changesInheritance: boolean;
+                                    proposerLosesManage: boolean | null;
+                                    approverLosesManage: boolean | null;
+                                    noActionableManager: boolean | null;
+                                };
+                                approvable: boolean;
+                                everyoneRoleId: string;
+                                roleNames: {
+                                    [key: string]: string;
+                                };
+                                userNames: {
+                                    [key: string]: {
+                                        name: string;
+                                        username: string;
+                                    };
+                                };
+                            } | null;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR (plan id) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description INSUFFICIENT_SCOPE (details.requiredScope) / a non-active user */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND: an unknown plan, or a plan the caller has no relation to */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description PLAN_EXPIRED / PLAN_STALE / PLAN_REJECTED / APPROVAL_REQUIRED */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description REQUEST_TOO_LARGE */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description RATE_LIMITED (Retry-After) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description INTERNAL_ERROR */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description AUTHORIZATION_UNAVAILABLE */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                message: string;
+                                details?: {
+                                    planId?: string;
+                                    operationId?: string;
+                                    creationKey?: string;
+                                    reviewUrl?: string | null;
+                                    /** Format: date-time */
+                                    retryAt?: string;
+                                    blockers?: ({
+                                        /** @enum {string} */
+                                        code: "NO_ACTIONABLE_MANAGER";
+                                        /** @enum {string} */
+                                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                                        policyId: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "IMPACT_INCOMPLETE";
+                                        /** @enum {string} */
+                                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                                        count?: number;
+                                    })[];
+                                    requiredScope?: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -28103,6 +32507,580 @@ export interface components {
                 id: string;
                 name: string;
             }[];
+        };
+        AccessChangeProposeRequest: {
+            command: {
+                /** @enum {string} */
+                kind: "page-policy.replace";
+                pageId: string;
+                bindings: {
+                    principalType: string;
+                    principalId: string;
+                    level: string;
+                }[];
+            } | {
+                /** @enum {string} */
+                kind: "page-policy.inherit";
+                pageId: string;
+            } | {
+                /** @enum {string} */
+                kind: "role.create";
+                values: {
+                    displayName: string;
+                    description?: string;
+                    color?: string | null;
+                    order?: number;
+                };
+            } | {
+                /** @enum {string} */
+                kind: "role.update";
+                roleId: string;
+                values: {
+                    displayName?: string;
+                    description?: string;
+                    color?: string | null;
+                    order?: number;
+                };
+            } | {
+                /** @enum {string} */
+                kind: "role.delete";
+                roleId: string;
+            } | {
+                /** @enum {string} */
+                kind: "membership.add";
+                roleId: string;
+                userId: string;
+            } | {
+                /** @enum {string} */
+                kind: "membership.remove";
+                roleId: string;
+                userId: string;
+            };
+            previewDigest?: string;
+        };
+        AccessChangePreview: {
+            command: {
+                /** @enum {string} */
+                kind: "page-policy.replace";
+                pageId: string;
+                bindings: {
+                    principalType: string;
+                    principalId: string;
+                    level: string;
+                }[];
+            } | {
+                /** @enum {string} */
+                kind: "page-policy.inherit";
+                pageId: string;
+            } | {
+                /** @enum {string} */
+                kind: "role.create";
+                values: {
+                    displayName: string;
+                    description?: string;
+                    color?: string | null;
+                    order?: number;
+                };
+            } | {
+                /** @enum {string} */
+                kind: "role.update";
+                roleId: string;
+                values: {
+                    displayName?: string;
+                    description?: string;
+                    color?: string | null;
+                    order?: number;
+                };
+            } | {
+                /** @enum {string} */
+                kind: "role.delete";
+                roleId: string;
+            } | {
+                /** @enum {string} */
+                kind: "membership.add";
+                roleId: string;
+                userId: string;
+            } | {
+                /** @enum {string} */
+                kind: "membership.remove";
+                roleId: string;
+                userId: string;
+            };
+            hasChanges: boolean;
+            diff: {
+                /** @enum {string} */
+                kind: "page-policy";
+                pageId: string;
+                path: string | null;
+                policyState: {
+                    /** @enum {string} */
+                    before: "inherited" | "explicit";
+                    /** @enum {string} */
+                    after: "inherited" | "explicit";
+                };
+                bindings: {
+                    before: {
+                        /** @enum {string} */
+                        principalType: "role" | "user" | "linkClaimant";
+                        principalId: string;
+                        /** @enum {string} */
+                        level: "none" | "read" | "comment" | "edit" | "manage";
+                    }[];
+                    after: {
+                        /** @enum {string} */
+                        principalType: "role" | "user" | "linkClaimant";
+                        principalId: string;
+                        /** @enum {string} */
+                        level: "none" | "read" | "comment" | "edit" | "manage";
+                    }[];
+                };
+                inheritedSource: {
+                    before: {
+                        policyId: string;
+                        /** @enum {string} */
+                        kind: "root" | "page";
+                        path: string | null;
+                    } | null;
+                    after: {
+                        policyId: string;
+                        /** @enum {string} */
+                        kind: "root" | "page";
+                        path: string | null;
+                    } | null;
+                };
+                linkShare: {
+                    /** @enum {string|null} */
+                    before: "read" | "comment" | "edit" | null;
+                    /** @enum {string|null} */
+                    after: "read" | "comment" | "edit" | null;
+                    /** @enum {string} */
+                    change: "enabled" | "raised" | "lowered" | "disabled" | "unchanged";
+                    explanation: string | null;
+                };
+            } | {
+                /** @enum {string} */
+                kind: "role";
+                roleId: string;
+                attributes: {
+                    before: {
+                        displayName: string;
+                        description: string | null;
+                        color: string | null;
+                        order: number;
+                        /** @enum {string} */
+                        status: "active" | "inactive";
+                    } | null;
+                    after: {
+                        displayName: string;
+                        description: string | null;
+                        color: string | null;
+                        order: number;
+                        /** @enum {string} */
+                        status: "active" | "inactive";
+                    } | null;
+                };
+            } | {
+                /** @enum {string} */
+                kind: "membership";
+                userId: string;
+                roleId: string;
+                roleIds: {
+                    before: string[];
+                    after: string[];
+                };
+            };
+            impact: {
+                complete: boolean;
+                truncated: boolean;
+                unstable: boolean;
+                /** Format: date-time */
+                evaluatedAt: string;
+                limits: {
+                    /** @enum {number} */
+                    activeUsers: 500;
+                    /** @enum {number} */
+                    policies: 256;
+                    /** @enum {number} */
+                    pages: 5000;
+                    /** @enum {number} */
+                    userPolicyPairs: 128000;
+                    /** @enum {number} */
+                    userPagePairs: 500000;
+                };
+                counts: {
+                    usersLosingRead: number | null;
+                    usersGainingRead: number | null;
+                    usersLosingManage: number | null;
+                    policyUserPairsLosingRead: number | null;
+                    policyUserPairsGainingRead: number | null;
+                    pageUserPairsLosingRead: number | null;
+                    pageUserPairsGainingRead: number | null;
+                    governedPageCount: number | null;
+                    descendantPageCount: number | null;
+                    trashPageCount: number | null;
+                    draftPageCount: number | null;
+                    retainedChildAnchorCount: number | null;
+                    affectedPolicyCount: number | null;
+                };
+                /** @enum {string} */
+                countsVisibility: "admin" | "admin-only";
+                blockers: ({
+                    /** @enum {string} */
+                    code: "NO_ACTIONABLE_MANAGER";
+                    /** @enum {string} */
+                    reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                    policyId: string;
+                } | {
+                    /** @enum {string} */
+                    code: "IMPACT_INCOMPLETE";
+                    /** @enum {string} */
+                    limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                } | {
+                    /** @enum {string} */
+                    code: "NO_CHANGES";
+                } | {
+                    /** @enum {string} */
+                    reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                    count?: number;
+                })[];
+                pages: {
+                    pageId: string;
+                    path: string;
+                }[];
+                hiddenCount: number;
+                displayTruncated: boolean;
+                alreadyManagerlessPolicyIds: string[];
+            };
+            risk: {
+                expands: boolean;
+                contracts: boolean;
+                changesInheritance: boolean;
+                proposerLosesManage: boolean | null;
+                approverLosesManage: boolean | null;
+                noActionableManager: boolean | null;
+            };
+            approvable: boolean;
+            everyoneRoleId: string;
+            roleNames: {
+                [key: string]: string;
+            };
+            userNames: {
+                [key: string]: {
+                    name: string;
+                    username: string;
+                };
+            };
+            previewDigest: string;
+        };
+        AccessChangePlan: {
+            planId: string;
+            /** @enum {string} */
+            state: "proposed" | "stale" | "rejected" | "expired" | "executing" | "completed" | "failed";
+            /** @enum {string|null} */
+            staleReason: "no-actionable-manager" | "evidence-changed" | "restore-source-conflict" | null;
+            proposerId: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            reviewUrl: string | null;
+            creationKey: string;
+            replay: boolean;
+            digest: string;
+            restoreOfOperationId: string | null;
+            execution: {
+                operationId?: string;
+                /** @enum {string} */
+                outcome: "pending" | "applied" | "applied-then-superseded" | "failed";
+                /** @enum {string|null} */
+                pendingReason: "in-progress" | "evaluation-unavailable" | "recovery-required" | null;
+                /** @enum {string|null} */
+                failureCode: "plan-stale" | "authorization-lost" | "no-actionable-manager" | "approver-loses-manage" | "evaluation-unavailable" | "command-rejected" | "recovery-closed" | null;
+                operationFailureCode: string | null;
+                /** Format: date-time */
+                retryAt: string | null;
+            } | null;
+            capabilities: {
+                canReview: boolean;
+                canApprove: boolean;
+                canResume: boolean;
+                canReject: boolean;
+            };
+            details: {
+                command: {
+                    /** @enum {string} */
+                    kind: "page-policy.replace";
+                    pageId: string;
+                    bindings: {
+                        principalType: string;
+                        principalId: string;
+                        level: string;
+                    }[];
+                } | {
+                    /** @enum {string} */
+                    kind: "page-policy.inherit";
+                    pageId: string;
+                } | {
+                    /** @enum {string} */
+                    kind: "role.create";
+                    values: {
+                        displayName: string;
+                        description?: string;
+                        color?: string | null;
+                        order?: number;
+                    };
+                } | {
+                    /** @enum {string} */
+                    kind: "role.update";
+                    roleId: string;
+                    values: {
+                        displayName?: string;
+                        description?: string;
+                        color?: string | null;
+                        order?: number;
+                    };
+                } | {
+                    /** @enum {string} */
+                    kind: "role.delete";
+                    roleId: string;
+                } | {
+                    /** @enum {string} */
+                    kind: "membership.add";
+                    roleId: string;
+                    userId: string;
+                } | {
+                    /** @enum {string} */
+                    kind: "membership.remove";
+                    roleId: string;
+                    userId: string;
+                };
+                hasChanges: boolean;
+                diff: {
+                    /** @enum {string} */
+                    kind: "page-policy";
+                    pageId: string;
+                    path: string | null;
+                    policyState: {
+                        /** @enum {string} */
+                        before: "inherited" | "explicit";
+                        /** @enum {string} */
+                        after: "inherited" | "explicit";
+                    };
+                    bindings: {
+                        before: {
+                            /** @enum {string} */
+                            principalType: "role" | "user" | "linkClaimant";
+                            principalId: string;
+                            /** @enum {string} */
+                            level: "none" | "read" | "comment" | "edit" | "manage";
+                        }[];
+                        after: {
+                            /** @enum {string} */
+                            principalType: "role" | "user" | "linkClaimant";
+                            principalId: string;
+                            /** @enum {string} */
+                            level: "none" | "read" | "comment" | "edit" | "manage";
+                        }[];
+                    };
+                    inheritedSource: {
+                        before: {
+                            policyId: string;
+                            /** @enum {string} */
+                            kind: "root" | "page";
+                            path: string | null;
+                        } | null;
+                        after: {
+                            policyId: string;
+                            /** @enum {string} */
+                            kind: "root" | "page";
+                            path: string | null;
+                        } | null;
+                    };
+                    linkShare: {
+                        /** @enum {string|null} */
+                        before: "read" | "comment" | "edit" | null;
+                        /** @enum {string|null} */
+                        after: "read" | "comment" | "edit" | null;
+                        /** @enum {string} */
+                        change: "enabled" | "raised" | "lowered" | "disabled" | "unchanged";
+                        explanation: string | null;
+                    };
+                } | {
+                    /** @enum {string} */
+                    kind: "role";
+                    roleId: string;
+                    attributes: {
+                        before: {
+                            displayName: string;
+                            description: string | null;
+                            color: string | null;
+                            order: number;
+                            /** @enum {string} */
+                            status: "active" | "inactive";
+                        } | null;
+                        after: {
+                            displayName: string;
+                            description: string | null;
+                            color: string | null;
+                            order: number;
+                            /** @enum {string} */
+                            status: "active" | "inactive";
+                        } | null;
+                    };
+                } | {
+                    /** @enum {string} */
+                    kind: "membership";
+                    userId: string;
+                    roleId: string;
+                    roleIds: {
+                        before: string[];
+                        after: string[];
+                    };
+                };
+                impact: {
+                    complete: boolean;
+                    truncated: boolean;
+                    unstable: boolean;
+                    /** Format: date-time */
+                    evaluatedAt: string;
+                    limits: {
+                        /** @enum {number} */
+                        activeUsers: 500;
+                        /** @enum {number} */
+                        policies: 256;
+                        /** @enum {number} */
+                        pages: 5000;
+                        /** @enum {number} */
+                        userPolicyPairs: 128000;
+                        /** @enum {number} */
+                        userPagePairs: 500000;
+                    };
+                    counts: {
+                        usersLosingRead: number | null;
+                        usersGainingRead: number | null;
+                        usersLosingManage: number | null;
+                        policyUserPairsLosingRead: number | null;
+                        policyUserPairsGainingRead: number | null;
+                        pageUserPairsLosingRead: number | null;
+                        pageUserPairsGainingRead: number | null;
+                        governedPageCount: number | null;
+                        descendantPageCount: number | null;
+                        trashPageCount: number | null;
+                        draftPageCount: number | null;
+                        retainedChildAnchorCount: number | null;
+                        affectedPolicyCount: number | null;
+                    };
+                    /** @enum {string} */
+                    countsVisibility: "admin" | "admin-only";
+                    blockers: ({
+                        /** @enum {string} */
+                        code: "NO_ACTIONABLE_MANAGER";
+                        /** @enum {string} */
+                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                        policyId: string;
+                    } | {
+                        /** @enum {string} */
+                        code: "IMPACT_INCOMPLETE";
+                        /** @enum {string} */
+                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                    } | {
+                        /** @enum {string} */
+                        code: "NO_CHANGES";
+                    } | {
+                        /** @enum {string} */
+                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                        count?: number;
+                    })[];
+                    pages: {
+                        pageId: string;
+                        path: string;
+                    }[];
+                    hiddenCount: number;
+                    displayTruncated: boolean;
+                    alreadyManagerlessPolicyIds: string[];
+                };
+                risk: {
+                    expands: boolean;
+                    contracts: boolean;
+                    changesInheritance: boolean;
+                    proposerLosesManage: boolean | null;
+                    approverLosesManage: boolean | null;
+                    noActionableManager: boolean | null;
+                };
+                approvable: boolean;
+                everyoneRoleId: string;
+                roleNames: {
+                    [key: string]: string;
+                };
+                userNames: {
+                    [key: string]: {
+                        name: string;
+                        username: string;
+                    };
+                };
+            } | null;
+        };
+        AccessChangeError: {
+            error: {
+                /** @enum {string} */
+                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                message: string;
+                details?: {
+                    planId?: string;
+                    operationId?: string;
+                    creationKey?: string;
+                    reviewUrl?: string | null;
+                    /** Format: date-time */
+                    retryAt?: string;
+                    blockers?: ({
+                        /** @enum {string} */
+                        code: "NO_ACTIONABLE_MANAGER";
+                        /** @enum {string} */
+                        reason: "transition" | "already-managerless" | "no-exact-user-manager";
+                        policyId: string;
+                    } | {
+                        /** @enum {string} */
+                        code: "IMPACT_INCOMPLETE";
+                        /** @enum {string} */
+                        limit: "activeUsers" | "policies" | "pages" | "userPolicyPairs" | "userPagePairs" | "evidenceBytes" | "deadline" | "unstable";
+                    } | {
+                        /** @enum {string} */
+                        code: "NO_CHANGES";
+                    } | {
+                        /** @enum {string} */
+                        reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
+                        count?: number;
+                    })[];
+                    requiredScope?: string;
+                };
+            };
+        } | {
+            error: {
+                /** @enum {string} */
+                code: "VALIDATION_ERROR";
+                message: string;
+                details?: {
+                    fieldErrors: {
+                        [key: string]: string[];
+                    };
+                    formErrors: string[];
+                };
+            };
+        } | {
+            error: {
+                /** @enum {string} */
+                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                message: string;
+                redirectTo: string;
+            };
+        } | {
+            error: {
+                /** @enum {string} */
+                code: "AUTHENTICATION_REQUIRED";
+                /** @enum {string} */
+                message: "Authentication is required";
+                redirectTo?: string;
+            };
         };
         /** @enum {string} */
         Capability: "oauth" | "oauth:auth-code" | "oauth:device" | "oauth:pkce" | "pat" | "pages" | "comments" | "bookmarks" | "attachments" | "notifications" | "search" | "collab" | "collab:redis" | "link-card";
