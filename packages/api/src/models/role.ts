@@ -382,8 +382,8 @@ export async function preflightRoleDeactivation(crowi: Crowi, roleId: Types.Obje
  */
 export async function deactivateRole(
   crowi: Crowi,
-  input: { permit: RoleDeactivationPermit; operationId: Types.ObjectId },
-): Promise<{ kind: 'deactivated' | 'already-inactive' | 'protected' | 'missing' | 'not-reserved' }> {
+  input: { permit: RoleDeactivationPermit; operationId: Types.ObjectId; expectedStateRevision?: Types.ObjectId | null },
+): Promise<{ kind: 'deactivated' | 'already-inactive' | 'protected' | 'missing' | 'not-reserved' | 'stale-revision' }> {
   assertRuntimeBrand(MODULE, input?.permit, RUNTIME_BRANDS.roleDeactivationPermit, 'deactivation permit');
   if (!isObjectId(input.operationId)) throw new AuthorizationModelValidationError(MODULE, 'operationId must be an ObjectId');
   const roleId = input.permit.roleId;
@@ -391,7 +391,14 @@ export async function deactivateRole(
   return guarded(MODULE, async () => {
     const Role = compileRole(crowi);
     const result = await Role.updateOne(
-      { _id: roleId, protected: false, status: 'active', 'adminWrite.operationId': operationId, 'adminWrite.phase': 'reserved' },
+      {
+        _id: roleId,
+        protected: false,
+        status: 'active',
+        'adminWrite.operationId': operationId,
+        'adminWrite.phase': 'reserved',
+        ...stateRevisionFilter(input.expectedStateRevision),
+      },
       {
         $set: {
           status: 'inactive',
@@ -407,6 +414,7 @@ export async function deactivateRole(
     if (!row) return { kind: 'missing' as const };
     if (row.protected) return { kind: 'protected' as const };
     if (row.status !== 'active') return { kind: 'already-inactive' as const };
+    if (revisionMismatch(row, input.expectedStateRevision)) return { kind: 'stale-revision' as const };
     return { kind: 'not-reserved' as const };
   });
 }
@@ -556,12 +564,21 @@ export type RoleWriteValues = { displayName?: string; description?: string; colo
 
 export type ApplyRoleWriteInput =
   | { action: 'create'; roleId: Types.ObjectId; values: RoleWriteValues & { displayName: string } }
-  | { action: 'update'; roleId: Types.ObjectId; expectedNormalizedName?: string; values: RoleWriteValues }
+  | {
+      action: 'update';
+      roleId: Types.ObjectId;
+      expectedNormalizedName?: string;
+      /** A plan's captured `stateRevision` (`null` for a row that never had one); omitted by a raw write, which then compares nothing. */
+      expectedStateRevision?: Types.ObjectId | null;
+      values: RoleWriteValues;
+    }
   | { action: 'external-key.set' | 'external-key.unset'; roleId: Types.ObjectId; receipt: Record<string, unknown> };
 
 export type ApplyRoleWriteResult =
   | { kind: 'applied'; result: Readonly<Record<string, unknown>> }
-  | { kind: 'duplicate-name' | 'limit-exceeded' | 'reserved-name' | 'stale-identity' | 'protected' | 'inactive' | 'missing' | 'not-reserved' };
+  | {
+      kind: 'duplicate-name' | 'limit-exceeded' | 'reserved-name' | 'stale-identity' | 'stale-revision' | 'protected' | 'inactive' | 'missing' | 'not-reserved';
+    };
 
 /**
  * Apply one administrative Role write for `operationId` and fix its result in the same write. A create is
@@ -634,6 +651,16 @@ async function applyRoleCreate(
   });
 }
 
+/** `undefined` compares nothing; `null` matches a row without a revision (a row written before the field existed). */
+const stateRevisionFilter = (expected: Types.ObjectId | null | undefined): Record<string, unknown> =>
+  expected === undefined ? {} : { stateRevision: expected === null ? { $in: [null] } : expected };
+
+const revisionMismatch = (row: Pick<RoleRow, 'stateRevision'>, expected: Types.ObjectId | null | undefined): boolean => {
+  if (expected === undefined) return false;
+  const current = row.stateRevision ?? null;
+  return expected === null ? current !== null : current === null || !current.equals(expected);
+};
+
 async function applyRoleUpdate(
   crowi: Crowi,
   operationId: Types.ObjectId,
@@ -659,6 +686,7 @@ async function applyRoleUpdate(
       if (row.status !== 'active') return { kind: 'inactive' };
       if (renaming && row.protected) return { kind: 'protected' };
       if (renaming && row.normalizedName !== intent.expectedNormalizedName) return { kind: 'stale-identity' };
+      if (revisionMismatch(row, intent.expectedStateRevision)) return { kind: 'stale-revision' };
       return { kind: 'not-reserved' };
     };
 
@@ -670,6 +698,7 @@ async function applyRoleUpdate(
     if (!ownsAdminWrite(row.adminWrite, operationId) || row.adminWrite?.phase !== 'reserved') return { kind: 'not-reserved' as const };
     if (renaming && row.protected) return { kind: 'protected' as const };
     if (renaming && row.normalizedName !== intent.expectedNormalizedName) return { kind: 'stale-identity' as const };
+    if (revisionMismatch(row, intent.expectedStateRevision)) return { kind: 'stale-revision' as const };
     if (normalized !== null && (await Role.exists({ normalizedName: normalized, _id: { $ne: intent.roleId } }).read('primary'))) {
       return { kind: 'duplicate-name' as const };
     }
@@ -694,6 +723,7 @@ async function applyRoleUpdate(
           'adminWrite.operationId': operationId,
           'adminWrite.phase': 'reserved',
           ...(renaming ? { normalizedName: intent.expectedNormalizedName } : {}),
+          ...stateRevisionFilter(intent.expectedStateRevision),
         },
         { $set: set },
       );

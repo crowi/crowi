@@ -672,6 +672,72 @@ describe('Role', () => {
       expect((await revisionOf(roleId))?.equals(updated as Types.ObjectId)).toBe(true);
     });
 
+    it('expectedStateRevision applies on a match, goes stale on any later revision (presentation ABA included), and is ignored when omitted', async () => {
+      const creator = await pendingOperation();
+      const roleId = newId();
+      await applyRoleWrite(crowi, { operationId: creator, intent: { action: 'create', roleId, values: { displayName: 'Planned', order: 1 } } });
+      await operations().updateOne({ _id: creator }, { $set: { state: 'succeeded' } });
+      const captured = (await revisionOf(roleId)) as Types.ObjectId;
+
+      // Presentation changes away and back: the values read the same, the revision does not.
+      await updateRolePresentation(crowi, { roleId, order: 5 });
+      await updateRolePresentation(crowi, { roleId, order: 1 });
+
+      const stale = await pendingOperation();
+      expect(await reserveRoleAdminWrite(crowi, { roleId, operationId: stale })).toBe('reserved');
+      const update = { action: 'update' as const, roleId, values: { order: 9 } };
+      expect(await applyRoleWrite(crowi, { operationId: stale, intent: { ...update, expectedStateRevision: captured } })).toEqual({ kind: 'stale-revision' });
+      expect(((await roles().findOne({ _id: roleId })) as { order: number }).order).toBe(1);
+
+      const current = (await revisionOf(roleId)) as Types.ObjectId;
+      expect(await applyRoleWrite(crowi, { operationId: stale, intent: { ...update, expectedStateRevision: current } })).toMatchObject({ kind: 'applied' });
+      await operations().updateOne({ _id: stale }, { $set: { state: 'succeeded' } });
+
+      // A raw write names no revision and compares nothing.
+      const raw = await pendingOperation();
+      expect(await reserveRoleAdminWrite(crowi, { roleId, operationId: raw })).toBe('reserved');
+      expect(await applyRoleWrite(crowi, { operationId: raw, intent: { ...update, values: { order: 2 } } })).toMatchObject({ kind: 'applied' });
+    });
+
+    it('a null expectedStateRevision matches only a row that never had one', async () => {
+      const _id = newId();
+      await roles().insertOne({
+        _id,
+        normalizedName: 'never-revised',
+        displayName: 'never-revised',
+        description: '',
+        color: null,
+        order: 0,
+        membership: 'explicit',
+        protected: false,
+        status: 'active',
+        createdAt: new Date(),
+      });
+      const op = await pendingOperation();
+      expect(await reserveRoleAdminWrite(crowi, { roleId: _id, operationId: op })).toBe('reserved');
+      const update = { action: 'update' as const, roleId: _id, values: { order: 4 } };
+      expect(await applyRoleWrite(crowi, { operationId: op, intent: { ...update, expectedStateRevision: newId() } })).toEqual({ kind: 'stale-revision' });
+      expect(await applyRoleWrite(crowi, { operationId: op, intent: { ...update, expectedStateRevision: null } })).toMatchObject({ kind: 'applied' });
+      // The write issued a revision, so a null expectation no longer matches.
+      await operations().updateOne({ _id: op }, { $set: { state: 'succeeded' } });
+      const next = await pendingOperation();
+      expect(await reserveRoleAdminWrite(crowi, { roleId: _id, operationId: next })).toBe('reserved');
+      expect(await applyRoleWrite(crowi, { operationId: next, intent: { ...update, expectedStateRevision: null } })).toEqual({ kind: 'stale-revision' });
+    });
+
+    it('deactivateRole with an expectedStateRevision goes stale on a different revision and tombstones on the captured one', async () => {
+      const created = await createRole(crowi, { displayName: 'Deactivated By Plan' });
+      if (created.kind !== 'created') throw new Error('create failed');
+      const roleId = created.role._id;
+      const captured = (await revisionOf(roleId)) as Types.ObjectId;
+      const pre = await preflightRoleDeactivation(crowi, roleId);
+      if (pre.kind !== 'clear') throw new Error('preflight');
+      const op = await pendingOperation();
+      expect(await reserveRoleAdminWrite(crowi, { roleId, operationId: op })).toBe('reserved');
+      expect(await deactivateRole(crowi, { permit: pre.permit, operationId: op, expectedStateRevision: newId() })).toEqual({ kind: 'stale-revision' });
+      expect(await deactivateRole(crowi, { permit: pre.permit, operationId: op, expectedStateRevision: captured })).toEqual({ kind: 'deactivated' });
+    });
+
     it('a row no writer has touched reads stateRevision null', async () => {
       const _id = newId();
       await roles().insertOne({

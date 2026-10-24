@@ -65,6 +65,7 @@ import {
   parseCommonIntent,
   type ResumeOutcome,
   readOperationProgress,
+  readPlanContext,
   readPolicyEditIntent,
   renewOperation,
   requireRecovery,
@@ -301,8 +302,18 @@ export async function convergeClosedAdminOperation(crowi: Crowi, operation: Auth
 
 type RoleWriteIntent =
   | { action: 'create'; roleId: Types.ObjectId; values: RoleWriteValues & { displayName: string } }
-  | { action: 'update'; roleId: Types.ObjectId; expectedNormalizedName?: string; values: RoleWriteValues }
+  | { action: 'update'; roleId: Types.ObjectId; expectedNormalizedName?: string; expectedStateRevision?: Types.ObjectId | null; values: RoleWriteValues }
   | { action: ExternalKeyAction; roleId: Types.ObjectId; pair: ExternalKeyPair };
+
+/**
+ * A plan's captured `stateRevision`, stored as lowercase hex (or `null` for a Role that never had one). `undefined`
+ * means the intent compares nothing, and `'invalid'` is a stored value that is neither.
+ */
+function readExpectedStateRevision(raw: unknown): Types.ObjectId | null | undefined | 'invalid' {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  return isLowercaseObjectIdHex(raw) ? new Types.ObjectId(raw) : 'invalid';
+}
 
 function readValues(raw: unknown): RoleWriteValues | null {
   if (!isRecord(raw)) return null;
@@ -341,11 +352,14 @@ function readRoleWriteIntent(intent: unknown): RoleWriteIntent | null {
     if (!values) return null;
     if (write.expectedNormalizedName !== undefined && typeof write.expectedNormalizedName !== 'string') return null;
     if (values.displayName !== undefined && typeof write.expectedNormalizedName !== 'string') return null;
+    const expectedStateRevision = readExpectedStateRevision(write.expectedStateRevision);
+    if (expectedStateRevision === 'invalid') return null;
     return {
       action: 'update',
       roleId,
       values,
       ...(typeof write.expectedNormalizedName === 'string' ? { expectedNormalizedName: write.expectedNormalizedName } : {}),
+      ...(expectedStateRevision !== undefined ? { expectedStateRevision } : {}),
     };
   }
   if (write.action === 'external-key.set' || write.action === 'external-key.unset') {
@@ -363,6 +377,8 @@ type MembershipIntent = {
   expectedGeneration: number;
   nextRoleIds: Types.ObjectId[] | null;
   confirmationDigest: string | null;
+  /** A plan's captured role set of the user; the post-acceptance validation compares it, the command itself does not read it. */
+  expectedRoleIds: Types.ObjectId[] | null;
 };
 
 function readMembershipIntent(intent: unknown): MembershipIntent | null {
@@ -375,6 +391,11 @@ function readMembershipIntent(intent: unknown): MembershipIntent | null {
   if (m.action === 'add') {
     if (!Array.isArray(m.nextRoleIds) || !m.nextRoleIds.every(isLowercaseObjectIdHex)) return null;
     nextRoleIds = (m.nextRoleIds as string[]).map((id) => new Types.ObjectId(id));
+  }
+  let expectedRoleIds: Types.ObjectId[] | null = null;
+  if (m.expectedRoleIds !== undefined) {
+    if (!Array.isArray(m.expectedRoleIds) || !m.expectedRoleIds.every(isLowercaseObjectIdHex)) return null;
+    expectedRoleIds = (m.expectedRoleIds as string[]).map((id) => new Types.ObjectId(id));
   }
   if (
     m.confirmationDigest !== undefined &&
@@ -389,7 +410,21 @@ function readMembershipIntent(intent: unknown): MembershipIntent | null {
     expectedGeneration: m.expectedGeneration,
     nextRoleIds,
     confirmationDigest: typeof m.confirmationDigest === 'string' ? m.confirmationDigest : null,
+    expectedRoleIds,
   };
+}
+
+/**
+ * The membership intent as one execution reads it. A plan operation compares the generation its post-acceptance
+ * validation latched, not the one captured when the plan was proposed (the window between them is far longer than a
+ * raw request's, and a claim or link-share step moves the generation without changing the role set). Every reader of
+ * the expected generation goes through this value, so none of them can still see the proposal-time number.
+ */
+function readExecutableMembership(operation: Pick<AuthorizationOperationDocument, 'intent' | 'progress'>): MembershipIntent | null {
+  const membership = readMembershipIntent(operation.intent);
+  if (!membership || readPlanContext(operation.intent) === null) return membership;
+  const latch = readOperationProgress(operation).planValidation;
+  return latch?.code === 'passed' && typeof latch.actorGeneration === 'number' ? { ...membership, expectedGeneration: latch.actorGeneration } : membership;
 }
 
 type PolicyEditIntent = {
@@ -441,7 +476,8 @@ function readAdminIntent(kind: AdminOperationKind, operation: Pick<Authorization
       break;
     }
     case 'role-delete': {
-      if (!isLowercaseObjectIdHex(intent.roleId)) return { ok: false, code: 'role-delete-intent-invalid' };
+      if (!isLowercaseObjectIdHex(intent.roleId) || readExpectedStateRevision(intent.expectedStateRevision) === 'invalid')
+        return { ok: false, code: 'role-delete-intent-invalid' };
       if (invalidation.kind !== 'role' || invalidation.roleId !== intent.roleId) return { ok: false, code: 'invalidation-descriptor-missing' };
       break;
     }
@@ -584,7 +620,7 @@ export const inspectRoleDeleteIntentEvidence: DurableIntentEvidenceInspector = a
  * own change having been superseded, and is not judged.
  */
 export const inspectMembershipIntentEvidence: DurableIntentEvidenceInspector = async (crowi, operation) => {
-  const membership = readMembershipIntent(operation.intent);
+  const membership = readExecutableMembership(operation);
   if (!membership) return corrupt;
   const progress = readOperationProgress(operation);
   const evidence = await readRoleIdsCasEvidence(crowi, {
@@ -642,7 +678,7 @@ type ExecOutcome =
   | { kind: 'port-not-registered' }
   /** The domain change applied and its audit / invalidation / terminal result is still owed: answered as accepted-pending. */
   | { kind: 'obligations-pending' }
-  | { kind: 'pending' }
+  | { kind: 'pending'; pendingReason?: string; retryAt?: Date }
   | { kind: 'lease-lost' };
 
 interface Exec {
@@ -747,6 +783,7 @@ const ROLE_WRITE_FAILURE: Record<string, string> = {
   'limit-exceeded': 'role-limit-exceeded',
   'reserved-name': 'validation-error',
   'stale-identity': 'role-identity-stale',
+  'stale-revision': 'role-revision-stale',
   protected: 'role-protected',
   inactive: 'role-inactive',
   missing: 'not-found',
@@ -859,7 +896,9 @@ async function executeRoleDelete(exec: Exec): Promise<ExecOutcome> {
   const { handle } = exec;
   const crowi = handle.crowi;
   const operationId = handle.id;
-  const roleId = new Types.ObjectId((handle.operation.intent as { roleId: string }).roleId);
+  const deleteIntent = handle.operation.intent as { roleId: string; expectedStateRevision?: string | null };
+  const roleId = new Types.ObjectId(deleteIntent.roleId);
+  const expectedStateRevision = readExpectedStateRevision(deleteIntent.expectedStateRevision) as Types.ObjectId | null | undefined;
   const deleteResults = () => {
     const applied = buildAdminSuccessResult({ kind: 'role-delete', operationId, roleId });
     return { applied, appliedSuperseded: applied };
@@ -921,7 +960,11 @@ async function executeRoleDelete(exec: Exec): Promise<ExecOutcome> {
   if (reserved === 'missing') return fail(exec, 'not-found');
   if (reserved === 'inactive') return fail(exec, 'role-inactive');
   if (!(await leaseHeld(exec))) return { kind: 'lease-lost' };
-  const deactivated = await deactivateRole(crowi, { permit: preflight.permit, operationId });
+  const deactivated = await deactivateRole(crowi, {
+    permit: preflight.permit,
+    operationId,
+    ...(expectedStateRevision !== undefined ? { expectedStateRevision } : {}),
+  });
   if (deactivated.kind === 'deactivated') {
     if (!(await markApplied(exec))) return { kind: 'lease-lost' };
     return finishDelete();
@@ -935,6 +978,7 @@ async function executeRoleDelete(exec: Exec): Promise<ExecOutcome> {
   await releaseOwn();
   if (after.kind === 'missing') return fail(exec, 'not-found');
   if (after.kind === 'inactive') return fail(exec, 'role-inactive');
+  if (deactivated.kind === 'stale-revision') return fail(exec, 'role-revision-stale');
   return deactivated.kind === 'protected' ? fail(exec, 'role-protected') : fail(exec, 'authorization-operation-in-progress');
 }
 
@@ -1037,7 +1081,7 @@ async function executeMembership(exec: Exec): Promise<ExecOutcome> {
   const { handle } = exec;
   const crowi = handle.crowi;
   const operationId = handle.id;
-  const membership = readMembershipIntent(handle.operation.intent) as MembershipIntent;
+  const membership = readExecutableMembership(handle.operation) as MembershipIntent;
 
   const evidence = await initialEvidence(exec);
   if (evidence.kind === 'indeterminate') return flagForRecovery(exec, evidence.code);
@@ -1289,7 +1333,7 @@ export interface AdminOperationContext {
 export type AdminOperationOutcome =
   | { kind: 'succeeded'; response: AdminSuccessResponse }
   | { kind: 'failed'; code: string; replay: boolean; details?: AdminFailureDetails; operationId?: string }
-  | { kind: 'pending'; operationId: string }
+  | { kind: 'pending'; operationId: string; pendingReason?: string; retryAt?: string }
   | { kind: 'busy'; operationId: string; retryAt: string }
   | { kind: 'idempotency-conflict' }
   | { kind: 'invalid-request' }
@@ -1370,6 +1414,16 @@ export async function startAdminOperation(crowi: Crowi, context: AdminOperationC
         case 'obligations-pending':
           return { kind: 'pending', operationId };
         default:
+          // A plan operation waiting on its post-acceptance validation is accepted-pending; a raw request that
+          // stops short of a result is still an internal error.
+          if (outcome.kind === 'pending' && readPlanContext(begun.operation.intent) !== null) {
+            return {
+              kind: 'pending',
+              operationId,
+              ...(outcome.pendingReason ? { pendingReason: outcome.pendingReason } : {}),
+              ...(outcome.retryAt ? { retryAt: outcome.retryAt.toISOString() } : {}),
+            };
+          }
           return unregistered ? { kind: 'pending', operationId } : { kind: 'internal-error' };
       }
     }

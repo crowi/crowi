@@ -1,6 +1,6 @@
 import { Types } from 'mongoose';
 import { readAuthorizationAuditEvents } from 'src/models/authorization-audit-event';
-import { scanRecoveryRequiredOperations } from 'src/models/authorization-operation';
+import { readAuthorizationOperationPrimary, recordProgress, scanRecoveryRequiredOperations } from 'src/models/authorization-operation';
 import * as manifestModel from 'src/models/page-access-snapshot-manifest';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { readPolicyByScope } from 'src/models/page-access-policy';
@@ -19,6 +19,9 @@ import {
   type AdminOperationOutcome,
   createAdminAuditAppender,
   createAdminAuthorizationDispatcher,
+  createMembershipChangeResumer,
+  createRoleDeleteResumer,
+  createRoleWriteResumer,
   inspectMembershipIntentEvidence,
   inspectRoleDeleteIntentEvidence,
   inspectRoleWriteIntentEvidence,
@@ -31,6 +34,7 @@ import {
 import * as opsModule from './authorization-operations';
 import {
   type AuthorizationOperationPorts,
+  beginAuthorizationOperation,
   failAuthorizationOperationAfterConflict,
   inspectPolicyIntentEvidence,
   sweepAuthorizationOperations,
@@ -1430,5 +1434,199 @@ describe('admin operations', () => {
       expect(cas).not.toHaveBeenCalled();
       expect(await operationRow(operationId)).toEqual(before);
     });
+  });
+});
+
+describe('plan operations: fixed domain expectations', () => {
+  const planContext = () => ({ planId: hexOf(newId()), digest: 'a'.repeat(64), executionId: hexOf(newId()), restoreOfOperationId: null });
+  const auditOf = (kind: string, target: Record<string, string>) => ({
+    at: new Date().toISOString(),
+    actorId: hexOf(admin._id),
+    kind,
+    target,
+    outcome: 'succeeded',
+  });
+  const stateRevisionOf = async (roleId: Types.ObjectId) =>
+    ((await roles().findOne({ _id: roleId })) as { stateRevision?: Types.ObjectId | null }).stateRevision ?? null;
+
+  /** Accept a plan operation and run it the way a resumer does, with the given validation latch already recorded. */
+  async function runPlanOperation(
+    kind: 'role-write' | 'role-delete' | 'membership-change',
+    command: string,
+    intent: Record<string, unknown>,
+    latch?: Record<string, unknown>,
+  ) {
+    const begun = await beginAuthorizationOperation(crowi, {
+      kind,
+      actorKey: hexOf(admin._id),
+      command,
+      idempotencyKey: `accessplan_${hexOf(newId())}`,
+      requestFingerprint: 'f'.repeat(64),
+      intent,
+      owner: 'plan-test',
+    });
+    if (begun.kind !== 'created') throw new Error(`begin: ${begun.kind}`);
+    if (latch) await recordProgress(crowi, { id: begun.operation._id, token: begun.token, progress: { firstDurableStep: false, planValidation: latch } });
+    const operation = (await readAuthorizationOperationPrimary(crowi, begun.operation._id)) as NonNullable<
+      Awaited<ReturnType<typeof readAuthorizationOperationPrimary>>
+    >;
+    const resumer = { 'role-write': createRoleWriteResumer, 'role-delete': createRoleDeleteResumer, 'membership-change': createMembershipChangeResumer }[
+      kind
+    ]();
+    const ports = contextOf().dispatcher.ports;
+    const outcome = await resumer.resume(crowi, operation, begun.token, { ports, portNotRegistered: () => undefined });
+    return { outcome, row: await operationRow(operation._id) };
+  }
+
+  const roleUpdateIntent = (roleId: Types.ObjectId, expectedStateRevision: Types.ObjectId | null | undefined, order: number) => ({
+    roleWrite: {
+      action: 'update',
+      roleId: hexOf(roleId),
+      values: { order },
+      ...(expectedStateRevision === undefined ? {} : { expectedStateRevision: expectedStateRevision === null ? null : hexOf(expectedStateRevision) }),
+    },
+    planContext: planContext(),
+    audit: auditOf('role.update', { roleId: hexOf(roleId) }),
+    invalidation: { kind: 'role', roleId: hexOf(roleId) },
+  });
+
+  it('a Role update plan applies on the captured stateRevision and fails role-revision-stale, with its reservation released, after any later revision', async () => {
+    const { roleId } = await createRoleOp();
+    const captured = (await stateRevisionOf(roleId)) as Types.ObjectId;
+
+    // A presentation change away and back leaves the values the same and the revision different.
+    await roleModel.updateRolePresentation(crowi, { roleId, order: 5 });
+    await roleModel.updateRolePresentation(crowi, { roleId, order: 0 });
+
+    const stale = await runPlanOperation('role-write', 'admin.roles.update', roleUpdateIntent(roleId, captured, 7));
+    expect(stale.outcome).toBe('failed');
+    expect(stale.row).toMatchObject({ state: 'failed', result: { failure: { code: 'role-revision-stale' } } });
+    expect(await roles().findOne({ _id: roleId })).toMatchObject({ order: 0 });
+    // The failed plan's reservation was handed back, so another write to the Role is not blocked by it.
+    expect(await roleModel.checkRoleAdminWriteAvailability(crowi, { roleId, operationId: newId() })).toBe('ready');
+
+    const current = await stateRevisionOf(roleId);
+    const applied = await runPlanOperation('role-write', 'admin.roles.update', roleUpdateIntent(roleId, current, 7));
+    expect(applied.outcome).toBe('completed');
+    expect(await roles().findOne({ _id: roleId })).toMatchObject({ order: 7 });
+  });
+
+  it('a Role update without an expectedStateRevision compares nothing, and an unreadable one is refused as an invalid intent', async () => {
+    const { roleId } = await createRoleOp();
+    await roleModel.updateRolePresentation(crowi, { roleId, order: 3 });
+    const raw = await runPlanOperation('role-write', 'admin.roles.update', roleUpdateIntent(roleId, undefined, 8));
+    expect(raw.outcome).toBe('completed');
+
+    const broken = roleUpdateIntent(roleId, undefined, 9);
+    (broken.roleWrite as Record<string, unknown>).expectedStateRevision = 'not-an-id';
+    expect(
+      await startAdminOperation(crowi, contextOf(), { kind: 'role-write', action: 'update', command: 'admin.roles.update', request: {}, intent: broken }),
+    ).toEqual({
+      kind: 'internal-error',
+    });
+  });
+
+  it('a Role delete plan tombstones on the captured stateRevision and fails role-revision-stale otherwise, never as in-progress', async () => {
+    const { roleId } = await createRoleOp();
+    const captured = (await stateRevisionOf(roleId)) as Types.ObjectId;
+    await roleModel.updateRolePresentation(crowi, { roleId, order: 4 });
+    const deleteIntent = (expected: Types.ObjectId | null) => ({
+      roleId: hexOf(roleId),
+      expectedStateRevision: expected === null ? null : hexOf(expected),
+      planContext: planContext(),
+      audit: auditOf('role.delete', { roleId: hexOf(roleId) }),
+      invalidation: { kind: 'role', roleId: hexOf(roleId) },
+    });
+
+    const stale = await runPlanOperation('role-delete', 'admin.roles.delete', deleteIntent(captured));
+    expect(stale.row).toMatchObject({ state: 'failed', result: { failure: { code: 'role-revision-stale' } } });
+    expect(await roles().findOne({ _id: roleId })).toMatchObject({ status: 'active' });
+
+    const applied = await runPlanOperation('role-delete', 'admin.roles.delete', deleteIntent(await stateRevisionOf(roleId)));
+    expect(applied.outcome).toBe('completed');
+    expect(await roles().findOne({ _id: roleId })).toMatchObject({ status: 'inactive' });
+  });
+
+  describe('membership plans compare the latched generation', () => {
+    const addIntent = (userId: Types.ObjectId, roleId: Types.ObjectId, expectedGeneration: number, roleIds: Types.ObjectId[]) => ({
+      membership: {
+        userId: hexOf(userId),
+        roleId: hexOf(roleId),
+        action: 'add',
+        expectedGeneration,
+        nextRoleIds: [...roleIds.map(hexOf), hexOf(roleId)].sort(),
+        expectedRoleIds: roleIds.map(hexOf).sort(),
+      },
+      planContext: planContext(),
+      audit: auditOf('membership.add', { roleId: hexOf(roleId), userId: hexOf(userId) }),
+      invalidation: { kind: 'actor', userId: hexOf(userId) },
+    });
+
+    it('applies when the user moved generations without changing roles, because the CAS reads the latch, not the proposal-time number', async () => {
+      const { roleId } = await createRoleOp();
+      const user = await makeUser(crowi);
+      await states().insertOne({ userId: user._id, generation: 4, roleIds: [], claims: [], roleIdsReceipt: null });
+      const intent = addIntent(user._id, roleId, 4, []);
+      // Between the proposal and the latch, two link-claim steps moved the generation; the role set did not change.
+      await states().updateOne({ userId: user._id }, { $set: { generation: 6 } });
+
+      const result = await runPlanOperation('membership-change', 'admin.roles.members.add', intent, { code: 'passed', at: new Date(), actorGeneration: 6 });
+      expect(result.outcome).toBe('completed');
+      expect(result.row).toMatchObject({ state: 'succeeded', result: { kind: 'applied', generation: 7, roleIds: [hexOf(roleId)] } });
+    });
+
+    it('a generation that moves after the latch is actor-generation-stale', async () => {
+      const { roleId } = await createRoleOp();
+      const user = await makeUser(crowi);
+      await states().insertOne({ userId: user._id, generation: 2, roleIds: [], claims: [], roleIdsReceipt: null });
+      const intent = addIntent(user._id, roleId, 2, []);
+      await states().updateOne({ userId: user._id }, { $set: { generation: 3 } });
+
+      const result = await runPlanOperation('membership-change', 'admin.roles.members.add', intent, { code: 'passed', at: new Date(), actorGeneration: 2 });
+      expect(result.outcome).toBe('failed');
+      expect(result.row).toMatchObject({ state: 'failed', result: { failure: { code: 'actor-generation-stale' } } });
+    });
+
+    it('a plan removal reads the latched generation for the manager-loss assessment too and does not take a Role reservation', async () => {
+      const { roleId, member } = await managerLossSetup();
+      const generation = (await readUserAuthorizationState(crowi, member._id)).generation;
+      await states().updateOne({ userId: member._id }, { $inc: { generation: 2 } });
+      const intent = {
+        membership: { userId: hexOf(member._id), roleId: hexOf(roleId), action: 'remove', expectedGeneration: generation },
+        planContext: planContext(),
+        audit: auditOf('membership.remove', { roleId: hexOf(roleId), userId: hexOf(member._id) }),
+        invalidation: { kind: 'actor', userId: hexOf(member._id) },
+      };
+      const result = await runPlanOperation('membership-change', 'admin.roles.members.remove', intent, {
+        code: 'passed',
+        at: new Date(),
+        actorGeneration: generation + 2,
+      });
+      // The plan carries no confirmation, so the manager-less result is refused rather than applied.
+      expect(result.row).toMatchObject({ state: 'failed', result: { failure: { code: 'destructive-confirmation-required' } } });
+      const role = (await roles().findOne({ _id: roleId })) as { adminWrite?: { operationId: Types.ObjectId } | null };
+      expect(role.adminWrite?.operationId.equals((result.row as { _id: Types.ObjectId })._id) ?? false).toBe(false);
+    });
+  });
+
+  it('refuses an intent whose planContext is malformed before any write, and leaves a raw request without one unchanged', async () => {
+    const { roleId } = await createRoleOp();
+    const intent = roleUpdateIntent(roleId, undefined, 2);
+    (intent.planContext as Record<string, unknown>).digest = 'short';
+    expect(await startAdminOperation(crowi, contextOf(), { kind: 'role-write', action: 'update', command: 'admin.roles.update', request: {}, intent })).toEqual(
+      {
+        kind: 'internal-error',
+      },
+    );
+    const raw = { ...roleUpdateIntent(roleId, undefined, 2) } as Record<string, unknown>;
+    delete raw.planContext;
+    const ok = await startAdminOperation(crowi, contextOf(), {
+      kind: 'role-write',
+      action: 'update',
+      command: 'admin.roles.update',
+      request: { raw: true },
+      intent: raw,
+    });
+    expect(ok.kind).toBe('succeeded');
   });
 });
