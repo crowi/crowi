@@ -110,6 +110,7 @@ import { oauthSessionRoutes } from './contracts/oauth-session';
 import { pageRoutes } from './contracts/page';
 import { accessChangeApprovalRoutes } from './contracts/access-change-approval';
 import { accessChangePlanRoutes } from './contracts/access-change-plans';
+import { accessChangeRestoreRoutes } from './contracts/access-change-restore';
 import { accessRoleRoutes } from './contracts/access-roles';
 import { pageAccessRoutes } from './contracts/page-access';
 import { pageCollabRoutes } from './contracts/page-collab';
@@ -1123,6 +1124,27 @@ const accessChangeApprovalContractApp = new OpenAPIHono()
   .openapi(accessChangeApprovalRoutes.resumeAccessChangePlanRoute, (c) => c.json(stubAccessChangePlan, 200))
   .openapi(accessChangeApprovalRoutes.rejectAccessChangePlanRoute, (c) => c.json({ planId: '', state: 'rejected' as const }, 200));
 
+/** The policy restore routes (`/access-change-plans/restore-policy`), on their own chain (TS2589 mitigation, see the file header). */
+const accessChangeRestoreContractApp = new OpenAPIHono()
+  .openapi(accessChangeRestoreRoutes.previewPolicyRestoreRoute, (c) =>
+    c.json(
+      {
+        command: { kind: 'role.delete' as const, roleId: '' },
+        hasChanges: false,
+        diff: { kind: 'role' as const, roleId: '', attributes: { before: null, after: null } },
+        impact: stubAccessChangeImpact,
+        risk: { expands: false, contracts: false, changesInheritance: false, proposerLosesManage: null, approverLosesManage: null, noActionableManager: null },
+        approvable: false,
+        everyoneRoleId: '',
+        roleNames: {},
+        userNames: {},
+        previewDigest: '',
+      },
+      200,
+    ),
+  )
+  .openapi(accessChangeRestoreRoutes.createPolicyRestoreRoute, (c) => c.json(stubAccessChangePlan, 201));
+
 /** The read-only Role routes (`/access-roles`), on their own chain (TS2589 mitigation, see the file header). */
 const stubAccessRole = {
   id: '',
@@ -1222,6 +1244,7 @@ export type AdminPageDeletionContractApp = typeof adminPageDeletionContractApp;
 export type PageAccessContractApp = typeof pageAccessContractApp;
 export type AccessChangePlanContractApp = typeof accessChangePlanContractApp;
 export type AccessChangeApprovalContractApp = typeof accessChangeApprovalContractApp;
+export type AccessChangeRestoreContractApp = typeof accessChangeRestoreContractApp;
 export type AccessRolesContractApp = typeof accessRolesContractApp;
 export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp;
 export type OAuthContractApp = typeof oauthContractApp;
@@ -1268,6 +1291,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<PageAccessContractApp>> &
   ReturnType<typeof hc<AccessChangePlanContractApp>> &
   ReturnType<typeof hc<AccessChangeApprovalContractApp>> &
+  ReturnType<typeof hc<AccessChangeRestoreContractApp>> &
   ReturnType<typeof hc<AccessRolesContractApp>> &
   ReturnType<typeof hc<AdminAuthorizationContractApp>> &
   ReturnType<typeof hc<OAuthContractApp>> &

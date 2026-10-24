@@ -49,6 +49,7 @@ import {
   adminStorageRoutes,
   accessChangeApprovalRoutes,
   accessChangePlanRoutes,
+  accessChangeRestoreRoutes,
   accessRoleRoutes,
   adminUsersRoutes,
   appRoutes,
@@ -85,6 +86,7 @@ import {
   AccessChangePreviewSchema,
   AccessChangeProposeRequestSchema,
   AccessChangeRejectionSchema,
+  RestorePolicyRequestSchema,
   AccessChangeReviewSchema,
   AccessRoleResponseSchema,
   AccessUserRolesResponseSchema,
@@ -387,6 +389,7 @@ const schemas = [
   ['AccessChangeReview', AccessChangeReviewSchema],
   ['AccessChangeApprovalRequest', AccessChangeApprovalRequestSchema],
   ['AccessChangeRejection', AccessChangeRejectionSchema],
+  ['RestorePolicyRequest', RestorePolicyRequestSchema],
 ] as const;
 
 for (const [name, schema] of schemas) {
@@ -446,6 +449,7 @@ const routeGroups = [
   // Permission-change plans, registered after the access routes they propose changes to.
   accessChangePlanRoutes,
   accessChangeApprovalRoutes,
+  accessChangeRestoreRoutes,
   pagePreviewRoutes,
   // Artifact URL minting route, registered after page-preview.
   artifactRoutes,
