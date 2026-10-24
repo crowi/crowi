@@ -24,6 +24,7 @@ import {
   PageAccessSummarySchema,
   RemovePageAccessPolicyRequestSchema,
   ReplacePageAccessPolicyRequestSchema,
+  WebApprovalRequiredErrorSchema,
 } from '../schemas/page-access';
 
 const json = <T>(schema: T) => ({ 'application/json': { schema } });
@@ -45,8 +46,9 @@ const writeResponses = {
   400: { description: 'VALIDATION_ERROR (request shape, idempotency key, binding index / code)', content: json(PageAccessErrorSchema) },
   401: { description: 'Authentication required', content: json(AuthenticationRequiredErrorSchema) },
   403: {
-    description: 'PAGE_NOT_GRANTED (the caller may read the Page but not manage it) / INSUFFICIENT_SCOPE',
-    content: json(z.union([PageNotGrantedErrorSchema, InsufficientScopeErrorSchema])),
+    description:
+      'WEB_APPROVAL_REQUIRED (any OAuth / PAT credential; a token proposes the change as an access-change plan) / PAGE_NOT_GRANTED (the caller may read the Page but not manage it) / INSUFFICIENT_SCOPE',
+    content: json(z.union([WebApprovalRequiredErrorSchema, PageNotGrantedErrorSchema, InsufficientScopeErrorSchema])),
   },
   404: { description: 'PAGE_NOT_FOUND: missing, a redirect, not readable or in transition', content: json(PageNotFoundErrorSchema) },
   409: {

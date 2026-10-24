@@ -47,6 +47,7 @@ import {
   adminSearchRoutes,
   adminSecurityRoutes,
   adminStorageRoutes,
+  accessChangePlanRoutes,
   accessRoleRoutes,
   adminUsersRoutes,
   appRoutes,
@@ -77,6 +78,10 @@ import {
   searchRoutes,
   tokenAuthRoutes,
   userRoutes,
+  AccessChangeErrorSchema,
+  AccessChangePlanSchema,
+  AccessChangePreviewSchema,
+  AccessChangeProposeRequestSchema,
   AccessRoleResponseSchema,
   AccessUserRolesResponseSchema,
   AdminAuthorizationPendingSchema,
@@ -369,6 +374,12 @@ const schemas = [
   ['PageAccessError', PageAccessErrorSchema],
   ['AccessRoleResponse', AccessRoleResponseSchema],
   ['AccessUserRolesResponse', AccessUserRolesResponseSchema],
+
+  // permission-change plans
+  ['AccessChangeProposeRequest', AccessChangeProposeRequestSchema],
+  ['AccessChangePreview', AccessChangePreviewSchema],
+  ['AccessChangePlan', AccessChangePlanSchema],
+  ['AccessChangeError', AccessChangeErrorSchema],
 ] as const;
 
 for (const [name, schema] of schemas) {
@@ -425,6 +436,8 @@ const routeGroups = [
   pageAccessRoutes,
   // Read-only Role routes for an admin's agent, registered right after the page access routes.
   accessRoleRoutes,
+  // Permission-change plans, registered after the access routes they propose changes to.
+  accessChangePlanRoutes,
   pagePreviewRoutes,
   // Artifact URL minting route, registered after page-preview.
   artifactRoutes,

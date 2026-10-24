@@ -209,3 +209,15 @@ export const PageAccessErrorSchema = z.object({
   error: AdminRoleErrorSchema.shape.error.extend({ code: z.enum(PAGE_ACCESS_ERROR_CODES) }),
 });
 export type PageAccessError = z.infer<typeof PageAccessErrorSchema>;
+
+/**
+ * A policy PUT / DELETE made with a token. A token proposes a change as a plan and never writes a policy; the
+ * Web session of a Page manager is the only credential that does. Strict so a new field is a contract change.
+ */
+export const WebApprovalRequiredErrorSchema = z.strictObject({
+  error: z.strictObject({
+    code: z.literal('WEB_APPROVAL_REQUIRED'),
+    message: z.string(),
+  }),
+});
+export type WebApprovalRequiredError = z.infer<typeof WebApprovalRequiredErrorSchema>;
