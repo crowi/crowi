@@ -108,6 +108,7 @@ import { notificationRoutes } from './contracts/notification';
 import { oauthRoutes } from './contracts/oauth';
 import { oauthSessionRoutes } from './contracts/oauth-session';
 import { pageRoutes } from './contracts/page';
+import { accessRoleRoutes } from './contracts/access-roles';
 import { pageAccessRoutes } from './contracts/page-access';
 import { pageCollabRoutes } from './contracts/page-collab';
 import { getPageHistoryRoute } from './contracts/page-history';
@@ -1020,8 +1021,31 @@ const pageAccessContractApp = new OpenAPIHono()
   .openapi(pageAccessRoutes.getPageAccessAffectedPagesRoute, (c) =>
     c.json({ affected: { pages: [], total: 0, hiddenCount: 0 }, ownPolicy: { pages: [], total: 0, hiddenCount: 0 }, limit: 0, truncated: false }, 200),
   )
+  .openapi(pageAccessRoutes.checkPageAccessRoute, (c) =>
+    c.json({ pageId: '', userId: '', policyState: 'inherited' as const, inheritedFrom: null, effectiveLevel: 'none' as const, canManage: false }, 200),
+  )
   .openapi(pageAccessRoutes.replacePageAccessPolicyRoute, (c) => c.json(stubPageAccessResult, 200))
   .openapi(pageAccessRoutes.removePageAccessPolicyRoute, (c) => c.json({ ...stubPageAccessResult, action: 'delete' as const }, 200));
+
+/** The read-only Role routes (`/access-roles`), on their own chain (TS2589 mitigation, see the file header). */
+const stubAccessRole = {
+  id: '',
+  displayName: '',
+  normalizedName: '',
+  description: '',
+  color: null,
+  order: 0,
+  membership: 'explicit' as const,
+  protected: false,
+  status: 'active' as const,
+  memberCount: 0,
+};
+const accessRolesContractApp = new OpenAPIHono()
+  .openapi(accessRoleRoutes.listAccessRolesRoute, (c) => c.json({ items: [stubAccessRole], next: null }, 200))
+  .openapi(accessRoleRoutes.getAccessUserRolesRoute, (c) => c.json({ userId: '', roles: [], implicitRoles: [] }, 200))
+  .openapi(accessRoleRoutes.getAccessRoleRoute, (c) => c.json({ role: stubAccessRole }, 200))
+  .openapi(accessRoleRoutes.getAccessRoleUsageRoute, (c) => c.json({ items: [], next: null, members: false }, 200))
+  .openapi(accessRoleRoutes.listAccessRoleMembersRoute, (c) => c.json({ items: [], next: null }, 200));
 
 const adminPageDeletionContractApp = new OpenAPIHono()
   .openapi(adminPageDeletionRoutes.listPageDeletionsRoute, (c) => c.json({ records: [] }, 200))
@@ -1100,6 +1124,7 @@ export type AdminSettingsContractApp = typeof adminSettingsContractApp;
 export type AdminUsersPluginsContractApp = typeof adminUsersPluginsContractApp;
 export type AdminPageDeletionContractApp = typeof adminPageDeletionContractApp;
 export type PageAccessContractApp = typeof pageAccessContractApp;
+export type AccessRolesContractApp = typeof accessRolesContractApp;
 export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp;
 export type OAuthContractApp = typeof oauthContractApp;
 export type FederatedAuthContractApp = typeof federatedAuthContractApp;
@@ -1143,6 +1168,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<AdminUsersPluginsContractApp>> &
   ReturnType<typeof hc<AdminPageDeletionContractApp>> &
   ReturnType<typeof hc<PageAccessContractApp>> &
+  ReturnType<typeof hc<AccessRolesContractApp>> &
   ReturnType<typeof hc<AdminAuthorizationContractApp>> &
   ReturnType<typeof hc<OAuthContractApp>> &
   ReturnType<typeof hc<FederatedAuthContractApp>> &

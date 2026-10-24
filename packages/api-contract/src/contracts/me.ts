@@ -38,7 +38,7 @@ import {
   UpdateThemeRequestSchema,
   UserProfileResponseSchema,
 } from '../schemas/me';
-import { AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../schemas/common';
+import { AuthenticationRequiredErrorSchema, ForbiddenErrorSchema, InternalServerErrorSchema } from '../schemas/common';
 
 export const getProfileRoute = createRoute({
   method: 'get',
@@ -81,6 +81,10 @@ export const updateProfileRoute = createRoute({
     401: {
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+    },
+    403: {
+      description: 'FORBIDDEN: an email change needs a Web session; a PAT or OAuth token may update name and lang only',
+      content: { 'application/json': { schema: ForbiddenErrorSchema } },
     },
   },
 });
@@ -191,6 +195,10 @@ export const updatePasswordRoute = createRoute({
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
     },
+    403: {
+      description: 'FORBIDDEN: setting or changing the password needs a Web session, because it issues a new Web token pair',
+      content: { 'application/json': { schema: ForbiddenErrorSchema } },
+    },
   },
 });
 
@@ -223,7 +231,7 @@ export const myRolesRoute = createRoute({
   security: [{ bearerAuth: [] }],
   summary: "List the current user's own Roles",
   description:
-    'The active Roles the caller is an explicit member of, as id and display name, so a page manager can choose a Role by name. Never lists Roles the caller is not a member of, inactive Roles or the implicit everyone Role.',
+    'The active Roles the caller is an explicit member of (`roles`), as id and display name, so a page manager can choose a Role by name, and the implicit everyone Role (`implicitRoles`, one entry when an active everyone Role exists, otherwise empty). Never lists Roles the caller is not a member of or inactive Roles.',
   responses: {
     200: {
       description: "The caller's active Role memberships",

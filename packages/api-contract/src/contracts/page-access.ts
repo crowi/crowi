@@ -10,11 +10,14 @@
 import { createRoute, z } from '@hono/zod-openapi';
 
 import { AdminAuthorizationPendingSchema, AdminIdempotencyHeaderSchema } from '../schemas/admin/roles';
-import { AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../schemas/common';
+import { AdminRequiredErrorSchema, AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../schemas/common';
 import { InsufficientScopeErrorSchema } from '../schemas/oauth';
 import { PageNotFoundErrorSchema, PageNotGrantedErrorSchema } from '../schemas/page';
+import { UserNotFoundErrorSchema } from '../schemas/user';
 import {
   PageAccessAffectedPagesSchema,
+  PageAccessCheckQuerySchema,
+  PageAccessCheckSchema,
   PageAccessErrorSchema,
   PageAccessMutationResultSchema,
   PageAccessPolicySchema,
@@ -106,6 +109,31 @@ export const getPageAccessAffectedPagesRoute = createRoute({
   },
 });
 
+export const checkPageAccessRoute = createRoute({
+  method: 'get',
+  path: '/pages/{pageId}/access/check',
+  tags: ['page.access'],
+  security: [{ bearerAuth: [] }],
+  summary: "A user's effective level on a Page, as the caller's own view of the Page explains it",
+  description:
+    "Without `userId` (or with the caller's own id) it answers the caller's level. For another user it needs the `roles:read` scope and an active admin, and evaluates that user's current state without impersonating them; `none` is a valid 200 result. The caller must be able to read the Page (otherwise 404), and the ancestor path in `inheritedFrom` is shown only when the caller may read it. The evaluation is pinned to the snapshot the caller read; a change in between answers 409 POLICY_REVISION_STALE.",
+  request: { params: PageAccessParamSchema, query: PageAccessCheckQuerySchema },
+  responses: {
+    ...readResponses,
+    200: { description: "The target user's effective level", content: json(PageAccessCheckSchema) },
+    403: {
+      description: 'INSUFFICIENT_SCOPE (pages:read, or roles:read for another user) / ADMIN_REQUIRED (another user, caller is not an admin)',
+      content: json(z.union([InsufficientScopeErrorSchema, AdminRequiredErrorSchema])),
+    },
+    404: {
+      description:
+        'PAGE_NOT_FOUND: missing, a redirect, not readable by the caller, in transition, or its policy cannot be verified / USER_NOT_FOUND: the target user is missing or not active',
+      content: json(z.union([PageNotFoundErrorSchema, UserNotFoundErrorSchema])),
+    },
+    409: { description: 'POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE', content: json(PageAccessErrorSchema) },
+  },
+});
+
 export const replacePageAccessPolicyRoute = createRoute({
   method: 'put',
   path: '/pages/{pageId}/access/policy',
@@ -144,6 +172,7 @@ export const pageAccessRoutes = {
   getPageAccessSummaryRoute,
   getPageAccessPolicyRoute,
   getPageAccessAffectedPagesRoute,
+  checkPageAccessRoute,
   replacePageAccessPolicyRoute,
   removePageAccessPolicyRoute,
 };

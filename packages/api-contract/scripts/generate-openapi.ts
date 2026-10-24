@@ -47,6 +47,7 @@ import {
   adminSearchRoutes,
   adminSecurityRoutes,
   adminStorageRoutes,
+  accessRoleRoutes,
   adminUsersRoutes,
   appRoutes,
   artifactRoutes,
@@ -76,6 +77,8 @@ import {
   searchRoutes,
   tokenAuthRoutes,
   userRoutes,
+  AccessRoleResponseSchema,
+  AccessUserRolesResponseSchema,
   AdminAuthorizationPendingSchema,
   AdminExternalKeyResultSchema,
   AdminMembershipResultSchema,
@@ -86,6 +89,7 @@ import {
   AdminRoleWriteResultSchema,
   AdminRootPolicyResultSchema,
   AuthorizationAuditEventSchema,
+  PageAccessCheckSchema,
   PageAccessErrorSchema,
   PageAccessMutationResultSchema,
   PageAccessPolicySchema,
@@ -361,7 +365,10 @@ const schemas = [
   ['ReplacePageAccessPolicyRequest', ReplacePageAccessPolicyRequestSchema],
   ['RemovePageAccessPolicyRequest', RemovePageAccessPolicyRequestSchema],
   ['PageAccessMutationResult', PageAccessMutationResultSchema],
+  ['PageAccessCheck', PageAccessCheckSchema],
   ['PageAccessError', PageAccessErrorSchema],
+  ['AccessRoleResponse', AccessRoleResponseSchema],
+  ['AccessUserRolesResponse', AccessUserRolesResponseSchema],
 ] as const;
 
 for (const [name, schema] of schemas) {
@@ -416,6 +423,8 @@ const routeGroups = [
   pageRoutes,
   // A Page's access policy, registered between page and page-preview to mirror the buildHonoApp chain.
   pageAccessRoutes,
+  // Read-only Role routes for an admin's agent, registered right after the page access routes.
+  accessRoleRoutes,
   pagePreviewRoutes,
   // Artifact URL minting route, registered after page-preview.
   artifactRoutes,

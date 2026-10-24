@@ -19,6 +19,21 @@ export const PageAccessInheritedFromSchema = z.object({
 });
 export type PageAccessInheritedFrom = z.infer<typeof PageAccessInheritedFromSchema>;
 
+/** Query of the effective-level check: another user's id (lowercase hex), absent for the caller. Unknown keys are refused. */
+export const PageAccessCheckQuerySchema = z.strictObject({ userId: ObjectIdHexSchema.optional() });
+export type PageAccessCheckQuery = z.infer<typeof PageAccessCheckQuerySchema>;
+
+/** A user's effective level on a Page as the caller's view explains it; `none` is a valid result. */
+export const PageAccessCheckSchema = z.object({
+  pageId: ObjectIdHexSchema,
+  userId: ObjectIdHexSchema,
+  policyState: z.enum(['explicit', 'inherited']),
+  inheritedFrom: PageAccessInheritedFromSchema.nullable(),
+  effectiveLevel: PagePermissionLevelSchema,
+  canManage: z.boolean(),
+});
+export type PageAccessCheck = z.infer<typeof PageAccessCheckSchema>;
+
 /**
  * What the caller may know about a Page's access. Under legacy authority every RBAC field is `null`: the legacy
  * visibility applies and nothing of the policy is evaluated or shown.

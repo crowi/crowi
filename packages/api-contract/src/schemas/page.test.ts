@@ -164,7 +164,10 @@ describe('schemas/page', () => {
 
     it('is accepted by every list response and the detail schemas still require a body', () => {
       assert.equal(PageListRowSchema.safeParse(leanPage).success, true);
-      assert.equal(ListPagesResponseSchema.safeParse({ pages: [leanPage], pager: { prev: null, next: null, offset: 0 }, total: 1 }).success, true);
+      assert.equal(
+        ListPagesResponseSchema.safeParse({ pages: [leanPage], pager: { prev: null, next: null, offset: 0 }, total: 1, portalPathOccupied: false }).success,
+        true,
+      );
       assert.equal(SearchHitSchema.safeParse({ pageId: 'p', path: '/foo', bookmarkCount: 0, page: leanPage }).success, true);
       assert.equal(RecentlyViewedPagesResponseSchema.safeParse({ pages: [leanPage] }).success, true);
       assert.equal(UserPagesResponseSchema.safeParse({ pages: [leanPage], pager: { prev: null, next: null, offset: 0 }, total: 1 }).success, true);
