@@ -72,6 +72,25 @@ JavaScript の構文エラー (`MODULE_SPECIFIER_FORBIDDEN`) は括弧の閉じ�
 3. `crowi_get_page` を `revision_id` なしで呼び、現在版の `revision_id` を取得する (手順 1 で返る `revision_id` は過去版のもので、そのまま渡すと 409 になります)
 4. 現在版の `revision_id` を付けて `crowi_update_page` で保存する
 
+### 権限の変更を提案する
+
+AI は権限の変更を提案できますが、確定はできません。変更案 (plan) を作って保存するところまでを MCP が受け持ち、承認は人が Web で行います。Web での承認が必要になるのは、ページ policy の変更と、ここで説明する変更案だけです。トークンによるページの名前変更・移動・ゴミ箱への移動・復元・完全削除とそのプレビューは、従来の strategy と確認の規則のままです。これらは閲覧できる範囲を広げたり、管理者がいない状態にしたりすることがある、この仕組みの対象外の残りです。承認のためのツールはありません。
+
+| ツール | 用途 | 必要なスコープ |
+| --- | --- | --- |
+| `crowi_preview_access_change` | 変更案を保存せずに、変更の内容と影響を確認する | `page-access:propose` と `pages:read` (ページ)、`roles:propose` と `roles:read` (Role・所属) |
+| `crowi_propose_access_change` | 変更案を保存する | 同上 |
+| `crowi_get_access_change_plan` | 変更案の状態を読む | 同上 |
+| `crowi_apply_access_change_plan` | 承認済みの変更案の実行を要求する | 同上 |
+
+新しい 3 つのスコープ (`page-access:propose` / `roles:read` / `roles:propose`) は、既存のトークンにも `read` / `write` にも含まれません。MCP は個人アクセストークンだけで接続するので、これまで MCP で使っていたスコープに、必要なスコープ (ページの変更案は `page-access:propose` と `pages:read`、Role と所属の変更案は `roles:propose` と `roles:read`) を加えて個人用 access token を発行し、MCP クライアントに設定している Authorization をその token に差し替えてください。これが再認可の手順です。
+
+`crowi_propose_access_change` の `idempotencyKey` は必須で、AI が呼ぶ前に 16〜128 文字の URL-safe な鍵を自分で作って控えます。応答を失ったときは、同じ鍵と同じ引数で呼び直すと、保存済みの元の変更案が返ります。`replay` が true の応答は、状態を問わずその鍵で保存した元の変更案なので、その変更案を追跡します。承認待ちなら人の承認を待ち、実行中・完了・失敗なら取得か `crowi_apply_access_change_plan` で結果を読みます。却下されていれば人が断ったので、同じ内容を出し直しません。新しい提案は別の鍵で行う別の操作です。
+
+保存した変更案は、人が Web の `reviewUrl` で承認します。承認を依頼する前に、`hasChanges` / `approvable` / `blockers` を見てください。承認できない変更案 (`blockers` あり) は、人も承認できません。
+
+`crowi_apply_access_change_plan` は、実行が完了した (applied) ときだけ `isError` なしで返ります。未完了 (pending)・失敗 (failed)・実行の結果がない場合は、いずれも `isError` で返り、完了と読まれません。結果は `structuredContent` の state と outcome に同じ値があります。このツールは承認を求める応答を返すか、既存の結果を読むだけで、承認の代わりにはなりません。
+
 ## 覚えておくこと
 
 - **トークンはあなたの権限そのものです。** 見えないページは MCP からも見えません。逆に、あなたが編集できるページは書き込みスコープ付きのトークンで編集できます。

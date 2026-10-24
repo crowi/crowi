@@ -238,6 +238,64 @@ upload rejected: video.mkv has type application/octet-stream, which this server 
 
 取得した policy はプロファイルに 10 分キャッシュされるので、実行のたびに往復はしません。この endpoint を持たない古いサーバは `404` を返し、CLI は同梱の拡張子テーブルに切り替えます。事前チェックが無くなるだけで、アップロード自体は従来どおり動きます。
 
+## 権限の変更を提案する
+
+ページの権限や Role の変更は、`crowi` から直接は確定できません。CLI は変更案 (plan) を作って保存するところまでを受け持ち、承認は人が Web で行います。Web での承認が必要になるのは、ページ policy の変更と、ここで説明する変更案だけです。トークンによるページの名前変更・移動・ゴミ箱への移動・復元・完全削除とそのプレビューは、従来の strategy と確認の規則のままです。これらは閲覧できる範囲を広げたり、管理者がいない状態にしたりすることがある、この仕組みの対象外の残りです。
+
+必要な scope は `page-access:propose` (ページの変更案) と `roles:read` / `roles:propose` (Role と所属の変更案) で、既存のトークンにも `read` / `write` にも含まれません。`--scope` は既定を置き換えるので、一度にすべて並べて再ログインします。
+
+```bash
+crowi login https://wiki.example.com --scope "pages:read pages:write profile:read page-access:propose roles:read roles:propose"
+```
+
+運用者が CLI の OAuth client の許可 scope を独自に絞った・広げた環境では、新しい三つの scope が自動では加わりません。この再ログインが scope 不足で失敗するときは、個人アクセストークンを明示的に発行して `crowi login --token` で保存するか、運用者に許可 scope の追加を頼んでください。
+
+```bash
+# 変更案を保存せずに影響を確認する (何も保存しない)
+crowi access plan /team/handbook --file policy.json --dry-run
+
+# 変更案を保存する
+crowi access plan /team/handbook --file policy.json
+
+# 状態を読む / 実行を要求する
+crowi access status <planId>
+crowi access apply <planId>
+
+# Role の変更案 (create / update / delete / member-add / member-remove)
+crowi roles plan create --file role.json
+```
+
+変更案のファイルは次の形に限られます。ページの変更案はちょうど `bindings` か、ちょうど `inherit: true` のどちらかで、Role の変更案はその種類に必要な項目だけを持ちます。余分な項目があると、通信の前に終了コード `6` で止まります。
+
+```json
+{ "bindings": [] }
+{ "inherit": true }
+{ "values": {} }
+{ "roleId": "<roleId>", "values": {} }
+{ "roleId": "<roleId>" }
+{ "roleId": "<roleId>", "userId": "<userId>" }
+```
+
+上から順に、ページの権限の置き換え・親の権限に従う、Role の `create`・`update`・`delete`、所属の `member-add` / `member-remove` です。Role とユーザーは ID で指定し、曖昧な名前は自動では選ばれません。ファイルは UTF-8 で 128KiB までで、`--file -` なら標準入力から読みます。
+
+- `--dry-run` は変更案を保存せず、変更の内容と影響だけを返します。鍵は作られません。
+- `--preview-digest <digest>` は、プレビューで確認した評価と同じ状態のときだけ保存します。評価が変わっていると、保存されずに終了コード `5` で止まります。
+- inherit は、実行の時点の親の権限に従います。
+- リンク共有の有効化・引上げは、影響人数に関係なく、拡大として確認を求めます。管理者でない人には影響人数は表示されません。
+
+出力には、誰が (名前) どのページ (パス) にどの権限を得る・失うか、影響範囲、risk、プレビューの digest が出ます。`--json` なら変更案をそのまま一つの JSON として標準出力に書きます。
+
+変更案を保存する command は、送信の前に鍵と、ページの変更案なら対象ページの ID を stderr に書きます。
+
+```console
+Idempotency-Key: <key>
+Target-Page: <pageId>
+```
+
+この行は `--quiet` / `--json` でも消えません。応答を失ったときは、同じ接続先 (同じプロファイルまたは URL と、同じ token の設定)・同じページ ID・同じファイル・同じ preview digest・同じ鍵で再実行すると、保存済みの元の変更案が返ります。返ってきた変更案は状態を問わず追跡の対象で、別の鍵で作り直しません。失敗時に出る再実行の行は接続先を含み、token は含みません。`--file -` で渡した内容は、同じものをもう一度標準入力に流してください。鍵は `--idempotency-key <key>` で自分で指定することもできます。
+
+`access apply` は、変更案の実行を要求した結果を終了コードで返します。実行が完了した (applied) ときだけ `0` で、未完了 (pending)、承認待ち (approval-required) は `1` です。実行が失敗した (failed) ときは、理由の code に応じて `5` / `3` / `6` / `7` になります。承認後の実行時の検査で変更案が拒否されることもあり、その場合も失敗として理由の code が出ます。`access status` は、読めれば変更案が失敗や期限切れでも `0` で、結果は JSON の state と execution にあります。承認のコマンドや、承認の代わりになる `--yes` はありません。
+
 ## 出力フォーマットとスクリプティング
 
 `search` / `ls` / `recent` は `--format` / `--template` で出力を整形でき、パイプ処理に

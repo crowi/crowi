@@ -51,6 +51,14 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `bookmark list` | List your bookmarks | `--limit <n>` / `--offset <n>` | `bookmarks:read` |
 | `bookmark add <path-or-id>` | Add a bookmark | — | `bookmarks:write` |
 | `bookmark remove <path-or-id>` | Remove a bookmark | — | `bookmarks:write` |
+| `access show <path-or-id>` | Show a page's access summary (your effective level, whether you can manage it, where its policy comes from) | — | `pages:read` |
+| `access check <path-or-id>` | Show a user's effective access level (another user needs an admin token) | `--user <userId>` | `pages:read` (`roles:read` for another user) |
+| `access plan <path-or-id>` | Store a proposal to change a page's permissions (approval is on the Web) | `--file <json>` (`-` for stdin) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `page-access:propose` |
+| `access apply <planId>` | Request execution of a proposal (does not approve) | — | `pages:read` / `page-access:propose` |
+| `access status <planId>` | Read the state of a proposal | — | `pages:read` / `page-access:propose` |
+| `roles list` / `roles show <roleId>` / `roles usage <roleId>` / `roles members <roleId>` / `roles user <userId>` | Read Roles, where they are used, their members and a user's memberships (admin token) | `--after <id>` / `--limit <n>` (`list` / `usage` / `members`) | `roles:read` |
+| `roles plan create\|update\|delete\|member-add\|member-remove` | Store a proposal to change Roles and membership (approval is on the Web) | `--file <json>` (`-` for stdin) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `roles:read` / `roles:propose` |
+| `me roles` | Show the Roles you belong to (explicit and implicit) | — | `profile:read` |
 
 `mv` and `rm` generate a key (an Idempotency-Key) for each run, attach it to the request, and print it to stderr as `Idempotency-Key: <key>` before the request is sent. If the same request reaches the server twice over an unreliable connection it is only applied once. Running the command again without a key is a separate operation: running `rm /some/page` twice attempts two deletes. To continue an operation, run it again with the same arguments and `--idempotency-key <key>` (see "An operation that was accepted but not finished" below).
 
@@ -113,13 +121,15 @@ crowi recent --template '{{path}}\t{{updatedAt}}\t{{lastUpdateUser.username}}\t{
 | Code | Meaning |
 | --- | --- |
 | `0` | Success |
-| `1` | General error / transport failure |
+| `1` | General error / transport failure (also `access apply` when the proposal is pending or approval-required) |
 | `2` | Not signed in (`crowi login` needed) |
 | `3` | Insufficient scope (re-login adding `--scope`) |
 | `4` | Target does not exist |
 | `5` | Edit conflict (`--force` overwrites) |
 | `6` | Invalid argument (also a rejected artifact write — `400` / `413` / `422` all map here) |
-| `7` | Server unavailable / feature disabled (also `recent --prefix` when the server could not confirm it applied the prefix) |
+| `7` | Server unavailable / feature disabled (also a failed `access apply` whose applied state could not be proven; also `recent --prefix` when the server could not confirm it applied the prefix) |
+
+`access apply` is `0` only when the execution has completed (applied); pending and approval-required are `1`. A failed execution is decided by its reason code: a stale evaluation is `5`, a lost permission is `3`, a rejection you can fix by changing the proposal (including the approver losing MANAGE, or a rejection at execution time) is `6`, and a case where the applied state could not be proven (recovery-closed) is `7`. `access status` is `0` whenever it can read the proposal, even a failed or expired one.
 
 ## Artifact pages
 

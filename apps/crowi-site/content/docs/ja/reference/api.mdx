@@ -33,10 +33,13 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 | `notifications:write` | 通知の既読化と購読の変更 | はい |
 | `profile:read` | 自分と他ユーザーのプロフィールの読み取り | はい |
 | `profile:write` | 自分のプロフィールの更新 | はい |
+| `page-access:propose` | ページの権限の変更案の保存 (承認は Web)。アンブレラに含まれない | はい |
+| `roles:read` | Role と所属の読み取り (管理者のトークン)。アンブレラに含まれない | はい |
+| `roles:propose` | Role と所属の変更案の保存 (承認は Web)。アンブレラに含まれない | はい |
 | `admin:read` | 管理 API の読み取り | いいえ (予約) |
 | `admin:write` | 管理 API の書き込み | いいえ (予約) |
 
-`admin:read` / `admin:write` は予約済みで、トークンには発行できません。管理 API はブラウザのセッションからのみ使えます。したがって個人アクセストークンに付けられるのは残りの 14 個です。
+`admin:read` / `admin:write` は予約済みで、トークンには発行できません。管理 API はブラウザのセッションからのみ使えます。したがって個人アクセストークンに付けられるのは残りの 17 個です。
 
 トークンの発行手順は [アカウントとセキュリティ](../guide/account-security) を参照してください。
 
@@ -60,6 +63,20 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 | `crowi_delete_page` | ゴミ箱へ削除 (または完全削除) | `pages:write` |
 | `crowi_revert_page` | ゴミ箱のページを復元 | `pages:write` |
 | `crowi_revert_to_revision` | 過去のリビジョンの内容に戻す | `pages:write` |
+| `crowi_get_page_access` | ページの権限の要約を読む | `pages:read` |
+| `crowi_get_page_access_policy` | ページ自身の policy を読む | `pages:read` |
+| `crowi_get_page_access_affected` | policy の変更で影響を受けるページを読む (管理できる人のみ) | `pages:read` |
+| `crowi_check_page_access` | ユーザーの有効なアクセスレベルを読む | `pages:read` (他のユーザーは `roles:read`) |
+| `crowi_list_roles` | Role の一覧 | `roles:read` |
+| `crowi_get_role` | Role を 1 件読む | `roles:read` |
+| `crowi_get_role_usage` | Role を使っている policy の一覧 | `roles:read` |
+| `crowi_list_role_members` | Role のメンバーの一覧 | `roles:read` |
+| `crowi_get_user_roles` | ユーザーが属する Role を読む | `roles:read` |
+| `crowi_get_my_roles` | 自分が属する Role を読む | `profile:read` |
+| `crowi_preview_access_change` | 変更案を保存せずに変更の内容と影響を確認する | `pages:read` と `page-access:propose`、または `roles:read` と `roles:propose` |
+| `crowi_propose_access_change` | 変更案を保存する (承認は人が Web で行う) | 同上 |
+| `crowi_get_access_change_plan` | 変更案の状態を読む | 同上 |
+| `crowi_apply_access_change_plan` | 変更案の実行を要求する (承認はしない) | 同上 |
 
 ## 関連ページ
 

@@ -33,10 +33,13 @@ Every scope a token can carry. `write` implies the `read` of the same resource, 
 | `notifications:write` | Marking notifications read and changing subscriptions | Yes |
 | `profile:read` | Reading your own and other users' profiles | Yes |
 | `profile:write` | Updating your own profile | Yes |
+| `page-access:propose` | Storing proposals to change page permissions (approval is on the Web). Not part of the umbrellas | Yes |
+| `roles:read` | Reading Roles and membership (admin token). Not part of the umbrellas | Yes |
+| `roles:propose` | Storing proposals to change Roles and membership (approval is on the Web). Not part of the umbrellas | Yes |
 | `admin:read` | Reading the admin API | No (reserved) |
 | `admin:write` | Writing through the admin API | No (reserved) |
 
-`admin:read` and `admin:write` are reserved and cannot be issued to a token — the admin API is reachable only from a browser session. That leaves the other 14 issuable to a personal access token.
+`admin:read` and `admin:write` are reserved and cannot be issued to a token — the admin API is reachable only from a browser session. That leaves the other 17 issuable to a personal access token.
 
 For how to issue one, see [Account and security](../guide/account-security).
 
@@ -60,6 +63,20 @@ The tools a client sees after connecting to `/api/mcp`.
 | `crowi_delete_page` | Move a page to the trash (or delete it outright) | `pages:write` |
 | `crowi_revert_page` | Restore a page from the trash | `pages:write` |
 | `crowi_revert_to_revision` | Roll a page back to a past revision | `pages:write` |
+| `crowi_get_page_access` | Read a page's access summary | `pages:read` |
+| `crowi_get_page_access_policy` | Read a page's own policy | `pages:read` |
+| `crowi_get_page_access_affected` | Read the pages affected by changing the policy (people who can manage it only) | `pages:read` |
+| `crowi_check_page_access` | Read a user's effective access level | `pages:read` (`roles:read` for another user) |
+| `crowi_list_roles` | List Roles | `roles:read` |
+| `crowi_get_role` | Read one Role | `roles:read` |
+| `crowi_get_role_usage` | List the policies that use a Role | `roles:read` |
+| `crowi_list_role_members` | List the members of a Role | `roles:read` |
+| `crowi_get_user_roles` | Read the Roles a user belongs to | `roles:read` |
+| `crowi_get_my_roles` | Read the Roles you belong to | `profile:read` |
+| `crowi_preview_access_change` | Check a change and its impact without storing a proposal | `pages:read` and `page-access:propose`, or `roles:read` and `roles:propose` |
+| `crowi_propose_access_change` | Store a proposal (a person approves it on the Web) | Same |
+| `crowi_get_access_change_plan` | Read the state of a proposal | Same |
+| `crowi_apply_access_change_plan` | Request execution of a proposal (does not approve) | Same |
 
 ## Related pages
 

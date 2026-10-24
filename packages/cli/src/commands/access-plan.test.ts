@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -342,5 +342,54 @@ describe('registration', () => {
 
   it('throws when the access group is missing', () => {
     expect(() => registerAccessPlan(new Command())).toThrow(/registerAccess/);
+  });
+});
+
+describe('published docs (AC-04)', () => {
+  const root = join(__dirname, '..', '..', '..', '..');
+  const page = (locale: string, name: string) => readFileSync(join(root, 'apps', 'crowi-site', 'content', 'docs', locale, name), 'utf8');
+  const locales = ['ja', 'en'] as const;
+  const phrases = {
+    ja: ['Web での承認が必要', '従来の strategy と確認の規則のまま'],
+    en: ['needs approval on the Web', 'still follow their existing strategy and confirmation rules'],
+  };
+  const relogin = 'crowi login https://wiki.example.com --scope "pages:read pages:write profile:read page-access:propose roles:read roles:propose"';
+
+  it.each(locales)('%s: guide/cli and reference/cli name the commands and flags', (locale) => {
+    for (const name of ['guide/cli.mdx', 'reference/cli.mdx']) {
+      const text = page(locale, name);
+      for (const needle of ['access plan', 'access apply', 'access status', 'roles plan', '--dry-run', '--idempotency-key', '--preview-digest', '--file']) {
+        expect(text).toContain(needle);
+      }
+    }
+    expect(page(locale, 'guide/cli.mdx')).toContain(relogin);
+  });
+
+  it.each(locales)('%s: reference/api lists the four tools and three scopes', (locale) => {
+    const text = page(locale, 'reference/api.mdx');
+    for (const needle of [
+      'crowi_preview_access_change',
+      'crowi_propose_access_change',
+      'crowi_get_access_change_plan',
+      'crowi_apply_access_change_plan',
+      'page-access:propose',
+      'roles:read',
+      'roles:propose',
+    ]) {
+      expect(text).toContain(needle);
+    }
+  });
+
+  it.each(locales)('%s: guide/mcp has no login command and states the token reissue', (locale) => {
+    const text = page(locale, 'guide/mcp.mdx');
+    expect(text).not.toContain('crowi login');
+    expect(text).toContain(locale === 'ja' ? '個人用 access token を発行' : 'issue a personal access token');
+  });
+
+  it.each(locales)('%s: guides carry the fixed approval phrases', (locale) => {
+    for (const name of ['guide/cli.mdx', 'guide/mcp.mdx']) {
+      const text = page(locale, name);
+      for (const phrase of phrases[locale]) expect(text).toContain(phrase);
+    }
   });
 });

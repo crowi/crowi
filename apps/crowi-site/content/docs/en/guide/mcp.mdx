@@ -72,6 +72,25 @@ For a JavaScript syntax error (`MODULE_SPECIFIER_FORBIDDEN`) fix the unclosed pa
 3. Call `crowi_get_page` without `revision_id` to get the current `revision_id` (the `revision_id` returned in step 1 belongs to the past revision and would return 409).
 4. Save the corrected body with `crowi_update_page`, passing that current `revision_id`.
 
+### Proposing permission changes
+
+An AI can propose a permission change but cannot finalize one. MCP creates and stores a change proposal (plan), and a person approves it on the Web. A change needs approval on the Web only for page policy changes and the proposals described here. Renaming, moving, trashing, restoring and permanently deleting pages with a token, and their previews, still follow their existing strategy and confirmation rules. They can widen who can read a page or leave it without an administrator, and they are the remainder this mechanism does not cover. There is no tool that approves.
+
+| Tool | Purpose | Scope |
+| --- | --- | --- |
+| `crowi_preview_access_change` | Check a change and its impact without storing a proposal | `page-access:propose` and `pages:read` (pages), `roles:propose` and `roles:read` (Roles and membership) |
+| `crowi_propose_access_change` | Store a proposal | Same |
+| `crowi_get_access_change_plan` | Read the state of a proposal | Same |
+| `crowi_apply_access_change_plan` | Request execution of an approved proposal | Same |
+
+The three new scopes (`page-access:propose` / `roles:read` / `roles:propose`) are not part of existing tokens or of the `read` / `write` umbrellas. MCP connects only with a personal access token, so add the scopes you need (`page-access:propose` and `pages:read` for page proposals, `roles:propose` and `roles:read` for Role and membership proposals) to the scopes you already use for MCP, issue a personal access token, and replace the Authorization set in your MCP client with that token. That is how you re-authorize.
+
+`idempotencyKey` of `crowi_propose_access_change` is required: before calling, the AI makes up a URL-safe key of 16 to 128 characters and keeps it. If the response is lost, call again with the same key and the same arguments and the original stored proposal comes back. A response with `replay` true is the proposal stored under that key whatever its state, so track that proposal. If it is waiting, a person approves it; if it is executing, completed or failed, read the result with the get tool or `crowi_apply_access_change_plan`. If it was rejected, a person declined it, so do not submit the same change again. A new proposal is a separate action with a different key.
+
+A person approves a stored proposal at its `reviewUrl` on the Web. Before asking for approval, look at `hasChanges` / `approvable` / `blockers`; a proposal that cannot be approved (`blockers` is not empty) cannot be approved by a person either.
+
+`crowi_apply_access_change_plan` returns without `isError` only when the execution has completed (applied). Pending, failed, or no execution result all come back with `isError`, so they are never read as complete. The same values are in the state and outcome of `structuredContent`. This tool either returns an approval-required response or reads an existing result; it never stands in for approval.
+
 ## Things to keep in mind
 
 - **The token is your own permissions.** A page you cannot see is invisible over MCP too — and conversely, a write-scoped token can edit anything you can edit.

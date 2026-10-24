@@ -51,6 +51,14 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `bookmark list` | ブックマークを一覧する | `--limit <n>` / `--offset <n>` | `bookmarks:read` |
 | `bookmark add <path-or-id>` | ブックマークに追加する | — | `bookmarks:write` |
 | `bookmark remove <path-or-id>` | ブックマークから外す | — | `bookmarks:write` |
+| `access show <path-or-id>` | ページの権限の要約 (自分の有効なレベル・管理できるか・policy の由来) を表示する | — | `pages:read` |
+| `access check <path-or-id>` | ユーザーの有効なアクセスレベルを表示する (他のユーザーは管理者のトークンが必要) | `--user <userId>` | `pages:read` (他のユーザーは `roles:read`) |
+| `access plan <path-or-id>` | ページの権限の変更案を保存する (承認は Web) | `--file <json>` (`-` で標準入力) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `page-access:propose` |
+| `access apply <planId>` | 変更案の実行を要求する (承認はしない) | — | `pages:read` / `page-access:propose` |
+| `access status <planId>` | 変更案の状態を読む | — | `pages:read` / `page-access:propose` |
+| `roles list` / `roles show <roleId>` / `roles usage <roleId>` / `roles members <roleId>` / `roles user <userId>` | Role とその利用先・メンバー・ユーザーの所属を読む (管理者のトークン) | `--after <id>` / `--limit <n>` (`list` / `usage` / `members`) | `roles:read` |
+| `roles plan create\|update\|delete\|member-add\|member-remove` | Role と所属の変更案を保存する (承認は Web) | `--file <json>` (`-` で標準入力) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `roles:read` / `roles:propose` |
+| `me roles` | 自分が属する Role (明示と暗黙) を表示する | — | `profile:read` |
 
 `mv` と `rm` は、実行のたびに鍵 (Idempotency-Key) を生成してリクエストに付け、送信する前にその鍵を stderr に `Idempotency-Key: <key>` と出力します。通信の都合で同じリクエストがサーバへ二重に届いても 1 回しか適用されません。鍵を指定せずにコマンドをもう一度実行するのは別の操作として扱われます — `rm /some/page` を 2 回実行すれば削除も 2 回試みられます。続きを実行したいときは、同じ引数に `--idempotency-key <key>` を付けて実行します (下の「受け付けられたが完了していない操作」を参照)。
 
@@ -113,13 +121,15 @@ crowi recent --template '{{path}}\t{{updatedAt}}\t{{lastUpdateUser.username}}\t{
 | コード | 意味 |
 | --- | --- |
 | `0` | 成功 |
-| `1` | 一般エラー / 通信失敗 |
+| `1` | 一般エラー / 通信失敗。`access apply` で変更案が未完了 (pending)・承認待ち (approval-required) のときも含む |
 | `2` | 未サインイン (`crowi login` が必要) |
 | `3` | スコープ不足 (`--scope` を足して再ログインする) |
 | `4` | 対象が存在しない |
 | `5` | 編集競合 (`--force` で上書きできる) |
 | `6` | 引数不正 (artifact の書き込み拒否も含む — `400` / `413` / `422` はいずれもここに落ちる) |
-| `7` | サーバ利用不可 / 機能が無効 (`recent --prefix` で、サーバが prefix の適用を確認できなかった場合も含む) |
+| `7` | サーバ利用不可 / 機能が無効 (`access apply` の実行が失敗し、適用されたかを証明できない場合も含む。`recent --prefix` で、サーバが prefix の適用を確認できなかった場合も含む) |
+
+`access apply` は、実行が完了した (applied) ときだけ `0` で、未完了 (pending)・承認待ち (approval-required) は `1` です。実行が失敗した (failed) ときは理由の code で決まり、評価が古い場合は `5`、権限を失った場合は `3`、変更案の内容を直せば通る拒否 (承認者が MANAGE を失う場合や、実行時に拒否された場合を含む) は `6`、適用されたかを証明できない場合 (recovery-closed) は `7` です。`access status` は、変更案が失敗や期限切れでも読めれば `0` です。
 
 ## artifact ページ
 
