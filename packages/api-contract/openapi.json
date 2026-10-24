@@ -11355,6 +11355,72 @@
           "policyRevision"
         ]
       },
+      "PageAccessCheck": {
+        "type": "object",
+        "properties": {
+          "pageId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{24}$"
+          },
+          "userId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{24}$"
+          },
+          "policyState": {
+            "type": "string",
+            "enum": [
+              "explicit",
+              "inherited"
+            ]
+          },
+          "inheritedFrom": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "root",
+                  "page"
+                ]
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "path"
+            ]
+          },
+          "effectiveLevel": {
+            "type": "string",
+            "enum": [
+              "none",
+              "read",
+              "comment",
+              "edit",
+              "manage"
+            ]
+          },
+          "canManage": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pageId",
+          "userId",
+          "policyState",
+          "inheritedFrom",
+          "effectiveLevel",
+          "canManage"
+        ]
+      },
       "PageAccessError": {
         "type": "object",
         "properties": {
@@ -11492,6 +11558,124 @@
         },
         "required": [
           "error"
+        ]
+      },
+      "AccessRoleResponse": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{24}$"
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "normalizedName": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "color": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "order": {
+                "type": "number"
+              },
+              "membership": {
+                "type": "string",
+                "enum": [
+                  "explicit",
+                  "implicit-all"
+                ]
+              },
+              "protected": {
+                "type": "boolean"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "active"
+                ]
+              },
+              "memberCount": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "displayName",
+              "normalizedName",
+              "description",
+              "color",
+              "order",
+              "membership",
+              "protected",
+              "status",
+              "memberCount"
+            ]
+          }
+        },
+        "required": [
+          "role"
+        ]
+      },
+      "AccessUserRolesResponse": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{24}$"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{24}$"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ]
+            }
+          },
+          "implicitRoles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{24}$"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ]
+            }
+          }
+        },
+        "required": [
+          "userId",
+          "roles",
+          "implicitRoles"
         ]
       },
       "Capability": {
@@ -16399,6 +16583,39 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "FORBIDDEN: an email change needs a Web session; a PAT or OAuth token may update name and lang only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "FORBIDDEN"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
           }
         }
       }
@@ -16906,6 +17123,39 @@
                           ]
                         },
                         "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: setting or changing the password needs a Web session, because it issues a new Web token pair",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "FORBIDDEN"
+                          ]
+                        },
+                        "message": {
                           "type": "string"
                         }
                       },
@@ -17433,7 +17683,7 @@
           }
         ],
         "summary": "List the current user's own Roles",
-        "description": "The active Roles the caller is an explicit member of, as id and display name, so a page manager can choose a Role by name. Never lists Roles the caller is not a member of, inactive Roles or the implicit everyone Role.",
+        "description": "The active Roles the caller is an explicit member of (`roles`), as id and display name, so a page manager can choose a Role by name, and the implicit everyone Role (`implicitRoles`, one entry when an active everyone Role exists, otherwise empty). Never lists Roles the caller is not a member of or inactive Roles.",
         "responses": {
           "200": {
             "description": "The caller's active Role memberships",
@@ -17460,10 +17710,30 @@
                           "name"
                         ]
                       }
+                    },
+                    "implicitRoles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{24}$"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      }
                     }
                   },
                   "required": [
-                    "roles"
+                    "roles",
+                    "implicitRoles"
                   ]
                 }
               }
@@ -45717,6 +45987,3965 @@
           },
           "409": {
             "description": "POLICY_MODEL_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pages/{pageId}/access/check": {
+      "get": {
+        "tags": [
+          "page.access"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "A user's effective level on a Page, as the caller's own view of the Page explains it",
+        "description": "Without `userId` (or with the caller's own id) it answers the caller's level. For another user it needs the `roles:read` scope and an active admin, and evaluates that user's current state without impersonating them; `none` is a valid 200 result. The caller must be able to read the Page (otherwise 404), and the ancestor path in `inheritedFrom` is shown only when the caller may read it. The evaluation is pinned to the snapshot the caller read; a change in between answers 409 POLICY_REVISION_STALE.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$"
+            },
+            "required": true,
+            "name": "pageId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$"
+            },
+            "required": false,
+            "name": "userId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The target user's effective level",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "pageId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{24}$"
+                    },
+                    "userId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{24}$"
+                    },
+                    "policyState": {
+                      "type": "string",
+                      "enum": [
+                        "explicit",
+                        "inherited"
+                      ]
+                    },
+                    "inheritedFrom": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "root",
+                            "page"
+                          ]
+                        },
+                        "path": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "path"
+                      ]
+                    },
+                    "effectiveLevel": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "read",
+                        "comment",
+                        "edit",
+                        "manage"
+                      ]
+                    },
+                    "canManage": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "pageId",
+                    "userId",
+                    "policyState",
+                    "inheritedFrom",
+                    "effectiveLevel",
+                    "canManage"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR (page id)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "INSUFFICIENT_SCOPE (pages:read, or roles:read for another user) / ADMIN_REQUIRED (another user, caller is not an admin)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "INSUFFICIENT_SCOPE"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "details": {
+                              "type": "object",
+                              "properties": {
+                                "requiredScope": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "requiredScope"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "ADMIN_REQUIRED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "Admin permission required"
+                              ]
+                            },
+                            "redirectTo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "PAGE_NOT_FOUND: missing, a redirect, not readable by the caller, in transition, or its policy cannot be verified / USER_NOT_FOUND: the target user is missing or not active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "PAGE_NOT_FOUND"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "Page not found"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "USER_NOT_FOUND"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "User not found"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/access-roles": {
+      "get": {
+        "tags": [
+          "access.roles"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List active Roles with a display-only member count",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$"
+            },
+            "required": false,
+            "name": "after",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of active Roles; pass `next` as `after` for the following page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{24}$"
+                          },
+                          "displayName": {
+                            "type": "string"
+                          },
+                          "normalizedName": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "color": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "order": {
+                            "type": "number"
+                          },
+                          "membership": {
+                            "type": "string",
+                            "enum": [
+                              "explicit",
+                              "implicit-all"
+                            ]
+                          },
+                          "protected": {
+                            "type": "boolean"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "active"
+                            ]
+                          },
+                          "memberCount": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "displayName",
+                          "normalizedName",
+                          "description",
+                          "color",
+                          "order",
+                          "membership",
+                          "protected",
+                          "status",
+                          "memberCount"
+                        ]
+                      }
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR (id format, paging range, unknown query key)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "INSUFFICIENT_SCOPE (roles:read) / ADMIN_REQUIRED (the caller is not an active admin)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "INSUFFICIENT_SCOPE"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "details": {
+                              "type": "object",
+                              "properties": {
+                                "requiredScope": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "requiredScope"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "ADMIN_REQUIRED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "Admin permission required"
+                              ]
+                            },
+                            "redirectTo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "POLICY_MODEL_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/access-roles/users/{userId}": {
+      "get": {
+        "tags": [
+          "access.roles"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "A user's explicit Roles and the implicit everyone Role",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$"
+            },
+            "required": true,
+            "name": "userId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The user’s active explicit Roles, and the everyone Role when one is active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "userId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{24}$"
+                    },
+                    "roles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{24}$"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      }
+                    },
+                    "implicitRoles": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{24}$"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "userId",
+                    "roles",
+                    "implicitRoles"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR (id format, paging range, unknown query key)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "INSUFFICIENT_SCOPE (roles:read) / ADMIN_REQUIRED (the caller is not an active admin)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "INSUFFICIENT_SCOPE"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "details": {
+                              "type": "object",
+                              "properties": {
+                                "requiredScope": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "requiredScope"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "ADMIN_REQUIRED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "Admin permission required"
+                              ]
+                            },
+                            "redirectTo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "USER_NOT_FOUND: the user is missing or not active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "USER_NOT_FOUND"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "User not found"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "POLICY_MODEL_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/access-roles/{roleId}": {
+      "get": {
+        "tags": [
+          "access.roles"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "One active Role",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$"
+            },
+            "required": true,
+            "name": "roleId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The Role, without its external keys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "displayName": {
+                          "type": "string"
+                        },
+                        "normalizedName": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "color": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "order": {
+                          "type": "number"
+                        },
+                        "membership": {
+                          "type": "string",
+                          "enum": [
+                            "explicit",
+                            "implicit-all"
+                          ]
+                        },
+                        "protected": {
+                          "type": "boolean"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "active"
+                          ]
+                        },
+                        "memberCount": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "displayName",
+                        "normalizedName",
+                        "description",
+                        "color",
+                        "order",
+                        "membership",
+                        "protected",
+                        "status",
+                        "memberCount"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "role"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR (id format, paging range, unknown query key)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "INSUFFICIENT_SCOPE (roles:read) / ADMIN_REQUIRED (the caller is not an active admin)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "INSUFFICIENT_SCOPE"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "details": {
+                              "type": "object",
+                              "properties": {
+                                "requiredScope": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "requiredScope"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "ADMIN_REQUIRED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "Admin permission required"
+                              ]
+                            },
+                            "redirectTo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such Role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ROLE_INACTIVE / POLICY_MODEL_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/access-roles/{roleId}/usage": {
+      "get": {
+        "tags": [
+          "access.roles"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The current policies that name an active Role",
+        "description": "An anchor Page path is returned only when the caller may read that Page; otherwise `path` is null.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$"
+            },
+            "required": true,
+            "name": "roleId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$"
+            },
+            "required": false,
+            "name": "after",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of policies; pass `next` as `after` for the following page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "health": {
+                                "type": "string",
+                                "enum": [
+                                  "healthy"
+                                ]
+                              },
+                              "policyId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "headRevision": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "level": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "scope": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "root"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "anchorPageId": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{24}$"
+                                      },
+                                      "path": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "anchorPageId",
+                                      "path"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "health",
+                              "policyId",
+                              "headRevision",
+                              "level",
+                              "scope"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "health": {
+                                "type": "string",
+                                "enum": [
+                                  "unhealthy"
+                                ]
+                              },
+                              "policyId": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "headRevision": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "pattern": "^[0-9a-f]{24}$"
+                              },
+                              "code": {
+                                "type": "string"
+                              },
+                              "level": {
+                                "type": "null"
+                              },
+                              "scope": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "root"
+                                    ]
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "anchorPageId": {
+                                        "type": "string",
+                                        "pattern": "^[0-9a-f]{24}$"
+                                      },
+                                      "path": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "anchorPageId",
+                                      "path"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "health",
+                              "policyId",
+                              "headRevision",
+                              "code",
+                              "level",
+                              "scope"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "members": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next",
+                    "members"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR (id format, paging range, unknown query key)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "INSUFFICIENT_SCOPE (roles:read) / ADMIN_REQUIRED (the caller is not an active admin)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "INSUFFICIENT_SCOPE"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "details": {
+                              "type": "object",
+                              "properties": {
+                                "requiredScope": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "requiredScope"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "ADMIN_REQUIRED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "Admin permission required"
+                              ]
+                            },
+                            "redirectTo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such Role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ROLE_INACTIVE / POLICY_MODEL_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/access-roles/{roleId}/members": {
+      "get": {
+        "tags": [
+          "access.roles"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Members of an active Role",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$"
+            },
+            "required": true,
+            "name": "roleId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{24}$"
+            },
+            "required": false,
+            "name": "after",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of members, with a null user for a deleted User",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "userId": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{24}$"
+                          },
+                          "actorGeneration": {
+                            "type": "integer"
+                          },
+                          "user": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "_id": {
+                                "type": "string"
+                              },
+                              "username": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "_id",
+                              "username",
+                              "name",
+                              "status"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "userId",
+                          "actorGeneration",
+                          "user"
+                        ]
+                      }
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR (id format, paging range, unknown query key)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "INSUFFICIENT_SCOPE (roles:read) / ADMIN_REQUIRED (the caller is not an active admin)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "INSUFFICIENT_SCOPE"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "details": {
+                              "type": "object",
+                              "properties": {
+                                "requiredScope": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "requiredScope"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "ADMIN_REQUIRED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "Admin permission required"
+                              ]
+                            },
+                            "redirectTo": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: no such Role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "CONFLICT",
+                            "POLICY_MODEL_REQUIRED",
+                            "ROOT_PAGE_FOLLOWS_DEFAULT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ROLE_INACTIVE / POLICY_MODEL_REQUIRED",
             "content": {
               "application/json": {
                 "schema": {
