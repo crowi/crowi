@@ -129,10 +129,14 @@ const hasControlCharacter = (value: string): boolean => {
   return false;
 };
 
-/** The request's idempotency key: 1..256 characters without control characters, or `null`. */
+/** The execution key of an approved permission-change plan lives in this namespace; a raw request never gets to use it. */
+export const PLAN_EXECUTION_KEY_PREFIX = 'accessplan_';
+
+/** The request's idempotency key: 1..256 characters without control characters and outside the plan namespace, or `null`. */
 export function readIdempotencyKey(c: Context): string | null {
   const key = c.req.header('idempotency-key');
   if (typeof key !== 'string' || key.length === 0 || key.length > IDEMPOTENCY_KEY_MAX || hasControlCharacter(key)) return null;
+  if (key.startsWith(PLAN_EXECUTION_KEY_PREFIX)) return null;
   return key;
 }
 

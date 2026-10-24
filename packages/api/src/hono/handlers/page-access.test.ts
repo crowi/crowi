@@ -206,6 +206,25 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       expect([res.status, res.body.outcome]).toEqual([200, 'applied']);
     });
 
+    it('refuses an Idempotency-Key in the permission-change plan namespace on PUT and DELETE, creating no operation', async () => {
+      const alice = await makeActor('plan-key');
+      const page = await pageUnder(root, { path: `${PREFIX}plan-key` });
+      const writes = { expectedRevision: null, expectedInheritedSource: sourceOf(root), bindings: [binding('user', alice._id, 'manage')] };
+      const before = await durableCounts();
+      for (const res of [
+        await put(alice, page, writes, 'accessplan_0123456789abcdef01234567'),
+        await put(alice, page, writes, 'accessplan_'),
+        await del(alice, page, { expectedRevision: hexOf(newId()), expectedInheritedSource: sourceOf(root) }, 'accessplan_x'),
+      ]) {
+        expect([res.status, res.body.error?.code]).toEqual([400, 'VALIDATION_ERROR']);
+        expect(JSON.stringify(res.body)).toContain('idempotency-key');
+      }
+      expect(await durableCounts()).toEqual(before);
+      // A key of the same length that does not start with the namespace works as before.
+      const ok = await put(alice, page, writes, 'accessplanX0123456789abcdef01234567');
+      expect([ok.status, ok.body.outcome]).toEqual([200, 'applied']);
+    });
+
     it('answers a model summary with the level, the inherited source and nothing that names a principal', async () => {
       const alice = await makeActor('model');
       const page = await pageUnder(root, { path: `${PREFIX}model` });

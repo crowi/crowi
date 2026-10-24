@@ -77,6 +77,24 @@ describe('Routes /api/admin/roles (Hono)', () => {
     await ensureAccessPolicyBootstrap(crowi);
   });
 
+  it('refuses an Idempotency-Key in the permission-change plan namespace on every mutation and creates no operation', async () => {
+    const roleId = await createRole();
+    const before = await operations().countDocuments({});
+    const user = hexOf(newId());
+    for (const [method, path, body] of [
+      ['POST', '/admin/roles', { displayName: 'Plan Key Role' }],
+      ['PUT', `/admin/roles/${roleId}`, { order: 4 }],
+      ['DELETE', `/admin/roles/${roleId}`, undefined],
+      ['POST', `/admin/roles/${roleId}/members`, { userId: user }],
+      ['DELETE', `/admin/roles/${roleId}/members/${user}`, {}],
+    ] as const) {
+      const res = await call(method, path, { body, idempotencyKey: 'accessplan_0123456789abcdef01234567' });
+      expect([path, res.status, res.body.error?.code]).toEqual([path, 400, 'VALIDATION_ERROR']);
+    }
+    expect(await operations().countDocuments({})).toBe(before);
+    expect((await call('PUT', `/admin/roles/${roleId}`, { body: { order: 4 }, idempotencyKey: 'accessplanX0123456789abcdef01234567' })).status).toBe(200);
+  });
+
   it('D-1 / C-3 / E-1 の CRUD、予約名、duplicate、cap、rename stale、全 mutation の key', async () => {
     const created = await call('POST', '/admin/roles', { body: { displayName: 'Editors', description: 'can edit', color: '#ff0000', order: 2 } });
     expect(created).toMatchObject({

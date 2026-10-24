@@ -378,7 +378,11 @@ describe('Routes /api/access-change-plans (Hono)', () => {
       const { pageId } = await ownedPage([binding('user', alice._id, 'manage'), binding('user', carol._id, 'manage'), binding('linkClaimant', '*', 'read')]);
       const stored = await create(alice.token, replace(pageId, [binding('user', alice._id, 'manage'), binding('user', carol._id, 'manage')]));
       const planId = new Types.ObjectId(stored.body.planId);
-      expect((await read(carol.token, stored.body.planId)).status).toBe(404);
+      // Carol manages the page now and holds a Web session, so she may review the plan; someone with no right to the page may not.
+      const dave = await makeActor('review-dave');
+      expect((await read(dave.token, stored.body.planId)).status).toBe(404);
+      const asReviewer = await read(carol.token, stored.body.planId);
+      expect([asReviewer.status, asReviewer.body.capabilities.canReview, asReviewer.body.details === null]).toEqual([200, true, false]);
 
       await plans().updateOne({ _id: planId }, { $set: { state: 'executing', execution: { executionId: newId(), approverId: carol._id } } });
       const asApprover = await read(carol.token, stored.body.planId);
@@ -409,6 +413,76 @@ describe('Routes /api/access-change-plans (Hono)', () => {
       const proposerView = await read(alice.token, stored.body.planId);
       expect(proposerView.body.details.impact.evaluatedAt).toBe(stored.body.details.impact.evaluatedAt);
       expect(proposerView.body.details.risk.approverLosesManage).toBeNull();
+    });
+  });
+
+  describe('a reviewer who is neither proposer nor approver (AC-15)', () => {
+    const patOf = async (user: Actor): Promise<string> => {
+      const Pat = crowi.model('PersonalAccessToken') as unknown as {
+        generateToken(): { token: string; tokenHash: string };
+        create(doc: Record<string, unknown>): Promise<unknown>;
+      };
+      const { token, tokenHash } = Pat.generateToken();
+      await Pat.create({ tokenHash, userId: user._id, name: 'reviewer test', scopes: ['page-access:propose', 'pages:read', 'roles:propose', 'roles:read'] });
+      return token;
+    };
+
+    it('shows a page plan to a Web manager of the target with its details, and to no token of the same person', async () => {
+      const alice = await makeActor('rev-alice');
+      const carol = await makeActor('rev-carol');
+      const dave = await makeActor('rev-dave');
+      const { pageId } = await ownedPage([binding('user', alice._id, 'manage'), binding('user', carol._id, 'manage'), binding('user', dave._id, 'read')]);
+      const stored = await create(alice.token, replace(pageId, [binding('user', alice._id, 'manage'), binding('user', carol._id, 'manage')]));
+
+      const web = await read(carol.token, stored.body.planId);
+      expect([web.status, web.body.details === null, web.body.capabilities.canReview]).toEqual([200, false, true]);
+      expect((await read(await patOf(carol), stored.body.planId)).status).toBe(404);
+      expect((await read(oauthToken(carol, ['page-access:propose', 'pages:read']), stored.body.planId)).status).toBe(404);
+      // Dave can read the page but not manage it: the plan does not exist for him.
+      expect((await read(dave.token, stored.body.planId)).status).toBe(404);
+    });
+
+    it('shows a Role plan to another active admin on the Web, and to neither an admin token nor a non-admin', async () => {
+      const proposer = await makeActor('rev-role-admin', true);
+      const other = await makeActor('rev-role-other', true);
+      const plain = await makeActor('rev-role-plain');
+      const roleId = await makeRole(crowi);
+      const stored = await create(proposer.token, { kind: 'role.update', roleId: hexOf(roleId), values: { order: 3 } });
+      expect(stored.status).toBe(201);
+
+      const web = await read(other.token, stored.body.planId);
+      expect([web.status, web.body.details === null, web.body.capabilities.canReview]).toEqual([200, false, true]);
+      expect((await read(await patOf(other), stored.body.planId)).status).toBe(404);
+      expect((await read(plain.token, stored.body.planId)).status).toBe(404);
+    });
+
+    it("returns the reviewer's own latest review impact and risk, with the evaluation time", async () => {
+      const alice = await makeActor('rev-own-alice');
+      const carol = await makeActor('rev-own-carol');
+      const { pageId } = await ownedPage([binding('user', alice._id, 'manage'), binding('user', carol._id, 'manage')]);
+      const stored = await create(
+        alice.token,
+        replace(pageId, [binding('user', alice._id, 'manage'), binding('user', carol._id, 'manage'), binding('linkClaimant', '*', 'read')]),
+      );
+      const planId = new Types.ObjectId(stored.body.planId);
+      await storeAccessChangeReview(crowi, {
+        planId,
+        digest: stored.body.digest,
+        now: new Date(),
+        review: {
+          reviewId: newId(),
+          approverId: carol._id,
+          reviewDigest: 'd'.repeat(64),
+          validUntil: new Date(Date.now() + 60_000),
+          impact: { ...stored.body.details.impact, evaluatedAt: '2031-01-01T00:00:00.000Z', hiddenCount: 0 },
+          risk: { ...stored.body.details.risk, approverLosesManage: false },
+          evaluatedAt: new Date('2031-01-01T00:00:00.000Z'),
+        },
+      });
+      const web = await read(carol.token, stored.body.planId);
+      expect(web.body.details.impact.evaluatedAt).toBe('2031-01-01T00:00:00.000Z');
+      expect(web.body.details.risk.approverLosesManage).toBe(false);
+      expect(web.body.capabilities.canApprove).toBe(true);
     });
   });
 

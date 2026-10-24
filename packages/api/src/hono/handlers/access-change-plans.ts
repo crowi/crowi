@@ -133,7 +133,7 @@ async function hit(limiter: RateLimiter, userId: Types.ObjectId): Promise<Access
 }
 
 /** The caller as the services know it, or `null` when no auth context was set (an apply-order bug, answered 401). */
-function principalOf(c: Context<CrowiHonoBindings>): AccessChangePrincipal | null {
+export function principalOf(c: Context<CrowiHonoBindings>): AccessChangePrincipal | null {
   const user = c.get('user');
   const context = c.get('authContext');
   const scopes = c.get('authScopes');
