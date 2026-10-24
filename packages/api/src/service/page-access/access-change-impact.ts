@@ -1489,38 +1489,50 @@ export type EvaluateAccessChangeOutcome =
   | { kind: 'busy' }
   | Exclude<CaptureEvidenceOutcome, { kind: 'ok' }>;
 
+export type EvaluateInput = { intent: AccessChangeIntent; proposerId: Types.ObjectId; witnessRule: WitnessRule; now?: Date; signal?: AbortSignal };
+
+/**
+ * Run `fn` while holding the process's one evaluation slot. A holder already in the slot makes this `busy` without
+ * calling `fn`; the slot is released whether `fn` returns or throws.
+ */
+export async function withImpactEvaluationSlot<T>(fn: () => Promise<T>): Promise<T | { kind: 'busy' }> {
+  const release = acquireImpactEvaluationSlot();
+  if (!release) return { kind: 'busy' };
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
+/** The evaluation itself, for a caller that already holds the slot (it never touches it). */
+export async function evaluateAccessChangeImpactInSlot(crowi: Crowi, input: EvaluateInput): Promise<Exclude<EvaluateAccessChangeOutcome, { kind: 'busy' }>> {
+  const started = Date.now();
+  const newBudget = () =>
+    newCaptureBudget({
+      deadline: started + IMPACT_DEADLINE_MS,
+      signal: input.signal,
+      maxTimeMS: IMPACT_QUERY_MAX_TIME_MS,
+      remainingBytes: IMPACT_EVIDENCE_BYTES,
+    });
+  const base = { crowi, intent: input.intent, proposerId: input.proposerId, witnessRule: input.witnessRule };
+  const a = await captureAccessChangeEvidence({ ...base, budget: newBudget(), primary: true });
+  if (a.kind !== 'ok') return a;
+  const evidence = a.evidence;
+  if (evidence.limit === null) {
+    const b = await captureAccessChangeEvidence({ ...base, budget: newBudget(), primary: false });
+    if (b.kind !== 'ok' || b.evidence.limit !== null || evidenceStabilityKey(b.evidence) !== evidenceStabilityKey(evidence)) evidence.limit = 'unstable';
+  }
+  const evaluation = computeAccessChangeEvaluation(evidence, input.intent, input.now ?? new Date());
+  if (!evaluation) return { kind: 'target-unavailable' };
+  return { kind: 'evaluated', evaluation, evidence };
+}
+
 /**
  * Evaluate one command. A process runs one evaluation at a time (no queue). Capture A reads the world and may refuse
  * (structural MANAGE, unusable principals); the result is computed from A alone; capture B re-reads the same
  * predicates without the finder, and any difference makes the result `unstable`, never a blend of the two.
  */
-export async function evaluateAccessChangeImpact(
-  crowi: Crowi,
-  input: { intent: AccessChangeIntent; proposerId: Types.ObjectId; witnessRule: WitnessRule; now?: Date; signal?: AbortSignal },
-): Promise<EvaluateAccessChangeOutcome> {
-  const release = acquireImpactEvaluationSlot();
-  if (!release) return { kind: 'busy' };
-  try {
-    const started = Date.now();
-    const newBudget = () =>
-      newCaptureBudget({
-        deadline: started + IMPACT_DEADLINE_MS,
-        signal: input.signal,
-        maxTimeMS: IMPACT_QUERY_MAX_TIME_MS,
-        remainingBytes: IMPACT_EVIDENCE_BYTES,
-      });
-    const base = { crowi, intent: input.intent, proposerId: input.proposerId, witnessRule: input.witnessRule };
-    const a = await captureAccessChangeEvidence({ ...base, budget: newBudget(), primary: true });
-    if (a.kind !== 'ok') return a;
-    const evidence = a.evidence;
-    if (evidence.limit === null) {
-      const b = await captureAccessChangeEvidence({ ...base, budget: newBudget(), primary: false });
-      if (b.kind !== 'ok' || b.evidence.limit !== null || evidenceStabilityKey(b.evidence) !== evidenceStabilityKey(evidence)) evidence.limit = 'unstable';
-    }
-    const evaluation = computeAccessChangeEvaluation(evidence, input.intent, input.now ?? new Date());
-    if (!evaluation) return { kind: 'target-unavailable' };
-    return { kind: 'evaluated', evaluation, evidence };
-  } finally {
-    release();
-  }
+export async function evaluateAccessChangeImpact(crowi: Crowi, input: EvaluateInput): Promise<EvaluateAccessChangeOutcome> {
+  return withImpactEvaluationSlot(() => evaluateAccessChangeImpactInSlot(crowi, input));
 }

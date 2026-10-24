@@ -92,7 +92,8 @@ describe('access change plans (service)', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       const plan = planOf(await proposeAccessChange(crowi, principal(alice._id), { command, previewDigest: previewed.previewDigest }, key()));
       expect(plan).toMatchObject({ state: 'proposed', replay: false, staleReason: null, restoreOfOperationId: null, execution: null });
-      expect(plan.capabilities).toEqual({ canReview: false, canApprove: false, canResume: false, canReject: false });
+      // A Web session that manages the target may review and reject its own proposal; nothing is approvable before a review.
+      expect(plan.capabilities).toEqual({ canReview: true, canApprove: false, canResume: false, canReject: true });
       expect(new Date(plan.expiresAt).getTime() - new Date(plan.createdAt).getTime()).toBe(15 * 60 * 1000);
       expect(plan.digest).toMatch(/^[0-9a-f]{64}$/);
       expect(plan.details?.impact.evaluatedAt).not.toBe(previewed.impact.evaluatedAt);

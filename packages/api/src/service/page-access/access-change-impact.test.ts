@@ -39,6 +39,8 @@ import {
   validateBindingsAgainstEvidence,
   WITNESS_AFTER,
   WITNESS_BEFORE,
+  evaluateAccessChangeImpactInSlot,
+  withImpactEvaluationSlot,
 } from './access-change-impact';
 import * as bindingsModule from './policy-bindings';
 
@@ -661,6 +663,24 @@ describe('intent preparation and slot', () => {
     again?.();
   });
 
+  it('AC-13: withImpactEvaluationSlot is busy without calling fn while the slot is held, and releases the slot when fn throws', async () => {
+    const held = acquireImpactEvaluationSlot() as () => void;
+    const fn = jest.fn(async () => 'ran');
+    expect(await withImpactEvaluationSlot(fn)).toEqual({ kind: 'busy' });
+    expect(fn).not.toHaveBeenCalled();
+    held();
+
+    expect(await withImpactEvaluationSlot(fn)).toBe('ran');
+    await expect(
+      withImpactEvaluationSlot(async () => {
+        throw new Error('boom');
+      }),
+    ).rejects.toThrow('boom');
+    const afterThrow = acquireImpactEvaluationSlot();
+    expect(afterThrow).not.toBeNull();
+    afterThrow?.();
+  });
+
   it('AC-04: the stability key ignores witnesses and the verdict but sees every captured version', () => {
     const a = baseEvidence({ witnesses: { x: ['a'] } });
     const b = baseEvidence({ witnesses: null, limit: 'deadline' });
@@ -991,5 +1011,37 @@ describe('evaluateAccessChangeImpact on real state', () => {
       expect(outcome.evaluation.hasChanges).toBe(false);
       expect(outcome.evaluation.impact.blockers).toEqual([{ code: 'NO_CHANGES' }]);
     }
+  });
+
+  it('AC-13: evaluateAccessChangeImpactInSlot never touches the slot, evaluateAccessChangeImpact still reports busy while it is held, and both give one result', async () => {
+    const alice = await makeUser(crowi);
+    const bob = await makeUser(crowi);
+    const anchor = newId();
+    const head = await publishPolicy(crowi, bindingsOf(fixtureBinding('user', alice._id, 'manage'), fixtureBinding('user', bob._id, 'read')), {
+      kind: 'page',
+      anchorPageId: anchor,
+    });
+    await pageUnder(head, { _id: anchor, path: '/slot-page' });
+    const input = {
+      intent: { kind: 'page-policy.inherit', pageId: hexOf(anchor) } as AccessChangeIntent,
+      proposerId: alice._id,
+      witnessRule: 'any' as const,
+      now: new Date('2030-01-01T00:00:00.000Z'),
+    };
+
+    const held = acquireImpactEvaluationSlot() as () => void;
+    expect(await evaluateAccessChangeImpact(crowi, input)).toEqual({ kind: 'busy' });
+    const inSlot = await evaluateAccessChangeImpactInSlot(crowi, input);
+    expect(inSlot.kind).toBe('evaluated');
+    // Inside a held slot it does not report busy, and the slot is still held afterwards.
+    expect(acquireImpactEvaluationSlot()).toBeNull();
+    held();
+
+    const whole = await evaluateAccessChangeImpact(crowi, input);
+    expect(whole.kind).toBe('evaluated');
+    if (whole.kind === 'evaluated' && inSlot.kind === 'evaluated') expect(whole.evaluation).toEqual(inSlot.evaluation);
+    const free = acquireImpactEvaluationSlot();
+    expect(free).not.toBeNull();
+    free?.();
   });
 });

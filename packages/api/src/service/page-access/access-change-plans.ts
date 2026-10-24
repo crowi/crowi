@@ -1,11 +1,8 @@
 import { createHash, createHmac } from 'node:crypto';
 import {
-  type AccessChangeCapabilities,
   type AccessChangeCommand,
-  AccessChangeCommandSchema,
   type AccessChangeDiff,
   type AccessChangeErrorCode,
-  type AccessChangeExecution,
   type AccessChangeImpact,
   type AccessChangeInheritedSource,
   type AccessChangePlan,
@@ -27,12 +24,7 @@ import {
   readAccessChangePlanByCreationKey,
 } from 'src/models/access-change-plan';
 import { canonicalJson } from 'src/models/authorization-model-support';
-import {
-  type AuthorizationOperationDocument,
-  readAuthorizationOperationByIdentity,
-  readPrimaryServerTime,
-  readRepairCorrelation,
-} from 'src/models/authorization-operation';
+import { readPrimaryServerTime } from 'src/models/authorization-operation';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { resolveSignedTokenSecret } from 'src/util/signed-token-factory';
 import {
@@ -47,9 +39,9 @@ import {
   type WitnessRule,
 } from './access-change-impact';
 import { isTopPagePath } from './anchor-resolver';
+import { computeAccessChangeCapabilities, projectAccessChangeExecution, readExecutionOperation, readPlanCommand } from './access-change-execution';
 import { loadLivePageEvidence, readInheritedFrom } from './inherited-from';
 import { readPrincipalNames } from './active-roles';
-import { readOperationProgress } from './authorization-operations';
 import { snapshotOfEvidence } from '../page-authorization';
 import { readRequestAuthority } from '../page-authorization-evaluator';
 import { authorizePageRead } from '../page-authorization-read';
@@ -158,7 +150,7 @@ const PLAN_TTL_MS = 15 * 60 * 1000;
 const OPEN_PLAN_QUOTA = 20;
 const QUOTA_RETRY_MS = 60 * 1000;
 
-const hex = (id: Types.ObjectId): string => objectIdHex(id);
+export const hex = (id: Types.ObjectId): string => objectIdHex(id);
 
 // ---------------------------------------------------------------------------------------------
 // Digests
@@ -167,7 +159,7 @@ const hex = (id: Types.ObjectId): string => objectIdHex(id);
 /** The digest key is derived from the server's signing secret, so a plain hash of a guessed value never matches. */
 const digestKey = (): Buffer => createHmac('sha256', resolveSignedTokenSecret()).update('crowi-access-change-digest-v1').digest();
 
-const hmacHex = (text: string): string => createHmac('sha256', digestKey()).update(text).digest('hex');
+export const hmacHex = (text: string): string => createHmac('sha256', digestKey()).update(text).digest('hex');
 
 export interface AccessChangeDigestInput {
   planId: string;
@@ -257,113 +249,49 @@ interface StoredAfter {
   guard: AccessChangeEvaluation['guard'];
 }
 
-const wireCommandOf = (doc: Pick<AccessChangePlanDocument, 'command'>): AccessChangeCommand => {
-  const { generatedRoleId: _generated, ...wire } = doc.command;
-  return AccessChangeCommandSchema.parse(wire);
-};
-
-// ---------------------------------------------------------------------------------------------
-// Execution
-// ---------------------------------------------------------------------------------------------
-
-const PLAN_STALE_CODES = new Set(['plan-stale', 'policy-revision-stale', 'role-revision-stale', 'role-identity-stale', 'actor-generation-stale']);
-const LOST_CODES = new Set(['authorization-lost', 'structural-forbidden', 'page-hidden']);
-const NO_MANAGER_CODES = new Set(['no-actionable-manager', 'destructive-confirmation-required']);
-const RECOVERY_CLOSED_CODES = new Set(['repair-closed-unproven', 'page-policy-intent-invalid', 'pointer-intent-invalid', 'stale-prepared']);
-
-function failureCodeOf(code: string, kind: string | null): NonNullable<AccessChangeExecution['failureCode']> {
-  if (PLAN_STALE_CODES.has(code)) return 'plan-stale';
-  if (LOST_CODES.has(code)) return 'authorization-lost';
-  if (NO_MANAGER_CODES.has(code)) return 'no-actionable-manager';
-  if (code === 'evaluation-unavailable') return 'evaluation-unavailable';
-  if (RECOVERY_CLOSED_CODES.has(code) || kind === 'invalid-intent') return 'recovery-closed';
-  return 'command-rejected';
-}
-
-const asRecord = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' ? (value as Record<string, unknown>) : null);
-
-/** The operation the plan's execution started, found by its fixed identity; one that belongs to another execution is not this plan's. */
-async function readExecutionOperation(crowi: Crowi, doc: AccessChangePlanDocument): Promise<AuthorizationOperationDocument | null> {
-  const execution = doc.execution;
-  if (!execution) return null;
-  const { approverId, domainCommand, domainKey } = execution as Record<string, unknown>;
-  if (!approverId || typeof domainCommand !== 'string' || typeof domainKey !== 'string') return null;
-  const operation = await readAuthorizationOperationByIdentity(crowi, { actorKey: String(approverId), command: domainCommand, idempotencyKey: domainKey });
-  if (!operation) return null;
-  const planContext = asRecord(asRecord(operation.intent)?.planContext);
-  return planContext?.executionId === hex(doc.execution?.executionId as Types.ObjectId) ? operation : null;
-}
-
-function projectExecution(doc: AccessChangePlanDocument, operation: AuthorizationOperationDocument | null): AccessChangeExecution | null {
-  const execution = doc.execution;
-  if (!execution) return null;
-  const operationId = execution.operationId ? { operationId: hex(execution.operationId) } : {};
-  const admission = execution.admissionFailure;
-  if (!operation && admission) {
-    return {
-      ...operationId,
-      outcome: 'failed',
-      pendingReason: null,
-      failureCode: admission.failureCode,
-      operationFailureCode: admission.operationFailureCode,
-      retryAt: null,
-    };
-  }
-  const result = asRecord(operation?.result);
-  const kind = typeof result?.kind === 'string' ? result.kind : null;
-  if (operation?.state === 'succeeded' && (kind === 'applied' || kind === 'applied-then-superseded')) {
-    return { ...operationId, outcome: kind, pendingReason: null, failureCode: null, operationFailureCode: null, retryAt: null };
-  }
-  if (operation?.state === 'failed') {
-    const failure = asRecord(result?.failure);
-    const code = typeof failure?.code === 'string' ? failure.code : 'unspecified';
-    const failureKind = typeof failure?.kind === 'string' ? failure.kind : null;
-    return { ...operationId, outcome: 'failed', pendingReason: null, failureCode: failureCodeOf(code, failureKind), operationFailureCode: code, retryAt: null };
-  }
-  const recovery = operation && (readOperationProgress(operation).recovery === 'required' || readRepairCorrelation(operation) !== null);
-  return {
-    ...operationId,
-    outcome: 'pending',
-    pendingReason: recovery ? 'recovery-required' : 'in-progress',
-    failureCode: null,
-    operationFailureCode: null,
-    retryAt: !recovery && operation?.lease ? operation.lease.until.toISOString() : null,
-  };
-}
+const wireCommandOf = readPlanCommand;
 
 // ---------------------------------------------------------------------------------------------
 // Visibility and projection
 // ---------------------------------------------------------------------------------------------
 
-type Relation = 'proposer' | 'approver';
+type Relation = 'proposer' | 'approver' | 'reviewer';
 
-const relationOf = (principal: AccessChangePrincipal, doc: AccessChangePlanDocument): Relation | null => {
+export const asRecord = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' ? (value as Record<string, unknown>) : null);
+
+/** A stored relation of the caller to the plan: its proposer, or the approver its execution stored. */
+const storedRelationOf = (principal: AccessChangePrincipal, doc: AccessChangePlanDocument): 'proposer' | 'approver' | null => {
   if (doc.proposerId.equals(principal.userId)) return 'proposer';
   const approver = (doc.execution as Record<string, unknown> | null)?.approverId;
   return approver !== undefined && approver !== null && String(approver) === hex(principal.userId) ? 'approver' : null;
 };
 
+/** Whether the caller may see the plan's content now: MANAGE on the target for a page plan, an active admin for a Role plan. */
+async function canSeeDetails(crowi: Crowi, principal: AccessChangePrincipal, doc: AccessChangePlanDocument): Promise<boolean> {
+  const command = wireCommandOf(doc);
+  if (isPageCommand(command)) {
+    const page = await loadLivePageEvidence(crowi, new Types.ObjectId(command.pageId));
+    if (!page) return false;
+    return (await authorizePageMutation(crowi, snapshotOfEvidence(page), principal.userId, 'manage')) === 'allow';
+  }
+  return principal.admin;
+}
+
 /**
- * Whether the plan is visible to the caller at all (proposer, or the approver its execution stored), and whether the
- * caller may still see its content: MANAGE on the target for a page plan, an active admin for a Role plan.
+ * How the caller relates to the plan, and whether they may still see its content. Besides the proposer and the stored
+ * approver, a Web session that holds the right to manage the target now is a reviewer; a token never is, however
+ * much it may do.
  */
 export async function authorizeAccessChangeView(
   crowi: Crowi,
   principal: AccessChangePrincipal,
   doc: AccessChangePlanDocument,
 ): Promise<{ relation: Relation | null; details: boolean }> {
-  const relation = relationOf(principal, doc);
-  if (!relation) return { relation: null, details: false };
-  const command = wireCommandOf(doc);
-  if (isPageCommand(command)) {
-    const page = await loadLivePageEvidence(crowi, new Types.ObjectId(command.pageId));
-    if (!page) return { relation, details: false };
-    return { relation, details: (await authorizePageMutation(crowi, snapshotOfEvidence(page), principal.userId, 'manage')) === 'allow' };
-  }
-  return { relation, details: principal.admin };
+  const stored = storedRelationOf(principal, doc);
+  const details = stored !== null || principal.credential.kind === 'web' ? await canSeeDetails(crowi, principal, doc) : false;
+  if (stored) return { relation: stored, details };
+  return details && principal.credential.kind === 'web' ? { relation: 'reviewer', details } : { relation: null, details: false };
 }
-
-const NO_CAPABILITIES: AccessChangeCapabilities = { canReview: false, canApprove: false, canResume: false, canReject: false };
 
 const reviewUrlOf = (crowi: Crowi, planId: Types.ObjectId): string | null => {
   const base = crowi.getBaseUrl();
@@ -386,7 +314,7 @@ const NULL_COUNTS: AccessChangeImpact['counts'] = {
   affectedPolicyCount: null,
 };
 
-interface EvaluationView {
+export interface EvaluationView {
   command: AccessChangeCommand;
   hasChanges: boolean;
   diff: AccessChangeDiff;
@@ -411,7 +339,7 @@ function principalsOfDiff(diff: AccessChangeDiff): Array<{ principalType: string
 }
 
 /** The evaluation for one reader: counts only for an admin, paths and pages only where the reader may READ now. */
-async function projectEvaluation(
+export async function projectEvaluation(
   crowi: Crowi,
   viewer: AccessChangePrincipal,
   view: EvaluationView,
@@ -496,7 +424,7 @@ function reviewOf(doc: AccessChangePlanDocument, principal: AccessChangePrincipa
 }
 
 /** `proposed` past its expiry reads as `expired`; nothing is written by projecting. */
-const projectedState = (doc: AccessChangePlanDocument, now: Date): AccessChangePlanDocument['state'] =>
+export const projectedState = (doc: AccessChangePlanDocument, now: Date): AccessChangePlanDocument['state'] =>
   doc.state === 'proposed' && now.getTime() >= doc.expiresAt.getTime() ? 'expired' : doc.state;
 
 /** One stored plan as the caller sees it now: its state, execution outcome and, while the caller holds the right, the evaluation. */
@@ -526,8 +454,10 @@ export async function projectAccessChangePlan(
     replay: options.replay,
     digest: doc.digest,
     restoreOfOperationId: doc.restoreOfOperationId,
-    execution: projectExecution(doc, operation),
-    capabilities: NO_CAPABILITIES,
+    execution: projectAccessChangeExecution(doc, operation),
+    capabilities: computeAccessChangeCapabilities(doc, operation, { userId: principal.userId, credentialKind: principal.credential.kind }, options.now, {
+      canManageTarget: view.details,
+    }),
     details,
   };
 }
@@ -581,7 +511,11 @@ async function evaluateCommand(
   }
 }
 
-const viewOfEvaluation = (command: AccessChangeCommand, evaluated: Evaluated, proposerId: Types.ObjectId): EvaluationView => ({
+export const viewOfEvaluation = (
+  command: AccessChangeCommand,
+  evaluated: Pick<Evaluated, 'evaluation' | 'evidence'>,
+  proposerId: Types.ObjectId,
+): EvaluationView => ({
   command,
   hasChanges: evaluated.evaluation.hasChanges,
   diff: evaluated.evaluation.diff,
@@ -735,9 +669,9 @@ export async function proposeAccessChange(
 // ---------------------------------------------------------------------------------------------
 
 /** The plan row if the caller may know it exists, else the same 404 an unknown id gets; the command's scopes are checked after that. */
-async function loadVisiblePlan(crowi: Crowi, principal: AccessChangePrincipal, planId: string): Promise<AccessChangePlanDocument | AccessChangeRefusal> {
+export async function loadVisiblePlan(crowi: Crowi, principal: AccessChangePrincipal, planId: string): Promise<AccessChangePlanDocument | AccessChangeRefusal> {
   const doc = Types.ObjectId.isValid(planId) ? await readAccessChangePlan(crowi, new Types.ObjectId(planId)) : null;
-  if (!doc || !relationOf(principal, doc)) return refuse('NOT_FOUND');
+  if (!doc || (await authorizeAccessChangeView(crowi, principal, doc)).relation === null) return refuse('NOT_FOUND');
   return scopeRefusal(wireCommandOf(doc).kind, principal) ?? doc;
 }
 
