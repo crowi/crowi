@@ -916,7 +916,7 @@ export function computeAccessChangeEvaluation(evidence: AccessChangeEvidence, in
 // Comparison projection
 // ---------------------------------------------------------------------------------------------
 
-const stripPaths = (diff: AccessChangeDiff): unknown => {
+export const stripPaths = (diff: AccessChangeDiff): unknown => {
   if (diff.kind === 'role') return { ...diff, roleId: undefined };
   if (diff.kind !== 'page-policy') return diff;
   const source = (s: AccessChangeInheritedSource | null) => (s ? { policyId: s.policyId, kind: s.kind } : null);
