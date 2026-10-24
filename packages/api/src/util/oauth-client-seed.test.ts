@@ -1,4 +1,4 @@
-import { ISSUABLE_SCOPES } from '@crowi/api-contract';
+import { isExplicitPermissionScope, ISSUABLE_SCOPES } from '@crowi/api-contract';
 
 import { crowi } from 'src/test/setup';
 import type { OAuthClientModel } from 'src/models/oauth-client';
@@ -53,7 +53,8 @@ describe('runOAuthClientSeed', () => {
     expect(client?.firstParty).toBe(true);
     expect(client?.trusted).toBe(true);
     expect(client?.redirectUris).toEqual(['crowi-ios://callback']);
-    expect(client?.allowedScopes).toEqual([...ISSUABLE_SCOPES]);
+    expect(client?.allowedScopes).toEqual(ISSUABLE_SCOPES.filter((scope) => !isExplicitPermissionScope(scope)));
+    expect(client?.allowedScopes).not.toContain('roles:read');
     expect(client?.allowedScopes).not.toContain('admin:read');
   });
 
@@ -75,5 +76,66 @@ describe('runOAuthClientSeed', () => {
     expect(cliSecond?.createdAt.getTime()).toBe(cliFirst?.createdAt.getTime());
     expect(iosSecond?._id.toString()).toBe(iosFirst?._id.toString());
     expect(iosSecond?.createdAt.getTime()).toBe(iosFirst?.createdAt.getTime());
+  });
+
+  describe('explicit permission scopes on an existing crowi-cli row', () => {
+    const PRE_EXPLICIT = [
+      'read',
+      'write',
+      'pages:read',
+      'pages:write',
+      'comments:read',
+      'comments:write',
+      'bookmarks:read',
+      'bookmarks:write',
+      'attachments:read',
+      'attachments:write',
+      'notifications:read',
+      'notifications:write',
+      'profile:read',
+      'profile:write',
+    ];
+    const NEW_SCOPES = ['page-access:propose', 'roles:read', 'roles:propose'];
+
+    const insertCli = (allowedScopes: string[]) =>
+      OAuthClient().create({
+        clientId: 'crowi-cli',
+        name: 'Crowi CLI',
+        type: 'public',
+        secretHash: null,
+        redirectUris: ['http://127.0.0.1', 'http://localhost'],
+        allowedScopes,
+        firstParty: true,
+        trusted: false,
+      });
+
+    it('adds the three scopes to a row that has exactly the 14 earlier scopes, once', async () => {
+      await insertCli(PRE_EXPLICIT);
+      await runOAuthClientSeed(crowi);
+      const first = await OAuthClient().findByClientId('crowi-cli');
+      expect(first?.allowedScopes).toEqual([...PRE_EXPLICIT, ...NEW_SCOPES]);
+
+      await runOAuthClientSeed(crowi);
+      const second = await OAuthClient().findByClientId('crowi-cli');
+      expect(second?.allowedScopes).toEqual([...PRE_EXPLICIT, ...NEW_SCOPES]);
+    });
+
+    it('leaves a row an operator narrowed or extended alone', async () => {
+      await insertCli(['pages:read']);
+      await runOAuthClientSeed(crowi);
+      expect((await OAuthClient().findByClientId('crowi-cli'))?.allowedScopes).toEqual(['pages:read']);
+
+      await OAuthClient().deleteMany({ clientId: 'crowi-cli' });
+      await insertCli([...PRE_EXPLICIT, 'roles:read']);
+      await runOAuthClientSeed(crowi);
+      expect((await OAuthClient().findByClientId('crowi-cli'))?.allowedScopes).toEqual([...PRE_EXPLICIT, 'roles:read']);
+    });
+
+    it('does not widen crowi-ios', async () => {
+      await runOAuthClientSeed(crowi);
+      await runOAuthClientSeed(crowi);
+      const ios = await OAuthClient().findByClientId('crowi-ios');
+      expect(ios?.allowedScopes).not.toEqual(expect.arrayContaining(NEW_SCOPES));
+    });
   });
 });

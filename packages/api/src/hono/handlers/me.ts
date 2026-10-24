@@ -54,6 +54,7 @@ import type Crowi from 'src/crowi';
 import { PROFILE_PICTURE_ALLOWED_MIME, PROFILE_PICTURE_MAX_BYTES, resolveEffectiveUploadMime } from 'src/hono/handlers/attachment';
 import type { PageDocument } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
+import { readEveryoneRole } from 'src/models/role';
 import { readOwnRoleNames } from 'src/service/page-access/active-roles';
 import { authorizePagesRead } from 'src/service/page-authorization-read';
 import FileUploader from 'src/util/file-uploader';
@@ -599,6 +600,7 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
     })
     .openapi(myRolesRoute, async (c) => {
       const user = c.get('user');
-      return c.json({ roles: await readOwnRoleNames(crowi, user._id) }, 200);
+      const [roles, everyone] = await Promise.all([readOwnRoleNames(crowi, user._id), readEveryoneRole(crowi)]);
+      return c.json({ roles, implicitRoles: everyone ? [{ id: everyone._id.toHexString(), name: everyone.displayName }] : [] }, 200);
     });
 };

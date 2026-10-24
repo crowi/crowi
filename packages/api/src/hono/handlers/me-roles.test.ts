@@ -52,16 +52,28 @@ describe('GET /me/roles (Hono)', () => {
 
     const res = await myRoles(alice.token);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ roles: [{ id: hexOf(writers), name: await nameOf(writers) }] });
+    const everyone = await readEveryoneRole(crowi);
+    const implicitRoles = [{ id: hexOf(everyone?._id as Types.ObjectId), name: everyone?.displayName }];
+    expect(await res.json()).toEqual({ roles: [{ id: hexOf(writers), name: await nameOf(writers) }], implicitRoles });
 
     const bobs = await (await myRoles(bob.token)).json();
-    expect(bobs).toEqual({ roles: [{ id: hexOf(bobsOnly), name: await nameOf(bobsOnly) }] });
-    const everyone = await readEveryoneRole(crowi);
-    expect(JSON.stringify(bobs)).not.toContain(hexOf(everyone?._id as Types.ObjectId));
+    expect(bobs).toEqual({ roles: [{ id: hexOf(bobsOnly), name: await nameOf(bobsOnly) }], implicitRoles });
+    expect(bobs.roles.map((role: { id: string }) => role.id)).not.toContain(hexOf(everyone?._id as Types.ObjectId));
   });
 
   it('answers an empty list to a user who belongs to no Role', async () => {
     const carol = await makeActor('none');
-    expect(await (await myRoles(carol.token)).json()).toEqual({ roles: [] });
+    const body = await (await myRoles(carol.token)).json();
+    expect(body.roles).toEqual([]);
+  });
+
+  it('answers an empty implicitRoles when no everyone Role is active', async () => {
+    const dave = await makeActor('noevery');
+    await collectionOf('roles').updateOne({ normalizedName: 'everyone' }, { $set: { status: 'inactive' } });
+    try {
+      expect(await (await myRoles(dave.token)).json()).toEqual({ roles: [], implicitRoles: [] });
+    } finally {
+      await collectionOf('roles').updateOne({ normalizedName: 'everyone' }, { $set: { status: 'active' } });
+    }
   });
 });

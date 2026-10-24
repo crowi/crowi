@@ -1,4 +1,13 @@
-import { ALL_SCOPES, SCOPES, parseScopeClaim, scopeSatisfies } from '@crowi/api-contract';
+import {
+  ALL_SCOPES,
+  EXPLICIT_PERMISSION_SCOPES,
+  ISSUABLE_SCOPES,
+  SCOPES,
+  isExplicitPermissionScope,
+  isReadOnlyDelegationScope,
+  parseScopeClaim,
+  scopeSatisfies,
+} from '@crowi/api-contract';
 
 /**
  * RFC-0010 Phase 1 — unit tests for the scope implication rules
@@ -97,5 +106,44 @@ describe('parseScopeClaim', () => {
     expect(parseScopeClaim('')).toEqual(new Set());
     expect(parseScopeClaim(undefined)).toEqual(new Set());
     expect(parseScopeClaim(null)).toEqual(new Set());
+  });
+});
+
+describe('explicit permission scopes', () => {
+  const everythingElse = SCOPES.filter((scope) => !isExplicitPermissionScope(scope));
+
+  it('are issuable catalog scopes', () => {
+    for (const scope of EXPLICIT_PERMISSION_SCOPES) {
+      expect(SCOPES).toContain(scope);
+      expect(ISSUABLE_SCOPES).toContain(scope);
+    }
+  });
+
+  it('are satisfied only by a direct grant', () => {
+    for (const scope of EXPLICIT_PERMISSION_SCOPES) {
+      expect(scopeSatisfies(scope, new Set([scope]))).toBe(true);
+      expect(scopeSatisfies(scope, new Set(everythingElse))).toBe(false);
+    }
+  });
+
+  it('are not substituted for one another', () => {
+    expect(scopeSatisfies('roles:read', new Set(['roles:propose']))).toBe(false);
+    expect(scopeSatisfies('roles:read', new Set(['read', 'write', 'pages:write', 'profile:read']))).toBe(false);
+    expect(scopeSatisfies('page-access:propose', new Set(['roles:propose', 'pages:write']))).toBe(false);
+  });
+
+  it('do not change what the umbrella and resource scopes imply', () => {
+    expect(scopeSatisfies('pages:read', new Set(['read']))).toBe(true);
+    expect(scopeSatisfies('pages:write', new Set(['write']))).toBe(true);
+  });
+
+  it('are never part of a read-only delegation', () => {
+    expect(isReadOnlyDelegationScope('read')).toBe(true);
+    expect(isReadOnlyDelegationScope('pages:read')).toBe(true);
+    expect(isReadOnlyDelegationScope('pages:write')).toBe(false);
+    expect(isReadOnlyDelegationScope('write')).toBe(false);
+    for (const scope of EXPLICIT_PERMISSION_SCOPES) {
+      expect(isReadOnlyDelegationScope(scope)).toBe(false);
+    }
   });
 });

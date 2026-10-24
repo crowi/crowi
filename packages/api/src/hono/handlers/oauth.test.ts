@@ -358,6 +358,32 @@ describe('Routes /api/oauth (Hono)', () => {
       return res.body as { access_token: string; refresh_token: string };
     };
 
+    const pairFor = async (scope: string) => {
+      const { code, verifier } = await authorizeOk(scope);
+      const res = await token({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: REDIRECT, client_id: 'crowi-cli' });
+      expect(res.status).toBe(200);
+      return res.body as { access_token: string; refresh_token: string; scope: string };
+    };
+
+    it('issues an explicit permission scope when it is asked for by name', async () => {
+      const pair = await pairFor('pages:read roles:read');
+      expect(pair.scope).toBe('pages:read roles:read');
+    });
+
+    it('refuses to add an explicit scope on refresh to a token holding only umbrella scopes', async () => {
+      const pair = await pairFor('read write');
+      const res = await token({ grant_type: 'refresh_token', refresh_token: pair.refresh_token, client_id: 'crowi-cli', scope: 'roles:read' });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('invalid_scope');
+    });
+
+    it('lets a refresh narrow a token to an explicit scope it already holds', async () => {
+      const pair = await pairFor('pages:read roles:read');
+      const res = await token({ grant_type: 'refresh_token', refresh_token: pair.refresh_token, client_id: 'crowi-cli', scope: 'roles:read' });
+      expect(res.status).toBe(200);
+      expect(res.body.scope).toBe('roles:read');
+    });
+
     it('rotates the refresh token and revokes the old one', async () => {
       const pair = await getInitialPair();
       const refreshed = await token({ grant_type: 'refresh_token', refresh_token: pair.refresh_token, client_id: 'crowi-cli' });
