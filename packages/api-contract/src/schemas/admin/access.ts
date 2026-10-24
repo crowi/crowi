@@ -120,6 +120,18 @@ export const AuthorizationAuditEventSchema = z.object({
   operationId: ObjectIdHexSchema,
   outcome: z.enum(['succeeded', 'failed', 'refused']),
   detail: z.string().nullable(),
+  /** Present only when the change executed an approved permission-change plan. */
+  proposal: z
+    .object({
+      planId: ObjectIdHexSchema,
+      digest: z.string(),
+      proposerId: ObjectIdHexSchema,
+      approverId: ObjectIdHexSchema,
+      credentialKind: z.enum(['web', 'pat', 'oauth']),
+      clientId: z.string().optional(),
+      tokenId: ObjectIdHexSchema.optional(),
+    })
+    .optional(),
 });
 export type AuthorizationAuditEvent = z.infer<typeof AuthorizationAuditEventSchema>;
 
