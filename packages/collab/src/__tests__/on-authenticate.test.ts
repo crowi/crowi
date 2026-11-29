@@ -32,6 +32,8 @@ import { registerTestModels, type SmokeMongo, startInMemoryMongo } from './setup
  *   - AC-18: WS auth rejects a token for an already-deleted page the same
  *     generic way as a missing/invalid one.
  */
+const allowAccess = async (): Promise<boolean> => true;
+
 const apiPkgPath = require.resolve('@crowi/api/package.json', { paths: [process.cwd(), __dirname] });
 // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
 const apiWsToken = require(path.join(path.dirname(apiPkgPath), 'dist', 'util', 'ws-token.js')) as {
@@ -110,7 +112,7 @@ describe('createOnAuthenticate — RFC-0017 Phase 1 epoch gate + deleted reject'
       .updateOne({ _id: pageId }, { $inc: { collabLifecycleVersion: 1 } })
       .exec();
 
-    const onAuthenticate = createOnAuthenticate({ wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
+    const onAuthenticate = createOnAuthenticate({ canAccessPage: allowAccess, wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
     await expect(onAuthenticate(makeAuthPayload(token, pageId))).rejects.toThrow('invalid token');
   });
 
@@ -123,7 +125,7 @@ describe('createOnAuthenticate — RFC-0017 Phase 1 epoch gate + deleted reject'
       .updateOne({ _id: pageId }, { $inc: { collabLifecycleVersion: 2 } })
       .exec();
 
-    const onAuthenticate = createOnAuthenticate({ wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
+    const onAuthenticate = createOnAuthenticate({ canAccessPage: allowAccess, wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
     await expect(onAuthenticate(makeAuthPayload(token, pageId))).rejects.toThrow('invalid token');
   });
 
@@ -136,7 +138,7 @@ describe('createOnAuthenticate — RFC-0017 Phase 1 epoch gate + deleted reject'
       .updateOne({ _id: pageId }, { $set: { status: 'deleted' }, $inc: { collabLifecycleVersion: 1 } })
       .exec();
 
-    const onAuthenticate = createOnAuthenticate({ wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
+    const onAuthenticate = createOnAuthenticate({ canAccessPage: allowAccess, wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
     await expect(onAuthenticate(makeAuthPayload(token, pageId))).rejects.toThrow('invalid token');
   });
 
@@ -150,7 +152,7 @@ describe('createOnAuthenticate — RFC-0017 Phase 1 epoch gate + deleted reject'
       .exec();
     const { token } = apiUtil.signWsToken({ userId, pageId, readonly: false, epoch: 1 });
 
-    const onAuthenticate = createOnAuthenticate({ wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
+    const onAuthenticate = createOnAuthenticate({ canAccessPage: allowAccess, wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
     await expect(onAuthenticate(makeAuthPayload(token, pageId))).rejects.toThrow('invalid token');
   });
 
@@ -166,7 +168,7 @@ describe('createOnAuthenticate — RFC-0017 Phase 1 epoch gate + deleted reject'
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { token: legacyToken } = apiUtil.signWsToken({ userId, pageId, readonly: false } as any);
 
-    const onAuthenticate = createOnAuthenticate({ wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
+    const onAuthenticate = createOnAuthenticate({ canAccessPage: allowAccess, wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
     // Rejected before onLoadDocument would ever run — this hook IS that boundary.
     await expect(onAuthenticate(makeAuthPayload(legacyToken, pageId))).rejects.toThrow('invalid token');
 
@@ -184,7 +186,7 @@ describe('createOnAuthenticate — RFC-0017 Phase 1 epoch gate + deleted reject'
       .exec();
     const { token } = apiUtil.signWsToken({ userId, pageId, readonly: false, epoch: 5 });
 
-    const onAuthenticate = createOnAuthenticate({ wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
+    const onAuthenticate = createOnAuthenticate({ canAccessPage: allowAccess, wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
     const ctx = await onAuthenticate(makeAuthPayload(token, pageId));
     expect(ctx).toEqual({ userId, pageId, readonly: false, epoch: 5 });
   });
@@ -211,7 +213,12 @@ describe('createOnAuthenticate — RFC-0017 Phase 1 epoch gate + deleted reject'
       },
     };
 
-    const onAuthenticate = createOnAuthenticate({ wsTokenUtil, models: { Page: models.Page, Revision: models.Revision }, editorCapCounter });
+    const onAuthenticate = createOnAuthenticate({
+      canAccessPage: allowAccess,
+      wsTokenUtil,
+      models: { Page: models.Page, Revision: models.Revision },
+      editorCapCounter,
+    });
     await expect(onAuthenticate(makeAuthPayload(token, pageId))).rejects.toThrow('invalid token');
     expect(acquireCalled).toBe(false);
   });
@@ -243,6 +250,7 @@ describe('createOnAuthenticate — RFC-0017 Phase 1 epoch gate + deleted reject'
       const { token } = apiUtil.signWsToken({ userId, pageId, readonly: false, epoch: 0 });
       const tryAcquire = jest.fn(async () => ({ acquired: true, count: 1, cap: 20 }));
       const onAuthenticate = createOnAuthenticate({
+        canAccessPage: allowAccess,
         wsTokenUtil,
         models: { Page: models.Page, Revision: models.Revision },
         editorCapCounter: {
@@ -263,7 +271,7 @@ describe('createOnAuthenticate — RFC-0017 Phase 1 epoch gate + deleted reject'
     const dangling = await seedPage({ revision: new mongoose.Types.ObjectId() });
     for (const { pageId, userId } of [deleted, dangling]) {
       const { token } = apiUtil.signWsToken({ userId, pageId, readonly: false, epoch: 0 });
-      const onAuthenticate = createOnAuthenticate({ wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
+      const onAuthenticate = createOnAuthenticate({ canAccessPage: allowAccess, wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
       await expect(onAuthenticate(makeAuthPayload(token, pageId))).rejects.toThrow('invalid token');
     }
   });
@@ -272,8 +280,31 @@ describe('createOnAuthenticate — RFC-0017 Phase 1 epoch gate + deleted reject'
     const { pageId, userId } = await seedPage();
     const { token } = apiUtil.signWsToken({ userId, pageId, readonly: false, epoch: 0 });
 
-    const onAuthenticate = createOnAuthenticate({ wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
+    const onAuthenticate = createOnAuthenticate({ canAccessPage: allowAccess, wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
     const ctx = await onAuthenticate(makeAuthPayload(token, pageId));
     expect(ctx.epoch).toBe(0);
+  });
+  test('a valid, current-epoch token is refused once the user can no longer access the page', async () => {
+    const { pageId, userId } = await seedPage({ grant: 4 });
+    const { token } = apiUtil.signWsToken({ userId, pageId, readonly: false, epoch: 0 });
+
+    const canAccessPage = jest.fn(async () => false);
+    const tryAcquire = jest.fn(async () => ({ acquired: true, count: 1, cap: 20 }));
+    const onAuthenticate = createOnAuthenticate({
+      wsTokenUtil,
+      models: { Page: models.Page, Revision: models.Revision },
+      canAccessPage,
+      editorCapCounter: {
+        maxEditorsPerPage: 20,
+        peek: async () => ({ count: 0, cap: 20 }),
+        tryAcquire,
+        release: async () => undefined,
+        disconnect: async () => undefined,
+      },
+    });
+
+    await expect(onAuthenticate(makeAuthPayload(token, pageId))).rejects.toThrow('permission denied');
+    expect(canAccessPage).toHaveBeenCalledWith(pageId, userId);
+    expect(tryAcquire).not.toHaveBeenCalled();
   });
 });

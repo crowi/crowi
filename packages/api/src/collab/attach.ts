@@ -23,6 +23,7 @@ import { createWsTokenUtil } from 'src/util/ws-token';
 import { attachWsNamespace } from 'src/ws/attach-namespace';
 import type { WebSocket as WsWebSocket } from 'ws';
 import { buildCollabRedisExtension } from './extension-redis';
+import { createCollabPageAccessCheck } from './page-access';
 
 const debug = Debug('crowi:collab:attach');
 
@@ -74,6 +75,12 @@ export interface AttachedCollab {
    * never throws back into the triggering write.
    */
   invalidatePages(pageIds: string[], reason: InvalidateReason): Promise<void>;
+  /**
+   * After a grant change commits, close the live collab connections of users
+   * who can no longer open the page; everyone else keeps editing. In-process
+   * only, like `invalidatePages`. Never throws back into the grant write.
+   */
+  revokeLostAccess(pageId: string): Promise<void>;
 }
 
 /**
@@ -233,9 +240,10 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
     }
     return outcome;
   };
-  const { hocuspocus, invalidator } = collab.createCollabServer({
+  const { hocuspocus, invalidator, accessRevoker } = collab.createCollabServer({
     models,
     wsTokenUtil,
+    canAccessPage: createCollabPageAccessCheck(crowi),
     debounce: DEFAULT_DEBOUNCE_MS,
     maxDebounce: DEFAULT_MAX_DEBOUNCE_MS,
     checkEditorCap,
@@ -246,6 +254,7 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
     contentSequenceAllocator,
     draftPublisher,
   });
+  accessRevoker.start();
 
   /**
    * `attachWsNamespace`'s `onOpen` — collab's `resolveContext` is the
@@ -325,11 +334,15 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
     async invalidatePages(pageIds, reason) {
       await invalidator.invalidatePages(pageIds, reason);
     },
+    async revokeLostAccess(pageId) {
+      await accessRevoker.revokeLostAccess(pageId);
+    },
     async shutdown() {
       // Re-entry from a second SIGINT (operator impatient with Ctrl-C)
       // or from app.ts orchestration. The first call owns the teardown.
       if (didShutdown) return;
       didShutdown = true;
+      accessRevoker.stop();
 
       // off upgrade → closeConnections (politely) → drain wait →
       // flushPendingStores → force-terminate stragglers → wss.close().

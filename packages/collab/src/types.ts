@@ -59,6 +59,14 @@ export interface CollabWsTokenUtil {
 }
 
 /**
+ * Whether `userId` may still open `pageId` right now. The host api supplies
+ * the same rule its wsToken route applies before minting, so a connection is
+ * held to the user's current access rather than to the access they had when
+ * the token was signed.
+ */
+export type CollabPageAccessCheck = (pageId: string, userId: string) => Promise<boolean>;
+
+/**
  * RFC-0003 Phase 6 — editor cap counter. The collab hooks call the
  * `tryAcquire` / `release` half on connect / disconnect; the api side
  * also calls `peek` from the wsToken issuance endpoint so a 21st client

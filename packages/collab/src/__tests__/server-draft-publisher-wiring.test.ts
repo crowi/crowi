@@ -48,14 +48,14 @@ describe('createCollabServer -> createSaveFlow draftPublisher wiring (RFC-0021 Â
   it('forwards the injected draftPublisher verbatim to createSaveFlow', () => {
     const draftPublisher: CollabDraftPublisher = jest.fn();
 
-    createCollabServer({ models: stubModels, wsTokenUtil: stubWsTokenUtil, draftPublisher });
+    createCollabServer({ models: stubModels, wsTokenUtil: stubWsTokenUtil, canAccessPage: async () => true, draftPublisher });
 
     expect(lastCreateSaveFlowOpts).not.toBeNull();
     expect(lastCreateSaveFlowOpts?.draftPublisher).toBe(draftPublisher);
   });
 
   it('when omitted, createSaveFlow receives no draftPublisher (fallback to the inline updateOne is preserved)', () => {
-    createCollabServer({ models: stubModels, wsTokenUtil: stubWsTokenUtil });
+    createCollabServer({ models: stubModels, wsTokenUtil: stubWsTokenUtil, canAccessPage: async () => true });
 
     expect(lastCreateSaveFlowOpts).not.toBeNull();
     expect(lastCreateSaveFlowOpts?.draftPublisher).toBeUndefined();
@@ -65,7 +65,7 @@ describe('createCollabServer -> createSaveFlow draftPublisher wiring (RFC-0021 Â
     const draftPublisher: CollabDraftPublisher = jest.fn();
     const injectedSaveFlow = { executeSave: jest.fn() };
 
-    createCollabServer({ models: stubModels, wsTokenUtil: stubWsTokenUtil, draftPublisher, saveFlow: injectedSaveFlow });
+    createCollabServer({ models: stubModels, wsTokenUtil: stubWsTokenUtil, canAccessPage: async () => true, draftPublisher, saveFlow: injectedSaveFlow });
 
     expect(lastCreateSaveFlowOpts).toBeNull();
   });

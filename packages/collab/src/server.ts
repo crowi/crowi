@@ -1,5 +1,6 @@
 import { type Extension, Hocuspocus } from '@hocuspocus/server';
 import Debug from 'debug';
+import { createPageAccessRevoker, type PageAccessRevoker } from './access-revocation';
 import { createCompactor } from './compaction';
 import { type ContributorsTracker, createContributorsTracker } from './contributors';
 import { createDocBaseRevisionStore } from './doc-base-revision';
@@ -18,6 +19,7 @@ import { wrapOnAuthenticateWithPresence, wrapOnDisconnectWithPresence } from './
 import { createSaveFlow, type SaveFlow } from './save-flow';
 import {
   type CollabContext,
+  type CollabPageAccessCheck,
   type CollabPageEventPublisher,
   type CollabWsTokenUtil,
   type EditorCapCounter,
@@ -30,6 +32,8 @@ const debug = Debug('crowi:collab:server');
 export interface CreateCollabServerOptions {
   models: CollabModels;
   wsTokenUtil: CollabWsTokenUtil;
+  /** The user's current access to a page — see `OnAuthenticateDeps['canAccessPage']`. */
+  canAccessPage: CollabPageAccessCheck;
   /**
    * Hocuspocus `debounce` (ms). Tests pass a small value so
    * `onStoreDocument` fires before `disconnect`+await completes;
@@ -131,6 +135,8 @@ export interface CreateCollabServerOptions {
 export interface CollabEngine {
   hocuspocus: Hocuspocus<CollabContext>;
   invalidator: PageInvalidator;
+  /** Closes the live connections of users a grant change took the page away from. */
+  accessRevoker: PageAccessRevoker;
 }
 
 /**
@@ -149,7 +155,7 @@ export interface CollabEngine {
  * the same page.
  */
 export function createCollabServer(opts: CreateCollabServerOptions): CollabEngine {
-  const { models, wsTokenUtil, debounce, maxDebounce, checkEditorCap } = opts;
+  const { models, wsTokenUtil, canAccessPage, debounce, maxDebounce, checkEditorCap } = opts;
   const pageEventPublisher = opts.pageEventPublisher ?? noopPageEventPublisher;
   const contributorsTracker = opts.contributorsTracker ?? createContributorsTracker();
   const editorCapCounter = opts.editorCapCounter ?? noopEditorCapCounter;
@@ -192,6 +198,7 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
   const baseOnAuthenticate = createOnAuthenticate({
     wsTokenUtil,
     models: { Page: models.Page, Revision: models.Revision },
+    canAccessPage,
     checkEditorCap,
     editorCapCounter,
   });
@@ -274,5 +281,7 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
   });
 
   debug('collab Hocuspocus engine constructed (debounce=%d/%d)', debounce ?? 2000, maxDebounce ?? 10000);
-  return { hocuspocus, invalidator };
+  const accessRevoker = createPageAccessRevoker({ instance: hocuspocus, canAccessPage });
+
+  return { hocuspocus, invalidator, accessRevoker };
 }

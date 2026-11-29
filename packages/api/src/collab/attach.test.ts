@@ -27,6 +27,9 @@ let lastCreateCalls: number = 0;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let lastCreateOpts: any = null;
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let lastAccessRevoker: any = null;
+
 interface FakeHocuspocus {
   handleConnection: jest.Mock;
   flushPendingStores: jest.Mock;
@@ -49,7 +52,8 @@ jest.mock('@crowi/collab', () => ({
     lastFakeHocuspocus = fake;
     // G1 — `createCollabServer` now returns the engine PLUS the
     // external-edit invalidator bound to it.
-    return { hocuspocus: fake, invalidator: { invalidatePages: jest.fn(async () => undefined) } };
+    lastAccessRevoker = { revokeLostAccess: jest.fn(async () => undefined), start: jest.fn(), stop: jest.fn() };
+    return { hocuspocus: fake, invalidator: { invalidatePages: jest.fn(async () => undefined) }, accessRevoker: lastAccessRevoker };
   }),
 }));
 
@@ -186,6 +190,12 @@ describe('attachCollabServer (RFC-0003 Phase 9 same-process attach)', () => {
     expect(Object.keys(lastCreateOpts).filter((key) => /guard|skip|bypass|artifact/i.test(key))).toEqual([]);
   });
 
+  it('hands createCollabServer the live page-access check and starts the periodic access sweep', async () => {
+    expect(typeof lastCreateOpts.canAccessPage).toBe('function');
+    await expect(lastCreateOpts.canAccessPage('not-an-id', 'not-an-id')).resolves.toBe(false);
+    expect(lastAccessRevoker.start).toHaveBeenCalledTimes(1);
+  });
+
   it('passes an empty extensions array to createCollabServer when crowi.redis is null', () => {
     // Phase 9 contract: with no Redis wired (test fixture sets
     // `crowi.redis = null`), the Redis extension MUST NOT be
@@ -254,6 +264,7 @@ describe('attachCollabServer (RFC-0003 Phase 9 same-process attach)', () => {
     await testServer.attachment.shutdown();
     expect(fake?.flushPendingStores.mock.calls.length).toBeGreaterThan(flushBefore);
     expect(fake?.closeConnections.mock.calls.length).toBeGreaterThan(closeBefore);
+    expect(lastAccessRevoker.stop).toHaveBeenCalledTimes(1);
 
     client.terminate();
 

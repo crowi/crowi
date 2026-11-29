@@ -804,6 +804,23 @@ export default (crowi: Crowi) => {
   }
 
   /**
+   * After a grant change commits, drop the live collab connections of users
+   * the new grant shuts out. Fire-and-forget, same guard as above: a missing
+   * attachment or a failure never reaches the grant write.
+   */
+  function revokeLostCollabAccess(pageId: Types.ObjectId | string): void {
+    const attachment = crowi.collabAttachment;
+    if (!attachment) return;
+    try {
+      void attachment.revokeLostAccess(String(pageId)).catch((err: unknown) => {
+        debug('collab revokeLostAccess failed for page %s: %s', String(pageId), (err as Error)?.message ?? err);
+      });
+    } catch (err) {
+      debug('collab revokeLostAccess threw for page %s: %s', String(pageId), (err as Error)?.message ?? err);
+    }
+  }
+
+  /**
    * RFC-0017 Phase 1 §D9/§D10 — defense-in-depth cleanup of the collab
    * lineage at a delete boundary (soft delete / hard delete / draft cancel)
    * and re-run (idempotently) after a revert. NOT load-bearing for
@@ -2044,6 +2061,8 @@ export default (crowi: Crowi) => {
     if (outcome.status !== 'committed') {
       throw new Error('Page grant update was not committed — retry');
     }
+
+    revokeLostCollabAccess(page._id);
 
     let responsePage = outcome.page;
     try {

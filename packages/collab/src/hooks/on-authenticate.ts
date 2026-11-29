@@ -4,7 +4,7 @@ import { resolvePageEpoch } from '../doc-epoch';
 import type { CollabModels } from '../models';
 import { readCollabBodyEligibility } from '../page-body-kind';
 import { DELETED_STATUS, DRAFT_STATUS } from '../page-status';
-import { type CollabContext, type CollabWsTokenUtil, type EditorCapCounter, noopEditorCapCounter } from '../types';
+import { type CollabContext, type CollabPageAccessCheck, type CollabWsTokenUtil, type EditorCapCounter, noopEditorCapCounter } from '../types';
 
 /**
  * Default no-op cap peek. The api process injects a Redis-backed peek
@@ -64,6 +64,11 @@ export interface OnAuthenticateDeps {
   wsTokenUtil: CollabWsTokenUtil;
   models: Pick<CollabModels, 'Page' | 'Revision'>;
   /**
+   * The user's current access to the page. Required: a token stays valid for
+   * minutes, and a grant narrowed in that window must stop the user here.
+   */
+  canAccessPage: CollabPageAccessCheck;
+  /**
    * Defaults to the api-side cap check (currently `peek`-based via
    * Redis; falls back to readonly:false when Redis is unconfigured).
    * Phase 6 introduces `editorCapCounter` for the *write-side*
@@ -97,9 +102,7 @@ export interface OnAuthenticateDeps {
  *      a different page. The pageId comparison is the only reason we
  *      include it inside the JWT body.
  *   4. Page exists — confirms the pageId isn't pointing at a deleted /
- *      never-existed document. We **do not** re-run the full
- *      `loadGrantedPage` permission re-check here: the wsToken is 5
- *      minutes long and was already gated by the api process.
+ *      never-existed document.
  *   4a. RFC-0017 Phase 1 §5/§D5 — deleted-status reject: a page soft-
  *      deleted after the token was minted is rejected the same generic
  *      way as a missing page (no distinguishing message).
@@ -118,6 +121,9 @@ export interface OnAuthenticateDeps {
  *      route applies the same gate at sign time; re-checking here
  *      closes the window where a token was minted before the page
  *      became a draft, or replayed across users.
+ *   4d. Current access — `canAccessPage` re-runs the api's grant rule. The
+ *      token was gated at mint time, but it outlives a grant change by up
+ *      to its TTL, and the user it was minted for may have lost access since.
  *   5. cap peek — the api-side `checkEditorCap` (Phase 6 promoted to
  *      a Redis `SCARD` read). The result `OR`s with the token's
  *      readonly bit so a cap-driven readonly never gets weakened.
@@ -217,6 +223,11 @@ export function createOnAuthenticate(deps: OnAuthenticateDeps) {
     // pages flow through untouched.
     if (page.status === DRAFT_STATUS && String(page.creator ?? '') !== claims.userId) {
       debug('reject: draft page %s not owned by user %s', claims.pageId, claims.userId);
+      throw new Error('permission denied');
+    }
+
+    if (!(await deps.canAccessPage(claims.pageId, claims.userId))) {
+      debug('reject: user %s can no longer access page %s', claims.userId, claims.pageId);
       throw new Error('permission denied');
     }
 

@@ -39,6 +39,8 @@ import { registerTestModels, type SmokeMongo, startInMemoryMongo } from './setup
  * checkpoint loop?".
  */
 
+const allowAccess = async (): Promise<boolean> => true;
+
 const apiPkgPath = require.resolve('@crowi/api/package.json', { paths: [process.cwd(), __dirname] });
 // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
 const apiWsToken = require(path.join(path.dirname(apiPkgPath), 'dist', 'util', 'ws-token.js')) as {
@@ -124,10 +126,7 @@ describe('@crowi/collab Phase 3 hook smoke', () => {
     const apiUtil = apiWsToken.createWsTokenUtil();
     const { token } = apiUtil.signWsToken({ userId: userId.toString(), pageId, readonly: false, epoch: 0 });
 
-    const onAuthenticate = createOnAuthenticate({
-      wsTokenUtil,
-      models: { Page: models.Page, Revision: models.Revision },
-    });
+    const onAuthenticate = createOnAuthenticate({ canAccessPage: allowAccess, wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
     const authPayload = makeAuthPayload(token, pageId);
     const ctx = await onAuthenticate(authPayload);
     expect(ctx).toEqual({ userId: userId.toString(), pageId, readonly: false, epoch: 0 });
@@ -217,18 +216,12 @@ describe('@crowi/collab Phase 3 hook smoke', () => {
       status: 'published',
     });
 
-    const onAuthenticate = createOnAuthenticate({
-      wsTokenUtil,
-      models: { Page, Revision: models.Revision },
-    });
+    const onAuthenticate = createOnAuthenticate({ canAccessPage: allowAccess, wsTokenUtil, models: { Page, Revision: models.Revision } });
     await expect(onAuthenticate(makeAuthPayload(token, seededPage._id.toString()))).rejects.toThrow();
   });
 
   it('onAuthenticate rejects when no token is presented', async () => {
-    const onAuthenticate = createOnAuthenticate({
-      wsTokenUtil,
-      models: { Page: models.Page, Revision: models.Revision },
-    });
+    const onAuthenticate = createOnAuthenticate({ canAccessPage: allowAccess, wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
     await expect(onAuthenticate(makeAuthPayload('', new mongoose.Types.ObjectId().toString()))).rejects.toThrow(/authentication required/);
   });
 
@@ -254,7 +247,7 @@ describe('@crowi/collab Phase 3 hook smoke', () => {
       const pageId = await seedPage('draft', authorId);
       const { token } = apiWsToken.createWsTokenUtil().signWsToken({ userId: authorId.toString(), pageId, readonly: false, epoch: 0 });
 
-      const onAuthenticate = createOnAuthenticate({ wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
+      const onAuthenticate = createOnAuthenticate({ canAccessPage: allowAccess, wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
       const ctx = await onAuthenticate(makeAuthPayload(token, pageId));
       expect(ctx.userId).toBe(authorId.toString());
       expect(ctx.pageId).toBe(pageId);
@@ -268,7 +261,7 @@ describe('@crowi/collab Phase 3 hook smoke', () => {
       // different user — the draft author gate must still reject it.
       const { token } = apiWsToken.createWsTokenUtil().signWsToken({ userId: intruderId.toString(), pageId, readonly: false, epoch: 0 });
 
-      const onAuthenticate = createOnAuthenticate({ wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
+      const onAuthenticate = createOnAuthenticate({ canAccessPage: allowAccess, wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
       await expect(onAuthenticate(makeAuthPayload(token, pageId))).rejects.toThrow(/permission denied/);
     });
 
@@ -278,7 +271,7 @@ describe('@crowi/collab Phase 3 hook smoke', () => {
       const pageId = await seedPage('published', authorId);
       const { token } = apiWsToken.createWsTokenUtil().signWsToken({ userId: otherId.toString(), pageId, readonly: false, epoch: 0 });
 
-      const onAuthenticate = createOnAuthenticate({ wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
+      const onAuthenticate = createOnAuthenticate({ canAccessPage: allowAccess, wsTokenUtil, models: { Page: models.Page, Revision: models.Revision } });
       const ctx = await onAuthenticate(makeAuthPayload(token, pageId));
       expect(ctx.userId).toBe(otherId.toString());
     });

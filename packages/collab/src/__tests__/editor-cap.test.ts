@@ -22,6 +22,8 @@ import { registerTestModels, type SmokeMongo, startInMemoryMongo } from './setup
  * disconnect, never SREM a readonly entry".
  */
 
+const allowAccess = async (): Promise<boolean> => true;
+
 const apiPkgPath = require.resolve('@crowi/api/package.json', { paths: [process.cwd(), __dirname] });
 // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
 const apiWsToken = require(path.join(path.dirname(apiPkgPath), 'dist', 'util', 'ws-token.js')) as {
@@ -146,6 +148,7 @@ describe('@crowi/collab Phase 6 editor cap defence', () => {
     });
 
     const onAuthenticate = createOnAuthenticate({
+      canAccessPage: allowAccess,
       wsTokenUtil,
       models: { Page: models.Page, Revision: models.Revision },
       // Force the cap-reached path through the cheaper of the two
@@ -169,6 +172,7 @@ describe('@crowi/collab Phase 6 editor cap defence', () => {
     });
 
     const onAuthenticate = createOnAuthenticate({
+      canAccessPage: allowAccess,
       wsTokenUtil,
       models: { Page: models.Page, Revision: models.Revision },
       // peek-side OK (under cap) so we exercise the tryAcquire branch.
@@ -190,6 +194,7 @@ describe('@crowi/collab Phase 6 editor cap defence', () => {
     });
 
     const onAuthenticate = createOnAuthenticate({
+      canAccessPage: allowAccess,
       wsTokenUtil,
       models: { Page: models.Page, Revision: models.Revision },
       checkEditorCap: async () => ({ readonly: false }),
@@ -251,6 +256,7 @@ describe('@crowi/collab Phase 6 editor cap defence', () => {
     // unset).
     const { pageId, userId, token } = await seedPageAndToken(false);
     const onAuthenticate = createOnAuthenticate({
+      canAccessPage: allowAccess,
       wsTokenUtil,
       models: { Page: models.Page, Revision: models.Revision },
       checkEditorCap: async () => ({ readonly: false }),

@@ -29,6 +29,13 @@ export {
   DEFAULT_INVALIDATE_GRACE_MS,
 } from './invalidation';
 export {
+  createPageAccessRevoker,
+  type PageAccessRevoker,
+  type AccessRevokerInstance,
+  type CreatePageAccessRevokerOptions,
+  DEFAULT_ACCESS_SWEEP_INTERVAL_MS,
+} from './access-revocation';
+export {
   createSaveFlow,
   CollabSaveError,
   type SaveFlow,
@@ -62,6 +69,7 @@ export type { CollabModels, CollabRenderer, CollabContentSequenceAllocator, Coll
 export {
   type CollabContext,
   type CollabWsTokenUtil,
+  type CollabPageAccessCheck,
   type EditorCapCounter,
   type CollabPageEventPublisher,
   type PageEventName,
