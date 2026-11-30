@@ -1,5 +1,9 @@
 # @crowi/api-contract
 
+## 2.0.0-alpha.31
+
+No changes in this release.
+
 ## 2.0.0-alpha.30
 
 ### Patch Changes
