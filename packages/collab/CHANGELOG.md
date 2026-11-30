@@ -1,5 +1,12 @@
 # @crowi/collab
 
+## 0.1.0-alpha.8
+
+### Patch Changes
+
+- ee5f9bd: Changing a page's visibility now ends the real-time editing session of anyone it shuts out. Previously a user who lost access could keep editing the page, and keep receiving other people's edits, through the collaborative editor for a while afterwards.
+- @crowi/api-contract@2.0.0-alpha.31
+
 ## 0.1.0-alpha.7
 
 ### Patch Changes

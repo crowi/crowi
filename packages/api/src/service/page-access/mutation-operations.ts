@@ -439,7 +439,20 @@ export async function runLegacyVisibilityOperation(
   const outcome = await changePageVisibility(crowi, { pageId: input.pageId, toGrant: input.toGrant, actor: input.actorId, source: input.source });
   if (outcome.status === 'not-found') return { kind: 'not-found' };
   if (outcome.status !== 'committed') return { kind: 'retry' };
+  requestCompatibilityInvalidation(crowi, options.ports ?? createDefaultAuthorizationPorts(), input.pageId);
   return { kind: 'applied', page: outcome.page };
+}
+
+/**
+ * Without the marker arm there is no operation to carry an invalidation obligation, so the re-check of the Page's
+ * live realtime connections is requested once, best-effort: the periodic re-check still converges a lost request, and
+ * nothing it raises reaches the visibility change that already committed.
+ */
+function requestCompatibilityInvalidation(crowi: Crowi, ports: AuthorizationOperationPorts, pageId: Types.ObjectId): void {
+  const pageHex = objectIdHex(pageId);
+  ports.invalidationPublisher(crowi, { kind: 'page', pageId: pageHex }).catch(() => {
+    createLogger('crowi:authorization:mutation').debug('compatibility visibility invalidation was not accepted', { pageId: pageHex });
+  });
 }
 
 /** The not-found answer a frozen visibility change still gives to a caller who cannot manage the Page; otherwise throws the freeze. */

@@ -158,7 +158,7 @@ interface PageLeanDoc {
   _id: { toString(): string };
   path: string;
   updatedAt?: Date | string | null;
-  revision?: { body?: string | null } | null;
+  revision?: { body?: string | null; contentType?: string | null } | null;
 }
 
 interface PageModelLike {
@@ -188,6 +188,7 @@ export async function resolvePage(ctx: PluginContext, path: string): Promise<Res
     path: doc.path,
     readableByEveryone,
     body: readableByEveryone ? (doc.revision?.body ?? null) : null,
+    contentType: doc.revision?.contentType === 'artifact' ? 'artifact' : 'markdown',
     updatedAtMs: updatedAt ? updatedAt.getTime() : null,
   };
 }

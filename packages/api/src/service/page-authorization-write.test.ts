@@ -1,4 +1,5 @@
 import mongoose, { Types } from 'mongoose';
+import { probeCollabAccess } from 'src/collab/authorization';
 import { AuthorizationModelOperationalError } from 'src/models/authorization-model-support';
 import * as authorizationOperationModel from 'src/models/authorization-operation';
 import { readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
@@ -157,6 +158,44 @@ describe('arm-on smoke paths', () => {
     expect(row).toMatchObject({ grant: 4, accessPolicyTransition: null });
     expect((row?.grantedUsers ?? []).map(String)).toEqual([String(owner._id)]);
     expect((await latestOperation('page-transition', owner._id))?.state).toBe('succeeded');
+  });
+
+  it('with the marker arm off, a committed visibility change requests a re-check of the Page, and a refused request leaves the change applied', async () => {
+    const owner = await makeUser(crowi);
+    const page = await createPage(owner, 'visibility-compat-invalidation', { grant: 2 });
+    const recording = createRecordingPorts();
+
+    expect((await runLegacyVisibilityOperation(crowi, { pageId: page._id, actorId: owner._id, toGrant: 4 }, { ports: recording.ports })).kind).toBe('applied');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(recording.publications).toEqual([{ kind: 'page', pageId: page._id.toHexString() }]);
+
+    recording.failInvalidations(1);
+    expect((await runLegacyVisibilityOperation(crowi, { pageId: page._id, actorId: owner._id, toGrant: 1 }, { ports: recording.ports })).kind).toBe('applied');
+    expect((await pages().findOne({ _id: page._id }))?.grant).toBe(1);
+  });
+
+  it('with the marker arm off, the collab re-check denies a listed user once the visibility narrows, and keeps the owner', async () => {
+    const owner = await makeUser(crowi);
+    const guest = await makeUser(crowi);
+    const page = await createPage(owner, 'visibility-compat-collab-probe', { grant: 2 });
+    expect(
+      await runClaimChangeOperation(crowi, { pageId: page._id, actorId: guest._id, action: 'add' }, { ports: createRecordingPorts().ports }),
+    ).toMatchObject({
+      kind: 'applied',
+      granted: true,
+    });
+    const readOf = async (userId: Types.ObjectId) => {
+      const probe = await probeCollabAccess(crowi, page._id.toHexString(), userId.toHexString());
+      return probe.kind === 'versioned' ? probe.decisions.read : 'denied';
+    };
+    expect(await readOf(guest._id)).toBe('allow');
+
+    expect(
+      (await runLegacyVisibilityOperation(crowi, { pageId: page._id, actorId: owner._id, toGrant: 4 }, { ports: createRecordingPorts().ports })).kind,
+    ).toBe('applied');
+
+    expect(await readOf(guest._id)).not.toBe('allow');
+    expect(await readOf(owner._id)).toBe('allow');
   });
 
   it('runs a link claim end to end as a reservation, a Page write and a promotion', async () => {
