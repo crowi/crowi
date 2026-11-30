@@ -1,5 +1,11 @@
 # @crowi/web
 
+## 2.0.0-alpha.31
+
+### Patch Changes
+
+- @crowi/api-contract@2.0.0-alpha.31
+
 ## 2.0.0-alpha.30
 
 ### Minor Changes
