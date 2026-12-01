@@ -1060,6 +1060,12 @@ describe('同一fixtureでESと同じrebuild metadata/ACK/hits/total、先頭/�
     }
   });
 
+  it('switches the alias when every active shard refreshed and only unassigned replicas are missing (a single-node cluster)', async () => {
+    const { client, outcome } = await rebuild(docsOf(1), (fake) => fake.indices.refresh.mockResolvedValue(ok({ _shards: { total: 2, successful: 1, failed: 0 } })));
+    expect(outcome).toBe('ok');
+    expect(client.indices.updateAliases).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses to read an alias it cannot read as absent, keeping the old alias, and creates the first alias only on a plain false body', async () => {
     const reads: Array<(fake: FakeClient) => void> = [
       (fake) => fake.indices.existsAlias.mockRejectedValue(new Error('timeout')),

@@ -684,7 +684,11 @@ function assertBulkAcknowledged(body: unknown, documents: number): void {
   }
 }
 
-/** Refresh the new index and require every shard to have answered: a partial refresh is not a barrier. */
+/**
+ * Refresh the new index and require every active shard to have refreshed: a shard that failed is not a barrier.
+ * `total` also counts replicas the cluster never assigned (always the case on a single node), which appear in
+ * neither `successful` nor `failed`, so it cannot be compared with `successful`.
+ */
 async function refreshRebuiltIndex(client: Client, index: string): Promise<void> {
   let response: { body?: unknown } | undefined;
   try {
@@ -693,7 +697,7 @@ async function refreshRebuiltIndex(client: Client, index: string): Promise<void>
     throw new RebuildBarrierError('refresh-failed');
   }
   const shards = (response?.body as { _shards?: { total?: unknown; successful?: unknown; failed?: unknown } } | undefined)?._shards;
-  if (!shards || typeof shards.total !== 'number' || shards.failed !== 0 || shards.successful !== shards.total) throw new RebuildBarrierError('refresh-failed');
+  if (!shards || typeof shards.successful !== 'number' || shards.successful < 1 || shards.failed !== 0) throw new RebuildBarrierError('refresh-failed');
 }
 
 async function switchAlias(client: Client, aliasName: string, newIndex: string): Promise<void> {
