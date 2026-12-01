@@ -141,7 +141,7 @@ export function applyConfig(config: OpenSearchDriverConfig): OSDriverState {
       requestTimeout: config.requestTimeout,
     };
   }
-  const { node, indexName } = parseUri(config.url);
+  const { node, indexName } = parseUri(config.url, config.indexName);
   const clientOpts: ClientOptions = {
     node,
     requestTimeout: config.requestTimeout,
@@ -489,7 +489,7 @@ function clampLimit(limit: number | undefined): number {
  * `https://{ID}:{PASSWORD}@{HOST}[/{indexName}]`. Returns the node
  * URL for the SDK and the base index name.
  */
-export function parseUri(uri: string): { node: string; indexName: string } {
+export function parseUri(uri: string, defaultIndexName = 'crowi'): { node: string; indexName: string } {
   if (!uri.startsWith('http')) {
     throw new Error('URL for OpenSearch should starts with http/https');
   }
@@ -497,7 +497,7 @@ export function parseUri(uri: string): { node: string; indexName: string } {
   const osUrl = new URL(uri);
   const auth = osUrl.username && osUrl.password ? `${osUrl.username}:${osUrl.password}@` : '';
   const node = `${osUrl.protocol}//${auth}${osUrl.host}`;
-  const indexName = osUrl.pathname && osUrl.pathname !== '/' ? osUrl.pathname.substring(1) : 'crowi';
+  const indexName = osUrl.pathname && osUrl.pathname !== '/' ? osUrl.pathname.substring(1) : defaultIndexName;
 
   return { node, indexName };
 }

@@ -133,7 +133,7 @@ export function applyConfig(config: ElasticsearchDriverConfig): ESDriverState {
       requestTimeout: config.requestTimeout,
     };
   }
-  const { node, indexName } = parseUri(config.url);
+  const { node, indexName } = parseUri(config.url, config.indexName);
   const clientOpts: ClientOptions = {
     node,
     requestTimeout: config.requestTimeout,
@@ -486,7 +486,7 @@ function clampLimit(limit: number | undefined): number {
  * `https://{ID}:{PASSWORD}@{HOST}[/{indexName}]`. Returns the node
  * URL for the SDK and the base index name.
  */
-export function parseUri(uri: string): { node: string; indexName: string } {
+export function parseUri(uri: string, defaultIndexName = 'crowi'): { node: string; indexName: string } {
   if (!uri.startsWith('http')) {
     throw new Error('URL for Elasticsearch should starts with http/https');
   }
@@ -494,7 +494,7 @@ export function parseUri(uri: string): { node: string; indexName: string } {
   const esUrl = new URL(uri);
   const auth = esUrl.username && esUrl.password ? `${esUrl.username}:${esUrl.password}@` : '';
   const node = `${esUrl.protocol}//${auth}${esUrl.host}`;
-  const indexName = esUrl.pathname && esUrl.pathname !== '/' ? esUrl.pathname.substring(1) : 'crowi';
+  const indexName = esUrl.pathname && esUrl.pathname !== '/' ? esUrl.pathname.substring(1) : defaultIndexName;
 
   return { node, indexName };
 }

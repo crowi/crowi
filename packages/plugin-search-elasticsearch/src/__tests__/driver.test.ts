@@ -441,6 +441,14 @@ describe('applyConfig', () => {
     expect(state.requestTimeout).toBe(5000);
   });
 
+  it('uses the configured indexName when the url names no index, and the url path when it does', () => {
+    const bare = applyConfig({ ...CONFIG, url: 'http://localhost:9200', indexName: 'mywiki' });
+    expect(bare.baseIndexName).toBe('mywiki');
+    expect(bare.aliasName).toBe('mywiki-current');
+    const named = applyConfig({ ...CONFIG, url: 'http://localhost:9200/fromurl', indexName: 'mywiki' });
+    expect(named.aliasName).toBe('fromurl-current');
+  });
+
   it('yields a disabled state (client=null) when url is empty', () => {
     const state = applyConfig({ url: '', indexName: 'crowi', requestTimeout: 5000, analyzer: 'default' });
     expect(state.client).toBeNull();
