@@ -24,6 +24,7 @@ const POLICY_MANAGED = /(managed by the access policy|アクセスポリシー�
 const CREATE_OWN = /^(Create settings for this page|このページ専用の設定を作る)$/;
 const LINK_HOLDER_TOGGLE = /^(Give access to anyone with the link|リンクを知っている人に権限を与える)$/;
 const LINK_HOLDER_LEVEL = /^(Anyone with the link|リンクを知っている人)$/;
+const LEVEL_EDIT = /^(Edit|編集)$/;
 const SAVE = /^(Save|保存)$/;
 const SAVED = /^(Saved\.|保存しました。)$/;
 const STATE_EXPLICIT = /^(Has settings of its own|このページ専用の設定があります)$/;
@@ -170,7 +171,8 @@ test.describe('page access UI (RFC-0026 row 7)', () => {
       await expect(sheet.getByTestId('page-access-summary')).toBeVisible();
       await sheet.getByRole('button', { name: CREATE_OWN }).click();
       await sheet.getByLabel(LINK_HOLDER_TOGGLE).check();
-      await sheet.getByRole('combobox', { name: LINK_HOLDER_LEVEL }).selectOption('edit');
+      await sheet.getByRole('combobox', { name: LINK_HOLDER_LEVEL }).click();
+      await userAPage.getByRole('option', { name: LEVEL_EDIT }).click();
       const saved = userAPage.waitForResponse(
         (response) => response.url().includes('/access/policy') && response.request().method() === 'PUT' && response.status() === 200,
       );
