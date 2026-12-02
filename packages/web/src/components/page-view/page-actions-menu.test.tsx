@@ -462,24 +462,34 @@ describe('PageActionsMenu — "Copy Markdown" action (feature-page-link-space-pa
 
 describe('PageActionsMenu — operations the viewer may not perform under model authority', () => {
   const modelSummary = (canManage: boolean, effectiveLevel: 'read' | 'edit' | 'manage') => ({
-    data: { authorityMode: 'model', effectiveLevel, canManage, policyState: 'inherited', inheritedFrom: null, linkClaimantEnabled: false, ownPolicyAllowed: true },
+    data: {
+      authorityMode: 'model',
+      effectiveLevel,
+      canManage,
+      policyState: 'inherited',
+      inheritedFrom: null,
+      linkClaimantEnabled: false,
+      ownPolicyAllowed: true,
+    },
   });
   const hierarchyItems = () => [m['page.action_rename'](), m['page.action_portalize'](), m['page.action_delete']()];
-  const item = (label: string) => screen.getByRole('menuitem', { name: new RegExp(`^${label}`) });
+  const item = (label: string) => screen.getByRole('menuitem', { name: label });
+  const reason = () => m['page.action_requires_level']({ level: m['edit.page_access.level_manage']() });
 
   beforeEach(() => {
     useAppInfo.mockReturnValue({ data: { title: 'Crowi', authorityMode: 'model' } });
   });
 
-  it('disables rename / portalize / delete with the reason shown when the viewer cannot manage the page', () => {
+  it('greys out rename / portalize / delete, with the reason in a tooltip, when the viewer cannot manage the page', async () => {
     usePageAccessSummary.mockReturnValue(modelSummary(false, 'edit'));
     openCompactMenu(makePage());
 
-    for (const label of hierarchyItems()) {
-      expect(item(label)).toHaveAttribute('data-disabled');
-      expect(item(label)).toHaveTextContent(m['page.action_requires_level']({ level: m['edit.page_access.level_manage']() }));
-    }
-    expect(screen.getByRole('menuitem', { name: m['page.action_history']() })).not.toHaveAttribute('data-disabled');
+    for (const label of hierarchyItems()) expect(item(label)).toHaveAttribute('aria-disabled', 'true');
+    // The reason is a tooltip, not text inside the item.
+    expect(item(m['page.action_delete']())).not.toHaveTextContent(reason());
+    fireEvent.focus(item(m['page.action_delete']()));
+    expect(await screen.findAllByText(reason())).not.toHaveLength(0);
+    expect(screen.getByRole('menuitem', { name: m['page.action_history']() })).not.toHaveAttribute('aria-disabled');
   });
 
   it('does not open the delete dialog from the disabled item', () => {
@@ -494,10 +504,7 @@ describe('PageActionsMenu — operations the viewer may not perform under model 
     usePageAccessSummary.mockReturnValue(modelSummary(true, 'manage'));
     openCompactMenu(makePage());
 
-    for (const label of hierarchyItems()) {
-      expect(item(label)).not.toHaveAttribute('data-disabled');
-      expect(item(label)).not.toHaveTextContent(m['page.action_requires_level']({ level: m['edit.page_access.level_manage']() }));
-    }
+    for (const label of hierarchyItems()) expect(item(label)).not.toHaveAttribute('aria-disabled');
   });
 
   it('reads the summary only under model authority for a signed-in viewer, and keeps the items enabled otherwise', () => {
@@ -505,6 +512,6 @@ describe('PageActionsMenu — operations the viewer may not perform under model 
     openCompactMenu(makePage());
 
     expect(usePageAccessSummary).toHaveBeenCalledWith('page-copy-1', { enabled: false });
-    for (const label of hierarchyItems()) expect(item(label)).not.toHaveAttribute('data-disabled');
+    for (const label of hierarchyItems()) expect(item(label)).not.toHaveAttribute('aria-disabled');
   });
 });
