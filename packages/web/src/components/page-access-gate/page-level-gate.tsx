@@ -23,27 +23,21 @@ export function PageLevelGatedMenuItem({
   ...itemProps
 }: { pageId: string; required: PagePermissionLevel; icon: ReactNode; label: string } & Omit<ComponentProps<typeof DropdownMenuItem>, 'children' | 'disabled'>) {
   const denied = usePageLevelGate(pageId).denies(required);
-  if (!denied) {
-    return (
-      <DropdownMenuItem {...itemProps} onSelect={onSelect} className={className}>
-        {icon}
-        {label}
-      </DropdownMenuItem>
-    );
-  }
+  const item = (
+    <DropdownMenuItem
+      {...itemProps}
+      aria-disabled={denied || undefined}
+      onSelect={denied ? (event) => event.preventDefault() : onSelect}
+      className={cn(className, denied && 'cursor-not-allowed opacity-50 focus:bg-transparent')}
+    >
+      {icon}
+      {label}
+    </DropdownMenuItem>
+  );
+  if (!denied) return item;
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <DropdownMenuItem
-          {...itemProps}
-          aria-disabled
-          onSelect={(event) => event.preventDefault()}
-          className={cn(className, 'cursor-not-allowed opacity-50 focus:bg-transparent')}
-        >
-          {icon}
-          {label}
-        </DropdownMenuItem>
-      </TooltipTrigger>
+      <TooltipTrigger asChild>{item}</TooltipTrigger>
       <TooltipContent side="left">{m['page.action_requires_level']({ level: levelLabel(required) })}</TooltipContent>
     </Tooltip>
   );

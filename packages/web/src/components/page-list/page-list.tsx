@@ -21,14 +21,13 @@ import { Card } from '@/components/ui/card';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ErrorAlert } from '@/components/ui/error-alert';
-import { canEditPageBodyInWeb } from '@/lib/page-editability';
 import { pageDisplayName, pagePathToHref } from '@/lib/page-path';
 import { isStalePageRevision } from '@/lib/page-revision';
 import { useAuth } from '@/lib/use-auth';
 import { draftEditHref } from '@/lib/use-drafts';
 import { usePage } from '@/lib/use-page';
 import { usePageList } from '@/lib/use-page-list';
-import { usePageLevelGate } from '@/lib/use-page-level-gate';
+import { useCanEditPageBodyInWeb } from '@/lib/use-page-level-gate';
 import type { PageListVariant } from './page-list-item';
 import { PageListEmptyCard, PageListSectionHeader, PageRowsCard, PageRowsSkeleton } from './page-list-shared';
 import { PageSortMenu } from './page-sort-menu';
@@ -127,7 +126,17 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
   const listedPortalPage = isTrash ? undefined : (data?.portalPage as PageWithRevision | undefined);
   const isViewingPastPortalRevision = isStalePageRevision(listedPortalPage);
   const currentPortalQuery = usePage({ page_id: isViewingPastPortalRevision && listedPortalPage ? listedPortalPage._id : undefined });
-  const portalEditGate = usePageLevelGate(listedPortalPage?._id ?? null);
+  // Whether the portal body may be edited, or the viewer's own draft portal continued. A draft is never the rendered
+  // portal; an own draft portal carries its current revision, so its kind is known without another fetch.
+  const listedPortalIsDraft = listedPortalPage?.status === PageStatusEnum.DRAFT;
+  const canEditPortalBody = useCanEditPageBodyInWeb(
+    listedPortalIsDraft ? null : (listedPortalPage?._id ?? null),
+    listedPortalIsDraft ? undefined : isViewingPastPortalRevision ? currentPortalQuery.page : listedPortalPage,
+  );
+  const canContinueDraftPortal = useCanEditPageBodyInWeb(
+    listedPortalIsDraft ? (listedPortalPage?._id ?? null) : null,
+    listedPortalIsDraft ? listedPortalPage : undefined,
+  );
 
   // The listing hides a portal the caller may not read, the same as an absent one; only the page read tells the
   // two apart (403 vs 404). Asked only once the listing shows no Page of its own at the path.
@@ -211,9 +220,6 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
   // (page-view.tsx) so the portal gets the same "this version" warning banner
   // + one-click "revert to this version" button.
   const isStalePortalRevision = isStalePageRevision(portalPage);
-  const canEditPortalBody = canEditPageBodyInWeb(isStalePortalRevision ? currentPortalQuery.page : portalPage) && !portalEditGate.denies('edit');
-  // An own draft portal carries its current revision, so its kind is known without another fetch.
-  const canContinueDraftPortal = canEditPageBodyInWeb(isDraftPortal ? rawPortalPage : undefined);
 
   // The content page at the stripped path (`/foo`) is not under `/foo/`, but
   // it is the page the folder is named after: left out, it is missing from

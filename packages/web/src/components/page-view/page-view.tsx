@@ -17,14 +17,13 @@ import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { NotFoundCard } from '@/components/ui/not-found-card';
 import { apiClient } from '@/lib/api-client';
 import { getPageAccessOperationStore } from '@/lib/page-access-operation-store';
-import { canEditPageBodyInWeb } from '@/lib/page-editability';
 import { isUserHomePath, pagePathToHref, recoverOverEncodedPagePath } from '@/lib/page-path';
 import { isStalePageRevision } from '@/lib/page-revision';
 import { useAppInfo } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import { usePage } from '@/lib/use-page';
 import { usePageAccessSummary } from '@/lib/use-page-access';
-import { usePageLevelGate } from '@/lib/use-page-level-gate';
+import { useCanEditPageBodyInWeb } from '@/lib/use-page-level-gate';
 import { usePageChildren } from '@/lib/use-page-children';
 import { commentKeys } from '@/lib/use-page-comments';
 import { usePageGrantAccent } from '@/lib/use-page-grant-accent';
@@ -109,8 +108,7 @@ export function PageView({ path, revisionId }: PageViewProps) {
   const isViewingPastRevision = isStalePageRevision(page);
   const currentPageQuery = usePage({ page_id: isViewingPastRevision && page ? page._id : undefined });
   // A viewer below edit gets no edit entry point at all: there is nothing to grey out into.
-  const editGate = usePageLevelGate(page?._id ?? null);
-  const canEditBody = canEditPageBodyInWeb(isViewingPastRevision ? currentPageQuery.page : page) && !editGate.denies('edit');
+  const canEditBody = useCanEditPageBodyInWeb(page?._id ?? null, isViewingPastRevision ? currentPageQuery.page : page);
 
   // Does this content page have descendants (`/path/...`)? If so it can be
   // turned into a portal that indexes them. Querying the portal-path children

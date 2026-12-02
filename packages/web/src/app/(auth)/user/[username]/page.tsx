@@ -12,7 +12,7 @@ import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { NotFoundCard } from '@/components/ui/not-found-card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { UserBookmarks, UserProfile, type UserProfileTab, UserRecentPages, UserSubpages } from '@/components/user-page';
-import { canEditPageBodyInWeb } from '@/lib/page-editability';
+import { useCanEditPageBodyInWeb } from '@/lib/use-page-level-gate';
 import { usePage } from '@/lib/use-page';
 import { usePageTitle } from '@/lib/use-page-title';
 import { useUserPage } from '@/lib/use-user-page';
@@ -35,6 +35,7 @@ export default function UserPage({ params }: UserPageProps) {
   // app served via the `userPage` template).
   const userPagePath = `/user/${username}`;
   const { page: userPageDoc, notFound: userPageNotFound, isFetching: userPageFetching, isError: userPageError } = usePage({ path: userPagePath });
+  const canEditUserPage = useCanEditPageBodyInWeb(userPageDoc?._id ?? null, userPageDoc);
 
   const [activeTab, setActiveTab] = useState<UserProfileTab>('pages');
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -83,7 +84,7 @@ export default function UserPage({ params }: UserPageProps) {
         <article className="space-y-12">
           <PageHeader
             page={userPageDoc}
-            onEdit={canEditPageBodyInWeb(userPageDoc) ? () => router.push(`/_edit?page_id=${encodeURIComponent(userPageDoc._id)}`) : undefined}
+            onEdit={canEditUserPage ? () => router.push(`/_edit?page_id=${encodeURIComponent(userPageDoc._id)}`) : undefined}
             showActions
             showTitle={false}
             showMeta={false}

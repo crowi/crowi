@@ -46,7 +46,14 @@ const { useAppInfo, usePageAccessSummary, accessApi } = vi.hoisted(() => ({
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
 // The gate has its own tests (use-page-level-gate.test.ts); here it allows everything unless a case says otherwise.
 const { gateDenies } = vi.hoisted(() => ({ gateDenies: vi.fn((_required: string) => false) }));
-vi.mock('@/lib/use-page-level-gate', () => ({ usePageLevelGate: () => ({ denies: gateDenies }) }));
+vi.mock('@/lib/use-page-level-gate', async () => {
+  const { canEditPageBodyInWeb } = await vi.importActual<typeof import('@/lib/page-editability')>('@/lib/page-editability');
+  return {
+    usePageLevelGate: () => ({ denies: gateDenies }),
+    useCanEditPageBodyInWeb: (_pageId: string | null, current: Parameters<typeof canEditPageBodyInWeb>[0]) =>
+      canEditPageBodyInWeb(current) && !gateDenies('edit'),
+  };
+});
 vi.mock('@/lib/use-page-access', async () => {
   const actual = await vi.importActual<typeof import('@/lib/use-page-access')>('@/lib/use-page-access');
   return { ...actual, usePageAccessSummary };

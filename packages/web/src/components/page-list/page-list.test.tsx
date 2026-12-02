@@ -20,7 +20,13 @@ const { useAuth, useAppInfo } = vi.hoisted(() => ({
 vi.mock('@/lib/use-auth', () => ({ useAuth }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
 // The edit gate has its own tests (use-page-level-gate.test.ts); here it allows everything.
-vi.mock('@/lib/use-page-level-gate', () => ({ usePageLevelGate: () => ({ denies: () => false }) }));
+vi.mock('@/lib/use-page-level-gate', async () => {
+  const { canEditPageBodyInWeb } = await vi.importActual<typeof import('@/lib/page-editability')>('@/lib/page-editability');
+  return {
+    usePageLevelGate: () => ({ denies: () => false }),
+    useCanEditPageBodyInWeb: (_pageId: string | null, current: Parameters<typeof canEditPageBodyInWeb>[0]) => canEditPageBodyInWeb(current),
+  };
+});
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: routerPush }) }));
 vi.mock('next/link', () => nextLinkMockModule());
 // The header / banner / body pieces pull in the renderer and the api client.

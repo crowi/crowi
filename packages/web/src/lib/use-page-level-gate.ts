@@ -1,6 +1,7 @@
 'use client';
 
-import { PAGE_PERMISSION_LEVELS } from '@crowi/api-contract';
+import { PAGE_PERMISSION_LEVELS, type PageWithRevision } from '@crowi/api-contract';
+import { canEditPageBodyInWeb } from './page-editability';
 import { useAppInfo } from './use-app-info';
 import { useAuth } from './use-auth';
 import { usePageAccessSummary } from './use-page-access';
@@ -25,4 +26,13 @@ export function usePageLevelGate(pageId: string | null): PageLevelGate {
   const { data: summary } = usePageAccessSummary(pageId, { enabled: isAuthenticated && appInfo?.authorityMode === 'model' });
   const effective = summary?.authorityMode === 'model' ? summary.effectiveLevel : null;
   return { denies: (required) => effective !== null && rank(effective) < rank(required) };
+}
+
+/**
+ * Whether to offer the Web editor for a Page's body: its current revision is Markdown (`current`, which a past-revision
+ * view fetches separately) and the viewer is not known to be below edit on it. Every edit entry point asks this.
+ */
+export function useCanEditPageBodyInWeb(pageId: string | null, current: Pick<PageWithRevision, 'revision'> | null | undefined): boolean {
+  const gate = usePageLevelGate(pageId);
+  return canEditPageBodyInWeb(current) && !gate.denies('edit');
 }

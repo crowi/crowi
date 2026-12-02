@@ -204,8 +204,10 @@ function RootPolicySection() {
             />
             <div className="space-y-3">
               <h3 className="text-sm font-medium">{m['edit.page_access.individual_heading']()}</h3>
-              {rows.map((row, index) =>
-                index === 0 ? null : (
+              {rows.map((row, index) => {
+                // Everyone has its own field above.
+                if (index === 0) return null;
+                return (
                   <div key={`${index}-${row.principalType}`} className="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)_9rem_auto]" data-testid="root-policy-row">
                     <OptionSelect
                       label={m['edit.page_access.principal_type']()}
@@ -239,8 +241,8 @@ function RootPolicySection() {
                     <LevelSelect levels={levelsFor(row.principalType)} value={row.level} onChange={(level) => update(index, { level })} />
                     <RemoveRowButton onClick={() => edit(rows.filter((_, i) => i !== index))} />
                   </div>
-                ),
-              )}
+                );
+              })}
             </div>
             <div className="flex flex-wrap items-start justify-between gap-2">
               <Button type="button" variant="outline" onClick={() => edit([...rows, { principalType: 'role', principalId: '', level: 'read' }])}>

@@ -647,6 +647,7 @@ function PolicyEditor({ policy, ownPolicyAllowed, portal, draft, removal, bindin
   const errorFor = (index: number) => (index >= 0 && isSent(rows[index]) ? bindingErrors.find((error) => error.index === sentIndexOf(index)) : undefined);
   const empty = !rows.some(isSent);
   const linkError = errorFor(linkIndex);
+  const everyoneError = errorFor(0);
   const listedUserIds = new Set(rows.filter((row) => row.principalType === 'user').map((row) => row.principalId));
   const listedRoleIds = new Set(rows.filter((row) => row.principalType === 'role').map((row) => row.principalId));
 
@@ -663,7 +664,7 @@ function PolicyEditor({ policy, ownPolicyAllowed, portal, draft, removal, bindin
         value={rows[0].level}
         onChange={(level) => update(0, { level })}
         description={m['edit.page_access.everyone_level_help']()}
-        error={errorFor(0) && <p className="text-destructive text-xs">{m['edit.page_access.binding_error']({ code: errorFor(0)?.code ?? '' })}</p>}
+        error={everyoneError && <p className="text-destructive text-xs">{m['edit.page_access.binding_error']({ code: everyoneError.code })}</p>}
       />
 
       <div className="space-y-2">

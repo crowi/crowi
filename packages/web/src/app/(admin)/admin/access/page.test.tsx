@@ -601,9 +601,11 @@ describe('AdminAccessPage', () => {
       expect(typeTrigger(0)).toHaveTextContent(principalTypeLabel('user'));
 
       expect(everyoneAt('comment')).toBeChecked();
-      expect(within(everyone()).getAllByRole('radio').map((radio) => radio.closest('label')?.textContent)).toEqual(
-        ['read', 'comment', 'edit', 'manage'].map(levelLabel),
-      );
+      expect(
+        within(everyone())
+          .getAllByRole('radio')
+          .map((radio) => radio.closest('label')?.textContent),
+      ).toEqual(['read', 'comment', 'edit', 'manage'].map(levelLabel));
       pickEveryone('edit');
 
       api.rootPut.mockImplementationOnce(() =>
