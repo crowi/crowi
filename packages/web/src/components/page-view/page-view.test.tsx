@@ -44,6 +44,9 @@ const { useAppInfo, usePageAccessSummary, accessApi } = vi.hoisted(() => ({
   accessApi: { put: vi.fn(), del: vi.fn() },
 }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
+// The gate has its own tests (use-page-level-gate.test.ts); here it allows everything unless a case says otherwise.
+const { gateDenies } = vi.hoisted(() => ({ gateDenies: vi.fn((_required: string) => false) }));
+vi.mock('@/lib/use-page-level-gate', () => ({ usePageLevelGate: () => ({ denies: gateDenies }) }));
 vi.mock('@/lib/use-page-access', async () => {
   const actual = await vi.importActual<typeof import('@/lib/use-page-access')>('@/lib/use-page-access');
   return { ...actual, usePageAccessSummary };
@@ -603,6 +606,13 @@ describe('PageView — body edit entry points (artifact-edit-guard, AC-01)', () 
     pageHeaderProps.length = 0;
     renderPageView(makePage({ revision: makeArtifactRevision(), latestRevision: 'rev-artifact-1' }));
     expect(pageHeaderProps.at(-1)?.onEdit).toBeUndefined();
+  });
+
+  it('offers no edit entry to a viewer below edit on the page', () => {
+    gateDenies.mockImplementation((required) => required === 'edit');
+    renderPageView(makePage());
+    expect(pageHeaderProps.at(-1)?.onEdit).toBeUndefined();
+    gateDenies.mockImplementation(() => false);
   });
 
   it('treats a revision stored without contentType as Markdown', () => {

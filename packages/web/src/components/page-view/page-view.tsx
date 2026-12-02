@@ -24,6 +24,7 @@ import { useAppInfo } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import { usePage } from '@/lib/use-page';
 import { usePageAccessSummary } from '@/lib/use-page-access';
+import { usePageLevelGate } from '@/lib/use-page-level-gate';
 import { usePageChildren } from '@/lib/use-page-children';
 import { commentKeys } from '@/lib/use-page-comments';
 import { usePageGrantAccent } from '@/lib/use-page-grant-accent';
@@ -107,7 +108,9 @@ export function PageView({ path, revisionId }: PageViewProps) {
   // resolves, no edit entry point is offered.
   const isViewingPastRevision = isStalePageRevision(page);
   const currentPageQuery = usePage({ page_id: isViewingPastRevision && page ? page._id : undefined });
-  const canEditBody = canEditPageBodyInWeb(isViewingPastRevision ? currentPageQuery.page : page);
+  // A viewer below edit gets no edit entry point at all: there is nothing to grey out into.
+  const editGate = usePageLevelGate(page?._id ?? null);
+  const canEditBody = canEditPageBodyInWeb(isViewingPastRevision ? currentPageQuery.page : page) && !editGate.denies('edit');
 
   // Does this content page have descendants (`/path/...`)? If so it can be
   // turned into a portal that indexes them. Querying the portal-path children

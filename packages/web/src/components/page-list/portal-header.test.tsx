@@ -12,12 +12,17 @@ const { useToggleBookmark } = vi.hoisted(() => ({ useToggleBookmark: vi.fn() }))
 const { useToggleWatch } = vi.hoisted(() => ({ useToggleWatch: vi.fn() }));
 const { useAppInfo } = vi.hoisted(() => ({ useAppInfo: vi.fn() }));
 const { useDeletePage } = vi.hoisted(() => ({ useDeletePage: vi.fn() }));
+const { usePageAccessSummary } = vi.hoisted(() => ({ usePageAccessSummary: vi.fn(() => ({ data: undefined })) }));
 
 vi.mock('@/lib/use-auth', () => ({ useAuth }));
 vi.mock('@/lib/use-like', () => ({ useToggleLike }));
 vi.mock('@/lib/use-bookmark', () => ({ useToggleBookmark }));
 vi.mock('@/lib/use-watch', () => ({ useToggleWatch, useWatchStatus: vi.fn() }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
+vi.mock('@/lib/use-page-access', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/use-page-access')>('@/lib/use-page-access');
+  return { ...actual, usePageAccessSummary };
+});
 // `DeletePageDialog` (always mounted inside `PageActionsMenu`, gated only on
 // its own Radix `open` prop) calls `useDeletePage()` unconditionally — same
 // mock as `page-actions-menu.test.tsx` so mounting it doesn't need a real

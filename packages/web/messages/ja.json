@@ -1364,6 +1364,7 @@
   "page.action_more": "その他のアクション",
   "page.action_portalize": "ポータルにする",
   "page.action_rename": "リネーム",
+  "page.action_requires_level": "このページの「{level}」権限が必要です",
   "page.artifact.delivery_unavailable_body": "この server では HTML artifact の配信が設定されていません。ページメニューから HTML をダウンロードできます。",
   "page.artifact.delivery_unavailable_title": "このページはここでは実行できません",
   "page.artifact.enter_fullscreen": "全画面",

@@ -24,11 +24,18 @@ const { notifyInfo, notifyError } = vi.hoisted(() => ({ notifyInfo: vi.fn(), not
 // mutations` (imported via `vi.importActual` below) imports from this module,
 // and a bare `{ apiFetch }` replacement would leave it `undefined`.
 const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }));
+const { usePageAccessSummary } = vi.hoisted(() => ({ usePageAccessSummary: vi.fn() }));
+const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
 
 vi.mock('@/lib/use-bookmark', () => ({ useToggleBookmark }));
 vi.mock('@/lib/use-watch', () => ({ useToggleWatch, useWatchStatus: vi.fn() }));
 vi.mock('@/lib/use-like', () => ({ useToggleLike }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
+vi.mock('@/lib/use-auth', () => ({ useAuth }));
+vi.mock('@/lib/use-page-access', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/use-page-access')>('@/lib/use-page-access');
+  return { ...actual, usePageAccessSummary };
+});
 vi.mock('@/lib/notify', () => ({ notify: { info: notifyInfo, error: notifyError } }));
 vi.mock('@/lib/api-client', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api-client')>('@/lib/api-client');
@@ -86,6 +93,8 @@ beforeEach(() => {
   useToggleLike.mockReturnValue({ toggle: vi.fn(), isPending: false, isError: false, error: null });
   useDeletePage.mockReturnValue({ mutate: vi.fn(), isPending: false, isError: false, error: null, reset: vi.fn() });
   useAppInfo.mockReturnValue({ data: { title: 'Crowi' } });
+  usePageAccessSummary.mockReturnValue({ data: undefined });
+  useAuth.mockReturnValue({ user: { id: 'u1' }, isAuthenticated: true });
 });
 
 afterEach(() => {
@@ -448,5 +457,54 @@ describe('PageActionsMenu — "Copy Markdown" action (feature-page-link-space-pa
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(body));
     // Not just "contains" — the exact same string, unencoded/unmodified.
     expect(writeText.mock.calls[0][0]).toBe(body);
+  });
+});
+
+describe('PageActionsMenu — operations the viewer may not perform under model authority', () => {
+  const modelSummary = (canManage: boolean, effectiveLevel: 'read' | 'edit' | 'manage') => ({
+    data: { authorityMode: 'model', effectiveLevel, canManage, policyState: 'inherited', inheritedFrom: null, linkClaimantEnabled: false, ownPolicyAllowed: true },
+  });
+  const hierarchyItems = () => [m['page.action_rename'](), m['page.action_portalize'](), m['page.action_delete']()];
+  const item = (label: string) => screen.getByRole('menuitem', { name: new RegExp(`^${label}`) });
+
+  beforeEach(() => {
+    useAppInfo.mockReturnValue({ data: { title: 'Crowi', authorityMode: 'model' } });
+  });
+
+  it('disables rename / portalize / delete with the reason shown when the viewer cannot manage the page', () => {
+    usePageAccessSummary.mockReturnValue(modelSummary(false, 'edit'));
+    openCompactMenu(makePage());
+
+    for (const label of hierarchyItems()) {
+      expect(item(label)).toHaveAttribute('data-disabled');
+      expect(item(label)).toHaveTextContent(m['page.action_requires_level']({ level: m['edit.page_access.level_manage']() }));
+    }
+    expect(screen.getByRole('menuitem', { name: m['page.action_history']() })).not.toHaveAttribute('data-disabled');
+  });
+
+  it('does not open the delete dialog from the disabled item', () => {
+    usePageAccessSummary.mockReturnValue(modelSummary(false, 'read'));
+    openCompactMenu(makePage());
+
+    fireEvent.click(item(m['page.action_delete']()));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('keeps the items enabled for a manager', () => {
+    usePageAccessSummary.mockReturnValue(modelSummary(true, 'manage'));
+    openCompactMenu(makePage());
+
+    for (const label of hierarchyItems()) {
+      expect(item(label)).not.toHaveAttribute('data-disabled');
+      expect(item(label)).not.toHaveTextContent(m['page.action_requires_level']({ level: m['edit.page_access.level_manage']() }));
+    }
+  });
+
+  it('reads the summary only under model authority for a signed-in viewer, and keeps the items enabled otherwise', () => {
+    useAppInfo.mockReturnValue({ data: { title: 'Crowi', authorityMode: 'legacy' } });
+    openCompactMenu(makePage());
+
+    expect(usePageAccessSummary).toHaveBeenCalledWith('page-copy-1', { enabled: false });
+    for (const label of hierarchyItems()) expect(item(label)).not.toHaveAttribute('data-disabled');
   });
 });

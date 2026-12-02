@@ -28,6 +28,7 @@ import { useAuth } from '@/lib/use-auth';
 import { draftEditHref } from '@/lib/use-drafts';
 import { usePage } from '@/lib/use-page';
 import { usePageList } from '@/lib/use-page-list';
+import { usePageLevelGate } from '@/lib/use-page-level-gate';
 import type { PageListVariant } from './page-list-item';
 import { PageListEmptyCard, PageListSectionHeader, PageRowsCard, PageRowsSkeleton } from './page-list-shared';
 import { PageSortMenu } from './page-sort-menu';
@@ -126,6 +127,7 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
   const listedPortalPage = isTrash ? undefined : (data?.portalPage as PageWithRevision | undefined);
   const isViewingPastPortalRevision = isStalePageRevision(listedPortalPage);
   const currentPortalQuery = usePage({ page_id: isViewingPastPortalRevision && listedPortalPage ? listedPortalPage._id : undefined });
+  const portalEditGate = usePageLevelGate(listedPortalPage?._id ?? null);
 
   // The listing hides a portal the caller may not read, the same as an absent one; only the page read tells the
   // two apart (403 vs 404). Asked only once the listing shows no Page of its own at the path.
@@ -209,7 +211,7 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
   // (page-view.tsx) so the portal gets the same "this version" warning banner
   // + one-click "revert to this version" button.
   const isStalePortalRevision = isStalePageRevision(portalPage);
-  const canEditPortalBody = canEditPageBodyInWeb(isStalePortalRevision ? currentPortalQuery.page : portalPage);
+  const canEditPortalBody = canEditPageBodyInWeb(isStalePortalRevision ? currentPortalQuery.page : portalPage) && !portalEditGate.denies('edit');
   // An own draft portal carries its current revision, so its kind is known without another fetch.
   const canContinueDraftPortal = canEditPageBodyInWeb(isDraftPortal ? rawPortalPage : undefined);
 
