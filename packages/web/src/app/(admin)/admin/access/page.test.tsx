@@ -83,7 +83,14 @@ const renderPage = () => {
 const putKey = (index: number) => (api.rootPut.mock.calls[index][0] as { header: { 'idempotency-key': string } }).header['idempotency-key'];
 const putBody = (index: number) => (api.rootPut.mock.calls[index][0] as { json: Record<string, unknown> }).json;
 const status = () => screen.getByTestId('admin-operation-status');
-const rootRows = () => screen.findAllByTestId('root-policy-row');
+const everyone = () => screen.getByRole('group', { name: m['edit.page_access.everyone_level_label']() });
+const everyoneAt = (level: string) => within(everyone()).getByRole('radio', { name: levelLabel(level) });
+const pickEveryone = (level: string) => fireEvent.click(everyoneAt(level));
+/** Waits for the default to load, then the role and user rows below the everyone field (there may be none). */
+const rootRows = async () => {
+  await screen.findByRole('group', { name: m['edit.page_access.everyone_level_label']() });
+  return screen.queryAllByTestId('root-policy-row');
+};
 const rows = () => screen.getAllByTestId('root-policy-row');
 const levelTrigger = (index: number) => screen.getAllByRole('combobox', { name: m['edit.page_access.level']() })[index];
 
@@ -100,7 +107,6 @@ const pick = (trigger: HTMLElement, option: string) => {
     );
   act(() => choice.click());
 };
-const pickLevel = (index: number, level: string) => pick(levelTrigger(index), levelLabel(level));
 
 beforeEach(() => {
   Element.prototype.scrollIntoView ??= vi.fn();
@@ -171,7 +177,7 @@ describe('AdminAccessPage', () => {
 
     // Lower everyone: the first answer is a replayed refusal with no digest. The page reads the root again, asks again unconfirmed
     // under a new key, shows the reason it gets, and publishes the confirmation under yet another key.
-    pickLevel(0, 'read');
+    pickEveryone('read');
     api.rootPut
       .mockImplementationOnce(() => {
         api.calls.push('PUT');
@@ -231,14 +237,14 @@ describe('AdminAccessPage', () => {
     const client = renderPage();
     await rootRows();
     const startedAt = revision;
-    pickLevel(0, 'edit');
+    pickEveryone('edit');
 
     // Another administrator publishes meanwhile; the page reads the new head, and the edit in progress stays.
     revision = '2'.repeat(24);
     const reads = api.rootGet.mock.calls.length;
     await act(() => client.refetchQueries());
     expect(api.rootGet.mock.calls.length).toBeGreaterThan(reads);
-    expect(levelTrigger(0)).toHaveTextContent(levelLabel('edit'));
+    expect(everyoneAt('edit')).toBeChecked();
 
     api.rootPut.mockImplementationOnce(() => respond(409, { error: { code: 'POLICY_REVISION_STALE', message: 'stale' } }));
     fireEvent.click(screen.getByRole('button', { name: m['admin.access.save_root']() }));
@@ -251,7 +257,7 @@ describe('AdminAccessPage', () => {
     expect(discard).not.toHaveAttribute('data-slot', 'button');
     expect(screen.getByRole('button', { name: m['admin.access.save_root']() }).nextElementSibling).toBe(discard);
     fireEvent.click(discard);
-    expect(levelTrigger(0)).toHaveTextContent(levelLabel('manage'));
+    expect(everyoneAt('manage')).toBeChecked();
     api.rootPut.mockImplementationOnce(() =>
       respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', policyId: 'p'.repeat(24), policyRevision: '3'.repeat(24) }),
     );
@@ -263,7 +269,7 @@ describe('AdminAccessPage', () => {
   it('E-1 の状態確認で DESTRUCTIVE_CONFIRMATION_REQUIRED の code-only replay を受けると、root GET → 新 key 未確認 PUT で確認内容を取り直してダイアログを出し、さらに新 key で確認を送る', async () => {
     renderPage();
     await rootRows();
-    pickLevel(0, 'read');
+    pickEveryone('read');
 
     // The first send gets no answer: its key is held.
     api.rootPut.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
@@ -303,7 +309,7 @@ describe('AdminAccessPage', () => {
   it('editing a row after the confirmation was asked withdraws it, so the old bindings are never published', async () => {
     renderPage();
     await rootRows();
-    pickLevel(0, 'read');
+    pickEveryone('read');
     api.rootPut.mockImplementationOnce(() =>
       respond(409, {
         error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'confirm', details: { digest: 'd'.repeat(64), reason: 'root-everyone-lowered' } },
@@ -312,7 +318,7 @@ describe('AdminAccessPage', () => {
     fireEvent.click(screen.getByRole('button', { name: m['admin.access.save_root']() }));
     await screen.findByRole('alertdialog', { name: m['admin.access.confirm_heading']() });
 
-    pickLevel(0, 'comment');
+    pickEveryone('comment');
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(api.rootPut).toHaveBeenCalledTimes(1);
   });
@@ -320,12 +326,12 @@ describe('AdminAccessPage', () => {
   it('a confirmation a status check asks for a held publish is not offered once the form was edited since', async () => {
     renderPage();
     await rootRows();
-    pickLevel(0, 'read');
+    pickEveryone('read');
     api.rootPut.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
     fireEvent.click(screen.getByRole('button', { name: m['admin.access.save_root']() }));
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_unknown']()));
 
-    pickLevel(0, 'comment');
+    pickEveryone('comment');
     api.rootPut.mockImplementationOnce(() =>
       respond(409, {
         error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'confirm', details: { digest: 'd'.repeat(64), reason: 'root-everyone-lowered' } },
@@ -340,26 +346,26 @@ describe('AdminAccessPage', () => {
   it('a held publish that later succeeds on a status check keeps an edit made after it was sent', async () => {
     renderPage();
     await rootRows();
-    pickLevel(0, 'edit');
+    pickEveryone('edit');
     api.rootPut.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
     fireEvent.click(screen.getByRole('button', { name: m['admin.access.save_root']() }));
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_unknown']()));
 
-    pickLevel(0, 'comment');
+    pickEveryone('comment');
     api.rootPut.mockImplementationOnce(() =>
       respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', policyId: 'p'.repeat(24), policyRevision: '2'.repeat(24) }),
     );
     fireEvent.click(within(status()).getByRole('button', { name: m['admin.authorization.recheck']() }));
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_succeeded']()));
     expect(putBody(1)).toMatchObject({ bindings: [{ principalType: 'role', principalId: EVERYONE, level: 'edit' }] });
-    expect(levelTrigger(0)).toHaveTextContent(levelLabel('comment'));
+    expect(everyoneAt('comment')).toBeChecked();
     expect(screen.getByRole('button', { name: m['admin.access.discard_draft']() })).toBeInTheDocument();
   });
 
   it('a held publish that succeeds on a status check with no edit since clears the draft', async () => {
     renderPage();
     await rootRows();
-    pickLevel(0, 'edit');
+    pickEveryone('edit');
     api.rootPut.mockImplementationOnce(() => Promise.reject(new TypeError('network down')));
     fireEvent.click(screen.getByRole('button', { name: m['admin.access.save_root']() }));
     await waitFor(() => expect(status()).toHaveTextContent(m['admin.authorization.status_unknown']()));
@@ -479,21 +485,20 @@ describe('AdminAccessPage', () => {
         }),
       );
       renderPage();
-      const [everyoneRow] = await rootRows();
-      expect(everyoneRow).toHaveTextContent(principalTypeLabel('role'));
-      expect(everyoneRow).toHaveTextContent(m['edit.page_access.principal_everyone']());
-      // The everyone row has no type or target control, so the other rows' controls start at index 0.
+      await rootRows();
+      // Everyone has its own field, so the rows' controls start at index 0.
+      expect(everyoneAt('read')).toBeChecked();
       expect(typeTrigger(0)).toHaveTextContent(principalTypeLabel('role'));
       expect(typeTrigger(1)).toHaveTextContent(principalTypeLabel('user'));
       expect(typeTrigger(2)).toHaveTextContent(principalTypeLabel('linkClaimant'));
-      expect(levelTrigger(0)).toHaveTextContent(levelLabel('read'));
-      expect(levelTrigger(2)).toHaveTextContent(levelLabel('none'));
+      expect(levelTrigger(0)).toHaveTextContent(levelLabel('edit'));
+      expect(levelTrigger(1)).toHaveTextContent(levelLabel('none'));
       // A Role the list does not hold keeps its id rather than reading as another Role.
       await waitFor(() => expect(whoTrigger(0)).toHaveTextContent(m['edit.page_access.role_unknown']({ id: 'f'.repeat(24) })));
       // A user entry is shown by the name the default's read gave it.
-      expect(await within(rows()[2]).findByText('Uma')).toBeInTheDocument();
-      expect(rows()[2]).toHaveTextContent('@uma');
-      expect(rows()[2]).not.toHaveTextContent(UMA);
+      expect(await within(rows()[1]).findByText('Uma')).toBeInTheDocument();
+      expect(rows()[1]).toHaveTextContent('@uma');
+      expect(rows()[1]).not.toHaveTextContent(UMA);
 
       pick(whoTrigger(0), 'Editors');
       api.rootPut.mockImplementationOnce(() =>
@@ -549,19 +554,19 @@ describe('AdminAccessPage', () => {
         }),
       );
       renderPage();
-      await within((await rootRows())[1]).findByText('Uma');
+      await within((await rootRows())[0]).findByText('Uma');
       // An id the user list does not hold is still shown, by id, and the row can still be removed.
-      expect(rows()[2]).toHaveTextContent(m['user_picker.unknown_user']({ id: 'c'.repeat(24) }));
-      expect(within(rows()[2]).getByRole('button', { name: m['edit.page_access.remove_row']() })).toBeEnabled();
+      expect(rows()[1]).toHaveTextContent(m['user_picker.unknown_user']({ id: 'c'.repeat(24) }));
+      expect(within(rows()[1]).getByRole('button', { name: m['edit.page_access.remove_row']() })).toBeEnabled();
 
       // Choosing again searches the admin list; a user already listed is marked and cannot be picked twice.
-      fireEvent.click(within(rows()[2]).getByRole('button', { name: m['user_picker.change']() }));
-      fireEvent.change(within(rows()[2]).getByLabelText(m['user_picker.search_label']()), { target: { value: 'b' } });
+      fireEvent.click(within(rows()[1]).getByRole('button', { name: m['user_picker.change']() }));
+      fireEvent.change(within(rows()[1]).getByLabelText(m['user_picker.search_label']()), { target: { value: 'b' } });
       const results = await screen.findByRole('listbox', { name: m['user_picker.results']() });
       expect(api.userSearch.mock.calls[0][0]).toMatchObject({ query: { q: 'b' } });
       expect(within(results).getByRole('option', { name: /Uma/ })).toHaveAttribute('aria-disabled', 'true');
       fireEvent.click(within(results).getByRole('option', { name: /Bob/ }));
-      expect(await within(rows()[2]).findByText('Bob')).toBeInTheDocument();
+      expect(await within(rows()[1]).findByText('Bob')).toBeInTheDocument();
 
       api.rootPut.mockImplementationOnce(() =>
         respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', policyId: 'p'.repeat(24), policyRevision: '2'.repeat(24) }),
@@ -572,7 +577,7 @@ describe('AdminAccessPage', () => {
       expect((putBody(0).bindings as unknown[])[1]).toEqual({ principalType: 'user', principalId: UMA, level: 'edit' });
     });
 
-    it('pins everyone first as a fixed Role row with no delete, offering read to manage, and leaves the other rows as they were', async () => {
+    it('sets everyone apart as buttons from read to manage, not a removable row, and leaves the other rows as they were', async () => {
       api.rootGet.mockImplementation(() =>
         respond(200, {
           health: 'healthy',
@@ -589,18 +594,17 @@ describe('AdminAccessPage', () => {
         }),
       );
       renderPage();
-      const [fixed, other] = await rootRows();
-      expect(fixed).toHaveTextContent(principalTypeLabel('role'));
-      expect(fixed).toHaveTextContent(m['edit.page_access.principal_everyone']());
-      expect(within(fixed).queryByRole('button', { name: m['edit.page_access.remove_row']() })).toBeNull();
-      expect(within(fixed).getAllByRole('combobox')).toHaveLength(1);
+      const [other] = await rootRows();
+      expect(within(everyone()).queryByRole('button', { name: m['edit.page_access.remove_row']() })).toBeNull();
+      expect(within(everyone()).queryByRole('combobox')).toBeNull();
       expect(within(other).getByRole('button', { name: m['edit.page_access.remove_row']() })).toBeEnabled();
       expect(typeTrigger(0)).toHaveTextContent(principalTypeLabel('user'));
 
-      expect(levelTrigger(0)).toHaveTextContent(levelLabel('comment'));
-      act(() => levelTrigger(0).click());
-      expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['read', 'comment', 'edit', 'manage'].map(levelLabel));
-      act(() => (screen.getAllByRole('option').find((option) => option.textContent === levelLabel('edit')) as HTMLElement).click());
+      expect(everyoneAt('comment')).toBeChecked();
+      expect(within(everyone()).getAllByRole('radio').map((radio) => radio.closest('label')?.textContent)).toEqual(
+        ['read', 'comment', 'edit', 'manage'].map(levelLabel),
+      );
+      pickEveryone('edit');
 
       api.rootPut.mockImplementationOnce(() =>
         respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', policyId: 'p'.repeat(24), policyRevision: '2'.repeat(24) }),
@@ -630,9 +634,9 @@ describe('AdminAccessPage', () => {
         }),
       );
       renderPage();
-      const [, other] = await rootRows();
+      const [other] = await rootRows();
       fireEvent.click(within(other).getByRole('button', { name: m['edit.page_access.remove_row']() }));
-      expect(rows()).toHaveLength(1);
+      expect(screen.queryAllByTestId('root-policy-row')).toHaveLength(0);
       api.rootPut.mockImplementationOnce(() =>
         respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', policyId: 'p'.repeat(24), policyRevision: '2'.repeat(24) }),
       );
@@ -655,9 +659,8 @@ describe('AdminAccessPage', () => {
         }),
       );
       renderPage();
-      const [fixed] = await rootRows();
-      expect(fixed).toHaveTextContent(m['edit.page_access.principal_everyone']());
-      expect(levelTrigger(0)).toHaveTextContent(levelLabel('read'));
+      await rootRows();
+      expect(everyoneAt('read')).toBeChecked();
       api.rootPut.mockImplementationOnce(() =>
         respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', policyId: 'p'.repeat(24), policyRevision: '2'.repeat(24) }),
       );
@@ -681,14 +684,11 @@ describe('AdminAccessPage', () => {
 
     it('keeps every control of a row and the form buttons at the same height', async () => {
       renderPage();
-      const [fixed] = await rootRows();
+      await rootRows();
       fireEvent.click(screen.getByRole('button', { name: m['admin.access.add_binding']() }));
-      const row = rows()[1];
+      const row = rows()[0];
       for (const control of within(row).getAllByRole('combobox')) expect(control).toHaveAttribute('data-size', 'default');
       expect(within(row).getByRole('button', { name: m['edit.page_access.remove_row']() })).toHaveClass('size-9');
-      // The fixed everyone row keeps the same columns: its static cells match the controls' height.
-      for (const cell of within(fixed).getAllByTestId('page-access-fixed-target')) expect(cell).toHaveClass('h-9');
-      expect(within(fixed).getByRole('combobox')).toHaveAttribute('data-size', 'default');
       for (const name of [m['admin.access.add_binding'](), m['admin.access.save_root']()])
         expect(screen.getByRole('button', { name })).toHaveAttribute('data-size', 'default');
     });

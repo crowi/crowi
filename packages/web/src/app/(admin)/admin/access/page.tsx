@@ -15,11 +15,10 @@ import { useState } from 'react';
 import { AdminOperationPanel } from '@/components/admin/admin-operation-status';
 import {
   DiscardLink,
-  FixedCell,
+  EveryoneLevelField,
   levelOptions,
   OptionSelect,
   principalTypeOptions,
-  RemoveColumnSpacer,
   RemoveRowButton,
   RoleSelect,
 } from '@/components/page-access/binding-row-parts';
@@ -195,51 +194,54 @@ function RootPolicySection() {
         )}
 
         {current && (
-          <form onSubmit={save} className="space-y-3">
-            {rows.map((row, index) =>
-              index === 0 ? (
-                <div key="everyone" className="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)_9rem_auto]" data-testid="root-policy-row">
-                  <FixedCell>{principalTypeLabel('role')}</FixedCell>
-                  <FixedCell>{m['edit.page_access.principal_everyone']()}</FixedCell>
-                  <LevelSelect levels={levelsFor('role')} value={row.level} onChange={(level) => update(index, { level })} />
-                  <RemoveColumnSpacer />
-                </div>
-              ) : (
-                <div key={`${index}-${row.principalType}`} className="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)_9rem_auto]" data-testid="root-policy-row">
-                  <OptionSelect
-                    label={m['edit.page_access.principal_type']()}
-                    value={row.principalType}
-                    options={principalTypeOptions(PRINCIPAL_TYPES)}
-                    onChange={(value) => changeType(index, value)}
-                  />
-                  {row.principalType === 'role' ? (
-                    <RoleSelect
-                      roles={bindableRoles}
-                      value={row.principalId}
-                      unlistedLabel={current.roleNames[row.principalId] ?? m['edit.page_access.role_unknown']({ id: row.principalId })}
-                      takenIds={listedRoleIds}
-                      onChange={(principalId) => update(index, { principalId })}
+          <form onSubmit={save} className="space-y-5">
+            {/* The root always binds everyone, so it offers no `none`. */}
+            <EveryoneLevelField
+              levels={levelsFor('role')}
+              value={rows[0].level}
+              onChange={(level) => update(0, { level })}
+              description={m['edit.page_access.root_everyone_level_help']()}
+            />
+            <div className="space-y-3">
+              <h3 className="text-sm font-medium">{m['edit.page_access.individual_heading']()}</h3>
+              {rows.map((row, index) =>
+                index === 0 ? null : (
+                  <div key={`${index}-${row.principalType}`} className="grid gap-2 sm:grid-cols-[10rem_minmax(0,1fr)_9rem_auto]" data-testid="root-policy-row">
+                    <OptionSelect
+                      label={m['edit.page_access.principal_type']()}
+                      value={row.principalType}
+                      options={principalTypeOptions(PRINCIPAL_TYPES)}
+                      onChange={(value) => changeType(index, value)}
                     />
-                  ) : row.principalType === 'user' ? (
-                    <UserPicker
-                      source={adminUserSource}
-                      value={row.principalId}
-                      resolve={knownUsers.resolve}
-                      takenIds={listedUserIds}
-                      ariaLabel={m['user_picker.search_label']()}
-                      onChange={(user) => {
-                        if (user) knownUsers.remember(user);
-                        update(index, { principalId: user?._id ?? '' });
-                      }}
-                    />
-                  ) : (
-                    <span className="text-muted-foreground self-center text-sm">{principalTypeLabel(row.principalType)}</span>
-                  )}
-                  <LevelSelect levels={levelsFor(row.principalType)} value={row.level} onChange={(level) => update(index, { level })} />
-                  <RemoveRowButton onClick={() => edit(rows.filter((_, i) => i !== index))} />
-                </div>
-              ),
-            )}
+                    {row.principalType === 'role' ? (
+                      <RoleSelect
+                        roles={bindableRoles}
+                        value={row.principalId}
+                        unlistedLabel={current.roleNames[row.principalId] ?? m['edit.page_access.role_unknown']({ id: row.principalId })}
+                        takenIds={listedRoleIds}
+                        onChange={(principalId) => update(index, { principalId })}
+                      />
+                    ) : row.principalType === 'user' ? (
+                      <UserPicker
+                        source={adminUserSource}
+                        value={row.principalId}
+                        resolve={knownUsers.resolve}
+                        takenIds={listedUserIds}
+                        ariaLabel={m['user_picker.search_label']()}
+                        onChange={(user) => {
+                          if (user) knownUsers.remember(user);
+                          update(index, { principalId: user?._id ?? '' });
+                        }}
+                      />
+                    ) : (
+                      <span className="text-muted-foreground self-center text-sm">{principalTypeLabel(row.principalType)}</span>
+                    )}
+                    <LevelSelect levels={levelsFor(row.principalType)} value={row.level} onChange={(level) => update(index, { level })} />
+                    <RemoveRowButton onClick={() => edit(rows.filter((_, i) => i !== index))} />
+                  </div>
+                ),
+              )}
+            </div>
             <div className="flex flex-wrap items-start justify-between gap-2">
               <Button type="button" variant="outline" onClick={() => edit([...rows, { principalType: 'role', principalId: '', level: 'read' }])}>
                 {m['admin.access.add_binding']()}

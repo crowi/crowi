@@ -15,6 +15,7 @@ import Link from 'next/link';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import {
   DiscardLink,
+  EveryoneLevelField,
   FixedCell,
   levelOptions,
   OptionSelect,
@@ -657,18 +658,29 @@ function PolicyEditor({ policy, ownPolicyAllowed, portal, draft, removal, bindin
         onSave();
       }}
     >
+      <EveryoneLevelField
+        levels={EVERYONE_LEVELS}
+        value={rows[0].level}
+        onChange={(level) => update(0, { level })}
+        description={m['edit.page_access.everyone_level_help']()}
+        error={errorFor(0) && <p className="text-destructive text-xs">{m['edit.page_access.binding_error']({ code: errorFor(0)?.code ?? '' })}</p>}
+      />
+
       <div className="space-y-2">
+        <h4 className="text-sm font-medium">{m['edit.page_access.individual_heading']()}</h4>
         {/* Labels the wide one-line layout; on a phone the cells wrap and each control names itself. */}
-        <div className={cn('text-muted-foreground hidden gap-2 text-xs font-medium sm:grid', ROW_GRID)} aria-hidden>
-          <span>{m['edit.page_access.principal_type']()}</span>
-          <span>{m['edit.page_access.principal_id']()}</span>
-          <span>{m['edit.page_access.level']()}</span>
-          <RemoveColumnSpacer />
-        </div>
+        {rows.some((row, index) => index > 0 && row.principalType !== 'linkClaimant') && (
+          <div className={cn('text-muted-foreground hidden gap-2 text-xs font-medium sm:grid', ROW_GRID)} aria-hidden>
+            <span>{m['edit.page_access.principal_type']()}</span>
+            <span>{m['edit.page_access.principal_id']()}</span>
+            <span>{m['edit.page_access.level']()}</span>
+            <RemoveColumnSpacer />
+          </div>
+        )}
         {rows.map((row, index) => {
-          if (row.principalType === 'linkClaimant') return null;
-          const isEveryone = index === 0;
-          const levels = isEveryone ? EVERYONE_LEVELS : levelsFor(row.principalType);
+          // Everyone has its own field above; the link holder its own toggle below.
+          if (index === 0 || row.principalType === 'linkClaimant') return null;
+          const levels = levelsFor(row.principalType);
           const error = errorFor(index);
           return (
             <div key={`${index}-${row.principalType}`} className="space-y-1" data-testid="page-access-row">
@@ -677,7 +689,6 @@ function PolicyEditor({ policy, ownPolicyAllowed, portal, draft, removal, bindin
                 <OptionSelect
                   label={m['edit.page_access.principal_type']()}
                   value={row.principalType}
-                  disabled={isEveryone}
                   options={principalTypeOptions(ROW_PRINCIPAL_TYPES)}
                   onChange={(principalType) =>
                     update(index, {
@@ -688,9 +699,7 @@ function PolicyEditor({ policy, ownPolicyAllowed, portal, draft, removal, bindin
                   }
                 />
                 <div className="order-last col-span-3 min-w-0 sm:order-none sm:col-span-1">
-                  {isEveryone ? (
-                    <FixedCell>{m['edit.page_access.principal_everyone']()}</FixedCell>
-                  ) : row.principalType === 'user' ? (
+                  {row.principalType === 'user' ? (
                     <UserPicker
                       source={memberDirectorySource}
                       value={row.principalId}
@@ -718,7 +727,7 @@ function PolicyEditor({ policy, ownPolicyAllowed, portal, draft, removal, bindin
                   options={levelOptions(levels, row.level)}
                   onChange={(level) => update(index, { level })}
                 />
-                {isEveryone ? <RemoveColumnSpacer /> : <RemoveRowButton onClick={() => setRows(rows.filter((_, i) => i !== index))} />}
+                <RemoveRowButton onClick={() => setRows(rows.filter((_, i) => i !== index))} />
               </div>
               {error && <p className="text-destructive text-xs">{m['edit.page_access.binding_error']({ code: error.code })}</p>}
             </div>

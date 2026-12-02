@@ -2,7 +2,7 @@
 
 import { m } from '@paraglide/messages.js';
 import { X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { withCurrent } from '@/lib/page-access-bindings';
@@ -132,5 +132,45 @@ export function DiscardLink({ onClick, children }: { onClick: () => void; childr
     <button type="button" className="text-muted-foreground hover:text-foreground cursor-pointer text-xs underline-offset-4 hover:underline" onClick={onClick}>
       {children}
     </button>
+  );
+}
+
+/**
+ * The level everyone holds, set apart from the per-Role and per-user rows: it reaches every user of the wiki, so it is
+ * chosen from buttons that are all in view rather than tucked into a row's select.
+ */
+export function EveryoneLevelField({
+  levels,
+  value,
+  onChange,
+  description,
+  error,
+}: {
+  levels: readonly string[];
+  value: string;
+  onChange: (level: string) => void;
+  description: string;
+  error?: ReactNode;
+}) {
+  const name = useId();
+  const descriptionId = `${name}-description`;
+  return (
+    <fieldset className="space-y-2" aria-describedby={descriptionId} data-testid="everyone-level">
+      <legend className="text-sm font-medium">{m['edit.page_access.everyone_level_label']()}</legend>
+      <p id={descriptionId} className="text-muted-foreground text-xs">
+        {description}
+      </p>
+      <div className="bg-muted/50 inline-flex max-w-full flex-wrap gap-0.5 rounded-md border p-0.5">
+        {withCurrent(levels, value).map((level) => (
+          <label key={level} className="relative">
+            <input type="radio" name={name} value={level} checked={value === level} onChange={() => onChange(level)} className="peer sr-only" />
+            <span className="text-muted-foreground hover:text-foreground peer-checked:bg-background peer-checked:text-foreground peer-focus-visible:ring-ring block cursor-pointer rounded px-3 py-1.5 text-sm peer-checked:font-medium peer-checked:shadow-sm peer-focus-visible:ring-2">
+              {levelLabel(level)}
+            </span>
+          </label>
+        ))}
+      </div>
+      {error}
+    </fieldset>
   );
 }

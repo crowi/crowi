@@ -335,7 +335,7 @@ describe('U-3 の everyoneRoleId、Role/user、none、admin API を呼ばない'
     renderPanel();
     await ready();
     fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.create_own']() }));
-    expect(screen.getAllByText(m['edit.page_access.principal_everyone']()).length).toBeGreaterThan(0);
+    expect(screen.getByRole('group', { name: m['edit.page_access.everyone_level_label']() })).toBeTruthy();
     fireEvent.click(button(m['edit.page_access.add_role']()));
     fireEvent.click(button(m['edit.page_access.add_user']()));
     // A Role row offers the Roles the manager belongs to, by name.
@@ -349,9 +349,9 @@ describe('U-3 の everyoneRoleId、Role/user、none、admin API を呼ばない'
     expect(await within(screen.getByTestId('user-picker-chosen')).findByText('Mio')).toBeTruthy();
     const levels = screen.getAllByRole('combobox', { name: m['edit.page_access.level']() });
     // Role rows offer no `none`; user rows do.
-    expect(optionTexts(levels[1])).not.toContain(levelLabel('none'));
-    expect(optionTexts(levels[2])).toContain(levelLabel('none'));
-    pick(levels[2], levelLabel('none'));
+    expect(optionTexts(levels[0])).not.toContain(levelLabel('none'));
+    expect(optionTexts(levels[1])).toContain(levelLabel('none'));
+    pick(levels[1], levelLabel('none'));
     api.put.mockImplementation(() => respond(200, SUCCESS));
     fireEvent.click(button(m['edit.page_access.save']()));
     await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
@@ -734,17 +734,16 @@ describe('ユーザーの binding は policy read が返した名前で示し、
 
     // Editing keeps the unknown user's row, by id, and lets it be removed or chosen again.
     fireEvent.click(button(m['edit.page_access.edit_own']()));
-    // (row 0 is the fixed everyone row)
     const rows = screen.getAllByTestId('page-access-row');
-    expect(rows[1]).toHaveTextContent(m['user_picker.unknown_user']({ id: id('1') }));
-    expect(within(rows[2]).getByText('Ken')).toBeTruthy();
+    expect(rows[0]).toHaveTextContent(m['user_picker.unknown_user']({ id: id('1') }));
+    expect(within(rows[1]).getByText('Ken')).toBeTruthy();
     // A user already in the policy is marked in the results and cannot be added twice.
-    fireEvent.click(within(rows[1]).getByRole('button', { name: m['user_picker.change']() }));
-    fireEvent.change(within(rows[1]).getByLabelText(m['user_picker.search_label']()), { target: { value: 'k' } });
+    fireEvent.click(within(rows[0]).getByRole('button', { name: m['user_picker.change']() }));
+    fireEvent.change(within(rows[0]).getByLabelText(m['user_picker.search_label']()), { target: { value: 'k' } });
     const results = await screen.findByRole('listbox', { name: m['user_picker.results']() });
     expect(within(results).getByRole('option', { name: /Ken/ })).toHaveAttribute('aria-disabled', 'true');
-    fireEvent.click(within(rows[1]).getByRole('button', { name: m['edit.page_access.remove_row']() }));
-    expect(screen.getAllByTestId('page-access-row')).toHaveLength(2);
+    fireEvent.click(within(rows[0]).getByRole('button', { name: m['edit.page_access.remove_row']() }));
+    expect(screen.getAllByTestId('page-access-row')).toHaveLength(1);
   });
 });
 
@@ -807,15 +806,17 @@ describe('the top page follows the wiki-wide default and holds no policy of its 
   });
 });
 
-describe('everyone is the fixed first row of a page policy; none means the policy leaves everyone out', () => {
+describe('everyone has its own level field above the role and user rows; none means the policy leaves everyone out', () => {
   const explicitWith = (bindings: unknown[]) => {
     api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
     api.policy.mockImplementation(() => respond(200, explicitPolicy({ bindings })));
   };
   const rows = () => screen.getAllByTestId('page-access-row');
   const levelOf = (row: HTMLElement) => combobox(m['edit.page_access.level'](), row);
+  const everyone = () => screen.getByRole('group', { name: m['edit.page_access.everyone_level_label']() });
+  const everyoneAt = (level: string) => within(everyone()).getByRole('radio', { name: levelLabel(level) });
 
-  it('pins everyone first with no remove button and levels none to manage, and leaves the other rows as they were', async () => {
+  it('sets everyone apart as buttons from none to manage, not a removable row, and leaves the other rows as they were', async () => {
     explicitWith([
       { principalType: 'user', principalId: id('2'), level: 'read' },
       { principalType: 'role', principalId: EVERYONE, level: 'comment' },
@@ -823,16 +824,19 @@ describe('everyone is the fixed first row of a page policy; none means the polic
     renderPanel();
     await ready();
     fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
-    const [fixed, other] = rows();
-    expect(fixed).toHaveTextContent(m['edit.page_access.principal_everyone']());
-    expect(combobox(m['edit.page_access.principal_type'](), fixed)).toBeDisabled();
-    expect(within(fixed).queryByRole('button', { name: m['edit.page_access.remove_row']() })).toBeNull();
-    expect(optionTexts(levelOf(fixed))).toEqual(['none', 'read', 'comment', 'edit', 'manage'].map(levelLabel));
-    expect(levelOf(fixed).textContent).toBe(levelLabel('comment'));
+    const [other] = rows();
+    expect(rows()).toHaveLength(1);
+    expect(within(everyone()).queryByRole('button', { name: m['edit.page_access.remove_row']() })).toBeNull();
+    expect(
+      within(everyone())
+        .getAllByRole('radio')
+        .map((radio) => radio.closest('label')?.textContent),
+    ).toEqual(['none', 'read', 'comment', 'edit', 'manage'].map(levelLabel));
+    expect(everyoneAt('comment')).toBeChecked();
     expect(within(other).getByRole('button', { name: m['edit.page_access.remove_row']() })).toBeTruthy();
     expect(levelOf(other).textContent).toBe(levelLabel('read'));
 
-    pick(levelOf(fixed), levelLabel('edit'));
+    fireEvent.click(everyoneAt('edit'));
     api.put.mockImplementation(() => respond(200, SUCCESS));
     fireEvent.click(button(m['edit.page_access.save']()));
     await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
@@ -849,9 +853,9 @@ describe('everyone is the fixed first row of a page policy; none means the polic
     const list = await screen.findByTestId('page-access-bindings');
     expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent(`${m['edit.page_access.principal_everyone']()}${levelLabel('none')}`);
     fireEvent.click(button(m['edit.page_access.edit_own']()));
-    expect(levelOf(rows()[0]).textContent).toBe(levelLabel('none'));
+    expect(everyoneAt('none')).toBeChecked();
 
-    // Bindings are indexed as sent: with everyone left out, index 1 is the role row (row 2 on screen).
+    // Bindings are indexed as sent: with everyone left out, index 1 is the role row (the second row on screen).
     fireEvent.click(button(m['edit.page_access.add_role']()));
     // A Role row offers the Roles the manager belongs to, by name.
     await rolesLoaded();
@@ -866,11 +870,11 @@ describe('everyone is the fixed first row of a page policy; none means the polic
       { principalType: 'role', principalId: id('3'), level: 'read' },
     ]);
     const error = m['edit.page_access.binding_error']({ code: 'inactive-principal' });
-    expect(within(rows()[2]).getByText(error)).toBeTruthy();
-    expect(within(rows()[1]).queryByText(error)).toBeNull();
+    expect(within(rows()[1]).getByText(error)).toBeTruthy();
+    expect(within(rows()[0]).queryByText(error)).toBeNull();
 
     // An edit after the refusal drops its errors: they are indexed by the bindings that were sent, not by the rows now.
-    fireEvent.click(within(rows()[1]).getByRole('button', { name: m['edit.page_access.remove_row']() }));
+    fireEvent.click(within(rows()[0]).getByRole('button', { name: m['edit.page_access.remove_row']() }));
     fireEvent.click(button(m['edit.page_access.add_user']()));
     expect(screen.queryByText(error)).toBeNull();
   });
@@ -897,11 +901,11 @@ describe('everyone is the fixed first row of a page policy; none means the polic
     renderPanel();
     await ready();
     fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
-    fireEvent.click(within(rows()[1]).getByRole('button', { name: m['edit.page_access.remove_row']() }));
+    fireEvent.click(within(rows()[0]).getByRole('button', { name: m['edit.page_access.remove_row']() }));
     expect((button(m['edit.page_access.save']()) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(m['edit.page_access.empty_policy_note']())).toBeTruthy();
 
-    pick(levelOf(rows()[0]), levelLabel('read'));
+    fireEvent.click(everyoneAt('read'));
     expect((button(m['edit.page_access.save']()) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByText(m['edit.page_access.empty_policy_note']())).toBeNull();
   });
@@ -938,16 +942,16 @@ describe('the access sheet is wide enough for a row, and roles are chosen by nam
     await ready();
     fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
     fireEvent.click(button(m['edit.page_access.add_role']()));
-    await rolesLoaded(rows()[3]);
-    const select = roleTrigger(rows()[3]);
+    await rolesLoaded(rows()[2]);
+    const select = roleTrigger(rows()[2]);
     expect(select.textContent).toBe(m['edit.page_access.role_placeholder']());
     expect(optionsOf(select)).toEqual([
       ['Writers', true],
       ['Editors', false],
     ]);
     // The row already bound to Writers chooses among the same roles, with its own one selected.
-    expect(roleTrigger(rows()[2]).textContent).toBe(WRITERS.name);
-    expect(optionsOf(roleTrigger(rows()[2]))).toEqual([
+    expect(roleTrigger(rows()[1]).textContent).toBe(WRITERS.name);
+    expect(optionsOf(roleTrigger(rows()[1]))).toEqual([
       ['Writers', false],
       ['Editors', false],
     ]);
@@ -987,8 +991,8 @@ describe('the access sheet is wide enough for a row, and roles are chosen by nam
     expect(list).toHaveTextContent(m['edit.page_access.role_unknown']({ id: GONE }));
 
     fireEvent.click(button(m['edit.page_access.edit_own']()));
-    await waitFor(() => expect(within(rows()[2]).getByTestId('page-access-fixed-target')).toHaveTextContent('Auditors'));
-    const [, , outsider, gone] = rows();
+    await waitFor(() => expect(within(rows()[1]).getByTestId('page-access-fixed-target')).toHaveTextContent('Auditors'));
+    const [, outsider, gone] = rows();
     expect(within(outsider).queryByLabelText(m['edit.page_access.principal_id']())).toBeNull();
     expect(within(gone).getByTestId('page-access-fixed-target')).toHaveTextContent(m['edit.page_access.role_unknown']({ id: GONE }));
 
@@ -1013,8 +1017,8 @@ describe('the access sheet is wide enough for a row, and roles are chosen by nam
     await ready();
     fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
     fireEvent.click(button(m['edit.page_access.add_role']()));
-    await rolesLoaded(rows()[3]);
-    expect(optionsOf(roleTrigger(rows()[3]))).toEqual([
+    await rolesLoaded(rows()[2]);
+    expect(optionsOf(roleTrigger(rows()[2]))).toEqual([
       ['Writers', true],
       ['Editors', false],
       ['Auditors', false],
@@ -1022,7 +1026,7 @@ describe('the access sheet is wide enough for a row, and roles are chosen by nam
     expect(api.adminRoles).toHaveBeenCalledWith({ query: { after: undefined, limit: '200' } });
     expect(api.myRoles).not.toHaveBeenCalled();
 
-    pick(roleTrigger(rows()[3]), 'Auditors');
+    pick(roleTrigger(rows()[2]), 'Auditors');
     api.put.mockImplementation(() => respond(200, SUCCESS));
     fireEvent.click(button(m['edit.page_access.save']()));
     await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
@@ -1042,8 +1046,8 @@ describe('the access sheet is wide enough for a row, and roles are chosen by nam
     renderPanel();
     await ready();
     fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
-    await rolesLoaded(rows()[2]);
-    const [, , outsider, gone] = rows();
+    await rolesLoaded(rows()[1]);
+    const [, outsider, gone] = rows();
     expect(within(outsider).queryByTestId('page-access-fixed-target')).toBeNull();
     expect(within(gone).queryByTestId('page-access-fixed-target')).toBeNull();
     expect(roleTrigger(outsider).textContent).toBe('Auditors');
@@ -1188,7 +1192,7 @@ describe('a portal lists the Pages below that follow its settings; a normal page
     // The editor, with its Save, stays above the list while it is open.
     fireEvent.click(create);
     follows(button(m['edit.page_access.save']()), screen.getByTestId('page-access-affected-pages'));
-    follows(screen.getAllByTestId('page-access-row')[0], screen.getByTestId('page-access-affected-pages'));
+    follows(screen.getByTestId('everyone-level'), screen.getByTestId('page-access-affected-pages'));
   });
 
   it('says so when nothing below follows the settings', async () => {
