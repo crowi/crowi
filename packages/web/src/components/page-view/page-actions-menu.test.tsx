@@ -1,6 +1,6 @@
 import type { PageWithRevision } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildPageShareUrl } from '@/lib/build-page-share-url';
 
@@ -485,19 +485,22 @@ describe('PageActionsMenu — operations the viewer may not perform under model 
     openCompactMenu(makePage());
 
     for (const label of hierarchyItems()) expect(item(label)).toHaveAttribute('aria-disabled', 'true');
-    // The reason is a tooltip, not text inside the item.
-    expect(item(m['page.action_delete']())).not.toHaveTextContent(reason());
+    // The reason is a tooltip and the item's description, never a visible line inside the item.
+    expect(item(m['page.action_delete']())).toHaveAccessibleName(m['page.action_delete']());
+    expect(within(item(m['page.action_delete']())).getByText(reason())).not.toBeVisible();
     fireEvent.focus(item(m['page.action_delete']()));
     expect(await screen.findAllByText(reason())).not.toHaveLength(0);
     expect(screen.getByRole('menuitem', { name: m['page.action_history']() })).not.toHaveAttribute('aria-disabled');
   });
 
-  it('does not open the delete dialog from the disabled item', () => {
+  it('does not open the delete dialog from the greyed-out item, and says why instead (a touch screen shows no tooltip)', () => {
     usePageAccessSummary.mockReturnValue(modelSummary(false, 'read'));
     openCompactMenu(makePage());
 
+    expect(item(m['page.action_delete']())).toHaveAccessibleDescription(reason());
     fireEvent.click(item(m['page.action_delete']()));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(notifyInfo).toHaveBeenCalledWith(reason());
   });
 
   it('keeps the items enabled for a manager', () => {

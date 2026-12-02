@@ -43,6 +43,19 @@ describe('usePageLevelGate', () => {
     expect(usePageAccessSummary).toHaveBeenCalledWith('p1', { enabled: false });
   });
 
+  it('denies nothing once a refetch failed, though the earlier data is still held', () => {
+    usePageAccessSummary.mockReturnValue({ ...model('read'), isError: true });
+    const { result } = renderHook(() => usePageLevelGate('p1'));
+    expect(result.current.denies('edit')).toBe(false);
+  });
+
+  it('denies nothing from data held over from before the viewer signed out', () => {
+    useAuth.mockReturnValue({ isAuthenticated: false });
+    usePageAccessSummary.mockReturnValue(model('read'));
+    const { result } = renderHook(() => usePageLevelGate('p1'));
+    expect(result.current.denies('edit')).toBe(false);
+  });
+
   it('does not ask for the summary for an anonymous viewer', () => {
     useAuth.mockReturnValue({ isAuthenticated: false });
     renderHook(() => usePageLevelGate('p1'));

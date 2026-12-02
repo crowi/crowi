@@ -23,8 +23,10 @@ const rank = (level: PagePermissionLevel): number => PAGE_PERMISSION_LEVELS.inde
 export function usePageLevelGate(pageId: string | null): PageLevelGate {
   const { isAuthenticated } = useAuth();
   const { data: appInfo } = useAppInfo();
-  const { data: summary } = usePageAccessSummary(pageId, { enabled: isAuthenticated && appInfo?.authorityMode === 'model' });
-  const effective = summary?.authorityMode === 'model' ? summary.effectiveLevel : null;
+  const enabled = isAuthenticated && appInfo?.authorityMode === 'model';
+  const { data: summary, isError } = usePageAccessSummary(pageId, { enabled });
+  // The query keeps its last data through a disabled state and a failed refetch; neither is a known level now.
+  const effective = enabled && !isError && summary?.authorityMode === 'model' ? summary.effectiveLevel : null;
   return { denies: (required) => effective !== null && rank(effective) < rank(required) };
 }
 
