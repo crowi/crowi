@@ -667,7 +667,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get current user information */
+        /** Get current user information and the credential used for this request */
         get: {
             parameters: {
                 query?: never;
@@ -694,6 +694,11 @@ export interface paths {
                                 status: number;
                                 admin?: boolean;
                                 createdAt: string;
+                            };
+                            credential: {
+                                /** @enum {string} */
+                                kind: "web" | "pat" | "oauth";
+                                scopes: ("read" | "write" | "pages:read" | "pages:write" | "comments:read" | "comments:write" | "bookmarks:read" | "bookmarks:write" | "attachments:read" | "attachments:write" | "notifications:read" | "notifications:write" | "profile:read" | "profile:write" | "admin:read" | "admin:write" | "page-access:propose" | "roles:read" | "roles:propose")[];
                             };
                         };
                     };
@@ -2734,7 +2739,7 @@ export interface paths {
         };
         /**
          * List the current user's own Roles
-         * @description The active Roles the caller is an explicit member of (`roles`), as id and display name, so a page manager can choose a Role by name, and the implicit everyone Role (`implicitRoles`, one entry when an active everyone Role exists, otherwise empty). Never lists Roles the caller is not a member of or inactive Roles.
+         * @description The active Roles the caller is an explicit member of (`roles`), as id and display name, so a page manager can choose a Role by name, and the implicit everyone Role (`implicitRoles`, one entry when an active everyone Role exists, otherwise empty). Never lists Roles the caller is not a member of or inactive Roles. Needs a valid credential but no scope.
          */
         get: {
             parameters: {
@@ -14403,6 +14408,250 @@ export interface paths {
                                 code: "INTERNAL_ERROR";
                                 /** @enum {string} */
                                 message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/access/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's Roles, Wiki-default access and readable policy anchors
+         * @description Returns the caller's explicit and implicit Roles, the caller's level at the Wiki default (`root`), and one page of the readable Page policies that name the caller or one of the caller's Roles. `bindings[].bindingLevel` is a stored policy level; `accountLevel` is the account's own level; `effectiveLevel` and `operations` apply the credential's scopes. It is not the list of every Page that inherits a policy. Pass `next` as `after` for the following page. `operations` is guidance as of this request; each write still checks authorization itself.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    after?: string;
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description One page of the caller’s access overview */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            authorityMode: "model";
+                            roles: {
+                                id: string;
+                                name: string;
+                            }[];
+                            implicitRoles: {
+                                id: string;
+                                name: string;
+                            }[];
+                            root: {
+                                /** @enum {string} */
+                                scope: "root";
+                                bindings: ({
+                                    /** @enum {string} */
+                                    principalType: "role";
+                                    principalId: string;
+                                    /** @enum {string} */
+                                    bindingLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                } | {
+                                    /** @enum {string} */
+                                    principalType: "user";
+                                    principalId: string;
+                                    /** @enum {string} */
+                                    bindingLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                })[];
+                                /** @enum {string} */
+                                accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                /** @enum {string} */
+                                effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                operations: {
+                                    createPage: boolean;
+                                };
+                            };
+                            policies: {
+                                policyId: string;
+                                anchor: {
+                                    pageId: string;
+                                    path: string;
+                                };
+                                bindings: ({
+                                    /** @enum {string} */
+                                    principalType: "role";
+                                    principalId: string;
+                                    /** @enum {string} */
+                                    bindingLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                } | {
+                                    /** @enum {string} */
+                                    principalType: "user";
+                                    principalId: string;
+                                    /** @enum {string} */
+                                    bindingLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                })[];
+                                /** @enum {string} */
+                                accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                /** @enum {string} */
+                                effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                operations: {
+                                    readContent: boolean;
+                                    addComment: boolean;
+                                    editContent: boolean;
+                                    revertRevision: boolean;
+                                    writeAttachments: boolean;
+                                    changePolicy: boolean;
+                                };
+                            }[];
+                            next: string | null;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR (unknown query key, malformed after, limit outside 1..200) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description INSUFFICIENT_SCOPE (pages:read) / the account status error */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description AUTHORIZATION_UNAVAILABLE */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHORIZATION_UNAVAILABLE";
+                                /** @enum {string} */
+                                message: "Access information is temporarily unavailable";
                             };
                         };
                     };
@@ -39404,6 +39653,75 @@ export interface components {
                 id: string;
                 name: string;
             }[];
+        };
+        SelfAccessResponse: {
+            /** @enum {string} */
+            authorityMode: "model";
+            roles: {
+                id: string;
+                name: string;
+            }[];
+            implicitRoles: {
+                id: string;
+                name: string;
+            }[];
+            root: {
+                /** @enum {string} */
+                scope: "root";
+                bindings: ({
+                    /** @enum {string} */
+                    principalType: "role";
+                    principalId: string;
+                    /** @enum {string} */
+                    bindingLevel: "none" | "read" | "comment" | "edit" | "manage";
+                } | {
+                    /** @enum {string} */
+                    principalType: "user";
+                    principalId: string;
+                    /** @enum {string} */
+                    bindingLevel: "none" | "read" | "comment" | "edit" | "manage";
+                })[];
+                /** @enum {string} */
+                accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                /** @enum {string} */
+                effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                operations: {
+                    createPage: boolean;
+                };
+            };
+            policies: {
+                policyId: string;
+                anchor: {
+                    pageId: string;
+                    path: string;
+                };
+                bindings: ({
+                    /** @enum {string} */
+                    principalType: "role";
+                    principalId: string;
+                    /** @enum {string} */
+                    bindingLevel: "none" | "read" | "comment" | "edit" | "manage";
+                } | {
+                    /** @enum {string} */
+                    principalType: "user";
+                    principalId: string;
+                    /** @enum {string} */
+                    bindingLevel: "none" | "read" | "comment" | "edit" | "manage";
+                })[];
+                /** @enum {string} */
+                accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                /** @enum {string} */
+                effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                operations: {
+                    readContent: boolean;
+                    addComment: boolean;
+                    editContent: boolean;
+                    revertRevision: boolean;
+                    writeAttachments: boolean;
+                    changePolicy: boolean;
+                };
+            }[];
+            next: string | null;
         };
         AccessChangeProposeRequest: {
             command: {

@@ -8604,6 +8604,252 @@ components:
         - userId
         - roles
         - implicitRoles
+    SelfAccessResponse:
+      type: object
+      properties:
+        authorityMode:
+          type: string
+          enum:
+            - model
+        roles:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                pattern: ^[0-9a-f]{24}$
+              name:
+                type: string
+            required:
+              - id
+              - name
+        implicitRoles:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                pattern: ^[0-9a-f]{24}$
+              name:
+                type: string
+            required:
+              - id
+              - name
+        root:
+          type: object
+          properties:
+            scope:
+              type: string
+              enum:
+                - root
+            bindings:
+              type: array
+              items:
+                oneOf:
+                  - type: object
+                    properties:
+                      principalType:
+                        type: string
+                        enum:
+                          - role
+                      principalId:
+                        type: string
+                        pattern: ^[0-9a-f]{24}$
+                      bindingLevel:
+                        type: string
+                        enum:
+                          - none
+                          - read
+                          - comment
+                          - edit
+                          - manage
+                    required:
+                      - principalType
+                      - principalId
+                      - bindingLevel
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      principalType:
+                        type: string
+                        enum:
+                          - user
+                      principalId:
+                        type: string
+                        pattern: ^[0-9a-f]{24}$
+                      bindingLevel:
+                        type: string
+                        enum:
+                          - none
+                          - read
+                          - comment
+                          - edit
+                          - manage
+                    required:
+                      - principalType
+                      - principalId
+                      - bindingLevel
+                    additionalProperties: false
+            accountLevel:
+              type: string
+              enum:
+                - none
+                - read
+                - comment
+                - edit
+                - manage
+            effectiveLevel:
+              type: string
+              enum:
+                - none
+                - read
+                - comment
+                - edit
+                - manage
+            operations:
+              type: object
+              properties:
+                createPage:
+                  type: boolean
+              required:
+                - createPage
+              additionalProperties: false
+          required:
+            - scope
+            - bindings
+            - accountLevel
+            - effectiveLevel
+            - operations
+          additionalProperties: false
+        policies:
+          type: array
+          items:
+            type: object
+            properties:
+              policyId:
+                type: string
+                pattern: ^[0-9a-f]{24}$
+              anchor:
+                type: object
+                properties:
+                  pageId:
+                    type: string
+                    pattern: ^[0-9a-f]{24}$
+                  path:
+                    type: string
+                required:
+                  - pageId
+                  - path
+                additionalProperties: false
+              bindings:
+                type: array
+                items:
+                  oneOf:
+                    - type: object
+                      properties:
+                        principalType:
+                          type: string
+                          enum:
+                            - role
+                        principalId:
+                          type: string
+                          pattern: ^[0-9a-f]{24}$
+                        bindingLevel:
+                          type: string
+                          enum:
+                            - none
+                            - read
+                            - comment
+                            - edit
+                            - manage
+                      required:
+                        - principalType
+                        - principalId
+                        - bindingLevel
+                      additionalProperties: false
+                    - type: object
+                      properties:
+                        principalType:
+                          type: string
+                          enum:
+                            - user
+                        principalId:
+                          type: string
+                          pattern: ^[0-9a-f]{24}$
+                        bindingLevel:
+                          type: string
+                          enum:
+                            - none
+                            - read
+                            - comment
+                            - edit
+                            - manage
+                      required:
+                        - principalType
+                        - principalId
+                        - bindingLevel
+                      additionalProperties: false
+              accountLevel:
+                type: string
+                enum:
+                  - none
+                  - read
+                  - comment
+                  - edit
+                  - manage
+              effectiveLevel:
+                type: string
+                enum:
+                  - none
+                  - read
+                  - comment
+                  - edit
+                  - manage
+              operations:
+                type: object
+                properties:
+                  readContent:
+                    type: boolean
+                  addComment:
+                    type: boolean
+                  editContent:
+                    type: boolean
+                  revertRevision:
+                    type: boolean
+                  writeAttachments:
+                    type: boolean
+                  changePolicy:
+                    type: boolean
+                required:
+                  - readContent
+                  - addComment
+                  - editContent
+                  - revertRevision
+                  - writeAttachments
+                  - changePolicy
+            required:
+              - policyId
+              - anchor
+              - bindings
+              - accountLevel
+              - effectiveLevel
+              - operations
+            additionalProperties: false
+        next:
+          type:
+            - string
+            - 'null'
+          pattern: ^[0-9a-f]{24}$
+      required:
+        - authorityMode
+        - roles
+        - implicitRoles
+        - root
+        - policies
+        - next
+      additionalProperties: false
     AccessChangeProposeRequest:
       type: object
       properties:
@@ -12649,7 +12895,7 @@ paths:
         - tokenAuth
       security:
         - bearerAuth: []
-      summary: Get current user information
+      summary: Get current user information and the credential used for this request
       responses:
         '200':
           description: Current user
@@ -12685,8 +12931,45 @@ paths:
                       - name
                       - status
                       - createdAt
+                  credential:
+                    type: object
+                    properties:
+                      kind:
+                        type: string
+                        enum:
+                          - web
+                          - pat
+                          - oauth
+                      scopes:
+                        type: array
+                        items:
+                          type: string
+                          enum:
+                            - read
+                            - write
+                            - pages:read
+                            - pages:write
+                            - comments:read
+                            - comments:write
+                            - bookmarks:read
+                            - bookmarks:write
+                            - attachments:read
+                            - attachments:write
+                            - notifications:read
+                            - notifications:write
+                            - profile:read
+                            - profile:write
+                            - admin:read
+                            - admin:write
+                            - page-access:propose
+                            - roles:read
+                            - roles:propose
+                    required:
+                      - kind
+                      - scopes
                 required:
                   - user
+                  - credential
         '401':
           description: Authentication required
           content:
@@ -15357,7 +15640,8 @@ paths:
         and display name, so a page manager can choose a Role by name, and the
         implicit everyone Role (`implicitRoles`, one entry when an active
         everyone Role exists, otherwise empty). Never lists Roles the caller is
-        not a member of or inactive Roles.
+        not a member of or inactive Roles. Needs a valid credential but no
+        scope.
       responses:
         '200':
           description: The caller's active Role memberships
@@ -38594,6 +38878,554 @@ paths:
                       - message
                 required:
                   - error
+  /access/me:
+    get:
+      tags:
+        - access.self
+      security:
+        - bearerAuth: []
+      summary: The caller's Roles, Wiki-default access and readable policy anchors
+      description: >-
+        Returns the caller's explicit and implicit Roles, the caller's level at
+        the Wiki default (`root`), and one page of the readable Page policies
+        that name the caller or one of the caller's Roles.
+        `bindings[].bindingLevel` is a stored policy level; `accountLevel` is
+        the account's own level; `effectiveLevel` and `operations` apply the
+        credential's scopes. It is not the list of every Page that inherits a
+        policy. Pass `next` as `after` for the following page. `operations` is
+        guidance as of this request; each write still checks authorization
+        itself.
+      parameters:
+        - schema:
+            type: string
+            pattern: ^[0-9a-f]{24}$
+          required: false
+          name: after
+          in: query
+        - schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+          required: false
+          name: limit
+          in: query
+      responses:
+        '200':
+          description: One page of the caller’s access overview
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authorityMode:
+                    type: string
+                    enum:
+                      - model
+                  roles:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          pattern: ^[0-9a-f]{24}$
+                        name:
+                          type: string
+                      required:
+                        - id
+                        - name
+                  implicitRoles:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          pattern: ^[0-9a-f]{24}$
+                        name:
+                          type: string
+                      required:
+                        - id
+                        - name
+                  root:
+                    type: object
+                    properties:
+                      scope:
+                        type: string
+                        enum:
+                          - root
+                      bindings:
+                        type: array
+                        items:
+                          oneOf:
+                            - type: object
+                              properties:
+                                principalType:
+                                  type: string
+                                  enum:
+                                    - role
+                                principalId:
+                                  type: string
+                                  pattern: ^[0-9a-f]{24}$
+                                bindingLevel:
+                                  type: string
+                                  enum:
+                                    - none
+                                    - read
+                                    - comment
+                                    - edit
+                                    - manage
+                              required:
+                                - principalType
+                                - principalId
+                                - bindingLevel
+                              additionalProperties: false
+                            - type: object
+                              properties:
+                                principalType:
+                                  type: string
+                                  enum:
+                                    - user
+                                principalId:
+                                  type: string
+                                  pattern: ^[0-9a-f]{24}$
+                                bindingLevel:
+                                  type: string
+                                  enum:
+                                    - none
+                                    - read
+                                    - comment
+                                    - edit
+                                    - manage
+                              required:
+                                - principalType
+                                - principalId
+                                - bindingLevel
+                              additionalProperties: false
+                      accountLevel:
+                        type: string
+                        enum:
+                          - none
+                          - read
+                          - comment
+                          - edit
+                          - manage
+                      effectiveLevel:
+                        type: string
+                        enum:
+                          - none
+                          - read
+                          - comment
+                          - edit
+                          - manage
+                      operations:
+                        type: object
+                        properties:
+                          createPage:
+                            type: boolean
+                        required:
+                          - createPage
+                        additionalProperties: false
+                    required:
+                      - scope
+                      - bindings
+                      - accountLevel
+                      - effectiveLevel
+                      - operations
+                    additionalProperties: false
+                  policies:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        policyId:
+                          type: string
+                          pattern: ^[0-9a-f]{24}$
+                        anchor:
+                          type: object
+                          properties:
+                            pageId:
+                              type: string
+                              pattern: ^[0-9a-f]{24}$
+                            path:
+                              type: string
+                          required:
+                            - pageId
+                            - path
+                          additionalProperties: false
+                        bindings:
+                          type: array
+                          items:
+                            oneOf:
+                              - type: object
+                                properties:
+                                  principalType:
+                                    type: string
+                                    enum:
+                                      - role
+                                  principalId:
+                                    type: string
+                                    pattern: ^[0-9a-f]{24}$
+                                  bindingLevel:
+                                    type: string
+                                    enum:
+                                      - none
+                                      - read
+                                      - comment
+                                      - edit
+                                      - manage
+                                required:
+                                  - principalType
+                                  - principalId
+                                  - bindingLevel
+                                additionalProperties: false
+                              - type: object
+                                properties:
+                                  principalType:
+                                    type: string
+                                    enum:
+                                      - user
+                                  principalId:
+                                    type: string
+                                    pattern: ^[0-9a-f]{24}$
+                                  bindingLevel:
+                                    type: string
+                                    enum:
+                                      - none
+                                      - read
+                                      - comment
+                                      - edit
+                                      - manage
+                                required:
+                                  - principalType
+                                  - principalId
+                                  - bindingLevel
+                                additionalProperties: false
+                        accountLevel:
+                          type: string
+                          enum:
+                            - none
+                            - read
+                            - comment
+                            - edit
+                            - manage
+                        effectiveLevel:
+                          type: string
+                          enum:
+                            - none
+                            - read
+                            - comment
+                            - edit
+                            - manage
+                        operations:
+                          type: object
+                          properties:
+                            readContent:
+                              type: boolean
+                            addComment:
+                              type: boolean
+                            editContent:
+                              type: boolean
+                            revertRevision:
+                              type: boolean
+                            writeAttachments:
+                              type: boolean
+                            changePolicy:
+                              type: boolean
+                          required:
+                            - readContent
+                            - addComment
+                            - editContent
+                            - revertRevision
+                            - writeAttachments
+                            - changePolicy
+                      required:
+                        - policyId
+                        - anchor
+                        - bindings
+                        - accountLevel
+                        - effectiveLevel
+                        - operations
+                      additionalProperties: false
+                  next:
+                    type:
+                      - string
+                      - 'null'
+                    pattern: ^[0-9a-f]{24}$
+                required:
+                  - authorityMode
+                  - roles
+                  - implicitRoles
+                  - root
+                  - policies
+                  - next
+                additionalProperties: false
+        '400':
+          description: >-
+            VALIDATION_ERROR (unknown query key, malformed after, limit outside
+            1..200)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: INSUFFICIENT_SCOPE (pages:read) / the account status error
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - USER_REGISTERED
+                              - USER_SUSPENDED
+                              - USER_INVITED
+                          message:
+                            type: string
+                          redirectTo:
+                            type: string
+                        required:
+                          - code
+                          - message
+                          - redirectTo
+                    required:
+                      - error
+        '409':
+          description: POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - NOT_FOUND
+                          - ROLE_NAME_TAKEN
+                          - ROLE_LIMIT_EXCEEDED
+                          - ROLE_IDENTITY_STALE
+                          - ROLE_PROTECTED
+                          - ROLE_INACTIVE
+                          - ROLE_IN_USE
+                          - ROLE_IMPLICIT
+                          - ACTOR_GENERATION_STALE
+                          - NOT_A_MEMBER
+                          - ALREADY_A_MEMBER
+                          - DESTRUCTIVE_CONFIRMATION_REQUIRED
+                          - POLICY_REVISION_STALE
+                          - POLICY_SNAPSHOT_CONFLICT
+                          - POLICY_SNAPSHOT_INVALID
+                          - POLICY_UNUSABLE
+                          - POLICY_SCOPE_MISMATCH
+                          - AUTHORIZATION_OPERATION_IN_PROGRESS
+                          - IDEMPOTENCY_KEY_CONFLICT
+                          - EXTERNAL_KEY_STALE
+                          - EXTERNAL_KEY_TAKEN
+                          - CONFLICT
+                          - POLICY_MODEL_REQUIRED
+                          - ROOT_PAGE_FOLLOWS_DEFAULT
+                      message:
+                        type: string
+                      operationId:
+                        type: string
+                      retryAt:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          policies:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                policyId:
+                                  type: string
+                                anchorPageId:
+                                  type:
+                                    - string
+                                    - 'null'
+                                level:
+                                  type: string
+                              required:
+                                - policyId
+                                - anchorPageId
+                          members:
+                            type: boolean
+                          digest:
+                            type: string
+                          reason:
+                            type: string
+                          integrityCode:
+                            type: string
+                          roleId:
+                            type: string
+                          userId:
+                            type: string
+                          scope:
+                            type: string
+                          bindingErrors:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                index:
+                                  type: integer
+                                code:
+                                  type: string
+                              required:
+                                - index
+                                - code
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '503':
+          description: AUTHORIZATION_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHORIZATION_UNAVAILABLE
+                      message:
+                        type: string
+                        enum:
+                          - Access information is temporarily unavailable
+                    required:
+                      - code
+                      - message
+                    additionalProperties: false
+                required:
+                  - error
+                additionalProperties: false
   /access-change-plans/preview:
     post:
       tags:
