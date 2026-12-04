@@ -26,6 +26,8 @@ import {
   cancelPageCreationRoute,
   createPageRoute,
   deletePageRoute,
+  getPageRoute,
+  listPageChildrenRoute,
   listPagesRoute,
   movePagePreviewRoute,
   renamePageRoute,
@@ -301,5 +303,26 @@ describe('listPagesRoute contract', () => {
     for (const status of ['400', '401', '403', '500']) {
       assert.ok(status in listPagesRoute.responses, `listPagesRoute is missing ${status}`);
     }
+  });
+});
+
+describe('caller access read contracts', () => {
+  const props = (route: { responses: Record<string, unknown> }, status: string): Record<string, unknown> | undefined => {
+    const r = route.responses[status] as { content?: Record<string, { schema?: { shape?: Record<string, unknown> } }> };
+    return r.content?.['application/json']?.schema?.shape;
+  };
+
+  it('get and list answer read schemas that require access; mutations keep the optional base', () => {
+    const page = props(getPageRoute, '200')?.page as { shape: Record<string, { isOptional(): boolean }> };
+    assert.equal(page.shape.access.isOptional(), false);
+    // A write answers the shared page schema, where access stays optional.
+    const updated = props(updatePageRoute, '200')?.page as { shape: Record<string, { isOptional(): boolean }> } | undefined;
+    assert.ok(updated, 'updatePageRoute 200 carries a page schema');
+    assert.ok(updated.shape.access, 'the mutation page schema declares access');
+    assert.equal(updated.shape.access.isOptional(), true);
+  });
+
+  it('children keeps its existing 200 and 401 only', () => {
+    assert.deepEqual(Object.keys(listPageChildrenRoute.responses).sort(), ['200', '401']);
   });
 });

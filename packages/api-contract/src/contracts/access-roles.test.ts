@@ -90,7 +90,10 @@ describe('check route', () => {
       userId: ID,
       policyState: 'inherited',
       inheritedFrom: { kind: 'page', path: null },
+      evaluation: 'target-account',
+      accountLevel: 'none',
       effectiveLevel: 'none',
+      operations: null,
       canManage: false,
     });
     assert.ok(ok.success);

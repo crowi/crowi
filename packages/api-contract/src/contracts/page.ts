@@ -235,7 +235,7 @@ export const getPageRoute = createRoute({
   responses: {
     200: {
       description:
-        'The requested page with populated revision. `revision.renderedAst` shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023): requests declaring `X-Crowi-Ast-Version: 1` receive the typed `{astVersion, root}` envelope; all other requests receive the stored bare mdast Root verbatim. The response varies on this header (`Vary: X-Crowi-Ast-Version`).',
+        'The requested page with populated revision. `revision.renderedAst` shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023): requests declaring `X-Crowi-Ast-Version: 1` receive the typed `{astVersion, root}` envelope; all other requests receive the stored bare mdast Root verbatim. The response varies on this header (`Vary: X-Crowi-Ast-Version`). `page.access` is the access of the caller with this credential; `access: null` means it could not be evaluated (unknown: neither permission nor denial) and never fails the request.',
       content: { 'application/json': { schema: GetPageResponseSchema } },
     },
     401: {
@@ -276,7 +276,7 @@ export const listPagesRoute = createRoute({
   responses: {
     200: {
       description:
-        'Page list (newest first) with optional portal page and an accurate `total` (the full, unpaginated count of the same viewer-visible set `pages` is a page of). The portal document is the only row carrying `revision.renderedAst`; its shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023, same semantics as GET /pages). The response varies on this header (`Vary: X-Crowi-Ast-Version`). A successful `path_prefix` request lists the viewer-visible pages whose path literally starts with the prefix (portalPage/contentPage are null) and echoes it as `appliedPathPrefix`, even for an empty result.',
+        'Page list (newest first) with optional portal page and an accurate `total` (the full, unpaginated count of the same viewer-visible set `pages` is a page of). The portal document is the only row carrying `revision.renderedAst`; its shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023, same semantics as GET /pages). The response varies on this header (`Vary: X-Crowi-Ast-Version`). A successful `path_prefix` request lists the viewer-visible pages whose path literally starts with the prefix (portalPage/contentPage are null) and echoes it as `appliedPathPrefix`, even for an empty result. Each page carries `access`, the access of the caller with this credential; `access: null` means it could not be evaluated (unknown: neither permission nor denial) and never fails the request. `portalPage` / `contentPage` carry `access` too.',
       content: { 'application/json': { schema: ListPagesResponseSchema } },
     },
     400: {
@@ -311,7 +311,7 @@ export const listPageChildrenRoute = createRoute({
   responses: {
     200: {
       description:
-        "Child segments under the path, depth-first with siblings alphabetical, spanning `depth` levels (default 1). Flat — a row's own `path` places it in the tree.",
+        "Child segments under the path, depth-first with siblings alphabetical, spanning `depth` levels (default 1). Flat — a row's own `path` places it in the tree. `pageAccess` / `portalAccess` are the caller's access to the page and portal saved at the row; null when there is none or access could not be evaluated (unknown: neither permission nor denial).",
       content: { 'application/json': { schema: ListPageChildrenResponseSchema } },
     },
     401: {

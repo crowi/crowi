@@ -1,5 +1,6 @@
 import { z } from '@hono/zod-openapi';
 import { RevisionTypeSchema } from './collab';
+import { PageCallerAccessSchema } from './page-caller-access';
 import { ApiErrorSchema } from './common';
 import { RenderedAstArtifactKeySchema, RenderedAstValueSchema } from './rendered-ast';
 import { UserPublicSchema } from './user-public';
@@ -159,6 +160,9 @@ export type RevisionListRow = z.infer<typeof RevisionListRowSchema>;
 // Page extended data schema
 export const PageExtendedSchema = z.record(z.string(), z.any()).optional();
 
+const CALLER_ACCESS_DESCRIPTION =
+  "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it.";
+
 // Base page schema - matches PageDocument
 export const PageSchema = z.object({
   _id: z.string(),
@@ -199,8 +203,15 @@ export const PageSchema = z.object({
   // independent authority: nested `revision.contentType` (when populated)
   // is what determines render behavior for that specific Revision.
   contentType: PageContentTypeSchema,
+  // The caller's own access to this Page. Absent on responses that do not
+  // evaluate it (mutations, bookmark/recent/profile lists). The read
+  // responses (get / list / search) override this to required-nullable.
+  access: PageCallerAccessSchema.nullable().optional().describe(CALLER_ACCESS_DESCRIPTION),
 });
 export type Page = z.infer<typeof PageSchema>;
+
+// Read surfaces always carry the field; `null` is "could not be evaluated".
+const requiredCallerAccess = { access: PageCallerAccessSchema.nullable().describe(CALLER_ACCESS_DESCRIPTION) };
 
 // Page as it appears in list rows (page lists, search hits, bookmarks,
 // recently viewed, profile): the latest revision carries no body.
@@ -209,6 +220,12 @@ export const PageListRowSchema = PageSchema.extend({
 });
 export type PageListRow = z.infer<typeof PageListRowSchema>;
 
+// Read-only variants: the response always states the caller's access (or null).
+export const PageWithCallerAccessSchema = PageSchema.extend(requiredCallerAccess);
+export type PageWithCallerAccess = z.infer<typeof PageWithCallerAccessSchema>;
+export const PageListRowWithCallerAccessSchema = PageListRowSchema.extend(requiredCallerAccess);
+export type PageListRowWithCallerAccess = z.infer<typeof PageListRowWithCallerAccessSchema>;
+
 // Page with populated revision - for detailed page responses
 export const PageWithRevisionSchema = PageSchema.extend({
   revision: RevisionSchema,
@@ -216,6 +233,8 @@ export const PageWithRevisionSchema = PageSchema.extend({
   lastUpdateUser: PageUserSchema.nullable().optional(),
 });
 export type PageWithRevision = z.infer<typeof PageWithRevisionSchema>;
+export const PageWithRevisionAndCallerAccessSchema = PageWithRevisionSchema.extend(requiredCallerAccess);
+export type PageWithRevisionAndCallerAccess = z.infer<typeof PageWithRevisionAndCallerAccessSchema>;
 
 // Get page request schema - using query parameters
 export const GetPageRequestSchema = z.object({
@@ -227,19 +246,19 @@ export type GetPageRequest = z.infer<typeof GetPageRequestSchema>;
 
 // Get page response schema
 export const GetPageResponseSchema = z.object({
-  page: PageWithRevisionSchema,
+  page: PageWithRevisionAndCallerAccessSchema,
 });
 export type GetPageResponse = z.infer<typeof GetPageResponseSchema>;
 
 // feature-restricted-grant-share-banner Phase 1 — response for
 // `claimPageLinkAccessRoute` (`POST /pages/link-access`). Reuses
-// `GetPageResponseSchema` (not the bare `PageResponseSchema` in
+// `PageWithRevisionSchema` (not the bare `PageResponseSchema` in
 // `contracts/page.ts`) because the web hook returns the same
 // `PageWithRevision` shape as `usePage`, and adds `granted`: whether *this*
 // call just wrote the caller into `grantedUsers` (as opposed to a
 // pass-through 200 for a page the caller already had access to — public /
 // creator / already-granted).
-export const ClaimPageLinkAccessResponseSchema = GetPageResponseSchema.extend({ granted: z.boolean() });
+export const ClaimPageLinkAccessResponseSchema = z.object({ page: PageWithRevisionSchema, granted: z.boolean() });
 export type ClaimPageLinkAccessResponse = z.infer<typeof ClaimPageLinkAccessResponseSchema>;
 
 // The page list enforces these on `limit` / `offset` only when `path_prefix`
@@ -297,9 +316,9 @@ export type Pager = z.infer<typeof PagerSchema>;
 
 // List pages response schema
 export const ListPagesResponseSchema = z.object({
-  pages: z.array(PageListRowSchema),
+  pages: z.array(PageListRowWithCallerAccessSchema),
   pager: PagerSchema,
-  portalPage: PageSchema.nullable().optional(),
+  portalPage: PageWithCallerAccessSchema.nullable().optional(),
   // When listing a portal path (`/foo/`) that has NO portal document of
   // its own but a content page DOES live at the stripped path (`/foo`),
   // this carries that content page. The list view uses it to suppress the
@@ -307,7 +326,7 @@ export const ListPagesResponseSchema = z.object({
   // (feature-update-pages-list-ux §4). Mutually exclusive with `portalPage`
   // — only set when `portalPage` is null. Absent / null for ordinary
   // listings.
-  contentPage: PageSchema.nullable().optional(),
+  contentPage: PageWithCallerAccessSchema.nullable().optional(),
   // feature-profile-stats-and-page-total — the exact count of the viewer-
   // visible set `pages` pages from (i.e. matching `pages`' visibility
   // conditions, independent of `limit`/`offset`, and excluding whichever
@@ -367,6 +386,12 @@ export const PageChildSegmentSchema = z.object({
   // above). `null` when the updater can't be resolved (e.g. a deleted
   // user, or legacy rows predating `lastUpdateUser`).
   updater: PageUserSchema.nullable().optional(),
+  // The caller's access to the page saved at the segment path itself, and to
+  // the portal saved at `path`. null when there is no such page (a directory
+  // inferred from descendants) or access could not be evaluated: unknown,
+  // neither permission nor denial. A descendant's level is never reused.
+  pageAccess: PageCallerAccessSchema.nullable().describe(CALLER_ACCESS_DESCRIPTION),
+  portalAccess: PageCallerAccessSchema.nullable().describe(CALLER_ACCESS_DESCRIPTION),
 });
 export type PageChildSegment = z.infer<typeof PageChildSegmentSchema>;
 

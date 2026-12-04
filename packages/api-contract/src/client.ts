@@ -526,6 +526,7 @@ const stubPageWithRevision: GetPageResponse = {
     seenUsersCount: 0,
     isLiked: false,
     contentType: 'markdown',
+    access: null,
   },
 };
 
@@ -1001,7 +1002,16 @@ const stubPageAccessResult = { operationId: '', outcome: 'applied' as const, act
 const pageAccessContractApp = new OpenAPIHono()
   .openapi(pageAccessRoutes.getPageAccessSummaryRoute, (c) =>
     c.json(
-      { authorityMode: 'legacy' as const, effectiveLevel: null, canManage: false as const, policyState: null, inheritedFrom: null, linkClaimantEnabled: null },
+      {
+        authorityMode: 'legacy' as const,
+        accountLevel: null,
+        operations: null,
+        effectiveLevel: null,
+        canManage: false as const,
+        policyState: null,
+        inheritedFrom: null,
+        linkClaimantEnabled: null,
+      },
       200,
     ),
   )
@@ -1025,7 +1035,20 @@ const pageAccessContractApp = new OpenAPIHono()
     c.json({ affected: { pages: [], total: 0, hiddenCount: 0 }, ownPolicy: { pages: [], total: 0, hiddenCount: 0 }, limit: 0, truncated: false }, 200),
   )
   .openapi(pageAccessRoutes.checkPageAccessRoute, (c) =>
-    c.json({ pageId: '', userId: '', policyState: 'inherited' as const, inheritedFrom: null, effectiveLevel: 'none' as const, canManage: false }, 200),
+    c.json(
+      {
+        pageId: '',
+        userId: '',
+        policyState: 'inherited' as const,
+        inheritedFrom: null,
+        evaluation: 'target-account' as const,
+        accountLevel: 'none' as const,
+        effectiveLevel: 'none' as const,
+        operations: null,
+        canManage: false,
+      },
+      200,
+    ),
   )
   .openapi(pageAccessRoutes.replacePageAccessPolicyRoute, (c) => c.json(stubPageAccessResult, 200))
   .openapi(pageAccessRoutes.removePageAccessPolicyRoute, (c) => c.json({ ...stubPageAccessResult, action: 'delete' as const }, 200));

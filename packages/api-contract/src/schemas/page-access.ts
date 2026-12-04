@@ -1,5 +1,6 @@
 import { z } from '@hono/zod-openapi';
 import { DestructiveReasonSchema, PageAccessBindingSchema, PrincipalNamesSchema, UpdateRootPolicyRequestSchema } from './admin/access';
+import { PageOperationsSchema } from './page-caller-access';
 import { ADMIN_AUTHORIZATION_ERROR_CODES, AdminRoleErrorSchema, ConfirmationDigestSchema, PagePermissionLevelSchema } from './admin/roles';
 
 /**
@@ -29,7 +30,15 @@ export const PageAccessCheckSchema = z.object({
   userId: ObjectIdHexSchema,
   policyState: z.enum(['explicit', 'inherited']),
   inheritedFrom: PageAccessInheritedFromSchema.nullable(),
+  /**
+   * `caller-credential` for the caller (the level and operations are what this credential may do), `target-account`
+   * for another user (the account's own result; `operations` is null).
+   */
+  evaluation: z.enum(['caller-credential', 'target-account']),
+  /** The account's level before any credential's scopes apply. */
+  accountLevel: PagePermissionLevelSchema,
   effectiveLevel: PagePermissionLevelSchema,
+  operations: PageOperationsSchema.nullable(),
   canManage: z.boolean(),
 });
 export type PageAccessCheck = z.infer<typeof PageAccessCheckSchema>;
@@ -41,7 +50,13 @@ export type PageAccessCheck = z.infer<typeof PageAccessCheckSchema>;
 export const PageAccessSummarySchema = z.discriminatedUnion('authorityMode', [
   z.object({
     authorityMode: z.literal('model'),
+    /** The account's level before the credential's scopes apply. */
+    accountLevel: PagePermissionLevelSchema,
+    /** The highest level at or below `accountLevel` the caller's credential covers by scope. */
     effectiveLevel: PagePermissionLevelSchema,
+    /** What the caller's credential may attempt on this Page. */
+    operations: PageOperationsSchema,
+    /** Whether the caller manages the Page by account level (raw manage, independent of the credential). */
     canManage: z.boolean(),
     policyState: z.enum(['explicit', 'inherited']),
     inheritedFrom: PageAccessInheritedFromSchema.nullable(),
@@ -55,6 +70,8 @@ export const PageAccessSummarySchema = z.discriminatedUnion('authorityMode', [
   }),
   z.object({
     authorityMode: z.literal('legacy'),
+    accountLevel: z.null(),
+    operations: z.null(),
     effectiveLevel: z.null(),
     canManage: z.literal(false),
     policyState: z.null(),
