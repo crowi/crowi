@@ -48,7 +48,7 @@
     "eslint": "catalog:",
     "jest": "catalog:",
     "mongodb-memory-server": "^11.2.0",
-    "mongoose": "^9.12.1",
+    "mongoose": "^9.13.2",
     "ts-jest": "catalog:",
     "tsup": "catalog:",
     "typescript": "catalog:",
