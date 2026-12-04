@@ -29,6 +29,7 @@ When an administrator resets your password from the admin panel, every session i
 A **personal access token (PAT)** lets an external tool use the Crowi API as you. The [CLI (command line)](./cli) and [Using Crowi from AI tools (MCP)](./mcp) both authenticate with one.
 
 - You can hold **several tokens**. Each has its own name, scopes (what it may do) and expiry (30 / 90 / 365 days, or never).
+- The `read` and `write` scopes at the top grant all read access, and all read and write access, respectively. Ticking one checks and locks every scope it includes; ticking a per-resource write (such as `pages:write`) likewise locks the read on the same resource. To pick scopes individually, untick the top one first, then untick the ones you do not need.
 - The token itself (`crowi_pat_…`) is shown **once, at creation**. The server stores only a hash, so it can never be shown again — copy it before closing the dialog.
 - The list shows each token's scopes, expiry and last use, so you can spot one nothing uses and revoke it. Revoking one token does not affect the others.
 - Admin-only scopes cannot be attached to a token.

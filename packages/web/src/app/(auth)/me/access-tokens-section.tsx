@@ -20,6 +20,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { isScopeImplied, minimalScopes, uncheckScope } from '@/lib/access-token-scopes';
 import { useAccessTokens, useCreateAccessToken, useDeleteAccessToken } from '@/lib/use-access-tokens';
 import { m } from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
@@ -39,15 +40,16 @@ function expiresAtFromPreset(value: string): string | null {
 }
 
 /**
- * A scope is read-only if it is the umbrella `read` or any `*:read` resource
- * scope. These are pre-selected so the default token cannot be turned into a
- * destructive one by a prompt-injection attack; `*:write` stays an explicit
- * opt-in (RFC-0011 §10.7).
+ * The default token is read-only so it cannot be turned into a destructive
+ * one by a prompt-injection attack; `*:write` stays an explicit opt-in
+ * (RFC-0011 §10.7).
  */
-const isReadOnlyScope = (scope: string): boolean => scope === 'read' || scope.endsWith(':read');
+const defaultScopes = (): Set<string> => new Set(['read']);
 
-/** Read-only scopes from the issuable catalog, pre-selected by default. */
-const READ_ONLY_SCOPES: string[] = ISSUABLE_SCOPES.filter(isReadOnlyScope);
+const UMBRELLA_HINTS: Record<string, () => string> = {
+  read: () => m['me.access_tokens.scope_read_all_hint'](),
+  write: () => m['me.access_tokens.scope_write_all_hint'](),
+};
 
 export function AccessTokensSection() {
   const dateLocale = getLocale() === 'ja' ? 'ja-JP' : 'en-US';
@@ -57,7 +59,8 @@ export function AccessTokensSection() {
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [name, setName] = useState('');
-  const [selectedScopes, setSelectedScopes] = useState<string[]>(READ_ONLY_SCOPES);
+  // Only the scopes the user ticked; ones they cover are derived for display.
+  const [selectedScopes, setSelectedScopes] = useState<Set<string>>(defaultScopes);
   const [expiryPreset, setExpiryPreset] = useState<string>('90');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -67,13 +70,13 @@ export function AccessTokensSection() {
 
   const resetForm = () => {
     setName('');
-    setSelectedScopes(READ_ONLY_SCOPES);
+    setSelectedScopes(defaultScopes());
     setExpiryPreset('90');
     setFormError(null);
   };
 
   const toggleScope = (scope: string) => {
-    setSelectedScopes((prev) => (prev.includes(scope) ? prev.filter((s) => s !== scope) : [...prev, scope]));
+    setSelectedScopes((prev) => (prev.has(scope) ? uncheckScope(scope, prev) : new Set(prev).add(scope)));
   };
 
   const handleCreate = async () => {
@@ -82,14 +85,15 @@ export function AccessTokensSection() {
       setFormError(m['me.access_tokens.error_name_required']());
       return;
     }
-    if (selectedScopes.length === 0) {
+    const scopes = minimalScopes(selectedScopes);
+    if (scopes.length === 0) {
       setFormError(m['me.access_tokens.error_scope_required']());
       return;
     }
     try {
       const result = await createToken.mutateAsync({
         name: name.trim(),
-        scopes: selectedScopes,
+        scopes,
         expiresAt: expiresAtFromPreset(expiryPreset),
       });
       setIssuedToken(result.token);
@@ -187,17 +191,23 @@ export function AccessTokensSection() {
               <div className="space-y-2">
                 <Label>{m['me.access_tokens.scopes_label']()}</Label>
                 <div className="grid grid-cols-2 gap-2 rounded-md border p-3">
-                  {ISSUABLE_SCOPES.map((scope) => (
-                    <label key={scope} className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        className="size-4 rounded border-input"
-                        checked={selectedScopes.includes(scope)}
-                        onChange={() => toggleScope(scope)}
-                      />
-                      <span className="font-mono">{scope}</span>
-                    </label>
-                  ))}
+                  {ISSUABLE_SCOPES.map((scope) => {
+                    const implied = isScopeImplied(scope, selectedScopes);
+                    const hint = UMBRELLA_HINTS[scope];
+                    return (
+                      <label key={scope} className={`flex items-center gap-2 text-sm ${implied ? 'text-muted-foreground' : ''}`}>
+                        <input
+                          type="checkbox"
+                          className="size-4 rounded border-input"
+                          checked={implied || selectedScopes.has(scope)}
+                          disabled={implied}
+                          onChange={() => toggleScope(scope)}
+                        />
+                        <span className="font-mono">{scope}</span>
+                        {hint && <span className="text-xs text-muted-foreground">{hint()}</span>}
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
 
