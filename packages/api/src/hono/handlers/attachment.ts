@@ -65,8 +65,7 @@
  *    (`UploadAttachmentErrorSchema`). Applied AFTER createAttachmentAuth on
  *    `/attachments/upload`.
  */
-import { randomBytes } from 'node:crypto';
-import fs, { mkdirSync } from 'node:fs';
+import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -94,10 +93,8 @@ import type Crowi from 'src/crowi';
 import type { AttachmentDocument } from 'src/models/attachment';
 import type { PageDocument } from 'src/models/page';
 import FileUploader from 'src/util/file-uploader';
-import { generateDisplayDerivativeForUpload } from 'src/util/image-display-derivative';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
-import { resolveUploadMaxBytes } from 'src/util/upload-limit';
 import {
   isPopulatedUser,
   isValidObjectId,
@@ -107,6 +104,7 @@ import {
   toStringId,
   toUserPublic,
 } from 'src/util/ts-rest-helpers';
+import { resolveUploadMaxBytes } from 'src/util/upload-limit';
 
 import type { CrowiHonoBindings } from '../app';
 import { createAttachmentAuth } from '../middleware/auth';
@@ -114,6 +112,7 @@ import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
+import { allocateUploadTmpPath, cleanupTmp, runDisplayDerivativeGeneration, saveAttachmentFromTmp } from './attachment-save';
 
 const debug = Debug('crowi:hono:handlers:attachment');
 
@@ -140,7 +139,7 @@ const debug = Debug('crowi:hono:handlers:attachment');
  */
 const UPLOAD_MIME_SET = new Set<string>(UPLOAD_ALLOWED_MIME);
 
-const isUploadAllowedMime = (mimeType: string): boolean => UPLOAD_MIME_SET.has(mimeType);
+export const isUploadAllowedMime = (mimeType: string): boolean => UPLOAD_MIME_SET.has(mimeType);
 
 /**
  * Profile pictures (`me.ts`'s `POST /me/picture`) get their own, narrower
@@ -246,11 +245,17 @@ export const UPLOAD_EXT_TO_MIME: Record<string, string> = {
  * MIME (an undeclared `file.type` no longer defeats the picture-type gate
  * there either).
  */
-export const resolveEffectiveUploadMime = (file: File): string => {
-  const declared = file.type || DEFAULT_UPLOAD_MIME;
+export const resolveEffectiveUploadMime = (file: File): string => resolveEffectiveUploadMimeFor(file.name || '', file.type);
+
+/**
+ * The string form of `resolveEffectiveUploadMime`, for a caller that has a
+ * filename and a declared type but no `File` (the signed-URL begin route,
+ * which resolves the MIME before any bytes exist).
+ */
+export const resolveEffectiveUploadMimeFor = (name: string, declaredType: string): string => {
+  const declared = declaredType || DEFAULT_UPLOAD_MIME;
   if (declared !== DEFAULT_UPLOAD_MIME) return declared;
 
-  const name = file.name || '';
   const dot = name.lastIndexOf('.');
   if (dot < 1 || dot === name.length - 1) return DEFAULT_UPLOAD_MIME;
   const ext = name.slice(dot + 1).toLowerCase();
@@ -262,11 +267,11 @@ export const resolveEffectiveUploadMime = (file: File): string => {
 };
 
 /** Shared rejection wording — every route uses the exact same phrase (feature-attachment-upload-policy AC "拒否時のエラーコードと文言が全経路で統一されている"). */
-const disallowedMimeMessage = (mimeType: string): string => `Files of type ${mimeType} cannot be uploaded.`;
+export const disallowedMimeMessage = (mimeType: string): string => `Files of type ${mimeType} cannot be uploaded.`;
 
 /** Per-user budget for the editor upload endpoint — RFC §"Attachment upload endpoint". */
-const UPLOAD_RATE_LIMIT = 20;
-const UPLOAD_RATE_WINDOW_MS = 60_000;
+export const UPLOAD_RATE_LIMIT = 20;
+export const UPLOAD_RATE_WINDOW_MS = 60_000;
 
 type AttachmentErrorCode =
   | 'INVALID_PAGE_ID'
@@ -323,7 +328,7 @@ const collectReferencedAttachmentIds = (body: string): Set<string> => {
  * Convert an AttachmentDocument (with optional populated `creator`) into
  * the wire response. `inUse` (Phase 7) is supplied by the caller.
  */
-const attachmentToResponse = (attachment: AttachmentDocument, inUse: boolean): AttachmentSchema => {
+export const attachmentToResponse = (attachment: AttachmentDocument, inUse: boolean): AttachmentSchema => {
   const obj = attachment.toJSON() as unknown as {
     _id: unknown;
     page: unknown;
@@ -378,9 +383,7 @@ const attachmentToMetaResponse = (attachment: AttachmentDocument): AttachmentMet
  * (`arrayBuffer()` + `Buffer.from(...)`).
  */
 const persistUploadToTmp = async (file: File, tmpDir: string): Promise<{ tmpPath: string; mimetype: string; originalname: string; size: number }> => {
-  mkdirSync(tmpDir, { recursive: true });
-  const randomId = `${Date.now()}-${randomBytes(8).toString('hex')}`;
-  const tmpPath = path.join(tmpDir, randomId);
+  const tmpPath = allocateUploadTmpPath(tmpDir);
 
   await pipeline(Readable.fromWeb(file.stream() as Parameters<typeof Readable.fromWeb>[0]), fs.createWriteStream(tmpPath));
 
@@ -391,36 +394,9 @@ const persistUploadToTmp = async (file: File, tmpDir: string): Promise<{ tmpPath
     // filename's extension so an unlabelled upload (MCP / curl / third-party
     // scripts) isn't stored and delivered as a plain download.
     mimetype: resolveEffectiveUploadMime(file),
-    originalname: file.name || randomId,
+    originalname: file.name || path.basename(tmpPath),
     size: file.size,
   };
-};
-
-const cleanupTmp = (tmpPath: string | null) => {
-  if (!tmpPath) return;
-  fs.unlink(tmpPath, (err) => {
-    if (err) debug('failed to unlink tmp file', err);
-  });
-};
-
-/**
- * feature-image-derivative-optimization Phase 1 §8 — the single call site
- * both upload paths (footer add / editor paste-D&D) use to kick off
- * display-derivative generation, right after `Attachment.create` and
- * before the source tmp file is cleaned up. `oldFilePath` is always
- * `undefined` here: both callers just created a brand-new Attachment row,
- * so there is no prior `derivatives.display` to compare against.
- *
- * `generateDisplayDerivativeForUpload` is itself designed to never reject
- * (every failure mode — admission timeout, decode error, storage error,
- * anything unexpected — is classified, best-effort persisted as `mode:
- * 'failed'`, and swallowed). The `.catch()` here is defence-in-depth only,
- * so a bug in that guarantee can never turn into a failed upload response.
- */
-const runDisplayDerivativeGeneration = async (crowi: Crowi, attachmentId: Types.ObjectId, pageId: Types.ObjectId, sourcePath: string): Promise<void> => {
-  await generateDisplayDerivativeForUpload({ crowi, attachmentId, pageId, sourcePath, oldFilePath: undefined }).catch((err) => {
-    debug('display derivative generation call failed unexpectedly', err);
-  });
 };
 
 /** Resolve the first `File` instance under field `name` from parseBody. */
@@ -772,54 +748,32 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           return c.json(errorBody('DISALLOWED_MIME', disallowedMimeMessage(declaredType)), 415);
         }
 
-        let tmpPath: string | null = null;
+        let created: AttachmentDocument;
         try {
           const persisted = await persistUploadToTmp(file, crowi.tmpDir);
-          tmpPath = persisted.tmpPath;
-
-          const originalName = persisted.originalname;
-          // Mirror multer's `filename + originalname` shape so
-          // `createAttachmentFilePath` infers the same key as before.
-          const fileName = path.basename(persisted.tmpPath) + persisted.originalname;
-          const fileType = persisted.mimetype;
-          const fileSize = persisted.size;
-
-          const filePath = Attachment.createAttachmentFilePath(pageData._id, fileName, fileType);
-          const tmpFileStream = fs.createReadStream(persisted.tmpPath, { flags: 'r', autoClose: true });
-
-          await fileUploader.uploadFile(filePath, fileType, tmpFileStream, {});
-
-          const created = (await Attachment.create({
-            page: pageData._id,
-            creator: user._id,
-            filePath,
-            originalName,
-            fileName,
-            fileFormat: fileType,
-            fileSize,
-          })) as AttachmentDocument;
-
-          // Independent of each other — derivative generation writes to the
-          // Attachment row via a separate `updateOne` (never mutates
-          // `created` in memory) and `populate('creator')` only reads the
-          // User collection, so running them concurrently shaves the
-          // derivative-generation latency off the response without
-          // changing what either produces.
-          await Promise.all([runDisplayDerivativeGeneration(crowi, created._id, pageData._id, persisted.tmpPath), created.populate('creator')]);
-
-          cleanupTmp(tmpPath);
-          tmpPath = null;
-
-          // A freshly uploaded file is not yet referenced in the body,
-          // so it starts `inUse: false`. The next `listAttachments`
-          // recomputes from the latest revision.
-          const responseBody = attachmentToResponse(created, false);
-          return c.json({ attachment: responseBody, url: responseBody.url }, 200);
+          // `saveAttachmentFromTmp` owns the tmp file from here on and
+          // removes it whether it succeeds or throws.
+          created = await saveAttachmentFromTmp({
+            crowi,
+            Attachment,
+            fileUploader,
+            page: pageData,
+            user,
+            tmpPath: persisted.tmpPath,
+            mimetype: persisted.mimetype,
+            originalName: persisted.originalname,
+            size: persisted.size,
+          });
         } catch (err) {
           debug('addAttachment error', err);
-          cleanupTmp(tmpPath);
           return c.json(errorBody('UPLOAD_FAILED', 'Failed to save attachment'), 500);
         }
+
+        // A freshly uploaded file is not yet referenced in the body,
+        // so it starts `inUse: false`. The next `listAttachments`
+        // recomputes from the latest revision.
+        const responseBody = attachmentToResponse(created, false);
+        return c.json({ attachment: responseBody, url: responseBody.url }, 200);
       })
       // --------------------------------------------------------------
       // POST /attachments/upload  (multipart/form-data)
