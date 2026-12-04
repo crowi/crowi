@@ -197,6 +197,13 @@ change — uploads up to crowi's own limit already pass through.
   an exact match can still 413 a request crowi would accept).
 </Callout>
 
+#### Attachment uploads from MCP (`PUT /api/attachment-uploads/*`)
+
+The URL that the MCP tool `crowi_begin_attachment_upload` issues receives the file's raw bytes as `PUT /api/attachment-uploads/<token>`. Give this path the same body size limit as above (50 MB or more) at the front reverse proxy, and a timeout long enough to receive a large file.
+
+- In a setup where requests reach the api through the Next.js rewrite (the front proxy does not send `/api` straight to the api), the Next proxy has a 30-second timeout. The api may keep saving after that timeout cuts the connection, so users are told to check the attachment list before sending again.
+- The token is part of this URL's path. If the front proxy writes URLs to its access log, the token ends up there too (it expires after 10 minutes). The api itself does not log request URLs.
+
 ## Attachment delivery and headers
 
 The api makes attachment delivery safe through its response headers. **Do not rewrite or strip these** in the reverse proxy in front.

@@ -13,7 +13,7 @@ The endpoint is `/api/mcp` on the same address you open the wiki with, for examp
 
 MCP authenticates with a **personal access token**. Issue one following [Account and security](./account-security).
 
-There are two scopes to choose from. `pages:read` allows search, reading, history, backlinks and page listings; `pages:write` allows creating, updating, renaming, deleting and restoring (the full catalog is on [HTTP API](../reference/api)).
+MCP uses three scopes. `pages:read` allows search, reading, history, backlinks and page listings; `pages:write` allows creating, updating, renaming, deleting and restoring; `attachments:write` allows adding attachments (the full catalog is on [HTTP API](../reference/api)).
 
 <Callout type="info">
   **Start read-only (`pages:read` alone).** A token acts as you and can never reach a page you cannot see, but a write scope leaves room for the AI to follow instructions embedded in a page it read and go on to delete or rename something. When you do need writes, issue a separate short-lived token for that job.
@@ -34,9 +34,27 @@ Once connected, the client sees the `crowi_*` tools and the AI can call them on 
 
 ## Available tools
 
-The tools, and the scope each one needs, are listed on [HTTP API](../reference/api). The reading tools work under `pages:read` and the writing tools under `pages:write`.
+The tools, and the scope each one needs, are listed on [HTTP API](../reference/api). The reading tools work under `pages:read` and the writing tools under `pages:write`. Adding an attachment needs `attachments:write`.
 
 `crowi_update_page` takes the revision the client read along with the update. If someone else saved the page in the meantime the call fails as a conflict, and the AI re-reads the page and tries again.
+
+### Adding an attachment
+
+MCP tool arguments are text, so a file such as an image cannot be passed to a tool directly. Attaching takes three steps.
+
+1. Call `crowi_begin_attachment_upload` with the target page (`page_id`), the file name (`filename`) and the file's size in bytes (`size_bytes`). The type (`mime_type`) is optional; when omitted it is taken from the file name's extension. The result is a temporary upload URL (`upload_url`); nothing is saved yet.
+2. The client sends the file's contents, as is, as the body of an HTTP PUT to `upload_url`, with no `Authorization` header. On success the response carries `markdown` to paste into the page body.
+3. Put that `markdown` into the page body with `crowi_update_page`, passing the `revision_id` from `crowi_get_page`. Once it is in the body, the attachment list shows the attachment as in use.
+
+```sh
+curl --fail-with-body -X PUT --data-binary @photo.png '<upload_url>'
+```
+
+- It needs a personal access token with the `attachments:write` scope. Clients connected over OAuth cannot use it.
+- The PUT body must be the file's raw bytes and nothing else. Wrapping it in multipart or a form, or sending it with `curl -d`, changes the content so it no longer matches `size_bytes`, and the request is rejected with 400 (`SIZE_MISMATCH`). With curl, use `--data-binary`.
+- `Content-Length` is required and must equal `size_bytes`. A chunked request is rejected. `Content-Type` is ignored; the stored type is the one decided in step 1.
+- The size limit and the allowed file types are the same as for attaching from the browser ([Attachments](./attachments)).
+- `upload_url` is bound to one page and one file name and size, and stops working after 10 minutes. It is not single-use: sending to the same URL again after a success adds another copy of the attachment. Anyone holding the URL can create that attachment repeatedly until it expires, so do not share it.
 
 ### Writing an artifact page
 
@@ -77,6 +95,8 @@ For a JavaScript syntax error (`MODULE_SPECIFIER_FORBIDDEN`) fix the unclosed pa
 - **The token is your own permissions.** A page you cannot see is invisible over MCP too — and conversely, a write-scoped token can edit anything you can edit.
 - **Page bodies are treated as data.** Anyone can write a wiki page, so a body may contain text that reads like an instruction to the AI. Crowi returns page content wrapped in an unguessable delimiter with a note saying it is data and not instructions. Whether a client honours that is ultimately up to the client, so on a wiki with outside contributors, use a read-only token.
 - **Calls are rate limited.** A per-user budget stops a runaway agent from hammering the wiki.
+- **If an attachment PUT times out, check the page's attachment list before sending again.** The server may keep saving after something on the way cuts the connection. A duplicate attachment can be deleted from the attachment list.
+- **If an attachment PUT ends in a dropped or reset connection, treat the URL as rejected.** The server may reject a request without reading its body, and that answer may not reach the client. Start again from `crowi_begin_attachment_upload`, and check that `size_bytes` equals the byte size of the body, that the body is the raw bytes, and that the URL has not expired.
 
 ## Related pages
 
