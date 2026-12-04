@@ -9,9 +9,12 @@
  */
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
 import type { z } from '@hono/zod-openapi';
+import { InsufficientScopeErrorSchema } from '../schemas/oauth';
 import {
   HierarchyConfirmationRequiredErrorSchema,
   HierarchyDestructiveConfirmationRequiredErrorSchema,
@@ -324,5 +327,44 @@ describe('caller access read contracts', () => {
 
   it('children keeps its existing 200 and 401 only', () => {
     assert.deepEqual(Object.keys(listPageChildrenRoute.responses).sort(), ['200', '401']);
+  });
+});
+
+describe('write refusal 403 union (feature-rbac-write-refusal-reasons)', () => {
+  const forbidden = (route: typeof updatePageRoute | typeof revertToRevisionRoute) => {
+    const response = route.responses[403] as { content: { 'application/json': { schema: z.ZodTypeAny } } };
+    return response.content['application/json'].schema;
+  };
+  const levelBody = { error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user', details: { requiredLevel: 'edit' } } };
+  const scopeBody = { error: { code: 'INSUFFICIENT_SCOPE', message: 'missing', details: { requiredScope: 'pages:write' } } };
+
+  for (const [name, route] of [
+    ['updatePageRoute', updatePageRoute],
+    ['revertToRevisionRoute', revertToRevisionRoute],
+  ] as const) {
+    it(`${name} accepts both the level and the scope refusal and keeps their details`, () => {
+      const schema = forbidden(route);
+      assert.deepEqual(schema.parse(levelBody), levelBody);
+      assert.deepEqual(schema.parse(scopeBody), scopeBody);
+      assert.equal(InsufficientScopeErrorSchema.safeParse(scopeBody).success, true);
+    });
+
+    it(`${name} keeps its previous statuses`, () => {
+      for (const status of ['200', '400', '401', '404', '413', '422', '500']) assert.ok(status in route.responses, `${name} lost ${status}`);
+    });
+  }
+
+  it('createPageRoute gains no 403', () => {
+    assert.equal('403' in createPageRoute.responses, false);
+  });
+
+  it('accepts the 403 JSON examples documented in the ja and en API references', () => {
+    const schema = forbidden(updatePageRoute);
+    for (const lang of ['ja', 'en']) {
+      const text = readFileSync(join(__dirname, '..', '..', '..', '..', 'apps', 'crowi-site', 'content', 'docs', lang, 'reference', 'api.mdx'), 'utf8');
+      const codes = [...text.matchAll(/```json\n(\{ "error": \{ "code": "(?:INSUFFICIENT_SCOPE|PAGE_NOT_GRANTED)".*)\n```/g)].map((m) => JSON.parse(m[1]));
+      assert.deepEqual(codes.map((c) => c.error.code).sort(), ['INSUFFICIENT_SCOPE', 'PAGE_NOT_GRANTED'], lang);
+      for (const example of codes) assert.deepEqual(schema.parse(example), example);
+    }
   });
 });

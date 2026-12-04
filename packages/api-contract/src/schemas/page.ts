@@ -1,7 +1,8 @@
 import { z } from '@hono/zod-openapi';
+import { PAGE_OPERATION_REQUIREMENTS } from '../util/page-operation-requirements';
 import { RevisionTypeSchema } from './collab';
-import { PageCallerAccessSchema } from './page-caller-access';
 import { ApiErrorSchema } from './common';
+import { PageCallerAccessSchema } from './page-caller-access';
 import { RenderedAstArtifactKeySchema, RenderedAstValueSchema } from './rendered-ast';
 import { UserPublicSchema } from './user-public';
 
@@ -743,6 +744,23 @@ export const PageNotGrantedErrorSchema = z.object({
   }),
 });
 
+/**
+ * What a readable-but-not-writable refusal tells the caller: the level the write needs. Taken from the same table the
+ * route guards read, so the advertised level and the enforced level cannot drift.
+ */
+export const PageWriteRefusalDetailsSchema = z.object({
+  requiredLevel: z.literal(PAGE_OPERATION_REQUIREMENTS.editContent.level),
+});
+
+/** 403 of a content write by a caller who can already read the Page. A distinct schema: the read refusal above stays code/message-only. */
+export const PageWriteNotGrantedErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('PAGE_NOT_GRANTED'),
+    message: z.literal('Page is not granted for the user'),
+    details: PageWriteRefusalDetailsSchema,
+  }),
+});
+
 export const PageRevisionErrorSchema = z.object({
   error: z.object({
     code: z.literal('PAGE_REVISION_ERROR'),
@@ -886,6 +904,8 @@ export const PageTransitionIncompleteErrorSchema = z.object({
 
 export type PageNotFoundError = z.infer<typeof PageNotFoundErrorSchema>;
 export type PageNotGrantedError = z.infer<typeof PageNotGrantedErrorSchema>;
+export type PageWriteRefusalDetails = Readonly<z.infer<typeof PageWriteRefusalDetailsSchema>>;
+export type PageWriteNotGrantedError = z.infer<typeof PageWriteNotGrantedErrorSchema>;
 export type PageRevisionError = z.infer<typeof PageRevisionErrorSchema>;
 export type IdempotencyKeyRequiredError = z.infer<typeof IdempotencyKeyRequiredErrorSchema>;
 export type IdempotencyKeyConflictError = z.infer<typeof IdempotencyKeyConflictErrorSchema>;

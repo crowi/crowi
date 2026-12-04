@@ -34,16 +34,16 @@
  *    through the same `createJwtAuth` apply installed by `revision`.
  */
 import { createRoute, z } from '@hono/zod-openapi';
-
-import { AuthenticationRequiredErrorSchema, InternalServerErrorSchema, InvalidPageIdErrorSchema, ValidationErrorSchema } from '../schemas/common';
 // Shared with `GET /pages/autocomplete` — same per-user fixed-window
 // limiter envelope, reused verbatim (see claimPageLinkAccessRoute's 429
 // below) so the wire shape isn't duplicated across resources.
 import { AutocompleteRateLimitErrorSchema } from '../schemas/autocomplete';
+import { AuthenticationRequiredErrorSchema, InternalServerErrorSchema, InvalidPageIdErrorSchema, ValidationErrorSchema } from '../schemas/common';
 import { InsufficientScopeErrorSchema } from '../schemas/oauth';
 import {
   ArtifactContentTypeHeaderSchema,
   ArtifactWriteRejectionSchema,
+  AuthorizationFrozenErrorSchema,
   ClaimPageLinkAccessResponseSchema,
   CreatePageRequestSchema,
   GetPageRequestSchema,
@@ -57,27 +57,27 @@ import {
   HierarchyPendingResponseSchema,
   HierarchyPolicyInUseErrorSchema,
   HierarchyPreviewConflictSchema,
+  IdempotencyKeyConflictErrorSchema,
+  IdempotencyKeyRequiredErrorSchema,
   ListPageChildrenRequestSchema,
   ListPageChildrenResponseSchema,
   ListPagesRequestSchema,
   ListPagesResponseSchema,
-  IdempotencyKeyConflictErrorSchema,
   MovePagePreviewRequestSchema,
   MovePreviewSchema,
-  IdempotencyKeyRequiredErrorSchema,
   PageCreationCancelledResponseSchema,
-  AuthorizationFrozenErrorSchema,
   PageCreationConflictErrorSchema,
   PageCreationIdParamSchema,
   PageCreationPendingResponseSchema,
   PageCreationReceiptResponseSchema,
-  PageNotFoundErrorSchema,
   PageIdPreviewRequestSchema,
+  PageNotFoundErrorSchema,
   PageNotGrantedErrorSchema,
   PageRevisionErrorSchema,
   PageSchema,
-  PageTransitionInProgressErrorSchema,
   PageTransitionIncompleteErrorSchema,
+  PageTransitionInProgressErrorSchema,
+  PageWriteNotGrantedErrorSchema,
   RenamePageRequestSchema,
   RenamePageResponseSchema,
   RenameSubtreeRequestSchema,
@@ -116,6 +116,8 @@ const RevertDeletedPageRequestSchema = HierarchyExecuteFieldsSchema.extend({
   page_id: z.string(),
 });
 
+/** 403 of a content write: the caller can read the Page but may not edit it, or the token lacks `pages:write`. */
+const PageWriteForbiddenSchema = z.union([PageWriteNotGrantedErrorSchema, InsufficientScopeErrorSchema]);
 /** 403 of a path operation: the caller may read the Page but not change what the operation would change, or the token lacks `pages:write`. */
 const HierarchyForbiddenSchema = z.union([PageNotGrantedErrorSchema, InsufficientScopeErrorSchema]);
 
@@ -480,8 +482,13 @@ export const updatePageRoute = createRoute({
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
     },
+    403: {
+      description:
+        'INSUFFICIENT_SCOPE (the credential lacks pages:write; details.requiredScope names it) / PAGE_NOT_GRANTED (the caller can read the Page but may not edit it; details.requiredLevel is edit)',
+      content: { 'application/json': { schema: PageWriteForbiddenSchema } },
+    },
     404: {
-      description: 'Page not found (also covers grant-denied)',
+      description: 'Page not found (missing, unreadable to the caller, or hidden)',
       content: { 'application/json': { schema: PageNotFoundErrorSchema } },
     },
     409: {
@@ -914,8 +921,13 @@ export const revertToRevisionRoute = createRoute({
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
     },
+    403: {
+      description:
+        'INSUFFICIENT_SCOPE (the credential lacks pages:write; details.requiredScope names it) / PAGE_NOT_GRANTED (the caller can read the Page but may not edit it; details.requiredLevel is edit)',
+      content: { 'application/json': { schema: PageWriteForbiddenSchema } },
+    },
     404: {
-      description: 'Page not found (also covers grant-denied)',
+      description: 'Page not found (missing, unreadable to the caller, or hidden)',
       content: { 'application/json': { schema: PageNotFoundErrorSchema } },
     },
     413: {

@@ -11,17 +11,19 @@ import { RecentlyViewedPagesResponseSchema } from './me';
 import {
   ARTIFACT_DIAGNOSTIC_CODES,
   ArtifactWriteRejectionSchema,
-  ListPagesRequestSchema,
-  ListPagesResponseSchema,
-  PageListRowSchema,
   ClaimPageLinkAccessResponseSchema,
   GetPageResponseSchema,
+  ListPagesRequestSchema,
+  ListPagesResponseSchema,
   PageChildSegmentSchema,
+  PageListRowSchema,
   PageListRowWithCallerAccessSchema,
+  PageNotGrantedErrorSchema,
   PageSchema,
   PageWithCallerAccessSchema,
   PageWithRevisionAndCallerAccessSchema,
   PageWithRevisionSchema,
+  PageWriteNotGrantedErrorSchema,
   RevisionListRowSchema,
   RevisionSchema,
 } from './page';
@@ -257,5 +259,22 @@ describe('caller access on read schemas', () => {
     ]) {
       assert.match(schema.description ?? '', /null means unknown/);
     }
+  });
+});
+
+describe('PageWriteNotGrantedErrorSchema', () => {
+  const base = { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user' };
+
+  it('requires the literal edit level in details', () => {
+    assert.equal(PageWriteNotGrantedErrorSchema.safeParse({ error: { ...base, details: { requiredLevel: 'edit' } } }).success, true);
+    assert.equal(PageWriteNotGrantedErrorSchema.safeParse({ error: base }).success, false);
+    assert.equal(PageWriteNotGrantedErrorSchema.safeParse({ error: { ...base, details: {} } }).success, false);
+    assert.equal(PageWriteNotGrantedErrorSchema.safeParse({ error: { ...base, details: { requiredLevel: 'manage' } } }).success, false);
+  });
+
+  it('keeps the read refusal code/message-only', () => {
+    assert.equal(PageNotGrantedErrorSchema.safeParse({ error: base }).success, true);
+    const parsed = PageNotGrantedErrorSchema.parse({ error: { ...base, details: { requiredLevel: 'edit' } } });
+    assert.equal('details' in parsed.error, false);
   });
 });
