@@ -51,7 +51,7 @@ curl --fail-with-body -X PUT --data-binary @photo.png '<upload_url>'
 ```
 
 - It needs a personal access token with the `attachments:write` scope. Clients connected over OAuth cannot use it.
-- The PUT body must be the file's raw bytes and nothing else. Wrapping it in multipart or a form, or sending it with `curl -d`, changes the content so it no longer matches `size_bytes`, and the request is rejected with 400 (`SIZE_MISMATCH`). With curl, use `--data-binary`.
+- The PUT body must be the file's raw bytes and nothing else. Wrapping it in multipart or a form, or sending it with `curl -d`, changes the content. Usually the byte count then no longer matches `size_bytes` and the request is rejected with 400 (`SIZE_MISMATCH`), but the server checks only the byte count, so a changed body of the same length is stored corrupted. With curl, use `--data-binary`.
 - `Content-Length` is required and must equal `size_bytes`. A chunked request is rejected. `Content-Type` is ignored; the stored type is the one decided in step 1.
 - The size limit and the allowed file types are the same as for attaching from the browser ([Attachments](./attachments)).
 - `upload_url` is bound to one page and one file name and size, and stops working after 10 minutes. It is not single-use: sending to the same URL again after a success adds another copy of the attachment. Anyone holding the URL can create that attachment repeatedly until it expires, so do not share it.
@@ -96,7 +96,7 @@ For a JavaScript syntax error (`MODULE_SPECIFIER_FORBIDDEN`) fix the unclosed pa
 - **Page bodies are treated as data.** Anyone can write a wiki page, so a body may contain text that reads like an instruction to the AI. Crowi returns page content wrapped in an unguessable delimiter with a note saying it is data and not instructions. Whether a client honours that is ultimately up to the client, so on a wiki with outside contributors, use a read-only token.
 - **Calls are rate limited.** A per-user budget stops a runaway agent from hammering the wiki.
 - **If an attachment PUT times out, check the page's attachment list before sending again.** The server may keep saving after something on the way cuts the connection. A duplicate attachment can be deleted from the attachment list.
-- **If an attachment PUT ends in a dropped or reset connection, treat the URL as rejected.** The server may reject a request without reading its body, and that answer may not reach the client. Start again from `crowi_begin_attachment_upload`, and check that `size_bytes` equals the byte size of the body, that the body is the raw bytes, and that the URL has not expired.
+- **If an attachment PUT ends in a dropped or reset connection, the outcome is unknown too.** The server may have rejected the request without reading its body and the answer never arrived, or it may have received the body and finished saving. Check the page's attachment list first, and only if the file is not there start again from `crowi_begin_attachment_upload`. When you do, check that `size_bytes` equals the byte size of the body, that the body is the raw bytes, and that the URL has not expired.
 
 ## Related pages
 
