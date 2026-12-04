@@ -288,7 +288,7 @@ describe('U-2/R-2: explicit の解除確定前に継承先 path と全 binding �
     fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.revert']() }));
     const preview = screen.getByTestId('page-access-removal-preview');
     expect(within(preview).getByText(m['edit.page_access.inherited_from_root']())).toBeTruthy();
-    expect(within(preview).getByText(m['edit.page_access.principal_everyone']())).toBeTruthy();
+    expect(within(preview).getByTestId('page-access-everyone')).toHaveTextContent(m['edit.page_access.everyone_level_label']());
     expect(await within(preview).findByText(`${m['edit.page_access.principal_user']()} Ken (@ken)`)).toBeTruthy();
     expect(api.del).not.toHaveBeenCalled();
 
@@ -851,7 +851,11 @@ describe('everyone has its own level field above the role and user rows; none me
     renderPanel();
     await ready();
     const list = await screen.findByTestId('page-access-bindings');
-    expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent(`${m['edit.page_access.principal_everyone']()}${levelLabel('none')}`);
+    // Everyone is shown apart, above the role and user rows, as the editor sets it.
+    expect(within(list).getByTestId('page-access-everyone')).toHaveTextContent(`${m['edit.page_access.everyone_level_label']()}${levelLabel('none')}`);
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(list).getByRole('listitem')).toHaveTextContent(levelLabel('manage'));
+    expect(within(list).queryByText(m['edit.page_access.principal_everyone']())).toBeNull();
     fireEvent.click(button(m['edit.page_access.edit_own']()));
     expect(everyoneAt('none')).toBeChecked();
 
@@ -1275,5 +1279,68 @@ describe('a reader who cannot manage sees who has access, read-only', () => {
     const list = await screen.findByTestId('page-access-bindings');
     expect(within(list).getByText(levelLabel('manage'))).toBeTruthy();
     expect(editControls()).toEqual([]);
+  });
+
+  it('shows everyone apart, above the role and user rows, as the editor sets it', async () => {
+    api.summary.mockImplementation(() => respond(200, readerSummary({ policyState: 'explicit', inheritedFrom: null })));
+    api.policy.mockImplementation(() =>
+      respond(
+        200,
+        asReader(
+          explicitPolicy({
+            bindings: [
+              { principalType: 'role', principalId: WRITERS.id, level: 'edit' },
+              { principalType: 'role', principalId: EVERYONE, level: 'comment' },
+            ],
+            roleNames: { [WRITERS.id]: WRITERS.name },
+          }),
+        ),
+      ),
+    );
+    renderPanel();
+    const list = await screen.findByTestId('page-access-bindings');
+    const everyone = within(list).getByTestId('page-access-everyone');
+    expect(everyone).toHaveTextContent(`${m['edit.page_access.everyone_level_label']()}${levelLabel('comment')}`);
+    const heading = within(list).getByRole('heading', { name: m['edit.page_access.individual_heading']() });
+    expect(everyone.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const items = within(list).getAllByRole('listitem');
+    expect(items).toHaveLength(1);
+    expect(items[0]).toHaveTextContent(`${WRITERS.name}${levelLabel('edit')}`);
+    expect(within(list).queryByText(m['edit.page_access.principal_everyone']())).toBeNull();
+  });
+
+  it('shows the link holder apart, below the role and user rows', async () => {
+    api.summary.mockImplementation(() => respond(200, readerSummary({ policyState: 'explicit', inheritedFrom: null })));
+    api.policy.mockImplementation(() =>
+      respond(
+        200,
+        asReader(
+          explicitPolicy({
+            bindings: [
+              { principalType: 'linkClaimant', principalId: id('9'), level: 'read' },
+              { principalType: 'role', principalId: WRITERS.id, level: 'edit' },
+            ],
+            roleNames: { [WRITERS.id]: WRITERS.name },
+          }),
+        ),
+      ),
+    );
+    renderPanel();
+    const list = await screen.findByTestId('page-access-bindings');
+    const linkHolder = within(list).getByTestId('page-access-link-holder');
+    expect(linkHolder).toHaveTextContent(`${m['edit.page_access.principal_link_holder']()}${levelLabel('read')}`);
+    const items = within(list).getAllByRole('listitem');
+    expect(items).toHaveLength(1);
+    expect(items[0].compareDocumentPosition(linkHolder) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('says no role or user has its own access when only everyone is bound', async () => {
+    api.summary.mockImplementation(() => respond(200, readerSummary()));
+    api.policy.mockImplementation(() => respond(200, asReader(inheritedPolicy())));
+    renderPanel();
+    const list = await screen.findByTestId('page-access-bindings');
+    expect(within(list).getByTestId('page-access-everyone')).toHaveTextContent(levelLabel('manage'));
+    expect(within(list).getByText(m['edit.page_access.individual_none']())).toBeTruthy();
+    expect(within(list).queryAllByRole('listitem')).toHaveLength(0);
   });
 });

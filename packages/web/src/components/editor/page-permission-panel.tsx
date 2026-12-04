@@ -361,7 +361,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
           </h3>
           {policy.view === 'reader' ? (
             // A reader who cannot manage the Page sees the bindings only; their copy of the policy carries nothing an edit needs.
-            <BindingList rows={withEveryoneAtNone(policy.bindings, policy.everyoneRoleId)} names={policy} />
+            <BindingList bindings={policy.bindings} names={policy} />
           ) : (
             <PolicyEditor
               policy={policy}
@@ -563,7 +563,7 @@ function PolicyEditor({ policy, ownPolicyAllowed, portal, draft, removal, bindin
       <section className="space-y-3" aria-label={m['edit.page_access.revert_preview_title']()} data-testid="page-access-removal-preview">
         <p className="text-sm font-medium">{m['edit.page_access.revert_preview_title']()}</p>
         <p className="text-sm">{inheritedFromText(removal.preview.inheritedFrom)}</p>
-        <BindingList rows={withEveryoneAtNone(removal.preview.bindings, everyoneRoleId)} names={policy} resolveUser={knownUsers.resolve} />
+        <BindingList bindings={removal.preview.bindings} names={policy} resolveUser={knownUsers.resolve} />
         <div className="flex gap-2">
           <Button type="button" size="sm" variant="destructive" disabled={locked} onClick={onRemove}>
             {m['edit.page_access.revert_confirm']()}
@@ -579,7 +579,7 @@ function PolicyEditor({ policy, ownPolicyAllowed, portal, draft, removal, bindin
   if (!draft) {
     return (
       <section className="space-y-3">
-        <BindingList rows={startingRows} names={policy} resolveUser={knownUsers.resolve} />
+        <BindingList bindings={policy.bindings} names={policy} resolveUser={knownUsers.resolve} />
         <div className="flex flex-wrap gap-2">
           {policy.policyState === 'inherited' ? (
             ownPolicyAllowed && (
@@ -792,16 +792,43 @@ function PolicyEditor({ policy, ownPolicyAllowed, portal, draft, removal, bindin
   );
 }
 
-function BindingList({ rows, names, resolveUser }: { rows: readonly Row[]; names: PrincipalNames; resolveUser?: (id: string) => ResolvedUser }) {
+/**
+ * The bindings as a reader sees them, laid out like the editor: everyone's level apart above the role and user rows,
+ * and the link holder apart below them.
+ */
+function BindingList({ bindings, names, resolveUser }: { bindings: readonly Row[]; names: PrincipalNames; resolveUser?: (id: string) => ResolvedUser }) {
+  const [everyone, ...rest] = withEveryoneAtNone(bindings, names.everyoneRoleId);
+  const linkHolder = rest.find((row) => row.principalType === 'linkClaimant');
+  const rows = rest.filter((row) => row.principalType !== 'linkClaimant');
   return (
-    <ul className="divide-y rounded-md border text-sm" data-testid="page-access-bindings">
-      {rows.map((binding) => (
-        <li key={`${binding.principalType}:${binding.principalId}`} className="flex justify-between gap-2 px-3 py-1.5">
-          <span className="truncate">{principalLabel(binding, names, resolveUser)}</span>
-          <span>{levelLabel(binding.level)}</span>
-        </li>
-      ))}
-    </ul>
+    <div className="space-y-4 text-sm" data-testid="page-access-bindings">
+      <ApartLevel label={m['edit.page_access.everyone_level_label']()} level={everyone.level} testId="page-access-everyone" />
+      <div className="space-y-2">
+        <h4 className="font-medium">{m['edit.page_access.individual_heading']()}</h4>
+        {rows.length === 0 ? (
+          <p className="text-muted-foreground text-xs">{m['edit.page_access.individual_none']()}</p>
+        ) : (
+          <ul className="divide-y rounded-md border">
+            {rows.map((binding) => (
+              <li key={`${binding.principalType}:${binding.principalId}`} className="flex justify-between gap-2 px-3 py-1.5">
+                <span className="truncate">{principalLabel(binding, names, resolveUser)}</span>
+                <span>{levelLabel(binding.level)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {linkHolder && <ApartLevel label={principalLabel(linkHolder, names)} level={linkHolder.level} testId="page-access-link-holder" />}
+    </div>
+  );
+}
+
+function ApartLevel({ label, level, testId }: { label: string; level: string; testId: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-2" data-testid={testId}>
+      <span className="font-medium">{label}</span>
+      <span className="bg-background inline-flex rounded-md border px-2 py-0.5 text-xs font-medium">{levelLabel(level)}</span>
+    </div>
   );
 }
 

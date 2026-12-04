@@ -19,11 +19,11 @@ const sourceText = (policyState: 'explicit' | 'inherited', from: PageAccessInher
   return from.path === null ? m['edit.page_access.inherited_from_hidden']() : m['edit.page_access.inherited_from_page']({ path: from.path });
 };
 
-/** Everyone first (at none when left out), then the link holder, so neither is ever hidden behind "N more". */
-const bindingLines = (policy: PageAccessPolicy): BindingRow[] => {
+/** Laid out like the access editor: everyone's level (at none when left out) and the link holder apart from the role and user rows. */
+const bindingLines = (policy: PageAccessPolicy): { everyone: BindingRow; linkHolder: BindingRow | undefined; rows: BindingRow[] } => {
   const [everyone, ...rest] = withEveryoneFirst(policy.bindings, policy.everyoneRoleId, 'none');
   const isLinkHolder = (row: BindingRow) => row.principalType === 'linkClaimant';
-  return [everyone, ...rest.filter(isLinkHolder), ...rest.filter((row) => !isLinkHolder(row))];
+  return { everyone, linkHolder: rest.find(isLinkHolder), rows: rest.filter((row) => !isLinkHolder(row)) };
 };
 
 /** An icon-only access entry names itself on hover right away; the native `title` waits too long to be noticed. */
@@ -64,24 +64,42 @@ function PageAccessDigest({ pageId }: { pageId: string }) {
   const { effectiveLevel, policyState, inheritedFrom } = summary.data;
   const source = sourceText(policyState, inheritedFrom);
   const names = policy.data;
-  const lines = names ? bindingLines(names) : [];
-  const shown = lines.slice(0, MAX_BINDING_LINES);
-  const more = lines.length - shown.length;
+  const lines = names ? bindingLines(names) : null;
+  const shown = lines ? lines.rows.slice(0, MAX_BINDING_LINES) : [];
+  const more = lines ? lines.rows.length - shown.length : 0;
 
   return (
     <>
       <p className="truncate">{m['edit.page_access.tooltip_level']({ level: levelLabel(effectiveLevel) })}</p>
       {source && <p className="truncate">{source}</p>}
       {policy.isPending && <p>{m['edit.page_access.loading']()}</p>}
-      {names && (
-        <ul className="mt-1">
-          {shown.map((row) => (
-            <li key={`${row.principalType}:${row.principalId}`} className="truncate">
-              {m['edit.page_access.tooltip_binding']({ principal: principalLabel(row, names), level: levelLabel(row.level) })}
-            </li>
-          ))}
-          {more > 0 && <li>{m['edit.page_access.tooltip_more']({ count: more })}</li>}
-        </ul>
+      {names && lines && (
+        <>
+          <p className="mt-1 truncate" data-testid="page-access-tooltip-everyone">
+            {m['edit.page_access.tooltip_binding']({
+              principal: m['edit.page_access.everyone_level_label'](),
+              level: levelLabel(lines.everyone.level),
+            })}
+          </p>
+          {shown.length > 0 && (
+            <>
+              <p className="mt-1 font-medium">{m['edit.page_access.individual_heading']()}</p>
+              <ul>
+                {shown.map((row) => (
+                  <li key={`${row.principalType}:${row.principalId}`} className="truncate">
+                    {m['edit.page_access.tooltip_binding']({ principal: principalLabel(row, names), level: levelLabel(row.level) })}
+                  </li>
+                ))}
+                {more > 0 && <li>{m['edit.page_access.tooltip_more']({ count: more })}</li>}
+              </ul>
+            </>
+          )}
+          {lines.linkHolder && (
+            <p className="mt-1 truncate">
+              {m['edit.page_access.tooltip_binding']({ principal: principalLabel(lines.linkHolder, names), level: levelLabel(lines.linkHolder.level) })}
+            </p>
+          )}
+        </>
       )}
     </>
   );

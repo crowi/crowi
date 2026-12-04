@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -87,8 +87,13 @@ describe('PageAccessTooltip', () => {
     expect(tooltip).toHaveTextContent('アクセス権限');
     expect(tooltip).toHaveTextContent('あなたの権限: 管理');
     expect(tooltip).toHaveTextContent('継承元: /hr/');
-    expect(tooltip).toHaveTextContent('全員 (everyone): なし');
-    expect(tooltip).toHaveTextContent('リンクを知っている人: 閲覧');
+    // Everyone is set apart from the role and user lines, as the access editor sets it.
+    expect(within(tooltip).getByTestId('page-access-tooltip-everyone')).toHaveTextContent('全員の権限: なし');
+    const individual = within(tooltip).getByText('ロール・ユーザーごとの権限');
+    expect(individual.nextElementSibling).toHaveTextContent(/^ロール founders: 管理$/);
+    // The link holder has its own line too, after the role and user lines.
+    expect(within(tooltip).getByText('リンクを知っている人: 閲覧').previousElementSibling).toBe(individual.nextElementSibling);
+    expect(tooltip).not.toHaveTextContent('全員 (everyone)');
     expect(api.summary).toHaveBeenCalledTimes(1);
     expect(api.policy).toHaveBeenCalledTimes(1);
   });
@@ -100,7 +105,9 @@ describe('PageAccessTooltip', () => {
     hover();
 
     const tooltip = await screen.findByRole('tooltip');
-    expect(await screen.findByText('全員 (everyone): 閲覧', {}, { container: tooltip })).toBeTruthy();
+    expect(await screen.findByText('全員の権限: 閲覧', {}, { container: tooltip })).toBeTruthy();
+    // Nothing but everyone is bound, so no role and user heading follows it.
+    expect(tooltip).not.toHaveTextContent('ロール・ユーザーごとの権限');
     expect(tooltip).toHaveTextContent('あなたの権限: 閲覧');
     expect(tooltip).toHaveTextContent('このページ専用の設定');
   });
@@ -113,11 +120,12 @@ describe('PageAccessTooltip', () => {
     hover();
 
     const tooltip = await screen.findByRole('tooltip');
-    // Everyone (left out, so at none) and six Roles: four lines shown, three counted.
-    expect(await screen.findByText('ほか 3 件', {}, { container: tooltip })).toBeTruthy();
+    // Everyone (left out, so at none) has its own line; of six Roles four are shown and two counted.
+    expect(await screen.findByText('ほか 2 件', {}, { container: tooltip })).toBeTruthy();
     expect(tooltip).toHaveTextContent('継承元: Wiki 全体の既定の権限');
-    expect(tooltip).toHaveTextContent('ロール team2: 編集');
-    expect(tooltip).not.toHaveTextContent('ロール team3: 編集');
+    expect(tooltip).toHaveTextContent('全員の権限: なし');
+    expect(tooltip).toHaveTextContent('ロール team3: 編集');
+    expect(tooltip).not.toHaveTextContent('ロール team4: 編集');
   });
 
   it('falls back to the title alone when the summary cannot be read', async () => {
