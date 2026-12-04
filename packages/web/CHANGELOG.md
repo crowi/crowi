@@ -1,5 +1,14 @@
 # @crowi/web
 
+## 2.0.0-alpha.32
+
+### Patch Changes
+
+- 7694ae3: MCP clients can now attach files to a page: `crowi_begin_attachment_upload` issues a 10-minute upload URL, the client PUTs the raw bytes to it, and the response carries a Markdown snippet for `crowi_update_page`. Also raises the web proxy's request-body limit so large uploads through the Next rewrite are no longer truncated.
+- a42fa50: The personal access token dialog now shows what the `read` and `write` scopes cover: ticking one checks and locks every scope it includes (and a per-resource write locks the matching read), with a short description next to each. The token is created with only the scopes that are not already covered by another, so a `write` token lists `read` and `write` instead of a long list.
+- Updated dependencies [7694ae3]
+  - @crowi/api-contract@2.0.0-alpha.32
+
 ## 2.0.0-alpha.31
 
 ### Patch Changes
