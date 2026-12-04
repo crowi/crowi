@@ -20,6 +20,7 @@ import { useMemo, useRef } from 'react';
 import { apiClient } from './api-client';
 import { errorMessage } from './error-message';
 import { invalidateUserSubpagesQueries, PAGE_LIST_FAMILY_ROOT, pageAccessKeys, pageHistoryKeys, pageKeys, userPageKeys } from './page-query-keys';
+import { pageWriteErrorMessage } from './page-write-error';
 import { draftsKeys } from './use-drafts';
 import type { PageState } from './use-page';
 
@@ -544,6 +545,10 @@ export function useRevertToRevision() {
       if (response.status === 404) {
         // 404 covers grant-denied as well (existence-leak guard).
         throw new Error(m['errors.page_not_found']());
+      }
+      if (response.status === 403) {
+        const reason = pageWriteErrorMessage(403, await response.json().catch(() => undefined));
+        if (reason !== undefined) throw new Error(reason);
       }
       if (response.status === 400) {
         // A stored artifact revision can carry a link the save-time check now refuses. Show the fixed reason together

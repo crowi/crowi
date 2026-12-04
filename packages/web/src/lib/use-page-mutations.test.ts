@@ -461,6 +461,22 @@ describe('useRevertToRevision — artifact rejection (AC-AAG-7, C-6)', () => {
     expect(message).not.toBe('Failed to restore the page.');
   });
 
+  it.each([
+    ['en', 'Restoring this page requires edit permission (edit).'],
+    ['ja', 'このページの版の復元には編集権限（edit）が必要です。'],
+  ] as const)('explains a readable-but-not-editable refusal (%s)', async (locale, expected) => {
+    overwriteGetLocale(() => locale);
+    const body = { error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user', details: { requiredLevel: 'edit' } } };
+    const caught = await revertError({ ok: false, status: 403, json: async () => body });
+    expect((caught as Error).message).toBe(expected);
+  });
+
+  it('falls back to the generic failure for an unknown 403 body', async () => {
+    overwriteGetLocale(() => 'en');
+    const caught = await revertError({ ok: false, status: 403, json: async () => ({ error: { code: 'SOMETHING_NEW', message: 'x' } }) });
+    expect((caught as Error).message).toBe('Failed to restore the page.');
+  });
+
   it('keeps the page-not-found message for a 404', async () => {
     overwriteGetLocale(() => 'en');
     const caught = await revertError({ ok: false, status: 404, json: async () => ({ error: { code: 'PAGE_NOT_FOUND', message: 'x' } }) });
