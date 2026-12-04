@@ -28,11 +28,13 @@ describe('usePageLevelGate', () => {
     usePageAccessSummary.mockReturnValue(model(level));
     const { result } = renderHook(() => usePageLevelGate('p1'));
     expect(result.current.denies(required)).toBe(denied);
+    expect(result.current.known).toBe(true);
   });
 
   it('denies nothing while the summary is unknown (loading or failed)', () => {
     const { result } = renderHook(() => usePageLevelGate('p1'));
     expect(result.current.denies('manage')).toBe(false);
+    expect(result.current.known).toBe(false);
   });
 
   it('denies nothing under legacy authority, and does not ask for the summary there', () => {

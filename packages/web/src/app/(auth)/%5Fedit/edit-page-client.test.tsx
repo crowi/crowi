@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { type ReactNode, StrictMode } from 'react';
+import { type ReactElement, type ReactNode, StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -50,26 +50,45 @@ vi.mock('@/lib/use-auth', () => ({
 }));
 
 // --- heavy editor / collab deps (only the update branch needs them) --
+// Each editor session's Y.Doc, in creation order, so a test can push a co-editor's (non-local) update into it.
+const { collabDocs } = vi.hoisted(() => ({ collabDocs: [] as import('yjs').Doc[] }));
 vi.mock('@/components/editor/collaborative-markdown-editor', async () => {
-  const { useState } = await import('react');
-  // A stand-in editor: typed text goes up through `onYTextChange` like the real Y.Text mirror,
-  // and the button drives the collab readonly flip.
+  const { useEffect, useMemo, useState } = await import('react');
+  const Y = await import('yjs');
+  // Like the real editor: the Y.Text is mirrored up through `onYTextChange` at once (empty before sync) and on every
+  // change, local or not; typing is a local Y transaction. The button drives the collab readonly flip.
   const CollaborativeMarkdownEditor = ({
+    session,
     onYTextChange,
     onReadonlyChange,
   }: {
+    session: { yText: import('yjs').Text | null } | null;
     onYTextChange?: (v: string) => void;
     onReadonlyChange?: (v: boolean) => void;
   }) => {
+    const yText = session?.yText ?? null;
     const [text, setText] = useState('');
+    useEffect(() => {
+      if (!yText) return;
+      const fire = () => {
+        setText(yText.toString());
+        onYTextChange?.(yText.toString());
+      };
+      fire();
+      yText.observe(fire);
+      return () => yText.unobserve(fire);
+    }, [yText, onYTextChange]);
     return (
       <div>
         <textarea
           data-testid="body-mock"
           value={text}
           onChange={(e) => {
-            setText(e.target.value);
-            onYTextChange?.(e.target.value);
+            const value = e.target.value;
+            yText?.doc?.transact(() => {
+              yText.delete(0, yText.length);
+              yText.insert(0, value);
+            });
           }}
         />
         <button type="button" data-testid="force-readonly" onClick={() => onReadonlyChange?.(true)} />
@@ -78,18 +97,28 @@ vi.mock('@/components/editor/collaborative-markdown-editor', async () => {
   };
   return {
     CollaborativeMarkdownEditor,
-    useCollabSession: () => ({
-      status: 'connecting',
-      yText: null,
-      yUndoManager: null,
-      awareness: null,
-      synced: false,
-      hasEverSynced: false,
-      authRecoveryExhausted: false,
-      subscribeStateless: () => () => undefined,
-      sendStateless: () => undefined,
-      doc: null,
-    }),
+    useCollabSession: (pageId: string | null | undefined) => {
+      const [doc] = useState(() => {
+        const created = new Y.Doc();
+        collabDocs.push(created);
+        return created;
+      });
+      return useMemo(
+        () => ({
+          status: 'connecting',
+          yText: pageId ? doc.getText('body') : null,
+          yUndoManager: null,
+          awareness: null,
+          synced: false,
+          hasEverSynced: false,
+          authRecoveryExhausted: false,
+          subscribeStateless: () => () => undefined,
+          sendStateless: () => undefined,
+          doc,
+        }),
+        [doc, pageId],
+      );
+    },
   };
 });
 vi.mock('@/components/editor/markdown-editor', () => ({ MarkdownEditor: () => null }));
@@ -160,9 +189,18 @@ vi.mock('@/lib/api-client', () => ({
 import { PageGrantEnum } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { useQueryClient } from '@tanstack/react-query';
+import * as Y from 'yjs';
+import { type NotifyPayload, setNotifyBackend } from '@/lib/notify';
+import { levelLabel } from '@/lib/page-access-labels';
 import { DraftPathConflictError } from '@/lib/use-drafts';
 import type { PageGrantController } from '@/lib/use-page-grant-control';
 import { EditorSettingsDrawer, EditPageClient } from './edit-page-client';
+
+/** The editor reads the viewer's access level through react-query, so a render that may reach it needs a provider. */
+function renderWithClient(ui: ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  return { ...render(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> }), client };
+}
 
 beforeEach(() => {
   useAppInfo.mockReset();
@@ -174,6 +212,7 @@ beforeEach(() => {
   pageResults.byPath.clear();
   presenceMounts.value = 0;
   presenceUnmounts.value = 0;
+  collabDocs.length = 0;
   replace.mockReset();
   back.mockReset();
   searchParamsGet.mockReset();
@@ -200,7 +239,7 @@ function mutateRejectsWith(err: unknown) {
 describe('CreatePageEditor (_edit?path=)', () => {
   it('201: creates a draft and replaces the URL with the page-id editor route', async () => {
     mutateResolvesWith('draft-1');
-    render(<EditPageClient />);
+    renderWithClient(<EditPageClient />);
 
     await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
     // The create flow seeds a path-derived H1 (editor-QoL): `/new/page`
@@ -218,7 +257,7 @@ describe('CreatePageEditor (_edit?path=)', () => {
     // `useSearchParams` stays on `?path=` (the default mock) — the
     // editor must still appear.
     mutateResolvesWith('draft-1');
-    render(<EditPageClient />);
+    renderWithClient(<EditPageClient />);
 
     // `UpdatePageEditor` mounts → `usePage` (mocked `isLoading: true`)
     // → the page-loading spinner. The "preparing the editor" message
@@ -230,7 +269,7 @@ describe('CreatePageEditor (_edit?path=)', () => {
   it('409 own draft: looks the page id up from the drafts list and replaces to it', async () => {
     draftsData.value = { drafts: [{ pageId: 'existing-draft', path: '/new/page' }] };
     mutateRejectsWith(new DraftPathConflictError('taken', { id: 'me', username: 'me', displayName: 'Me' }));
-    render(<EditPageClient />);
+    renderWithClient(<EditPageClient />);
 
     await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
     expect(replace).toHaveBeenCalledWith('/_edit?page_id=existing-draft');
@@ -239,7 +278,7 @@ describe('CreatePageEditor (_edit?path=)', () => {
   it('409 own draft but not in the list: surfaces a recoverable error instead of replacing', async () => {
     draftsData.value = { drafts: [] };
     mutateRejectsWith(new DraftPathConflictError('taken', { id: 'me', username: 'me', displayName: 'Me' }));
-    render(<EditPageClient />);
+    renderWithClient(<EditPageClient />);
 
     await waitFor(() => expect(screen.getByRole('alert')).toBeDefined());
     expect(replace).not.toHaveBeenCalled();
@@ -247,7 +286,7 @@ describe('CreatePageEditor (_edit?path=)', () => {
 
   it("409 other user's draft: shows the contact-the-owner conflict message inline", async () => {
     mutateRejectsWith(new DraftPathConflictError('taken', { id: 'someone', username: 'alice', displayName: 'Alice' }));
-    render(<EditPageClient />);
+    renderWithClient(<EditPageClient />);
 
     await waitFor(() => expect(screen.getByRole('alert')).toBeDefined());
     expect(replace).not.toHaveBeenCalled();
@@ -258,7 +297,7 @@ describe('CreatePageEditor (_edit?path=)', () => {
 
   it('400: shows the server error message inline', async () => {
     mutateRejectsWith(new Error('A published page already exists at this path'));
-    render(<EditPageClient />);
+    renderWithClient(<EditPageClient />);
 
     await waitFor(() => expect(screen.getByRole('alert')).toBeDefined());
     expect(replace).not.toHaveBeenCalled();
@@ -267,7 +306,7 @@ describe('CreatePageEditor (_edit?path=)', () => {
 
   it('POSTs one draft and still navigates under StrictMode double-invoked effects', async () => {
     mutateResolvesWith('draft-1');
-    render(
+    renderWithClient(
       <StrictMode>
         <EditPageClient />
       </StrictMode>,
@@ -597,11 +636,7 @@ describe('EditPageClient — artifact guard (artifact-edit-guard)', () => {
   const blockedTitle = () => m['edit.artifact_blocked_title']();
   const blockedBody = () => m['edit.artifact_blocked_body']();
 
-  // The Markdown editor's children use react-query mutations (attachments), so they need a real provider.
-  const renderEdit = () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-    return render(<EditPageClient />, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
-  };
+  const renderEdit = () => renderWithClient(<EditPageClient />);
 
   const queryIs = (params: Record<string, string>) => searchParamsGet.mockImplementation((key: string) => params[key] ?? null);
 
@@ -715,5 +750,210 @@ describe('EditPageClient — artifact guard (artifact-edit-guard)', () => {
     view.rerender(<EditPageClient />);
     expect(presenceUnmounts.value).toBe(1);
     expect(presenceMounts.value).toBe(2);
+  });
+});
+
+describe('EditPageClient — a viewer known to be below edit is sent to the page view', () => {
+  const PAGE = {
+    _id: 'page-1',
+    path: '/team/some page',
+    grant: 1,
+    revision: { _id: 'rev-1', path: '/team/some page', body: '# body', contentType: 'markdown' },
+  };
+  const found = (page: Record<string, unknown> = PAGE) => ({ page, isLoading: false, isError: false, error: null, notFound: false, notGranted: false });
+  const modelSummary = (effectiveLevel: string) => ({
+    authorityMode: 'model',
+    effectiveLevel,
+    canManage: effectiveLevel === 'manage',
+    policyState: 'inherited',
+    inheritedFrom: { kind: 'root', path: null },
+    linkClaimantEnabled: false,
+    ownPolicyAllowed: true,
+  });
+  const summaryAnswers = (status: number, body: unknown) => accessSummary.mockResolvedValue({ status, json: async () => body });
+  const authority = (authorityMode: 'model' | 'legacy') => useAppInfo.mockReturnValue({ data: { authorityMode }, refetch: vi.fn() });
+  const queryIs = (params: Record<string, string>) => searchParamsGet.mockImplementation((key: string) => params[key] ?? null);
+  const toPageView = '/team/some+page';
+  const notices: NotifyPayload[] = [];
+
+  beforeEach(() => {
+    accessSummary.mockReset();
+    notices.length = 0;
+    setNotifyBackend({ show: (payload) => notices.push(payload), dismiss: () => undefined });
+  });
+  afterEach(() => {
+    setNotifyBackend(null);
+  });
+
+  /** A summary read the test answers when it chooses. */
+  const summaryLater = () => {
+    let answer: (body: unknown) => void = () => undefined;
+    accessSummary.mockReturnValue(new Promise((resolve) => (answer = (body) => resolve({ status: 200, json: async () => body }))));
+    return (body: unknown) => act(async () => answer(body));
+  };
+  /** Lets react-query deliver a settled read: it notifies its observers on a later macrotask. */
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+  it('a reader under model authority leaves the editor for the page view once, told why, and the editing stack stops', async () => {
+    authority('model');
+    summaryAnswers(200, modelSummary('read'));
+    queryIs({ page_id: 'page-1' });
+    pageResults.byId.set('page-1', found());
+    renderWithClient(
+      <StrictMode>
+        <EditPageClient />
+      </StrictMode>,
+    );
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(toPageView));
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(notices.map((notice) => notice.message)).toEqual([m['edit.requires_level_redirect']({ level: levelLabel('edit') })]);
+    expect(screen.queryByTestId('body-mock')).toBeNull();
+    expect(presenceUnmounts.value).toBe(presenceMounts.value);
+  });
+
+  it('?path= of an existing page a reader opens is sent to the page view the same way', async () => {
+    authority('model');
+    summaryAnswers(200, modelSummary('comment'));
+    queryIs({ path: '/team/some page' });
+    pageResults.byPath.set('/team/some page', found());
+    pageResults.byId.set('page-1', found());
+    renderWithClient(<EditPageClient />);
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(toPageView));
+    expect(createDraftMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('a reader opening an artifact page still sees the artifact notice, not a redirect', async () => {
+    authority('model');
+    summaryAnswers(200, modelSummary('read'));
+    queryIs({ page_id: 'page-1' });
+    pageResults.byId.set('page-1', found({ ...PAGE, revision: { _id: 'rev-a', path: PAGE.path, body: '<html></html>', contentType: 'artifact' } }));
+    renderWithClient(<EditPageClient />);
+
+    await waitFor(() => expect(accessSummary).toHaveBeenCalled());
+    await settle();
+    expect(screen.getByText(m['edit.artifact_blocked_body']())).toBeTruthy();
+    expect(replace).not.toHaveBeenCalled();
+    expect(notices).toEqual([]);
+  });
+
+  it('an editor stays in the editor', async () => {
+    authority('model');
+    summaryAnswers(200, modelSummary('edit'));
+    queryIs({ page_id: 'page-1' });
+    pageResults.byId.set('page-1', found());
+    renderWithClient(<EditPageClient />);
+
+    await waitFor(() => expect(accessSummary).toHaveBeenCalled());
+    await settle();
+    expect(screen.getAllByTestId('body-mock').length).toBeGreaterThan(0);
+    expect(replace).not.toHaveBeenCalled();
+    expect(notices).toEqual([]);
+  });
+
+  it.each([
+    ['legacy authority', () => authority('legacy'), () => summaryAnswers(200, modelSummary('read'))],
+    ['a failed summary read', () => authority('model'), () => summaryAnswers(500, {})],
+    ['a summary still loading', () => authority('model'), () => accessSummary.mockReturnValue(new Promise(() => undefined))],
+    [
+      'an anonymous viewer',
+      () => {
+        authority('model');
+        authUser.value = null;
+      },
+      () => summaryAnswers(200, modelSummary('read')),
+    ],
+  ])('the level is not known under %s: the editor opens as before', async (_label, setAuthority, setSummary) => {
+    setAuthority();
+    setSummary();
+    queryIs({ page_id: 'page-1' });
+    pageResults.byId.set('page-1', found());
+    renderWithClient(<EditPageClient />);
+
+    await settle();
+    expect(screen.getAllByTestId('body-mock').length).toBeGreaterThan(0);
+    expect(replace).not.toHaveBeenCalled();
+    expect(notices).toEqual([]);
+  });
+
+  it('a summary that was still loading when the editor opened sends a reader away if nothing was typed yet', async () => {
+    authority('model');
+    const answer = summaryLater();
+    queryIs({ page_id: 'page-1' });
+    pageResults.byId.set('page-1', found());
+    renderWithClient(<EditPageClient />);
+    expect(screen.getAllByTestId('body-mock').length).toBeGreaterThan(0);
+
+    await answer(modelSummary('read'));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(toPageView));
+    expect(notices).toHaveLength(1);
+  });
+
+  it("a co-editor's unsaved text reaching the editor is not the viewer's edit: a reader is still sent away", async () => {
+    authority('model');
+    const answer = summaryLater();
+    queryIs({ page_id: 'page-1' });
+    pageResults.byId.set('page-1', found());
+    renderWithClient(<EditPageClient />);
+    const remote = new Y.Doc();
+    remote.getText('body').insert(0, 'a co-editor has not saved this');
+    act(() => Y.applyUpdate(collabDocs[0], Y.encodeStateAsUpdate(remote)));
+    expect(screen.getAllByTestId('body-mock')[0]).toHaveValue('a co-editor has not saved this');
+
+    await answer(modelSummary('read'));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(toPageView));
+  });
+
+  it('a reader who started typing before the level arrived keeps the editor', async () => {
+    authority('model');
+    const answer = summaryLater();
+    queryIs({ page_id: 'page-1' });
+    pageResults.byId.set('page-1', found());
+    renderWithClient(<EditPageClient />);
+    fireEvent.change(screen.getAllByTestId('body-mock')[0], { target: { value: 'typed before the level arrived' } });
+
+    await answer(modelSummary('read'));
+    await settle();
+    expect(screen.getAllByTestId('body-mock').length).toBeGreaterThan(0);
+    expect(replace).not.toHaveBeenCalled();
+    expect(notices).toEqual([]);
+  });
+
+  it('a level that drops to read on a later refetch, after the editor opened allowed, keeps the editor', async () => {
+    authority('model');
+    summaryAnswers(200, modelSummary('edit'));
+    queryIs({ page_id: 'page-1' });
+    pageResults.byId.set('page-1', found());
+    const { client } = renderWithClient(<EditPageClient />);
+    await waitFor(() => expect(accessSummary).toHaveBeenCalledTimes(1));
+    await settle();
+
+    summaryAnswers(200, modelSummary('read'));
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await settle();
+    expect(accessSummary).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByTestId('body-mock').length).toBeGreaterThan(0);
+    expect(replace).not.toHaveBeenCalled();
+    expect(notices).toEqual([]);
+  });
+
+  it('creating a page still opens the new draft in the editor', async () => {
+    authority('model');
+    summaryAnswers(200, modelSummary('manage'));
+    queryIs({ path: '/team/free' });
+    pageResults.byPath.set('/team/free', { page: null, isLoading: false, isError: false, error: null, notFound: true, notGranted: false });
+    pageResults.byId.set('draft-9', found({ ...PAGE, _id: 'draft-9', path: '/team/free' }));
+    mutateResolvesWith('draft-9');
+    renderWithClient(<EditPageClient />);
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/_edit?page_id=draft-9'));
+    await waitFor(() => expect(accessSummary).toHaveBeenCalled());
+    await settle();
+    expect(screen.getAllByTestId('body-mock').length).toBeGreaterThan(0);
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(notices).toEqual([]);
   });
 });

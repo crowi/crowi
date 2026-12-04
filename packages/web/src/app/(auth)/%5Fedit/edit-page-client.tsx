@@ -28,7 +28,9 @@ import { ErrorAlert } from '@/components/ui/error-alert';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { type CollabToastState, reduceCollabStatusToast } from '@/lib/collab-status-toast';
+import { notify } from '@/lib/notify';
 import { observeYTextUntil } from '@/lib/observe-ytext-until';
+import { levelLabel } from '@/lib/page-access-labels';
 import { defaultDraftBody, pageDisplayName, pagePathToHref } from '@/lib/page-path';
 import { SessionReauthProvider } from '@/lib/session-reauth-context';
 import { useAppInfo, useLinkCardEnabled } from '@/lib/use-app-info';
@@ -49,6 +51,7 @@ import {
 import { usePage } from '@/lib/use-page';
 import { type PageGrantController, usePageGrantControl } from '@/lib/use-page-grant-control';
 import { invalidatePageContentQueries, PageRevisionConflictError, useUpdatePage } from '@/lib/use-page-mutations';
+import { usePageLevelGate } from '@/lib/use-page-level-gate';
 import { usePageTitle } from '@/lib/use-page-title';
 import { usePresence } from '@/lib/use-presence';
 import { useScrollSync } from '@/lib/use-scroll-sync';
@@ -205,6 +208,12 @@ interface EditorShellProps {
    * and reloads so we never steal focus / move the caret unexpectedly.
    */
   autoFocusOnReady?: boolean;
+  /**
+   * Called on each edit the viewer makes themselves: a local Y.Text transaction in realtime mode, an editor change
+   * otherwise. The realtime mirror (`onChangeBody`) also carries the initial sync and co-editors' text, so it cannot
+   * tell the viewer's own input apart.
+   */
+  onLocalEdit?: () => void;
 }
 
 function EditorShell({
@@ -226,6 +235,7 @@ function EditorShell({
   grantControl,
   onAfterSave,
   autoFocusOnReady = false,
+  onLocalEdit,
 }: EditorShellProps) {
   // RFC-0003 Phase 7: a single Hocuspocus connection (= one Y.Doc +
   // one provider) is shared by the wide + narrow editor panes. Both
@@ -402,12 +412,19 @@ function EditorShell({
     const observer = (_event: Y.YTextEvent, transaction: Y.Transaction): void => {
       if (!transaction.local) return;
       setRealtimeDirty(true);
+      onLocalEdit?.();
     };
     yText.observe(observer);
     return () => {
       yText.unobserve(observer);
     };
-  }, [useRealtimeSave, session.yText]);
+  }, [useRealtimeSave, session.yText, onLocalEdit]);
+  const onPaneChange = realtimePageId
+    ? onChangeBody
+    : (value: string) => {
+        onLocalEdit?.();
+        onChangeBody(value);
+      };
   const isDirty = useRealtimeSave ? realtimeDirty : body.length > 0;
 
   // Browser-level guard for tab close / refresh / external-link
@@ -781,7 +798,7 @@ function EditorShell({
           <EditorPane
             ref={wideEditorRef}
             value={body}
-            onChange={onChangeBody}
+            onChange={onPaneChange}
             readonly={isSaving || readonly}
             ariaLabel={m['edit.aria_body']()}
             realtimePageId={realtimePageId ?? null}
@@ -807,7 +824,7 @@ function EditorShell({
             <EditorPane
               ref={narrowEditorRef}
               value={body}
-              onChange={onChangeBody}
+              onChange={onPaneChange}
               readonly={isSaving || readonly}
               ariaLabel={m['edit.aria_body']()}
               realtimePageId={realtimePageId ?? null}
@@ -1055,10 +1072,30 @@ interface UpdatePageEditorProps {
 function UpdatePageEditor({ pageId, autoFocusOnReady = false }: UpdatePageEditorProps) {
   const router = useRouter();
   const { page, isLoading, isError, isFetching, error } = usePage({ page_id: pageId });
+  const gate = usePageLevelGate(pageId);
+  // Decided once, on the first known level: a later answer (a refetch, a summary that arrives after the viewer
+  // started typing) never takes the editor away, since that would discard what they typed.
+  const [entry, setEntry] = useState<'undecided' | 'stay' | 'leave'>('undecided');
+  const [modified, setModified] = useState(false);
+  if (entry === 'undecided' && page && gate.known) {
+    // The artifact notice mounts no editor, so it is shown as before whatever the level.
+    setEntry(gate.denies('edit') && !modified && page.revision?.contentType !== 'artifact' ? 'leave' : 'stay');
+  }
+  const leavePath = entry === 'leave' && page ? page.path : null;
+  const onModified = useCallback(() => setModified(true), []);
+  const leftRef = useRef(false);
 
   usePageTitle(page ? m['doc_title.editing']({ path: pageDisplayName(page.path) }) : null);
 
-  if (isLoading) {
+  // The server refuses the save of a viewer below edit, so the editor would only collect text it then loses.
+  useEffect(() => {
+    if (leavePath === null || leftRef.current) return;
+    leftRef.current = true;
+    notify.info(m['edit.requires_level_redirect']({ level: levelLabel('edit') }));
+    router.replace(pagePathToHref(leavePath));
+  }, [leavePath, router]);
+
+  if (isLoading || leavePath !== null) {
     return (
       <div className="flex flex-1 items-center justify-center">
         <LoadingSpinner message={m['edit.loading_page']()} />
@@ -1089,7 +1126,7 @@ function UpdatePageEditor({ pageId, autoFocusOnReady = false }: UpdatePageEditor
     return <ArtifactEditBlocked path={page.path} />;
   }
 
-  return <MarkdownPageEditor page={page} autoFocusOnReady={autoFocusOnReady} pageQueryStatus={{ isFetching, isError }} />;
+  return <MarkdownPageEditor page={page} autoFocusOnReady={autoFocusOnReady} pageQueryStatus={{ isFetching, isError }} onModified={onModified} />;
 }
 
 interface MarkdownPageEditorProps {
@@ -1097,9 +1134,11 @@ interface MarkdownPageEditorProps {
   autoFocusOnReady: boolean;
   /** `isFetching` / `isError` of the `usePage({page_id})` query this editor renders from. */
   pageQueryStatus: { isFetching: boolean; isError: boolean };
+  /** Called on the viewer's own edit of the body (not a sync or a co-editor's change). */
+  onModified: () => void;
 }
 
-function MarkdownPageEditor({ page, autoFocusOnReady, pageQueryStatus }: MarkdownPageEditorProps) {
+function MarkdownPageEditor({ page, autoFocusOnReady, pageQueryStatus, onModified }: MarkdownPageEditorProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user, isAuthenticated } = useAuth();
@@ -1200,6 +1239,7 @@ function MarkdownPageEditor({ page, autoFocusOnReady, pageQueryStatus }: Markdow
         subtitle={page.path}
         body={body ?? ''}
         onChangeBody={setBody}
+        onLocalEdit={onModified}
         // HTTP save path kept as a fallback signature; the realtime
         // shell ignores `onSave` when `useRealtimeSave` is true.
         onSave={handleSave}

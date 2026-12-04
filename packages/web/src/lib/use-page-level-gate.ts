@@ -15,6 +15,8 @@ export interface PageLevelGate {
    * an action must not vanish on a guess.
    */
   denies: (required: PagePermissionLevel) => boolean;
+  /** Whether `denies` is answering from a known level, rather than allowing because the level is not known. */
+  known: boolean;
 }
 
 const rank = (level: PagePermissionLevel): number => PAGE_PERMISSION_LEVELS.indexOf(level);
@@ -27,7 +29,7 @@ export function usePageLevelGate(pageId: string | null): PageLevelGate {
   const { data: summary, isError } = usePageAccessSummary(pageId, { enabled });
   // The query keeps its last data through a disabled state and a failed refetch; neither is a known level now.
   const effective = enabled && !isError && summary?.authorityMode === 'model' ? summary.effectiveLevel : null;
-  return { denies: (required) => effective !== null && rank(effective) < rank(required) };
+  return { denies: (required) => effective !== null && rank(effective) < rank(required), known: effective !== null };
 }
 
 /**
