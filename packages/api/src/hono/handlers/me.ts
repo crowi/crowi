@@ -176,7 +176,6 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
   // no scope guard here.
   applyScope(app, getProfileRoute, 'profile:read');
   applyScope(app, recentlyViewedPagesRoute, 'profile:read');
-  applyScope(app, myRolesRoute, 'profile:read');
   applyScope(app, updateProfileRoute, 'profile:write');
   applyScope(app, updateThemeRoute, 'profile:write');
   applyScope(app, uploadPictureRoute, 'profile:write');

@@ -3,6 +3,7 @@ import { readEveryoneRole } from 'src/models/role';
 import { clearCollections, collectionOf, hexOf, joinRole, makeRole } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
+import { createJwtUtil } from 'src/util/jwt';
 import { createHonoApp } from '../app';
 import { registerMeRoutes } from './me';
 
@@ -59,6 +60,24 @@ describe('GET /me/roles (Hono)', () => {
     const bobs = await (await myRoles(bob.token)).json();
     expect(bobs).toEqual({ roles: [{ id: hexOf(bobsOnly), name: await nameOf(bobsOnly) }], implicitRoles });
     expect(bobs.roles.map((role: { id: string }) => role.id)).not.toContain(hexOf(everyone?._id as Types.ObjectId));
+  });
+
+  it('needs a valid credential but no scope, while a general profile read still does', async () => {
+    const erin = await makeActor('scope');
+    const doc = (await collectionOf('users').findOne({ _id: erin._id })) as never;
+    const noScope = createJwtUtil(crowi).signOauthAccessToken({ user: doc, scopes: [] as never, clientId: 'crowi-cli' });
+    expect((await myRoles(noScope)).status).toBe(200);
+    const profile = await hono.request('/me', { headers: authHeaders(noScope) });
+    expect(profile.status).toBe(403);
+  });
+
+  it('stops listing a Role the caller left', async () => {
+    const frank = await makeActor('leave');
+    const team = await makeRole(crowi, 'team');
+    await joinRole(crowi, team, frank._id);
+    expect((await (await myRoles(frank.token)).json()).roles).toHaveLength(1);
+    await collectionOf('userauthorizationstates').updateOne({ userId: frank._id }, { $set: { roleIds: [] } });
+    expect((await (await myRoles(frank.token)).json()).roles).toEqual([]);
   });
 
   it('answers an empty list to a user who belongs to no Role', async () => {

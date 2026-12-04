@@ -77,6 +77,7 @@ Linking to a page:
 Editing:
 - Before crowi_update_page, call crowi_get_page to read the current revision_id
   (optimistic lock). A stale revision_id returns a 409 conflict — refetch and retry.
+- Before writing, call crowi_whoami and crowi_get_my_access to check your current credentials and access, then read the target page for its current permissions and revision.
 - crowi_update_page changes the body only. It accepts no \`grant\`, and any
   argument it does not know is rejected rather than ignored.
 

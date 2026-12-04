@@ -73,6 +73,7 @@ import { registerPasswordResetRoutes } from './handlers/password-reset';
 import { registerPresenceRoutes } from './handlers/presence';
 import { registerRevisionRoutes } from './handlers/revision';
 import { registerSearchRoutes } from './handlers/search';
+import { registerSelfAccessRoutes } from './handlers/self-access';
 import { registerTokenAuthRoutes } from './handlers/token-auth';
 import { registerUserRoutes } from './handlers/user';
 import { createAstNegotiation } from './middleware/ast-negotiation';
@@ -333,7 +334,9 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withAdminRoles = registerAdminRolesRoutes(withAdminArtifact, crowi, adminAuthorizationDispatcher);
   const withAdminAccess = registerAdminAccessRoutes(withAdminRoles, crowi, adminAuthorizationDispatcher);
   // Read-only Role routes for an admin's token (`roles:read`); the raw admin routes above stay Web-session-only.
-  const withAccessRoles = registerAccessRoleRoutes(withAdminAccess, crowi);
+  const withAccessRolesOnly = registerAccessRoleRoutes(withAdminAccess, crowi);
+  // The caller's own access overview (`pages:read`); the Role routes above are for an admin.
+  const withAccessRoles = registerSelfAccessRoutes(withAccessRolesOnly, crowi);
   // Permission-change plans. Auth is installed on both the bare path and `/*` (a `/*` apply alone does not match
   // `POST /access-change-plans`), once, ahead of the routes' own body limit.
   withAccessRoles.use('/access-change-plans', createJwtAuth(crowi));

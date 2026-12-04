@@ -7,7 +7,7 @@
  * — PAT Bearer only, see `mcp/auth.ts`), per-tool scope enforcement, and
  * in-process dispatch are all exercised end-to-end. Covers:
  *
- *   (a) `tools/list` returns all 30 tools.
+ *   (a) `tools/list` returns all 32 tools.
  *   (b) `crowi_get_page` returns a real page's body.
  *   (c) a read-only (`pages:read`) PAT calling a write tool gets the
  *       dispatched route's 403 INSUFFICIENT_SCOPE mapped to `isError`.
@@ -127,7 +127,7 @@ describe('MCP server (/api/mcp)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('lists all 30 tools via tools/list', async () => {
+  it('lists all 32 tools via tools/list', async () => {
     const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
     expect(res.status).toBe(200);
     const rpc = parseRpc(res);
@@ -159,6 +159,8 @@ describe('MCP server (/api/mcp)', () => {
         'crowi_list_role_members',
         'crowi_get_user_roles',
         'crowi_get_my_roles',
+        'crowi_whoami',
+        'crowi_get_my_access',
         'crowi_preview_access_change',
         'crowi_propose_access_change',
         'crowi_get_access_change_plan',
@@ -167,7 +169,7 @@ describe('MCP server (/api/mcp)', () => {
         'crowi_propose_policy_restore',
       ].sort(),
     );
-    expect(names).toHaveLength(30);
+    expect(names).toHaveLength(32);
   });
 
   it('list tool keeps legacy input and output', async () => {
@@ -744,7 +746,7 @@ describe('MCP server (/api/mcp)', () => {
         expect(revertDescription).toContain(step);
       }
       expect(revertDescription).not.toMatch(/retry the (same )?revert/i);
-      expect(tools).toHaveLength(30);
+      expect(tools).toHaveLength(32);
       // Negative checks alone would pass on an emptied-out description too —
       // assert the replacement text actually mentions the discriminator.
       expect(byName('crowi_get_page')).not.toMatch(/^Read a wiki page \(markdown body/);
@@ -1329,6 +1331,8 @@ describe('MCP server (/api/mcp)', () => {
         ['crowi_list_role_members', { roleId: id }, `/access-roles/${id}/members`],
         ['crowi_get_user_roles', { userId: id }, `/access-roles/users/${id}`],
         ['crowi_get_my_roles', {}, '/me/roles'],
+        ['crowi_whoami', {}, '/auth/me'],
+        ['crowi_get_my_access', {}, '/access/me'],
       ];
       for (const [name, args, path] of cases) {
         const { calls } = await dispatchLog(() => callTool(name, args));
@@ -1359,6 +1363,11 @@ describe('MCP server (/api/mcp)', () => {
         ['crowi_list_roles', { limit: 201 }],
         ['crowi_list_roles', { after: 'zz' }],
         ['crowi_get_my_roles', { x: 1 }],
+        ['crowi_whoami', { x: 1 }],
+        ['crowi_get_my_access', { userId: id }],
+        ['crowi_get_my_access', { after: 'zz' }],
+        ['crowi_get_my_access', { limit: 201 }],
+        ['crowi_get_my_access', { limit: 1.5 }],
       ];
       for (const [name, args] of bad) {
         const { result, calls } = await dispatchLog(() => callTool(name, args));
@@ -1370,6 +1379,44 @@ describe('MCP server (/api/mcp)', () => {
           dispatched: 0,
         });
       }
+    });
+
+    it('discovers the credential and own access: whoami needs no scope, the overview needs pages:read, errors stay isError', async () => {
+      const narrow = await patToken(user, ['comments:read']);
+      const who = outcome(await callTool('crowi_whoami', {}, narrow));
+      expect(who.isError).toBeFalsy();
+      expect(who.structuredContent).toMatchObject({ credential: { kind: 'pat', scopes: ['comments:read'] } });
+      expect(who.content?.[0].text).toContain('<untrusted-data id=');
+
+      const refused = outcome(await callTool('crowi_get_my_access', {}, narrow));
+      expect(refused.isError).toBe(true);
+
+      const reader = await patToken(user, ['pages:read']);
+      const readerWho = outcome(await callTool('crowi_whoami', {}, reader));
+      expect(readerWho.structuredContent).toMatchObject({ credential: { scopes: ['pages:read'] } });
+      const { setRequestAuthorityForTests } = await import('src/service/page-authorization-evaluator');
+      try {
+        setRequestAuthorityForTests(crowi, { mode: 'legacy', version: 1 });
+        const legacy = outcome(await callTool('crowi_get_my_access', {}, reader));
+        expect(legacy.isError).toBe(true);
+        expect(JSON.stringify(legacy)).toContain('POLICY_MODEL_REQUIRED');
+      } finally {
+        setRequestAuthorityForTests(crowi, null);
+      }
+    });
+
+    it('adds the access-check sentence to the initialize instructions', async () => {
+      const res = await callMcp(fullPatToken, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'smoke', version: '0' } },
+      });
+      const instructions = (parseRpc(res).result as { instructions?: string }).instructions ?? '';
+      expect(instructions).toContain(
+        'Before writing, call crowi_whoami and crowi_get_my_access to check your current credentials and access, then read the target page for its current permissions and revision.',
+      );
+      expect(instructions).toContain('call crowi_get_page to read the current revision_id');
     });
 
     it('lets the route refuse a non-admin PAT for the role tools', async () => {

@@ -92,5 +92,25 @@ export const accessTools: ToolDescriptor[] = [
     'roles:read',
     { userId },
   ),
-  readTool('crowi_get_my_roles', 'Get the Roles you belong to: explicit memberships and implicit ones everyone gets.', '/me/roles', 'profile:read', {}),
+  readTool(
+    'crowi_get_my_roles',
+    'Get the Roles you belong to: explicit memberships and implicit ones everyone gets.',
+    '/me/roles',
+    'none (authenticated caller)',
+    {},
+  ),
+  readTool(
+    'crowi_whoami',
+    'Get the user you are signed in as and the credential this request used: its `kind` (`web`, `pat` or `oauth`) and the exact `scopes` it holds (no umbrella expansion).',
+    '/auth/me',
+    'none (authenticated caller)',
+    {},
+  ),
+  readTool(
+    'crowi_get_my_access',
+    `Get your own access overview: your explicit and implicit Roles, your level at the wiki default (\`root\`, with whether this token may create pages under it), and the readable pages whose own access policy names you or one of your Roles. \`bindingLevel\` is the level stored in a policy, \`accountLevel\` is your account's level, and \`effectiveLevel\` / \`operations\` are what this token may use. This is not every page that inherits a policy; read the target page for its current permissions. Each \`operations\` value is guidance as of this call; a write still checks authorization itself. ${PAGING}`,
+    '/access/me',
+    'pages:read',
+    { after, limit },
+  ),
 ];
