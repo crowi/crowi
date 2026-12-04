@@ -1,0 +1,289 @@
+/**
+ * Signed-URL attachment upload, for clients that cannot send multipart
+ * (an MCP tool call carries JSON text only):
+ *
+ *   POST /pages/:pageId/attachment-uploads  — issue a 10-minute URL bound to
+ *                                             one page, filename and size
+ *   PUT  /attachment-uploads/:token         — raw file bytes to that URL
+ *
+ * Begin rides on the revision handler's broad `/pages/*` `createJwtAuth`
+ * apply (this module registers after it) plus `attachments:write`.
+ *
+ * PUT is deliberately outside both `/pages/*` and `/attachments/*`: each of
+ * those prefixes has a broad auth middleware that answers 401 when no
+ * credential is sent, and this route's only credential is the token in its
+ * path. No `Authorization` header is read. The token proves only what was
+ * true at issue time, so the PUT re-checks the user (`uploadTokenGate`) and
+ * the page (`loadAttachableGrantedPage`) before reading any of the body,
+ * then streams the body straight to a tmp file without buffering it.
+ *
+ * The token appears in the request path: nothing here may log the path, the
+ * token, or the upload URL. Only begin's success response returns the URL.
+ */
+import { type AttachmentUploadUrlError, type AttachmentUploadUrlErrorCode, beginAttachmentUploadRoute, putAttachmentUploadRoute } from '@crowi/api-contract';
+import type { OpenAPIHono } from '@hono/zod-openapi';
+import Debug from 'debug';
+import { createMiddleware } from 'hono/factory';
+
+import type Crowi from 'src/crowi';
+import { createAttachmentUploadTokenUtil } from 'src/util/attachment-upload-token';
+import FileUploader from 'src/util/file-uploader';
+import { createRateLimiter } from 'src/util/rate-limit';
+import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
+import { isValidObjectId } from 'src/util/ts-rest-helpers';
+import { resolveUploadMaxBytes } from 'src/util/upload-limit';
+
+import type { CrowiHonoBindings } from '../app';
+import { withRateLimit } from '../middleware/rate-limit';
+import { applyScope } from '../middleware/require-scope';
+
+import {
+  attachmentToResponse,
+  disallowedMimeMessage,
+  isUploadAllowedMime,
+  resolveEffectiveUploadMimeFor,
+  UPLOAD_RATE_LIMIT,
+  UPLOAD_RATE_WINDOW_MS,
+} from './attachment';
+import { allocateUploadTmpPath, buildAttachmentMarkdown, loadAttachableGrantedPage, saveAttachmentFromTmp, streamBodyToTmp } from './attachment-save';
+import { DEV_CLIENT_BASE_URL } from './oauth';
+
+const debug = Debug('crowi:hono:handlers:attachment-upload-url');
+
+const errorBody = (code: AttachmentUploadUrlErrorCode, message: string): AttachmentUploadUrlError => ({ error: { code, message } });
+
+const UPLOAD_URL_INVALID_BODY = errorBody('UPLOAD_URL_INVALID', 'This upload URL is expired or invalid. Request a new one and start over.');
+const INVALID_PAGE_ID_BODY = errorBody('INVALID_PAGE_ID', 'Invalid pageId');
+const PAGE_NOT_FOUND_BODY = errorBody('PAGE_NOT_FOUND', 'Page not found');
+const UPLOAD_FAILED_BODY = errorBody('UPLOAD_FAILED', 'Failed to save attachment');
+const SIZE_MISMATCH_BODY = errorBody(
+  'SIZE_MISMATCH',
+  'The request body length does not match the size_bytes declared for this upload URL. Send the raw file bytes (not multipart or form data).',
+);
+
+const fileTooLargeBody = (maxBytes: number) => errorBody('FILE_TOO_LARGE', `File exceeds the ${maxBytes}-byte upload limit`);
+
+/**
+ * The origin `upload_url` is built on: `CLIENT_URL` only, never the
+ * request's `Host` / `X-Forwarded-Host` (attacker-controlled — the same rule
+ * as `oauth.ts`'s `clientBaseUrl`). Without `CLIENT_URL`, production returns
+ * `null` (begin fails with 503) because a localhost URL handed to an external
+ * client can only fail; elsewhere it falls back to the dev web origin.
+ * Read per call so a runtime `CLIENT_URL` change is honoured.
+ */
+export const resolveUploadPublicOrigin = (crowi: Crowi): string | null => {
+  const base = crowi.getBaseUrl();
+  if (base) return base.replace(/\/+$/, '');
+  if (crowi.node_env === 'production') return null;
+  return DEV_CLIENT_BASE_URL;
+};
+
+/**
+ * The PUT procedure, as fixed English text. Only server-made values
+ * (URL, limit, expiry) are embedded — never the caller's filename.
+ */
+export const buildUploadInstructions = (input: { uploadUrl: string; maxBytes: number; expiresAt: Date }): string =>
+  [
+    `HTTP PUT the file to upload_url: ${input.uploadUrl}`,
+    `- Do not send an Authorization header. The URL itself is the credential: it is valid only for this page, this filename and this size, until ${input.expiresAt.toISOString()}. It is not single-use, so do not PUT again after a successful upload.`,
+    '- The request body must be the raw file bytes, nothing else: not multipart, not form data. With curl use --data-binary, not -d.',
+    '- Content-Length is required and must equal the size_bytes you declared; otherwise the request fails with 400 SIZE_MISMATCH. Chunked transfer is rejected.',
+    '- Content-Type is ignored; the stored MIME type is the one resolved when the URL was issued.',
+    `- Maximum size: ${input.maxBytes} bytes.`,
+    `- Example: curl --fail-with-body -X PUT --data-binary @FILE '${input.uploadUrl}'`,
+    '- The response JSON contains markdown. Put it into the page body with crowi_update_page (using the revision_id from crowi_get_page).',
+    '- If the PUT times out, check the page attachment list before sending again; the upload may already have been saved.',
+    '- If the PUT ends in a dropped or reset connection, treat the URL as rejected: start over with a new upload URL, and check that size_bytes equals the byte size of the body, that the body is the raw bytes, and that the URL has not expired.',
+  ].join('\n');
+
+export const registerAttachmentUploadUrlRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+  const Attachment = crowi.model('Attachment');
+  const Page = crowi.model('Page');
+  const User = crowi.model('User');
+  const fileUploader = FileUploader(crowi);
+  const tokenUtil = createAttachmentUploadTokenUtil();
+
+  // Once per registration (once per process), same as `attachment.ts`: the
+  // value is fixed for the process lifetime, so begin and PUT on the same
+  // process always agree. The PUT re-checks against it only to cover a URL
+  // issued by a process configured differently (restart, replica drift).
+  const uploadMaxBytes = resolveUploadMaxBytes(crowi.getEnv().CROWI_UPLOAD_MAX_BYTES);
+
+  const uploadLimiter = createRateLimiter({
+    name: 'attachment-upload-url',
+    limit: UPLOAD_RATE_LIMIT,
+    windowMs: UPLOAD_RATE_WINDOW_MS,
+    redisClient: crowi.redis ?? null,
+    keyspace: resolveRedisKeyspaceIfEnabled(crowi),
+  });
+  const uploadRateLimit = withRateLimit({
+    limiter: uploadLimiter,
+    wireShape: 'attachment-upload-envelope',
+    message: (retry) => `Upload limit reached. Try again in ${retry} seconds.`,
+  });
+
+  // Resolves the issuing user from the token so the limiter (which reads
+  // `c.get('user')`) can run. An invalid token is answered here, before the
+  // limiter, so it never consumes anyone's budget.
+  const uploadTokenGate = createMiddleware<CrowiHonoBindings>(async (c, next) => {
+    const claims = tokenUtil.verifyUploadToken(c.req.param('token') ?? '');
+    if (!claims || !isValidObjectId(claims.sub)) {
+      return c.json(UPLOAD_URL_INVALID_BODY, 401);
+    }
+    const user = await User.findById(claims.sub);
+    if (!user) {
+      return c.json(UPLOAD_URL_INVALID_BODY, 401);
+    }
+    if (user.status !== User.STATUS_ACTIVE) {
+      return c.json(errorBody('UPLOAD_FORBIDDEN', 'The user who issued this upload URL is no longer active.'), 403);
+    }
+    c.set('user', user);
+    await next();
+  });
+
+  applyScope(app, beginAttachmentUploadRoute, 'attachments:write');
+  // Installed before `.openapi()` so it runs ahead of the route's param
+  // validation and handler (same `method + routingPath` pattern as `applyScope`).
+  app.on(putAttachmentUploadRoute.method, putAttachmentUploadRoute.getRoutingPath(), uploadTokenGate, uploadRateLimit);
+
+  return (
+    app
+      // --------------------------------------------------------------
+      // POST /pages/:pageId/attachment-uploads
+      // --------------------------------------------------------------
+      .openapi(beginAttachmentUploadRoute, async (c) => {
+        const user = c.get('user');
+        const { pageId } = c.req.valid('param');
+        const { filename, mime_type, size_bytes } = c.req.valid('json');
+
+        const grant = await loadAttachableGrantedPage(Page, pageId, user);
+        if ('error' in grant) {
+          if (grant.error.status === 400) return c.json(INVALID_PAGE_ID_BODY, 400);
+          return c.json(PAGE_NOT_FOUND_BODY, 404);
+        }
+
+        if (size_bytes > uploadMaxBytes) {
+          return c.json(fileTooLargeBody(uploadMaxBytes), 413);
+        }
+
+        const mime = resolveEffectiveUploadMimeFor(filename, mime_type ?? '');
+        if (!isUploadAllowedMime(mime)) {
+          return c.json(errorBody('DISALLOWED_MIME', disallowedMimeMessage(mime)), 415);
+        }
+
+        const origin = resolveUploadPublicOrigin(crowi);
+        if (origin === null) {
+          return c.json(errorBody('PUBLIC_ORIGIN_UNSET', 'CLIENT_URL is not configured, so no upload URL reachable by an external client can be issued.'), 503);
+        }
+
+        const { token, expiresAt } = tokenUtil.signUploadToken({
+          sub: user._id.toString(),
+          pageId: grant.page._id.toString(),
+          filename,
+          mime,
+          size: size_bytes,
+        });
+        const uploadUrl = `${origin}/api/attachment-uploads/${token}`;
+
+        return c.json(
+          {
+            upload_url: uploadUrl,
+            method: 'PUT' as const,
+            headers: {},
+            expires_at: expiresAt.toISOString(),
+            max_bytes: uploadMaxBytes,
+            instructions: buildUploadInstructions({ uploadUrl, maxBytes: uploadMaxBytes, expiresAt }),
+          },
+          200,
+        );
+      })
+      // --------------------------------------------------------------
+      // PUT /attachment-uploads/:token   (raw bytes)
+      // --------------------------------------------------------------
+      .openapi(putAttachmentUploadRoute, async (c) => {
+        const user = c.get('user');
+        const { token } = c.req.valid('param');
+
+        // Re-verified rather than handed over from the gate, so the two
+        // share no mutable state.
+        const claims = tokenUtil.verifyUploadToken(token);
+        if (!claims) {
+          return c.json(UPLOAD_URL_INVALID_BODY, 401);
+        }
+
+        const grant = await loadAttachableGrantedPage(Page, claims.pageId, user);
+        if ('error' in grant) {
+          if (grant.error.status === 400) return c.json(INVALID_PAGE_ID_BODY, 400);
+          return c.json(PAGE_NOT_FOUND_BODY, 404);
+        }
+
+        if (!isUploadAllowedMime(claims.mime)) {
+          return c.json(errorBody('DISALLOWED_MIME', disallowedMimeMessage(claims.mime)), 415);
+        }
+
+        // Node's HTTP parser already rejects a non-numeric Content-Length
+        // before this handler runs; the format check is defensive only.
+        const contentLength = c.req.header('content-length');
+        if (contentLength === undefined || !/^\d+$/.test(contentLength) || !Number.isSafeInteger(Number(contentLength))) {
+          return c.json(errorBody('CONTENT_LENGTH_REQUIRED', 'Content-Length is required. Send the file as a single request body, not chunked.'), 411);
+        }
+        const declaredBytes = Number(contentLength);
+        if (declaredBytes === 0) {
+          return c.json(errorBody('EMPTY_BODY', 'The request body is empty.'), 400);
+        }
+        if (declaredBytes !== claims.size) {
+          return c.json(SIZE_MISMATCH_BODY, 400);
+        }
+        if (declaredBytes > uploadMaxBytes) {
+          return c.json(fileTooLargeBody(uploadMaxBytes), 413);
+        }
+        const effectiveMax = Math.min(claims.size, uploadMaxBytes);
+
+        // Read per request (not once at registration) so a test can point it
+        // at an isolated directory.
+        const tmpPath = allocateUploadTmpPath(crowi.tmpDir);
+        let streamed: Awaited<ReturnType<typeof streamBodyToTmp>>;
+        try {
+          streamed = await streamBodyToTmp(c.req.raw.body, tmpPath, { maxBytes: effectiveMax, declaredBytes });
+        } catch (err) {
+          debug('upload body could not be written to the tmp file', err);
+          return c.json(UPLOAD_FAILED_BODY, 500);
+        }
+        if (!streamed.ok) {
+          if (streamed.reason === 'too_large') return c.json(fileTooLargeBody(effectiveMax), 413);
+          return c.json(SIZE_MISMATCH_BODY, 400);
+        }
+
+        let created: Awaited<ReturnType<typeof saveAttachmentFromTmp>>;
+        try {
+          created = await saveAttachmentFromTmp({
+            crowi,
+            Attachment,
+            fileUploader,
+            page: grant.page,
+            user,
+            tmpPath,
+            mimetype: claims.mime,
+            originalName: claims.filename,
+            size: streamed.bytes,
+          });
+        } catch (err) {
+          debug('signed-URL upload could not be saved', err);
+          return c.json(UPLOAD_FAILED_BODY, 500);
+        }
+
+        // The creator is left out on purpose: the URL is the only credential
+        // here, and it can leak (proxy logs), so nothing about the issuer goes
+        // back to whoever holds it.
+        const r = attachmentToResponse(created, false);
+        return c.json(
+          {
+            attachment: { id: r._id, originalName: r.originalName, fileFormat: r.fileFormat, fileSize: r.fileSize, url: r.url, createdAt: r.createdAt },
+            url: r.url,
+            markdown: buildAttachmentMarkdown({ originalName: r.originalName, url: r.url, fileFormat: r.fileFormat }),
+          },
+          201,
+        );
+      })
+  );
+};
