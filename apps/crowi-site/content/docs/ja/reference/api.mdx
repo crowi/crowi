@@ -104,6 +104,26 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 
 `check` の `evaluation` は、自分を確かめたときは `caller-credential`、ほかのユーザーを確かめたときは `target-account` です。ほかのユーザーのときは、そのアカウント自身の評価を返し、`operations` は `null` です。
 
+### 書き込みが拒否されたとき
+
+`PUT /api/pages` (更新) と `POST /api/pages/revert-to-revision` (版の復元) は、拒否の理由を2種類の `403` で区別します。
+
+トークンに `pages:write` スコープが無いときは、対象のページを調べる前に `INSUFFICIENT_SCOPE` を返します。スコープを足してトークンを発行し直してください。
+
+```json
+{ "error": { "code": "INSUFFICIENT_SCOPE", "message": "...", "details": { "requiredScope": "pages:write" } } }
+```
+
+ページを読めるのに編集権限 (`edit`) が無いときは、`PAGE_NOT_GRANTED` に必要なレベルが付きます。スコープを足しても解決しません。ページ上の権限が必要です。`requiredLevel` は必要条件で、Role を変えれば必ず成功するという意味ではありません。
+
+```json
+{ "error": { "code": "PAGE_NOT_GRANTED", "message": "Page is not granted for the user", "details": { "requiredLevel": "edit" } } }
+```
+
+そのページを読めない場合、ページが無い場合、他の人の下書き・ゴミ箱のページなど存在を伏せる対象は、これまでどおり `404 PAGE_NOT_FOUND` で `details` はありません。権限の判定を従来の仕組みで行っている間も、理由は付かず `404` のままです。版の復元で編集権限が無いときは、指定した版が存在するかどうかに関わらず同じ `403` を返します。
+
+ページの作成 (`POST /api/pages`) と下書きの作成 (`POST /api/pages/drafts`) は拒否の理由を返しません。既存の応答 (作成は `400 PAGE_EXISTS`、下書きは `400 invalid_path`) のままです。作成できるかどうかは、ページの `access` で確認してください。
+
 ### 更新するときの手順
 
 この機能を含む版へ上げるときは、api のプロセスをすべて止めてから、同じ版をすべてに入れて起動してください。データの移行はありません。古い版と新しい版が同時に動いていると、応答によって `access` の有無や要約の `effectiveLevel` の意味が変わります。

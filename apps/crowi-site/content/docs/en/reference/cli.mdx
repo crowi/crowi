@@ -133,6 +133,17 @@ crowi recent --template '{{path}}\t{{updatedAt}}\t{{lastUpdateUser.username}}\t{
 
 `{{field}}` walks nesting with dots (`{{page.path}}`) and renders a missing field as an empty string. A `\t` / `\n` in the template expands to a tab and a newline. Progress and warnings all go to stderr, so the stdout of `--json` stays clean for scripts.
 
+## When a write is refused
+
+When saving (`update`, `edit`, and so on) or restoring a past revision is refused because you can read the page but lack edit permission (`edit`), the next line after the message shows the required level and the command exits with `3`.
+
+```
+crowi: Page is not granted for the user
+requiredLevel: edit
+```
+
+When the token lacks a scope, the `INSUFFICIENT_SCOPE` guidance appears (add `--scope` and log in again). That is a separate problem from permission on the page: adding a scope does not change the page's permission. A page you cannot read or that does not exist still reports "not found" (exit code `4`) with no required level. `--json` and successful output do not change.
+
 ## Exit codes
 
 | Code | Meaning |

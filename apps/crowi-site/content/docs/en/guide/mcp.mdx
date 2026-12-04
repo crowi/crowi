@@ -55,6 +55,10 @@ It tells you what is worth trying, not that the call will succeed: input validat
 
 The `effectiveLevel` of `crowi_get_page_access` and `crowi_check_page_access` (for yourself) is also the level this token can use; your account's own level is `accountLevel`.
 
+### When a write is refused
+
+When you can read a page but lack edit permission (`edit`), an update or a revision restore returns an `isError` result. The text is `Error (PAGE_NOT_GRANTED): Page is not granted for the user` followed by a line `requiredLevel: edit`, and `structuredContent.error.details.requiredLevel` carries the same value. It states a necessary condition, not a promise that changing a Role will make the write succeed. A page you cannot read or that does not exist still answers "not found" with no `details`.
+
 ### Writing an artifact page
 
 `crowi_create_page` / `crowi_update_page` accept an optional `content_type` field, `'markdown'` or `'artifact'`. Omit it and the server falls back to its own default: `crowi_create_page` makes a markdown page, `crowi_update_page` keeps the page's current kind — an update call that omits `content_type` never turns an artifact page back into markdown. Set it to `'artifact'` and `body` must be a single self-contained HTML document: no external `<script>` / `<link>` / `<img>` / module references, and no relative resource paths — embed any binary asset as a `data:` URI. Links to other wiki pages are the one exception: an HTML `a` / `area` `href` may be a page path relative to the artifact's own page (`/team/guide`, `./guide`, `../guide#section`, `guide`). A literal `%` in a page name is written `%25` in the `href` (`100%25done` resolves to the page `100%done`; `100%done` is rejected). See the [CLI artifact guide](./cli#linking-from-an-artifact-to-a-wiki-page) for the details of how links are written and behave. The kind is never inferred from the body's content, so declare it explicitly whenever you mean an artifact.

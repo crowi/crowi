@@ -104,6 +104,26 @@ The responses to changes and creations, and the pages in bookmark, recently view
 
 `check` sets `evaluation` to `caller-credential` when you check yourself and `target-account` when you check another user. For another user it returns that account's own evaluation, with `operations: null`.
 
+### When a write is refused
+
+`PUT /api/pages` (update) and `POST /api/pages/revert-to-revision` (restore a revision) tell the two refusals apart with a `403`.
+
+When the token lacks the `pages:write` scope, `INSUFFICIENT_SCOPE` is returned before the page is looked at. Issue the token again with the scope added.
+
+```json
+{ "error": { "code": "INSUFFICIENT_SCOPE", "message": "...", "details": { "requiredScope": "pages:write" } } }
+```
+
+When you can read the page but lack edit permission (`edit`), `PAGE_NOT_GRANTED` carries the required level. Adding a scope does not help; you need the permission on the page. `requiredLevel` is a necessary condition, not a promise that changing a Role will make the write succeed.
+
+```json
+{ "error": { "code": "PAGE_NOT_GRANTED", "message": "Page is not granted for the user", "details": { "requiredLevel": "edit" } } }
+```
+
+A page you cannot read, a page that does not exist, and targets whose existence is hidden (another user's draft, a page in the trash) still answer `404 PAGE_NOT_FOUND` with no `details`. While permissions are still decided by the legacy mechanism, no reason is attached and the answer stays `404`. When a restore is refused for lack of edit permission, the same `403` is returned whether or not the requested revision exists.
+
+Creating a page (`POST /api/pages`) and creating a draft (`POST /api/pages/drafts`) do not return a refusal reason. They keep their existing answers (`400 PAGE_EXISTS` for a page, `400 invalid_path` for a draft). Check the page's `access` to know whether you can create.
+
 ### Upgrading
 
 To upgrade to a release that includes this, stop every api process, then start them all on the same release. There is no data migration. While an older and a newer release run side by side, whether `access` is present, and what the summary's `effectiveLevel` means, changes from one response to the next.

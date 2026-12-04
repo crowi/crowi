@@ -55,6 +55,10 @@ claude mcp add --transport http crowi https://wiki.example.com/api/mcp \
 
 `crowi_get_page_access` と `crowi_check_page_access` (自分自身) の `effectiveLevel` も、このトークンで使えるレベルです。アカウント自身のレベルは `accountLevel` で確かめます。
 
+### 書き込みが拒否されたとき
+
+ページを読めるのに編集権限 (`edit`) が無く、更新や版の復元が拒否されると、`isError` のエラー結果が返ります。本文は `Error (PAGE_NOT_GRANTED): Page is not granted for the user` の次の行に `requiredLevel: edit` が付き、`structuredContent.error.details.requiredLevel` にも同じ値があります。必要条件を示すだけで、Role を変えれば必ず成功するという意味ではありません。ページを読めない・存在しない対象は、これまでどおり「見つからない」で、`details` は付きません。
+
 ### artifact ページを書く
 
 `crowi_create_page` / `crowi_update_page` は省略可能な `content_type` フィールド(`'markdown'` または `'artifact'`)を受け取ります。省略したときはサーバの既定に従い、`crowi_create_page` は markdown のページになり、`crowi_update_page` は現在の種別をそのまま保ちます。`content_type` を省略した update が artifact ページを markdown に戻すことはありません。`'artifact'` を指定するときは、`body` が**単一の自己完結 HTML document** である必要があります。つまり、外部の `<script>` / `<link>` / `<img>` / module を参照せず、リソースを指す相対パスも使わず、バイナリは `data:` URI で埋め込みます。他の wiki ページへのリンクだけは例外で、HTML の `a` / `area` の `href` にはページのパスを artifact 自身のページからの相対 (`/team/guide` / `./guide` / `../guide#section` / `guide`) で書けます。ページ名に含まれる `%` は `href` では `%25` と書きます (`100%25done` はページ `100%done` に解決され、`100%done` は拒否されます)。書き方と動作の詳細は [crowi CLI の artifact ガイド](./cli#artifact-から-wiki-ページへリンクする) にあります。種別は本文の中身から推測されないので、artifact のつもりのときは必ず明示してください。
