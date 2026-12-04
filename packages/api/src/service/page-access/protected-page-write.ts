@@ -1,3 +1,4 @@
+import { PAGE_OPERATION_REQUIREMENTS, type PageWriteRefusalDetails } from '@crowi/api-contract';
 import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import {
@@ -16,6 +17,7 @@ import type { PagePermissionLevel } from 'src/models/page-permission-level';
 import { readActiveRoles } from 'src/models/role';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
 import {
+  type AccessContext,
   type AccessVector,
   type AuthorizationPageSnapshot,
   AuthorizationUnstableError,
@@ -245,12 +247,14 @@ export interface BeginProtectedPageWriteInput {
   pageId: Types.ObjectId;
   actorId: Types.ObjectId;
   requiredLevel: PagePermissionLevel;
+  /** Ask for a readable-refusal diagnosis on a denial. The realtime save path leaves it off and evaluates nothing extra. */
+  diagnoseRefusal?: true;
 }
 
 export type BeginProtectedPageWriteResult =
   | { kind: 'ok'; page: ProtectedWritePageInput; expectedVector: AccessVector; base: ProtectedWriteBaseEvidence }
   | { kind: 'not-found' }
-  | { kind: 'denied'; decision: Exclude<Decision, 'allow'> };
+  | { kind: 'denied'; decision: Exclude<Decision, 'allow'>; refusal?: PageWriteRefusalDetails };
 
 function toSnapshot(evidence: PageVersionEvidence): AuthorizationPageSnapshot {
   return {
@@ -282,6 +286,30 @@ async function loadSnapshot(crowi: Crowi, pageId: Types.ObjectId): Promise<RawPa
     if (err instanceof PageEvidenceMalformedError) return 'malformed';
     throw err;
   }
+}
+
+/**
+ * Whether a refused edit may be explained as "readable but below edit". Decided from the very evidence and context the
+ * refusal came from, and only under model authority that is still the one in force: the Page's own read decision is
+ * the only thing consulted, so a caller who cannot read the Page gets no diagnosis (the caller sees a 404 instead).
+ */
+async function pageWriteRefusalDetails(
+  crowi: Crowi,
+  evidence: Readonly<PageVersionEvidence>,
+  context: AccessContext,
+  decision: Decision,
+  requiredLevel: PagePermissionLevel,
+): Promise<PageWriteRefusalDetails | undefined> {
+  if (decision !== 'deny-forbidden' || requiredLevel !== PAGE_OPERATION_REQUIREMENTS.editContent.level) return undefined;
+  if (context.authorityMode !== 'model') return undefined;
+  const service = getPageAuthorizationService(crowi);
+  const write = await service.decideRevisionPage(evidence, context, requiredLevel, { lifecycle: 'live' });
+  if (write !== 'deny-forbidden') return undefined;
+  const read = await service.decideRevisionPage(evidence, context, 'read', { lifecycle: 'live', readEntry: true });
+  if (read !== 'allow') return undefined;
+  const current = readRequestAuthority(crowi);
+  if (current.mode !== context.authorityMode || current.version !== context.authorityVersion) return undefined;
+  return { requiredLevel: PAGE_OPERATION_REQUIREMENTS.editContent.level };
 }
 
 const pageInputOf = (evidence: PageVersionEvidence): ProtectedWritePageInput =>
@@ -319,7 +347,10 @@ export async function beginProtectedPageWrite(crowi: Crowi, input: BeginProtecte
   if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
   if (resolved.kind !== 'ok') return { kind: 'denied', decision: 'deny-hidden' };
   const decision = await service.decide(snapshot, resolved.context, input.requiredLevel);
-  if (decision !== 'allow') return { kind: 'denied', decision };
+  if (decision !== 'allow') {
+    const refusal = input.diagnoseRefusal ? await pageWriteRefusalDetails(crowi, evidence, resolved.context, decision, input.requiredLevel) : undefined;
+    return refusal ? { kind: 'denied', decision, refusal } : { kind: 'denied', decision };
+  }
 
   return { kind: 'ok', page: pageInputOf(evidence), expectedVector: probed.vector, base: mintBase('user', raw) };
 }
@@ -394,12 +425,14 @@ export interface RevalidateProtectedPageWriteInput {
   requiredLevel: PagePermissionLevel;
   expectedVector: AccessVector;
   base: ProtectedWriteBaseEvidence;
+  /** See `BeginProtectedPageWriteInput.diagnoseRefusal`. */
+  diagnoseRefusal?: true;
 }
 
 export type ProtectedPageWriteValidation =
   /** `base` is the one the attempt began from: the commit takes the lifecycle epoch from it and from nothing else. */
   | { kind: 'ok'; predicate: Record<string, unknown>; pageEvidence: PageVersionEvidence; base: ProtectedWriteBaseEvidence }
-  | { kind: 'denied'; decision: Exclude<Decision, 'allow'> }
+  | { kind: 'denied'; decision: Exclude<Decision, 'allow'>; refusal?: PageWriteRefusalDetails }
   | { kind: 'conflict'; reason: 'access-vector-changed' | 'content-base-changed' };
 
 /** The remote owners a decision rested on, as one comparable value: authority, actor, Roles, and the Page's governing policy and its manifest. */
@@ -463,7 +496,10 @@ export async function revalidateProtectedPageWrite(crowi: Crowi, input: Revalida
     if (final === null || final === 'malformed') return { kind: 'conflict', reason: 'content-base-changed' };
     if (decisionEvidenceKey(final) !== decisionEvidenceKey(decided)) continue;
 
-    if (decision !== 'allow') return { kind: 'denied', decision };
+    if (decision !== 'allow') {
+      const refusal = input.diagnoseRefusal ? await pageWriteRefusalDetails(crowi, decided, resolved.context, decision, input.requiredLevel) : undefined;
+      return refusal ? { kind: 'denied', decision, refusal } : { kind: 'denied', decision };
+    }
     if (probed.kind !== 'versioned') return { kind: 'denied', decision: 'deny-hidden' };
     if (!sameVector(probed.vector, input.expectedVector)) return { kind: 'conflict', reason: 'access-vector-changed' };
 

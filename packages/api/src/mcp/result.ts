@@ -11,7 +11,7 @@
  */
 import { randomBytes } from 'node:crypto';
 
-import { ArtifactWriteRejectionSchema } from '@crowi/api-contract';
+import { ArtifactWriteRejectionSchema, PageWriteNotGrantedErrorSchema } from '@crowi/api-contract';
 
 import { ApiToolError } from './dispatch';
 
@@ -122,6 +122,16 @@ export const errorResult = (err: ApiToolError): McpToolResult => {
         { type: 'text', text: `Error (${artifact.code}): ${artifact.message} (${artifact.ruleId} / ${artifact.reason})${diagnosticSuffix}${targetSuffix}` },
       ],
       structuredContent: { status: err.status, error: artifact },
+      isError: true,
+    };
+  }
+
+  const writeRefusal = PageWriteNotGrantedErrorSchema.safeParse(err.body);
+  if (writeRefusal.success) {
+    const { code, message, details } = writeRefusal.data.error;
+    return {
+      content: [{ type: 'text', text: `Error (${code}): ${message}\nrequiredLevel: ${details.requiredLevel}` }],
+      structuredContent: { status: err.status, error: { code, message, details: { requiredLevel: details.requiredLevel } } },
       isError: true,
     };
   }

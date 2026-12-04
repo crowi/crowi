@@ -14,8 +14,18 @@ import {
   readUserAuthorizationState,
   reservePageLinkClaimSlot,
 } from 'src/models/user-authorization-state';
+import { getPageAuthorizationService } from 'src/service/page-authorization';
 import * as visibilityCommand from 'src/service/page-history/commands/visibility';
-import { binding, failNativeCalls, insertRawPage, makeUser, newDriverFailure, publishPolicy, withPointerGateHeld } from 'src/test/authorization-fixtures';
+import {
+  binding,
+  failNativeCalls,
+  insertRawPage,
+  makeUser,
+  newDriverFailure,
+  pageUnder,
+  publishPolicy,
+  withPointerGateHeld,
+} from 'src/test/authorization-fixtures';
 import { createRecordingPorts, expireLease } from 'src/test/authorization-operation-fixtures';
 import { creationFor, enableArmsForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
@@ -44,6 +54,7 @@ import {
   commitContentPointerWrite,
   isIssuedPageContentWriteContext,
   PageWriteIndeterminateError,
+  ProtectedPageWriteDeniedError,
   userPageCreation,
   withPageWriteAuthorization,
 } from './page-authorization-write';
@@ -1575,5 +1586,73 @@ describe('runLegacyVisibilityOperation/runClaimChangeOperation/createPage/prepar
         expect(String((await pages().findOne({ _id: created._id }))?.effectiveAccessPolicyId)).toBe(String(root?._id));
       }
     });
+  });
+});
+
+describe('refusal explanation through the write wrapper', () => {
+  afterEach(() => {
+    setRequestAuthorityForTests(crowi, null);
+    jest.restoreAllMocks();
+  });
+
+  const readOnlyPage = async () => {
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    const actor = await makeUser(crowi);
+    const head = await publishPolicy(crowi, [binding('user', actor._id, 'read')]);
+    const id = await pageUnder(head, { creator: new Types.ObjectId() });
+    return { actor, id };
+  };
+
+  it('hands the begin refusal to the caller without running the callback or evaluating a second read', async () => {
+    const { actor, id } = await readOnlyPage();
+    const fn = jest.fn();
+    const outcome = await withPageWriteAuthorization(crowi, { pageId: id, actorId: actor._id, level: 'edit' }, fn);
+    expect(outcome).toEqual({ kind: 'denied', decision: 'deny-forbidden', refusal: { requiredLevel: 'edit' } });
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('carries the final refusal of a typed denial, and treats a one-argument or message-only denial as unexplained', async () => {
+    const { actor, id } = await readOnlyPage();
+    const refusal = { requiredLevel: 'edit' } as const;
+    const typed = await withPageWriteAuthorization(crowi, { pageId: id, actorId: actor._id, level: 'read' }, async () => {
+      throw new ProtectedPageWriteDeniedError('deny-forbidden', refusal);
+    });
+    expect(typed).toEqual({ kind: 'denied', decision: 'deny-forbidden', refusal });
+    const plain = await withPageWriteAuthorization(crowi, { pageId: id, actorId: actor._id, level: 'read' }, async () => {
+      throw new ProtectedPageWriteDeniedError('deny-hidden');
+    });
+    expect(plain).toEqual({ kind: 'denied', decision: 'deny-hidden' });
+    await expect(
+      withPageWriteAuthorization(crowi, { pageId: id, actorId: actor._id, level: 'read' }, async () => {
+        throw new Error('page write denied');
+      }),
+    ).rejects.toThrow('page write denied');
+  });
+
+  it('makes no diagnosis-only read for a successful write', async () => {
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    const actor = await makeUser(crowi);
+    const head = await publishPolicy(crowi, [binding('user', actor._id, 'edit')]);
+    const id = await pageUnder(head, { creator: new Types.ObjectId() });
+    const spy = jest.spyOn(getPageAuthorizationService(crowi), 'decideRevisionPage');
+    const fn = jest.fn(async () => 'ok');
+    const outcome = await withPageWriteAuthorization(crowi, { pageId: id, actorId: actor._id, level: 'edit' }, fn);
+    expect(outcome).toMatchObject({ kind: 'ok' });
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('keeps the diagnoses of two concurrent refused requests separate', async () => {
+    const { actor, id } = await readOnlyPage();
+    const other = await makeUser(crowi);
+    const hidden = await pageUnder(await publishPolicy(crowi, [binding('user', other._id, 'edit')]), { creator: new Types.ObjectId() });
+    const [readable, unreadable] = await Promise.all([
+      withPageWriteAuthorization(crowi, { pageId: id, actorId: actor._id, level: 'edit' }, jest.fn()),
+      withPageWriteAuthorization(crowi, { pageId: hidden, actorId: actor._id, level: 'edit' }, jest.fn()),
+    ]);
+    expect(readable).toEqual({ kind: 'denied', decision: 'deny-forbidden', refusal: { requiredLevel: 'edit' } });
+    expect(unreadable.kind).toBe('denied');
+    expect(unreadable).not.toHaveProperty('refusal');
   });
 });

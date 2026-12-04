@@ -156,3 +156,32 @@ describe('runTool', () => {
     expect(mapper).not.toHaveBeenCalled();
   });
 });
+
+describe('errorResult — page write refusal details', () => {
+  const refusal = { error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user', details: { requiredLevel: 'edit' } } };
+
+  it('carries requiredLevel in both channels and keeps isError', () => {
+    const r = errorResult(new ApiToolError(403, refusal));
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toBe('Error (PAGE_NOT_GRANTED): Page is not granted for the user\nrequiredLevel: edit');
+    expect(r.structuredContent).toEqual({ status: 403, error: { ...refusal.error } });
+  });
+
+  it('leaves a details-less read refusal and an invalid level unchanged', () => {
+    const plain = errorResult(new ApiToolError(403, { error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user' } }));
+    expect(plain.content[0].text).toBe('Error (PAGE_NOT_GRANTED): Page is not granted for the user');
+    expect(plain.structuredContent).toEqual({ status: 403, error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user' } });
+    const bad = errorResult(new ApiToolError(403, { error: { ...refusal.error, details: { requiredLevel: 'manage' } } }));
+    expect(bad.structuredContent).toEqual({ status: 403, error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user' } });
+  });
+
+  it('does not forward details of any other error', () => {
+    const scope = errorResult(new ApiToolError(403, { error: { code: 'INSUFFICIENT_SCOPE', message: 'missing', details: { requiredScope: 'pages:write' } } }));
+    expect(scope.structuredContent).toEqual({ status: 403, error: { code: 'INSUFFICIENT_SCOPE', message: 'missing' } });
+    const validation = errorResult(new ApiToolError(400, { error: { code: 'VALIDATION_ERROR', message: 'bad', details: { requiredLevel: 'edit' } } }));
+    expect(validation.content[0].text).toBe('Error (VALIDATION_ERROR): bad');
+    expect(validation.structuredContent).toEqual({ status: 400, error: { code: 'VALIDATION_ERROR', message: 'bad' } });
+    const flat = errorResult(new ApiToolError(429, { error: 'rate_limited', message: 'slow down' }));
+    expect(flat.structuredContent).toEqual({ status: 429, error: { code: 'rate_limited', message: 'slow down' } });
+  });
+});

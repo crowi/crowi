@@ -138,7 +138,7 @@
   "POST /pages/rename": "188343a0348b6e02666dcd743c2eccde1c4db50190861eb9bdb43ff49dc014c4",
   "POST /pages/rename-subtree": "4fbba5776a4dac7da4a37a37d5dd4a82a5d6cbe6d8231845e1587422d38fcd88",
   "POST /pages/revert": "a4dc6200db10129f9371ba627ac7984476b636f3aec13de3c3455e4e46e6dea0",
-  "POST /pages/revert-to-revision": "38ddddd6510946b33769d11f114a758cb3e61bd9804470d81ce1691c26bceb7b",
+  "POST /pages/revert-to-revision": "aae640b498b114b04d1d8fdfce1b0888cb0520c83ef2079e17955dfbe56fa8d9",
   "POST /pages/seen": "5629739314a3acc8f095a9944776dfac86b05ce06ea0ce7e305a2c99836ce9b4",
   "POST /pages/unlike": "f298f5dab8b194e1e703df1d24d34ea50532627bf4099c959baf588f6a923c4c",
   "POST /pages/{id}/artifact-url": "f74dde6c4ef6311a27cf962a568167108e4cf4ed8e0f7dbddecb18c7c90ffc09",
@@ -158,7 +158,7 @@
   "PUT /admin/users/{id}/status/suspended": "9ddfb639b2d0345740bace3072be26d0a8549e43875b297c55f8dd871364bf91",
   "PUT /me": "1a710a38a2de2c38c06fd8b783980567049fe2a3c15f4bbf2bc1383340330345",
   "PUT /me/password": "e775c26d1990d04fe32b14b887da4e7713b53e95e2e2a58e2860f1efae7ce5f9",
-  "PUT /pages": "16c777f0e5457638e036997c0c8c3942013159e3f33947b262349f3a625d0fe8",
+  "PUT /pages": "686bda1db9898a61c6b5d9406d37cef59955480ac14fa55aa8956d0c2489c443",
   "PUT /pages/grant": "f0c7f4e1bf150dd8c4d0bf7509929aefa8b3da2dff368a04a1791d1b24fe0c4f",
   "PUT /pages/watch": "c9d9b495762136b14b61146ffb3dadf6bf05209133eea8b2c47743af53eaf908"
 }

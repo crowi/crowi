@@ -208,6 +208,74 @@ describe('protected Page write gateway', () => {
     });
   });
 
+  describe('refusal diagnosis of a write the actor may read but not edit', () => {
+    const beginDenied = (pageId: Types.ObjectId, diagnoseRefusal?: true) =>
+      beginProtectedPageWrite(crowi, { pageId, actorId: actor._id, requiredLevel: 'edit', ...(diagnoseRefusal ? { diagnoseRefusal } : {}) });
+
+    const revalidateDenied = async (pageId: Types.ObjectId, begun: Awaited<ReturnType<typeof begin>>, diagnoseRefusal?: true) =>
+      revalidateProtectedPageWrite(crowi, {
+        pageId,
+        actorId: actor._id,
+        requiredLevel: 'edit',
+        expectedVector: begun.expectedVector,
+        base: begun.base,
+        ...(diagnoseRefusal ? { diagnoseRefusal } : {}),
+      });
+
+    it('attaches the required level to a begin denial only when asked, and only for a readable Page', async () => {
+      const readable = await modelPage([binding('user', actor._id, 'read')]);
+      expect(await beginDenied(readable.id, true)).toEqual({ kind: 'denied', decision: 'deny-forbidden', refusal: { requiredLevel: 'edit' } });
+      expect(await beginDenied(readable.id)).toEqual({ kind: 'denied', decision: 'deny-forbidden' });
+
+      const unreadable = await modelPage([binding('user', (await makeUser(crowi))._id, 'edit')]);
+      const denied = await beginDenied(unreadable.id, true);
+      expect(denied.kind).toBe('denied');
+      expect(denied).not.toHaveProperty('refusal');
+    });
+
+    it('does not evaluate the read decision when no diagnosis is requested', async () => {
+      const readable = await modelPage([binding('user', actor._id, 'read')]);
+      const spy = jest.spyOn(service(), 'decideRevisionPage');
+      await beginDenied(readable.id);
+      expect(spy).not.toHaveBeenCalled();
+      await beginDenied(readable.id, true);
+      expect(spy).toHaveBeenCalledTimes(2);
+    });
+
+    it('gives no refusal under legacy authority', async () => {
+      const id = await legacyPage({ grant: 2, grantedUsers: [newId()] });
+      const denied = await beginDenied(id, true);
+      expect(denied).not.toHaveProperty('refusal');
+    });
+
+    it('explains the final denial from its own evaluation', async () => {
+      const { head, id } = await modelPage([binding('user', actor._id, 'edit')]);
+      const begun = await begin(id);
+
+      await replaceBindings(head, [binding('user', actor._id, 'read')]);
+      expect(await revalidateDenied(id, begun, true)).toEqual({ kind: 'denied', decision: 'deny-forbidden', refusal: { requiredLevel: 'edit' } });
+      expect(await revalidateDenied(id, begun)).toEqual({ kind: 'denied', decision: 'deny-forbidden' });
+    });
+
+    it('never carries a begin diagnosis into the final one: a read-only begin then an edit grant finishes without refusal', async () => {
+      const { head, id } = await modelPage([binding('user', actor._id, 'edit')]);
+      const begun = await begin(id);
+      await replaceBindings(head, [binding('user', actor._id, 'edit'), binding('user', (await makeUser(crowi))._id, 'read')]);
+      const outcome = await revalidateDenied(id, begun, true);
+      expect(outcome).not.toHaveProperty('refusal');
+    });
+
+    it('drops the final refusal once the Page is no longer readable', async () => {
+      const { head, id } = await modelPage([binding('user', actor._id, 'edit')]);
+      const begun = await begin(id);
+
+      await replaceBindings(head, [binding('user', (await makeUser(crowi))._id, 'edit')]);
+      const hidden = await revalidateDenied(id, begun, true);
+      expect(hidden.kind).toBe('denied');
+      expect(hidden).not.toHaveProperty('refusal');
+    });
+  });
+
   describe('evidence and the fourteen-field predicate', () => {
     it('obtains initial and final evidence only through the exported loader without constructing Page version evidence', async () => {
       const source = readSource('service/page-access/protected-page-write.ts');

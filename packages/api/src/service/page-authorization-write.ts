@@ -1,4 +1,4 @@
-import type { PageContentType } from '@crowi/api-contract';
+import type { PageContentType, PageWriteRefusalDetails } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import { ArtifactInternalError } from 'src/artifact/ingest';
 import type Crowi from 'src/crowi';
@@ -322,7 +322,7 @@ export interface PageWriteAttempt {
 export type PageWriteAuthorizationOutcome<T> =
   | { kind: 'ok'; value: T }
   | { kind: 'not-found' }
-  | { kind: 'denied'; decision: Exclude<Decision, 'allow'> }
+  | { kind: 'denied'; decision: Exclude<Decision, 'allow'>; refusal?: PageWriteRefusalDetails }
   /** The client's `revision_id` is not the base the attempt began from. */
   | { kind: 'revision-conflict' }
   /** AI-D01: the declaration header is not a known kind. */
@@ -353,9 +353,10 @@ export async function withPageWriteAuthorization<T>(
   input: PageWriteAuthorizationInput,
   fn: (attempt: PageWriteAttempt) => Promise<T>,
 ): Promise<PageWriteAuthorizationOutcome<T>> {
-  const begun = await beginProtectedPageWrite(crowi, { pageId: input.pageId, actorId: input.actorId, requiredLevel: input.level });
+  const begun = await beginProtectedPageWrite(crowi, { pageId: input.pageId, actorId: input.actorId, requiredLevel: input.level, diagnoseRefusal: true });
   if (begun.kind === 'not-found') return { kind: 'not-found' };
-  if (begun.kind === 'denied') return { kind: 'denied', decision: begun.decision };
+  if (begun.kind === 'denied')
+    return begun.refusal ? { kind: 'denied', decision: begun.decision, refusal: begun.refusal } : { kind: 'denied', decision: begun.decision };
 
   const evidence = getProtectedPageWriteBaseEvidence(begun.base);
   if (input.revisionId !== undefined && (evidence.revision === null || !evidence.revision.equals(input.revisionId))) return { kind: 'revision-conflict' };
@@ -395,7 +396,8 @@ export async function withPageWriteAuthorization<T>(
   } catch (err) {
     if (err instanceof ProtectedPageWriteConflictError) return { kind: 'write-conflict' };
     if (err instanceof PageWriteContentTypeConflictError) return { kind: 'content-type-conflict' };
-    if (err instanceof ProtectedPageWriteDeniedError) return { kind: 'denied', decision: err.decision };
+    if (err instanceof ProtectedPageWriteDeniedError)
+      return err.refusal ? { kind: 'denied', decision: err.decision, refusal: err.refusal } : { kind: 'denied', decision: err.decision };
     throw err;
   }
 }
@@ -403,11 +405,13 @@ export async function withPageWriteAuthorization<T>(
 /** The final re-check of a write refused the actor; the attempt wrote nothing to the Page. */
 export class ProtectedPageWriteDeniedError extends Error {
   readonly decision: Exclude<Decision, 'allow'>;
+  readonly refusal?: PageWriteRefusalDetails;
 
-  constructor(decision: Exclude<Decision, 'allow'>) {
+  constructor(decision: Exclude<Decision, 'allow'>, refusal?: PageWriteRefusalDetails) {
     super('page write denied');
     this.name = 'ProtectedPageWriteDeniedError';
     this.decision = decision;
+    if (refusal) this.refusal = refusal;
   }
 }
 
@@ -531,9 +535,10 @@ export async function commitContentPointerWrite(crowi: Crowi, input: ContentPoin
             requiredLevel: context.level,
             expectedVector: context.expectedVector,
             base: context.base,
+            diagnoseRefusal: true,
           })
         : await revalidateMaintenancePageWrite(crowi, context.base);
-    if (validation.kind === 'denied') throw new ProtectedPageWriteDeniedError(validation.decision);
+    if (validation.kind === 'denied') throw new ProtectedPageWriteDeniedError(validation.decision, validation.refusal);
     if (validation.kind === 'conflict') throw new ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
     const fields = { revisionId: revision._id, contentType, ...(preserve ? {} : { actorId, updatedAt }) };
     const set = command === 'push-revision' ? buildContentCommandSet(fields) : buildLifecycleOwnerCommandSet(context.base, fields);

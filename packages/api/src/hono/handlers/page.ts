@@ -35,11 +35,11 @@ import {
   LIST_PAGES_PREFIX_LIMIT,
   LIST_PAGES_PREFIX_OFFSET,
   likePageRoute,
-  PAGE_OPERATION_REQUIREMENTS,
-  type PageCallerAccess,
   listPageChildrenRoute,
   listPagesRoute,
   movePagePreviewRoute,
+  PAGE_OPERATION_REQUIREMENTS,
+  type PageCallerAccess,
   type PageContentType,
   PageGrantEnum,
   renamePageRoute,
@@ -161,7 +161,7 @@ import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
 import { callerCredentialOf } from './_helpers/caller-credential';
-import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
+import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY, PAGE_WRITE_NOT_GRANTED_BODY } from './_helpers/errors';
 import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from './page-creation-responses';
 import { answerOutcome, answerRefusal, hierarchyConflictBody, sendHierarchyAnswer } from './page-hierarchy-responses';
 
@@ -1281,8 +1281,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           );
           switch (outcome.kind) {
             case 'not-found':
-            case 'denied':
               return c.json(PAGE_NOT_FOUND_BODY, 404);
+            case 'denied':
+              return outcome.refusal ? c.json(PAGE_WRITE_NOT_GRANTED_BODY, 403) : c.json(PAGE_NOT_FOUND_BODY, 404);
             case 'revision-conflict':
               return c.json(pageRevisionConflictBody(), 409);
             case 'content-type-invalid':
@@ -2161,8 +2162,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           });
           switch (outcome.kind) {
             case 'not-found':
-            case 'denied':
               return c.json(PAGE_NOT_FOUND_BODY, 404);
+            case 'denied':
+              return outcome.refusal ? c.json(PAGE_WRITE_NOT_GRANTED_BODY, 403) : c.json(PAGE_NOT_FOUND_BODY, 404);
             case 'content-type-conflict':
               logArtifactWriteRejection(AI_D02_CONTENT_TYPE_CONFLICT, { pageId: page_id });
               return c.json(artifactWriteRejectionBody(AI_D02_CONTENT_TYPE_CONFLICT), 400);
