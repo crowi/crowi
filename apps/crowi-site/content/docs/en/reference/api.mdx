@@ -104,6 +104,38 @@ The responses to changes and creations, and the pages in bookmark, recently view
 
 `check` sets `evaluation` to `caller-credential` when you check yourself and `target-account` when you check another user. For another user it returns that account's own evaluation, with `operations: null`.
 
+### Your own Roles and access (`GET /api/access/me`)
+
+Returns, in one response, the Roles you belong to, your permission at the wiki default, and the anchor pages of the policies that name you or one of your Roles as a principal. The scope is `pages:read` alone (`pages:write` and the umbrella `read` / `write` imply it); no admin, `profile:read` or `roles:read` is needed. The query accepts only `after` (the `next` of the previous page) and `limit` (1-200, default 100); any other key (such as `userId`) is a `400`.
+
+```json
+{
+  "authorityMode": "model",
+  "roles": [{ "id": "...", "name": "Editors" }],
+  "implicitRoles": [{ "id": "...", "name": "everyone" }],
+  "root": { "scope": "root", "bindings": [], "accountLevel": "manage", "effectiveLevel": "read", "operations": { "createPage": false } },
+  "policies": [
+    {
+      "policyId": "...",
+      "anchor": { "pageId": "...", "path": "/team/spec" },
+      "bindings": [{ "principalType": "role", "principalId": "...", "bindingLevel": "manage" }],
+      "accountLevel": "read",
+      "effectiveLevel": "read",
+      "operations": { "readContent": true, "addComment": false, "editContent": false, "revertRevision": false, "writeAttachments": false, "changePolicy": false }
+    }
+  ],
+  "next": null
+}
+```
+
+- `bindings[].bindingLevel` is the level stored in the policy. A binding that names you directly overrides your Roles' bindings, none included, so it can differ from `accountLevel`. `accountLevel` / `effectiveLevel` / `operations` mean what they mean in `access` above.
+- `policies` holds readable pages only. It is not a list of every page that inherits a policy, and the number, ids and paths of pages you cannot read are never returned. The same boundary applies to an admin.
+- `root` is the wiki default, not the page `/`. `createPage` is a necessary condition for creating a page under it, not a guarantee. A root level of none is a normal value.
+- When `next` is not `null`, pass it as `after` for the following page. If something changes between pages you may need to read again from the start.
+- `409 POLICY_MODEL_REQUIRED` (page permissions are not in effect on this server), `409 POLICY_REVISION_STALE` (the permissions kept changing while reading; retry), and `503 AUTHORIZATION_UNAVAILABLE` (the state could not be evaluated; no partial result is returned). The response carries `Cache-Control: private, no-store`.
+
+`GET /api/me/roles` needs a valid credential and no scope. `GET /api/auth/me` adds, to the existing user fields, the credential the server authenticated for this request: `credential: { kind: "web" | "pat" | "oauth", scopes: [...] }`. `scopes` is the sorted set in force for that request, with no umbrella expansion and no merging with stored values. An older server sends no `credential`.
+
 ### When a write is refused
 
 `PUT /api/pages` (update) and `POST /api/pages/revert-to-revision` (restore a revision) tell the two refusals apart with a `403`.
@@ -126,7 +158,7 @@ Creating a page (`POST /api/pages`) and creating a draft (`POST /api/pages/draft
 
 ### Upgrading
 
-To upgrade to a release that includes this, stop every api process, then start them all on the same release. There is no data migration. While an older and a newer release run side by side, whether `access` is present, and what the summary's `effectiveLevel` means, changes from one response to the next.
+To upgrade to a release that includes this and `/api/access/me`, stop every api process, then start them all on the same release. There is no data migration. While an older and a newer release run side by side, whether `access` is present, and what the summary's `effectiveLevel` means, changes from one response to the next.
 
 ## MCP tools
 
@@ -157,7 +189,9 @@ The tools a client sees after connecting to `/api/mcp`.
 | `crowi_get_role_usage` | List the policies that use a Role | `roles:read` |
 | `crowi_list_role_members` | List the members of a Role | `roles:read` |
 | `crowi_get_user_roles` | Read the Roles a user belongs to | `roles:read` |
-| `crowi_get_my_roles` | Read the Roles you belong to | `profile:read` |
+| `crowi_get_my_roles` | Read the Roles you belong to | None (a valid token only) |
+| `crowi_whoami` | Read the signed-in user and the kind and scopes of this token | None (a valid token only) |
+| `crowi_get_my_access` | Read your Roles, your permission at the wiki default and the readable policy anchor pages (`after` / `limit`) | `pages:read` |
 | `crowi_preview_access_change` | Check a change and its impact without storing a proposal | `pages:read` and `page-access:propose`, or `roles:read` and `roles:propose` |
 | `crowi_propose_access_change` | Store a proposal (a person approves it on the Web) | Same |
 | `crowi_get_access_change_plan` | Read the state of a proposal | Same |

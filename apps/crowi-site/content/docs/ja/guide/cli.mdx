@@ -52,8 +52,8 @@ crowi login --token <pat> https://wiki.example.com
 個人アクセストークンは **設定 → パスワード/APIトークン/アカウント連携** から、
 スコープと有効期限を指定して発行します ([アカウントとセキュリティ](./account-security))。
 
-ログイン状態は `crowi whoami` で確認できます (サインイン中のユーザーと
-有効なスコープを表示)。`crowi logout` でトークンを失効・削除します。
+ログイン状態は `crowi whoami` で確認できます (サインイン中のユーザーと、
+サーバが認証した資格情報の種類・スコープを表示)。`crowi logout` でトークンを失効・削除します。
 
 ## スコープ
 
@@ -81,6 +81,19 @@ crowi get /team/guide --json | jq .access
 ```
 
 `accountLevel` がアカウント自身のレベル、`effectiveLevel` がこのトークンのスコープで使えるレベル、`operations` が試せる操作です。たとえばページを編集できるアカウントでも、`pages:read` だけでログインしたトークンでは `effectiveLevel` は `read` で、`editContent` は `false` です。`comments:write` が無いと `addComment` は `false` になり、policy の変更 (`changePolicy`) はトークンでは常に `false` です。`access` が `null` のときは、権限を評価できなかったことを表し、許可とも拒否とも扱いません。詳しくは [crowi CLI の「ページの権限の JSON」](../reference/cli#ページの権限の-json) を参照してください。
+
+### 自分のロールと権限をまとめて確かめる
+
+`crowi whoami` は、サーバが今回のリクエストで認証した資格情報の種類とスコープを表示します。ログイン時に保存したスコープ (`stored scope`) とは別の行で、実際にサーバが見ているのは `server scopes` の側です。続けて `crowi access me` で、自分の Role、Wiki 全体の既定での権限、自分か自分の Role を policy に持つ読めるページを確かめられます。
+
+```bash
+crowi whoami
+crowi access me --limit 20
+# 続きがあるとき: 末尾の Continue の行にある値を --after に渡す
+crowi access me --after <next>
+```
+
+`access me` はスコープ `pages:read` (既定のログインに含まれます) だけで読めます。三つの level (`binding level` / `account level` / `effective level`) の意味は、上の「そのページで何ができるかを確かめる」と同じです。表示は policy の起点のページだけで、継承する全ページの一覧ではありません。`crowi me roles` は特別なスコープなしで読めます。
 
 `--scope` はリクエスト送信前に **サーバの発行可能カタログと照合** されるため、
 タイプミスや、そもそも発行できない管理者向けスコープは即座に弾かれます。

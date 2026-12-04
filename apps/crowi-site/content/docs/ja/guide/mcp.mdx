@@ -55,6 +55,17 @@ claude mcp add --transport http crowi https://wiki.example.com/api/mcp \
 
 `crowi_get_page_access` と `crowi_check_page_access` (自分自身) の `effectiveLevel` も、このトークンで使えるレベルです。アカウント自身のレベルは `accountLevel` で確かめます。
 
+### 自分のロールと権限を確かめる
+
+書く前に、次の二つのツールで今の資格情報と権限を確かめます。
+
+| ツール | 内容 | 必要なスコープ |
+| --- | --- | --- |
+| `crowi_whoami` | サインイン中のユーザーと、今回のトークンの種類 (`kind`) と持っているスコープ (`scopes`) | 不要 (有効なトークンだけ) |
+| `crowi_get_my_access` | 自分の Role・Wiki 全体の既定 (`root`) での権限・自分か自分の Role を policy に持つ読めるページ (`after` / `limit` で 1 ページずつ) | `pages:read` |
+
+`bindingLevel` は policy に保存された level、`accountLevel` と `effectiveLevel` と `operations` の意味は上の「そのページで何ができるかを確かめる」と同じです。`root` の `createPage` は、Wiki 全体の既定の下にページを作れるかの必要条件で、特定のページの本文編集の権限とは別です。作成できるかどうかは、これで保証されません。表示は policy の起点のページだけで、その policy を継承する全ページの一覧ではありません。そのあとで書く対象のページを読み、そのページの権限と現在の `revision_id` を確かめてください。
+
 ### 書き込みが拒否されたとき
 
 ページを読めるのに編集権限 (`edit`) が無く、更新や版の復元が拒否されると、`isError` のエラー結果が返ります。本文は `Error (PAGE_NOT_GRANTED): Page is not granted for the user` の次の行に `requiredLevel: edit` が付き、`structuredContent.error.details.requiredLevel` にも同じ値があります。必要条件を示すだけで、Role を変えれば必ず成功するという意味ではありません。ページを読めない・存在しない対象は、これまでどおり「見つからない」で、`details` は付きません。

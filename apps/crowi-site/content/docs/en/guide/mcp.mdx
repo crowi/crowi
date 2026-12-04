@@ -55,6 +55,17 @@ It tells you what is worth trying, not that the call will succeed: input validat
 
 The `effectiveLevel` of `crowi_get_page_access` and `crowi_check_page_access` (for yourself) is also the level this token can use; your account's own level is `accountLevel`.
 
+### Checking your own Roles and access
+
+Before writing, use these two tools to check your current credential and access.
+
+| Tool | What it returns | Scope |
+| --- | --- | --- |
+| `crowi_whoami` | The signed-in user, plus the `kind` of this token and the `scopes` it holds | None (a valid token only) |
+| `crowi_get_my_access` | Your Roles, your permission at the wiki default (`root`), and the readable pages whose policy names you or one of your Roles (one page at a time with `after` / `limit`) | `pages:read` |
+
+`bindingLevel` is the level stored in a policy; `accountLevel`, `effectiveLevel` and `operations` mean what they mean in "Checking what you can do on a page" above. `createPage` under `root` is a necessary condition for creating a page under the wiki default, separate from the right to edit any particular page, and it does not guarantee that a create succeeds. Only the anchor pages of policies are listed, not every page that inherits one. Then read the page you intend to write to see its current permissions and its current `revision_id`.
+
 ### When a write is refused
 
 When you can read a page but lack edit permission (`edit`), an update or a revision restore returns an `isError` result. The text is `Error (PAGE_NOT_GRANTED): Page is not granted for the user` followed by a line `requiredLevel: edit`, and `structuredContent.error.details.requiredLevel` carries the same value. It states a necessary condition, not a promise that changing a Role will make the write succeed. A page you cannot read or that does not exist still answers "not found" with no `details`.

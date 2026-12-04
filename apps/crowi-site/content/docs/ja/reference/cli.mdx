@@ -26,7 +26,7 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | --- | --- | --- | --- |
 | `login [url]` | サーバにサインインしてプロファイルに保存する | `--device` / `--token <pat>` / `--scope <scopes>` | — |
 | `logout` | トークンを失効・削除する | — | — |
-| `whoami` | サインイン中のユーザーと有効なスコープを表示する | — | — |
+| `whoami` | サインイン中のユーザーと、サーバが今回のリクエストで認証した資格情報の種類・スコープを表示する (保存済みのスコープとは別に表示) | — | — |
 | `profiles` | 保存済みのプロファイルを一覧する (通信なし) | — | — |
 | `profiles use <alias>` | 既定で使うプロファイルを切り替える (通信なし) | — | — |
 | `completion <shell>` | シェル補完スクリプトを出力する | — | — |
@@ -54,13 +54,14 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `bookmark remove <path-or-id>` | ブックマークから外す | — | `bookmarks:write` |
 | `access show <path-or-id>` | ページの権限の要約 (アカウントのレベル・このトークンで使えるレベルと操作・管理できるか・policy の由来) を表示する | — | `pages:read` |
 | `access check <path-or-id>` | ユーザーのアクセスレベルを表示する (自分はこのトークンで使えるレベルと操作、他のユーザーはそのアカウントのレベル。他のユーザーは管理者のトークンが必要) | `--user <userId>` | `pages:read` (他のユーザーは `roles:read`) |
+| `access me` | 自分の Role・Wiki 全体の既定での権限・自分か自分の Role を policy に持つ読めるページを 1 ページずつ表示する | `--after <id>` / `--limit <n>` (1〜200) | `pages:read` |
 | `access plan <path-or-id>` | ページの権限の変更案を保存する (承認は Web) | `--file <json>` (`-` で標準入力) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `page-access:propose` |
 | `access apply <planId>` | 変更案の実行を要求する (承認はしない) | — | `pages:read` / `page-access:propose` |
 | `access status <planId>` | 変更案の状態を読む | — | `pages:read` / `page-access:propose` |
 | `access restore-plan <operationId>` | 完了したページの権限の変更を元に戻す変更案を保存する (承認は Web)。operation ID は `access status` の `execution.operationId` | `--dry-run` / `--idempotency-key <key>` | `pages:read` / `page-access:propose` |
 | `roles list` / `roles show <roleId>` / `roles usage <roleId>` / `roles members <roleId>` / `roles user <userId>` | Role とその利用先・メンバー・ユーザーの所属を読む (管理者のトークン) | `--after <id>` / `--limit <n>` (`list` / `usage` / `members`) | `roles:read` |
 | `roles plan create\|update\|delete\|member-add\|member-remove` | Role と所属の変更案を保存する (承認は Web) | `--file <json>` (`-` で標準入力) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `roles:read` / `roles:propose` |
-| `me roles` | 自分が属する Role (明示と暗黙) を表示する | — | `profile:read` |
+| `me roles` | 自分が属する Role (明示と暗黙) を表示する | — | 不要 (有効なトークンだけ) |
 
 `mv` と `rm` は、実行のたびに鍵 (Idempotency-Key) を生成してリクエストに付け、送信する前にその鍵を stderr に `Idempotency-Key: <key>` と出力します。通信の都合で同じリクエストがサーバへ二重に届いても 1 回しか適用されません。鍵を指定せずにコマンドをもう一度実行するのは別の操作として扱われます — `rm /some/page` を 2 回実行すれば削除も 2 回試みられます。続きを実行したいときは、同じ引数に `--idempotency-key <key>` を付けて実行します (下の「受け付けられたが完了していない操作」を参照)。
 
@@ -99,6 +100,10 @@ crowi mv /team/a /team/b --preview-token <token> --confirm-scope-change <digest>
 `accountLevel` はアカウント自身のレベル、`effectiveLevel` はこのトークンのスコープで使えるレベル、`operations` はこのトークンで試せる操作です。`null` は「評価できなかった」で、許可とも拒否とも扱いません。古いサーバは `access` を返さないので、無いときも「不明」として扱ってください。人間向けの表示 (`get` の本文、`ls` のパス、`search` の行) には何も足しません。
 
 `access show` と `access check` の JSON は、サーバの応答をそのまま出力します。自分についての `effectiveLevel` は今回のトークンで使えるレベルで、アカウント自身のレベルは `accountLevel` です。`canManage` はアカウントがページを管理できるかどうかでトークンのスコープでは狭まらないため、`pages:read` だけのトークンでも `access show` は影響を受けるページ (`affected`) を取得します。policy を変更できるかは `operations.changePolicy` で、トークンでは常に `false` です (変更は Web で行うか、`access plan` で変更案を保存します)。`access check --user` でほかのユーザーを確かめたときは `evaluation` が `target-account` になり、そのアカウント自身の評価を返し、`operations` は `null` です。
+
+`access me` は、policy ごとに policy 自身の level (`binding level`)、アカウントの level (`account level`)、今回のトークンで使える level (`effective level`) を分けて表示します。意味は上の「ページの権限の JSON」と同じです。表示するのは policy を自分のページに持つ読めるページ (policy の起点) だけで、その policy を継承する全ページの一覧ではありません。読めないページは件数も含めて出ません。続きがあるときは末尾に `Continue: crowi access me --after <next>` が出るので、その値を `--after` に渡します。`--json` はサーバの応答をそのまま出力します。`root` はページ `/` ではなく Wiki 全体の既定のことで、`createPage` は root の下にページを作れるかの必要条件です。作成の成功は保証しません。
+
+`whoami` の `--json` は従来のキー (`profile` / `endpoint` / `scope` / `user`) を保ち、`credential` (サーバが認証した `kind` と `scopes`) を加えます。`scope` は保存済みのプロファイルの値で、サーバの値とは限りません。古いサーバは `credential` を返さないので、人間向けの表示では `unknown (older server)` と出ます。人間向けの表示だけ、末尾に `crowi access me` への案内が付きます。
 
 ## recent
 

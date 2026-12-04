@@ -53,8 +53,8 @@ Issue a personal access token under **Settings → Password / API tokens /
 Linked accounts**, choosing its scopes and expiry ([Account and
 security](./account-security)).
 
-Check your session with `crowi whoami` (shows the signed-in user and active
-scopes). `crowi logout` revokes and removes the tokens.
+Check your session with `crowi whoami` (shows the signed-in user and the kind
+and scopes of the credential the server authenticated). `crowi logout` revokes and removes the tokens.
 
 ## Scopes
 
@@ -81,6 +81,19 @@ crowi get /team/guide --json | jq .access
 ```
 
 `accountLevel` is your account's own level, `effectiveLevel` the level this token's scopes reach, and `operations` what you may try. An account that can edit the page, logged in with only `pages:read`, gets `effectiveLevel: read` and `editContent: false`. Without `comments:write`, `addComment` is `false`, and changing the policy (`changePolicy`) is always `false` for a token. `access: null` means the access could not be evaluated, neither permission nor denial. See [Page access in JSON in crowi CLI](../reference/cli#page-access-in-json).
+
+### Checking your own Roles and access
+
+`crowi whoami` shows the kind and scopes of the credential the server authenticated for this request. They are on separate rows from the scope saved at login (`stored scope`): what the server actually sees is `server scopes`. `crowi access me` then shows your Roles, your permission at the wiki default, and the readable pages whose policy names you or one of your Roles.
+
+```bash
+crowi whoami
+crowi access me --limit 20
+# When there is more: pass the value on the Continue line to --after
+crowi access me --after <next>
+```
+
+`access me` needs only the `pages:read` scope (part of the default login). The three levels (`binding level` / `account level` / `effective level`) mean what they mean in "Checking what you can do on a page" above. Only the anchor pages of policies are listed, not every page that inherits one. `crowi me roles` needs no special scope.
 
 `--scope` is validated against the server's issuable catalog before any request
 leaves your machine, so a typo — or an admin scope, which is never issuable to a

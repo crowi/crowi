@@ -26,7 +26,7 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | --- | --- | --- | --- |
 | `login [url]` | Sign in to a server and store the credentials in a profile | `--device` / `--token <pat>` / `--scope <scopes>` | — |
 | `logout` | Revoke and delete the stored tokens | — | — |
-| `whoami` | Show the signed-in user and the granted scopes | — | — |
+| `whoami` | Show the signed-in user and the kind and scopes of the credential the server authenticated for this request (shown apart from the stored scope) | — | — |
 | `profiles` | List the stored profiles (no network) | — | — |
 | `profiles use <alias>` | Switch which profile is used by default (no network) | — | — |
 | `completion <shell>` | Print a shell completion script | — | — |
@@ -54,13 +54,14 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `bookmark remove <path-or-id>` | Remove a bookmark | — | `bookmarks:write` |
 | `access show <path-or-id>` | Show a page's access summary (your account's level, the level and operations this token can use, whether you can manage it, where its policy comes from) | — | `pages:read` |
 | `access check <path-or-id>` | Show a user's access level (for yourself, the level and operations this token can use; for another user, that account's level, which needs an admin token) | `--user <userId>` | `pages:read` (`roles:read` for another user) |
+| `access me` | Show your Roles, your permission at the wiki default, and the readable pages whose policy names you or one of your Roles, one page at a time | `--after <id>` / `--limit <n>` (1-200) | `pages:read` |
 | `access plan <path-or-id>` | Store a proposal to change a page's permissions (approval is on the Web) | `--file <json>` (`-` for stdin) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `page-access:propose` |
 | `access apply <planId>` | Request execution of a proposal (does not approve) | — | `pages:read` / `page-access:propose` |
 | `access status <planId>` | Read the state of a proposal | — | `pages:read` / `page-access:propose` |
 | `access restore-plan <operationId>` | Store a proposal that undoes a completed page permission change (approved on the Web). The operation ID is `execution.operationId` from `access status` | `--dry-run` / `--idempotency-key <key>` | `pages:read` / `page-access:propose` |
 | `roles list` / `roles show <roleId>` / `roles usage <roleId>` / `roles members <roleId>` / `roles user <userId>` | Read Roles, where they are used, their members and a user's memberships (admin token) | `--after <id>` / `--limit <n>` (`list` / `usage` / `members`) | `roles:read` |
 | `roles plan create\|update\|delete\|member-add\|member-remove` | Store a proposal to change Roles and membership (approval is on the Web) | `--file <json>` (`-` for stdin) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `roles:read` / `roles:propose` |
-| `me roles` | Show the Roles you belong to (explicit and implicit) | — | `profile:read` |
+| `me roles` | Show the Roles you belong to (explicit and implicit) | — | None (a valid token only) |
 
 `mv` and `rm` generate a key (an Idempotency-Key) for each run, attach it to the request, and print it to stderr as `Idempotency-Key: <key>` before the request is sent. If the same request reaches the server twice over an unreliable connection it is only applied once. Running the command again without a key is a separate operation: running `rm /some/page` twice attempts two deletes. To continue an operation, run it again with the same arguments and `--idempotency-key <key>` (see "An operation that was accepted but not finished" below).
 
@@ -99,6 +100,10 @@ The `--json` output of the commands that read pages states what **the credential
 `accountLevel` is the account's own level, `effectiveLevel` the level this token's scopes reach, and `operations` what this token may try. `null` means it could not be evaluated, neither permission nor denial. Older servers send no `access`; treat a missing field as unknown too. The human output (the body from `get`, the paths from `ls`, the lines from `search`) gains nothing.
 
 `access show` and `access check` print the server response as it is. For yourself, `effectiveLevel` is the level this token can use, and the account's own level is `accountLevel`. `canManage` says whether the account manages the page and is not narrowed by the token's scopes, so `access show` still fetches the affected pages (`affected`) with a `pages:read` token. Whether the policy can be changed is `operations.changePolicy`, always `false` for a token (change it on the Web, or store a proposal with `access plan`). When `access check --user` checks another user, `evaluation` is `target-account`: it returns that account's own evaluation, with `operations: null`.
+
+`access me` shows, for each policy, the level stored in the policy (`binding level`), your account's level (`account level`) and the level this token can use (`effective level`) apart. Their meaning is the same as in "Page access in JSON" above. Only readable pages that hold a policy of their own (the anchors) are listed, not every page that inherits one, and pages you cannot read leave no trace, not even a count. When there is more, the last line reads `Continue: crowi access me --after <next>`; pass that value to `--after`. `--json` prints the server response as it is. `root` is the wiki default, not the page `/`, and `createPage` is a necessary condition for creating a page under it, not a guarantee that a create succeeds.
+
+The `--json` of `whoami` keeps its existing keys (`profile` / `endpoint` / `scope` / `user`) and adds `credential` (the `kind` and `scopes` the server authenticated). `scope` is the value saved in the profile, which may differ from the server's. An older server sends no `credential`, and the human output then reads `unknown (older server)`. Only the human output ends with a pointer to `crowi access me`.
 
 ## recent
 
