@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { PageContentType, PageListRow, Revision, RevisionListRow, RevisionMetaShape } from '@crowi/api-contract';
+import type {
+  PageCallerAccess,
+  PageContentType,
+  PageListRow,
+  PageListRowWithCallerAccess,
+  Revision,
+  RevisionListRow,
+  RevisionMetaShape,
+} from '@crowi/api-contract';
 import type { RenderActor, RenderContext } from '@crowi/plugin-api';
 import type { Root } from 'mdast';
 import { Types } from 'mongoose';
@@ -392,7 +400,10 @@ function isMdastRootLike(value: unknown): value is Root {
   );
 }
 
-export type PageToResponseOptions = RevisionResponseOptions;
+export type PageToResponseOptions = RevisionResponseOptions & {
+  /** The caller's access to this Page. Absent: the field is omitted. An explicit `null` (unknown) is kept. */
+  access?: PageCallerAccess | null;
+};
 
 // Page fields shared by the detail and list-row serializers (everything
 // except `revision`, which differs per shape).
@@ -460,6 +471,7 @@ export const pageToResponse = (page: EnrichedPage, options: PageToResponseOption
         ? toRevisionResponse(pageObj.revision, { withMeta: options.withMeta, withRenderedAst: options.withRenderedAst })
         : undefined,
     ...fields,
+    ...(options.access !== undefined ? { access: options.access } : {}),
   };
 };
 
@@ -468,7 +480,9 @@ export const pageToResponse = (page: EnrichedPage, options: PageToResponseOption
  * without body / meta / AST and never reads them, so rows fetched with
  * `PAGE_LIST_REVISION_SELECT` stay populated on the wire.
  */
-export const pageToListRowResponse = (page: EnrichedPage): PageListRow => {
+export function pageToListRowResponse(page: EnrichedPage): PageListRow;
+export function pageToListRowResponse(page: EnrichedPage, access: PageCallerAccess | null): PageListRowWithCallerAccess;
+export function pageToListRowResponse(page: EnrichedPage, access?: PageCallerAccess | null): PageListRow {
   const { pageObj, fields } = pageCommonFields(page);
 
   return {
@@ -476,5 +490,6 @@ export const pageToListRowResponse = (page: EnrichedPage): PageListRow => {
     path: pageObj.path,
     revision: pageObj.revision && isPopulatedRevisionListRow(pageObj.revision) ? revisionToListRowResponse(pageObj.revision) : undefined,
     ...fields,
+    ...(access !== undefined ? { access } : {}),
   };
-};
+}

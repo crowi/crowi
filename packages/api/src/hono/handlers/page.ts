@@ -35,6 +35,8 @@ import {
   LIST_PAGES_PREFIX_LIMIT,
   LIST_PAGES_PREFIX_OFFSET,
   likePageRoute,
+  PAGE_OPERATION_REQUIREMENTS,
+  type PageCallerAccess,
   listPageChildrenRoute,
   listPagesRoute,
   movePagePreviewRoute,
@@ -116,7 +118,14 @@ import {
 import { runLegacyVisibilityOperation } from 'src/service/page-access/mutation-operations';
 import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
 import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
-import { authorizePageRead, readViewer } from 'src/service/page-authorization-read';
+import {
+  authorizePageRead,
+  createCallerAccessNullReporter,
+  type PageViewer,
+  projectViewerCallerAccess,
+  readCallerAccessForPages,
+  readViewer,
+} from 'src/service/page-authorization-read';
 import { authorizePageMutation, userPageCreation, withPageWriteAuthorization } from 'src/service/page-authorization-write';
 import { type ArtifactPreWriteAccepted, validatedStoredContentType } from 'src/service/page-body-write';
 import { renamePageCommand } from 'src/service/page-history/commands/rename';
@@ -151,6 +160,7 @@ import type { CrowiHonoBindings } from '../app';
 import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
+import { callerCredentialOf } from './_helpers/caller-credential';
 import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from './page-creation-responses';
 import { answerOutcome, answerRefusal, hierarchyConflictBody, sendHierarchyAnswer } from './page-hierarchy-responses';
@@ -160,6 +170,8 @@ const debug = Debug('crowi:hono:handlers:page');
 const VALID_GRANTS: number[] = Object.values(PageGrantEnum);
 
 const DIRECT_READ = { deniedRead: 'forbidden' } as const;
+
+const EMPTY_ACCESS: ReadonlyMap<string, PageCallerAccess | null> = new Map();
 
 const PAGE_NOT_GRANTED_BODY = {
   error: { code: 'PAGE_NOT_GRANTED' as const, message: 'Page is not granted for the user' as const },
@@ -557,16 +569,17 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
   // it is `pages:read`, not write — matching the read-oriented intent of
   // marking a page seen. `like` / `unlike` / `watch` mutate per-user
   // page relations and are `pages:write`.
-  applyScope(app, getPageRoute, 'pages:read');
-  applyScope(app, listPagesRoute, 'pages:read');
-  applyScope(app, listPageChildrenRoute, 'pages:read');
+  const { readContent, editContent, revertRevision } = PAGE_OPERATION_REQUIREMENTS;
+  applyScope(app, getPageRoute, readContent.scope);
+  applyScope(app, listPagesRoute, readContent.scope);
+  applyScope(app, listPageChildrenRoute, readContent.scope);
   applyScope(app, getSeenUsersRoute, 'pages:read');
   applyScope(app, getWatchStatusRoute, 'pages:read');
   applyScope(app, seenPageRoute, 'pages:read');
   applyScope(app, createPageRoute, 'pages:write');
   applyScope(app, resumePageCreationRoute, 'pages:write');
   applyScope(app, cancelPageCreationRoute, 'pages:write');
-  applyScope(app, updatePageRoute, 'pages:write');
+  applyScope(app, updatePageRoute, editContent.scope);
   applyScope(app, setPageGrantRoute, 'pages:write');
   applyScope(app, likePageRoute, 'pages:write');
   applyScope(app, unlikePageRoute, 'pages:write');
@@ -577,7 +590,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
   applyScope(app, setWatchStatusRoute, 'pages:write');
   applyScope(app, deletePageRoute, 'pages:write');
   applyScope(app, revertDeletedPageRoute, 'pages:write');
-  applyScope(app, revertToRevisionRoute, 'pages:write');
+  applyScope(app, revertToRevisionRoute, revertRevision.scope);
   applyScope(app, renamePageRoute, 'pages:write');
   applyScope(app, renameSubtreeRoute, 'pages:write');
   applyScope(app, movePagePreviewRoute, 'pages:write');
@@ -682,8 +695,12 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
 
+          // Decided on the document the read returned (its captured evidence), never on the enriched copy.
+          const accessById = await readCallerAccessForPages(crowi, [page], user._id, callerCredentialOf(c));
+          const access = accessById.get(page._id.toHexString()) ?? null;
+
           const enrichedPage = await enrichOne(crowi, page, user);
-          const pageResponse = pageToResponse(enrichedPage, { withMeta: true, withRenderedAst: true });
+          const pageResponse = pageToResponse(enrichedPage, { withMeta: true, withRenderedAst: true, access });
 
           // On-the-fly fallback for legacy revisions — one pipeline run
           // produces both meta + renderedAst, stored values win on merge.
@@ -797,7 +814,12 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // The listing and its count share one viewer; the portal / content lookups share a second, created
           // only by the branches that show them.
           const listViewer = await readViewer(crowi, user._id, 'read', { lifecycle: includeDeletedPage ? 'any' : 'live' });
-          const portalViewer = () => readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+          // Memoized: the portal and content pages are projected with the very viewer object that selected them.
+          let portalViewerOnce: Promise<PageViewer> | null = null;
+          const portalViewer = () => {
+            portalViewerOnce ??= readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+            return portalViewerOnce;
+          };
 
           if (userParam) {
             // List pages by creator.
@@ -949,7 +971,19 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           const enrichedPortalPage = portalIndex >= 0 ? enrichedTargets[portalIndex] : null;
           const enrichedContentPage = contentIndex >= 0 ? enrichedTargets[contentIndex] : null;
 
-          const pageResponses = enrichedPages.map((page) => pageToListRowResponse(page));
+          const credential = callerCredentialOf(c);
+          const report = createCallerAccessNullReporter();
+          const portalTargets = [portalPage, contentPage].filter((page): page is PageDocument => page !== null);
+          const [listAccess, portalAccess] = await Promise.all([
+            pages.length > 0 ? projectViewerCallerAccess(crowi, listViewer, pages, credential, report) : EMPTY_ACCESS,
+            portalTargets.length > 0
+              ? portalViewer().then((viewer) => projectViewerCallerAccess(crowi, viewer, portalTargets, credential, report))
+              : EMPTY_ACCESS,
+          ]);
+          const accessOf = (map: ReadonlyMap<string, PageCallerAccess | null>, page: PageDocument | null) =>
+            page ? (map.get(page._id.toHexString()) ?? null) : null;
+
+          const pageResponses = enrichedPages.map((page, i) => pageToListRowResponse(page, accessOf(listAccess, pages[i])));
           // The portal document is rendered as a full page (PageContent)
           // by the web client, so — unlike the list rows — it needs
           // `renderedAst`. Mirror the getPage detail path: emit meta +
@@ -957,7 +991,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // version-mismatched revisions still render instead of getting
           // stuck on the "Rendering…" placeholder. List rows stay lean
           // (no renderedAst) as before.
-          const portalPageResponse = enrichedPortalPage ? pageToResponse(enrichedPortalPage, { withMeta: true, withRenderedAst: true }) : null;
+          const portalPageResponse = enrichedPortalPage
+            ? pageToResponse(enrichedPortalPage, { withMeta: true, withRenderedAst: true, access: accessOf(portalAccess, portalPage) })
+            : null;
           // RFC-0020 §1 — same Markdown-only gate as the getPage detail path.
           if (
             portalPageResponse?.revision &&
@@ -984,7 +1020,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // §4 — content page emitted lean (no renderedAst): the client uses
           // it only to drive the portalize banner (id / path / revision id),
           // never to render the page body.
-          const contentPageResponse = enrichedContentPage ? pageToResponse(enrichedContentPage) : null;
+          const contentPageResponse = enrichedContentPage ? pageToResponse(enrichedContentPage, { access: accessOf(portalAccess, contentPage) }) : null;
 
           const prev = offset > 0 ? Math.max(0, offset - limit) : null;
           const next = pages.length === limit ? offset + limit : null;
@@ -1016,7 +1052,23 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         debug('listPageChildren called with:', { path, depth, userId: user._id });
         try {
           const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'live' });
-          const children = await Page.findChildSegments(path, viewer, depth);
+          const credential = callerCredentialOf(c);
+          const report = createCallerAccessNullReporter();
+          // Never rejects: a failure here nulls the output nodes' access and must not reach the scan catch below.
+          const projectAccess = async (pageIds: readonly Types.ObjectId[]): Promise<ReadonlyMap<string, PageCallerAccess | null>> => {
+            try {
+              const rows = await Page.find({ _id: { $in: pageIds }, $and: [viewer.readFilter] })
+                .select(DECISION_PAGE_FIELDS)
+                .lean<Record<string, unknown>[]>()
+                .exec();
+              const projected = await projectViewerCallerAccess(crowi, viewer, rows, credential, report);
+              return new Map(pageIds.map((id) => [id.toHexString(), projected.get(id.toHexString()) ?? null]));
+            } catch (err) {
+              report('reread-failed', err);
+              return new Map(pageIds.map((id) => [id.toHexString(), null]));
+            }
+          };
+          const children = await Page.findChildSegments(path, viewer, depth, { projectAccess });
           return c.json({ children }, 200);
         } catch (err) {
           // Mirror listPages: a scan error collapses to an empty tree
@@ -1210,7 +1262,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // base the attempt began from; nothing the handler read earlier is used.
           const outcome = await withPageWriteAuthorization(
             crowi,
-            { pageId, actorId: user._id, level: 'edit', revisionId: lock, contentTypeHeader: c.req.header('x-crowi-page-content-type') },
+            { pageId, actorId: user._id, level: editContent.level, revisionId: lock, contentTypeHeader: c.req.header('x-crowi-page-content-type') },
             async (attempt) => {
               let acceptedBody = body;
               let artifactPreWrite: ArtifactPreWriteAccepted | undefined;
@@ -2081,7 +2133,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // M-1: an edit of this Page. The Revision to revert TO is read only after the edit was authorized, and only
           // when it belongs to this Page and is reachable in the very snapshot the attempt began from (R-A); a
           // missing, foreign or unreachable id is the route's 404.
-          const outcome = await withPageWriteAuthorization(crowi, { pageId, actorId: user._id, level: 'edit' }, async (attempt) => {
+          const outcome = await withPageWriteAuthorization(crowi, { pageId, actorId: user._id, level: revertRevision.level }, async (attempt) => {
             const target = await findReachableRevision(crowi, targetId, attempt.evidence);
             if (!target) return { kind: 'target-missing' as const };
 

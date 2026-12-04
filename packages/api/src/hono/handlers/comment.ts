@@ -19,7 +19,7 @@
  *    runs independently of this handler; we do not duplicate that
  *    work.
  */
-import { addCommentRoute, deleteCommentRoute, listCommentsRoute, type PageUser } from '@crowi/api-contract';
+import { addCommentRoute, deleteCommentRoute, listCommentsRoute, PAGE_OPERATION_REQUIREMENTS, type PageUser } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
@@ -90,7 +90,7 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
 
   // RFC-0010 — comment scopes.
   applyScope(app, listCommentsRoute, 'comments:read');
-  applyScope(app, addCommentRoute, 'comments:write');
+  applyScope(app, addCommentRoute, PAGE_OPERATION_REQUIREMENTS.addComment.scope);
   applyScope(app, deleteCommentRoute, 'comments:write');
 
   return app
@@ -166,7 +166,7 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
         // very snapshot can reach (R-A1). Either refusal writes no Comment and no comment count.
         const pageId = new Types.ObjectId(page_id);
         const revisionId = new Types.ObjectId(revision_id);
-        const authorized = await authorizeRevisionPage(crowi, pageId, user._id, 'comment', { lifecycle: 'any' });
+        const authorized = await authorizeRevisionPage(crowi, pageId, user._id, PAGE_OPERATION_REQUIREMENTS.addComment.level, { lifecycle: 'any' });
         if (authorized.decision !== 'allow' || !(await findReachableRevisionRef(crowi, revisionId, pageId, authorized.evidence))) {
           return c.json(PAGE_NOT_FOUND_BODY, 404);
         }

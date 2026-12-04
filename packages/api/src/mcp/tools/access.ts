@@ -45,7 +45,7 @@ const PAGING = 'Returns one page; pass the returned `next` as `after` to read th
 export const accessTools: ToolDescriptor[] = [
   readTool(
     'crowi_get_page_access',
-    "Get a page's access summary: your effective level, whether you can manage it, and whether its policy is its own or inherited (with the source).",
+    "Get a page's access summary: `accountLevel` (your account's level on the page), `effectiveLevel` (the level this token can use: the account level capped by the token's scopes), `operations` (what this token may do on the page), whether you can manage it by account level (`canManage`), and whether its policy is its own or inherited (with the source).",
     '/pages/{pageId}/access/summary',
     'pages:read',
     { pageId },
@@ -66,7 +66,7 @@ export const accessTools: ToolDescriptor[] = [
   ),
   readTool(
     'crowi_check_page_access',
-    "Get a user's effective access level on a page. Omit userId to check yourself; checking another user needs an admin token with the roles:read scope.",
+    "Get a user's access level on a page. Omit userId to check yourself: `evaluation` is `caller-credential`, `accountLevel` is your account's level, `effectiveLevel` the level this token can use (capped by its scopes) and `operations` what this token may do. Checking another user needs an admin token with the roles:read scope: `evaluation` is `target-account`, the levels are that account's own and `operations` is null.",
     '/pages/{pageId}/access/check',
     'pages:read (roles:read for another user)',
     { pageId, userId: userId.optional() },

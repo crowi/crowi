@@ -17,7 +17,9 @@ import {
   getPageAccessPolicyRoute,
   checkPageAccessRoute,
   getPageAccessSummaryRoute,
+  PAGE_OPERATION_REQUIREMENTS,
   type PageAccessInheritedFrom,
+  type PageAccessCheck,
   type PageAccessInheritedPolicy,
   type PageAccessPolicy,
   removePageAccessPolicyRoute,
@@ -47,12 +49,14 @@ import { snapshotOfEvidence } from 'src/service/page-authorization';
 import {
   decisionEvidenceKey,
   loadRawPageVersionEvidence,
+  operationEligibility,
   PageEvidenceMalformedError,
   type PageVersionEvidence,
   readActiveUserPrimary,
   readRequestAuthority,
 } from 'src/service/page-authorization-evaluator';
 import { authorizePageAccessView, authorizePageRead, evaluatePageAccessLevel, type PageAccessViewAuthorization } from 'src/service/page-authorization-read';
+import { type CallerAccessCredential, projectCallerAccess } from 'src/service/page-caller-access';
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
 import { createLogger } from 'src/util/logger';
 import type { CrowiHonoBindings } from '../app';
@@ -61,6 +65,7 @@ import { applyScope } from '../middleware/require-scope';
 import { isWebSession } from './federated-auth';
 import { errorBody, internalError, publicCodeOf, readIdempotencyKey, reply, validationError } from './_helpers/admin-authorization';
 import { refuseUnlessRolesReader } from './_helpers/access-read-gate';
+import { callerCredentialOf } from './_helpers/caller-credential';
 import { PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 import { PAGE_NOT_GRANTED_BODY } from './page-hierarchy-responses';
 
@@ -73,6 +78,8 @@ const POLICY_MODEL_REQUIRED_BODY = {
 
 const LEGACY_SUMMARY = {
   authorityMode: 'legacy' as const,
+  accountLevel: null,
+  operations: null,
   effectiveLevel: null,
   canManage: false as const,
   policyState: null,
@@ -146,7 +153,18 @@ export async function readPageAccessView(crowi: Crowi, pageId: Types.ObjectId, a
   return outcome === 'hidden' ? notFound() : outcome;
 }
 
-async function buildSummary(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId) {
+/**
+ * The caller's own access on the snapshot the view decided: the account level the view holds, projected through this
+ * request's credential. `canManage` stays the view's raw manage and is never narrowed by it.
+ */
+const callerAccessOf = (view: AllowedView, path: string, credential: CallerAccessCredential) =>
+  projectCallerAccess({
+    accountLevel: view.effectiveLevel,
+    credential,
+    eligibility: operationEligibility(view.pageEvidence, path, view.actorId, 'live'),
+  });
+
+async function buildSummary(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId, credential: CallerAccessCredential) {
   if (readRequestAuthority(crowi).mode !== 'model') {
     // Legacy authority: the reader is told only that they read the Page and that the legacy visibility applies.
     const page = await loadLivePageEvidence(crowi, pageId);
@@ -161,9 +179,12 @@ async function buildSummary(crowi: Crowi, pageId: Types.ObjectId, actorId: Types
   if (!bindings) return notFound();
   const inheritedFrom = state.kind === 'explicit' ? null : await readInheritedFrom(crowi, view.head.anchorPageId, actorId);
   await readRestingState(crowi, pageId, view);
+  const access = callerAccessOf(view, state.page.path, credential);
   return {
     authorityMode: 'model' as const,
-    effectiveLevel: view.effectiveLevel,
+    accountLevel: access.accountLevel,
+    effectiveLevel: access.effectiveLevel,
+    operations: access.operations,
     canManage: view.canManage,
     policyState: state.kind,
     inheritedFrom,
@@ -179,21 +200,35 @@ const USER_NOT_FOUND_BODY = { error: { code: 'USER_NOT_FOUND' as const, message:
  * `inheritedFrom` shows only the ancestor paths the caller may read, and another user is evaluated from their own
  * current state on the snapshot the caller read. Returns a response body for a refusal the handler passes through.
  */
-async function buildCheck(crowi: Crowi, pageId: Types.ObjectId, callerId: Types.ObjectId, targetId: Types.ObjectId) {
+async function buildCheck(crowi: Crowi, pageId: Types.ObjectId, callerId: Types.ObjectId, targetId: Types.ObjectId, credential: CallerAccessCredential) {
   const view = await readPageAccessView(crowi, pageId, callerId);
   if (view === 'forbidden') return notFound();
   const state = await readRestingState(crowi, pageId, view);
   const inheritedFrom = state.kind === 'explicit' ? null : await readInheritedFrom(crowi, view.head.anchorPageId, callerId);
 
-  let level: { effectiveLevel: AllowedView['effectiveLevel']; canManage: boolean };
+  let level: Pick<PageAccessCheck, 'evaluation' | 'accountLevel' | 'effectiveLevel' | 'operations' | 'canManage'>;
   if (targetId.equals(callerId)) {
-    level = view;
+    const access = callerAccessOf(view, state.page.path, credential);
+    level = {
+      evaluation: 'caller-credential',
+      accountLevel: access.accountLevel,
+      effectiveLevel: access.effectiveLevel,
+      operations: access.operations,
+      canManage: view.canManage,
+    };
   } else {
     if (!(await readActiveUserPrimary(crowi, targetId))) return 'user-not-found' as const;
     const evaluation = await evaluatePageAccessLevel(crowi, view, targetId);
     if (evaluation.kind === 'actor-unavailable') return 'user-not-found' as const;
     if (evaluation.kind !== 'ok') return stale();
-    level = evaluation;
+    // Another account's own result: no credential of theirs is involved, so no operations are stated.
+    level = {
+      evaluation: 'target-account',
+      accountLevel: evaluation.effectiveLevel,
+      effectiveLevel: evaluation.effectiveLevel,
+      operations: null,
+      canManage: evaluation.canManage,
+    };
   }
 
   await readRestingState(crowi, pageId, view);
@@ -202,8 +237,7 @@ async function buildCheck(crowi: Crowi, pageId: Types.ObjectId, callerId: Types.
     userId: objectIdHex(targetId),
     policyState: state.kind,
     inheritedFrom,
-    effectiveLevel: level.effectiveLevel,
-    canManage: level.canManage,
+    ...level,
   };
 }
 
@@ -321,12 +355,13 @@ const WEB_APPROVAL_REQUIRED_BODY = {
 
 export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
   for (const route of [replacePageAccessPolicyRoute, removePageAccessPolicyRoute]) app.on(route.method, route.getRoutingPath(), requireWebCredential);
-  applyScope(app, getPageAccessSummaryRoute, 'pages:read');
-  applyScope(app, getPageAccessPolicyRoute, 'pages:read');
-  applyScope(app, getPageAccessAffectedPagesRoute, 'pages:read');
-  applyScope(app, checkPageAccessRoute, 'pages:read');
-  applyScope(app, replacePageAccessPolicyRoute, 'pages:write');
-  applyScope(app, removePageAccessPolicyRoute, 'pages:write');
+  const { readContent, changePolicy } = PAGE_OPERATION_REQUIREMENTS;
+  applyScope(app, getPageAccessSummaryRoute, readContent.scope);
+  applyScope(app, getPageAccessPolicyRoute, readContent.scope);
+  applyScope(app, getPageAccessAffectedPagesRoute, readContent.scope);
+  applyScope(app, checkPageAccessRoute, readContent.scope);
+  applyScope(app, replacePageAccessPolicyRoute, changePolicy.scope);
+  applyScope(app, removePageAccessPolicyRoute, changePolicy.scope);
 
   /** Run one request; a refused view becomes its response, anything unexpected a redacted 500 with the error's name and the Page id. */
   const guard = async (c: Context, pageId: string, run: () => Promise<never>): Promise<never> => {
@@ -371,7 +406,9 @@ export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings
   return app
     .openapi(getPageAccessSummaryRoute, async (c) => {
       const { pageId } = c.req.valid('param');
-      return guard(c, pageId, async () => reply(c, await buildSummary(crowi, new Types.ObjectId(pageId), c.get('user')._id as Types.ObjectId), 200));
+      return guard(c, pageId, async () =>
+        reply(c, await buildSummary(crowi, new Types.ObjectId(pageId), c.get('user')._id as Types.ObjectId, callerCredentialOf(c)), 200),
+      );
     })
     .openapi(getPageAccessPolicyRoute, async (c) => {
       const { pageId } = c.req.valid('param');
@@ -391,7 +428,7 @@ export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           if (refusal) return refusal as never;
         }
         if (readRequestAuthority(crowi).mode !== 'model') return c.json(POLICY_MODEL_REQUIRED_BODY, 409) as never;
-        const check = await buildCheck(crowi, new Types.ObjectId(pageId), callerId, targetId);
+        const check = await buildCheck(crowi, new Types.ObjectId(pageId), callerId, targetId, callerCredentialOf(c));
         if (check === 'user-not-found') return c.json(USER_NOT_FOUND_BODY, 404) as never;
         return reply(c, check, 200);
       });

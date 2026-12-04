@@ -79,6 +79,7 @@ import {
   getAttachmentUsageRoute,
   getUploadPolicyRoute,
   listAttachmentsRoute,
+  PAGE_OPERATION_REQUIREMENTS,
   removeAttachmentRoute,
   UPLOAD_ALLOWED_MIME,
   type UploadAttachmentErrorCode,
@@ -502,7 +503,7 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
   const Page = crowi.model('Page');
   // M-6: adding, uploading and removing an attachment need `edit` on its Page, over every lifecycle a reader reaches.
   const canEdit = async (page: PageDocument, user: UserDocument): Promise<boolean> =>
-    (await authorizePageMutation(crowi, page, user._id, 'edit', { lifecycle: 'any' })) === 'allow';
+    (await authorizePageMutation(crowi, page, user._id, PAGE_OPERATION_REQUIREMENTS.writeAttachments.level, { lifecycle: 'any' })) === 'allow';
   const fileUploader = FileUploader(crowi);
 
   // Resolved here (not at module load, see the doc comment above
@@ -536,9 +537,9 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
   applyScope(app, getAttachmentUsageRoute, 'attachments:read');
   applyScope(app, listAttachmentsRoute, 'attachments:read');
   applyScope(app, getAttachmentMetaRoute, 'attachments:read');
-  applyScope(app, addAttachmentRoute, 'attachments:write');
-  applyScope(app, uploadAttachmentRoute, 'attachments:write');
-  applyScope(app, removeAttachmentRoute, 'attachments:write');
+  applyScope(app, addAttachmentRoute, PAGE_OPERATION_REQUIREMENTS.writeAttachments.scope);
+  applyScope(app, uploadAttachmentRoute, PAGE_OPERATION_REQUIREMENTS.writeAttachments.scope);
+  applyScope(app, removeAttachmentRoute, PAGE_OPERATION_REQUIREMENTS.writeAttachments.scope);
   // Read-only, same scope as the other GET routes in this file
   // (`attachments:write` already implies it, so an upload-scoped CLI token
   // can read the policy it needs before uploading).

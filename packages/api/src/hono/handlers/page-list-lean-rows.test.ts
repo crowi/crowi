@@ -195,6 +195,10 @@ describe('page list lean rows', () => {
       expectLeanRow(find(res?.body.pages, pageA._id), revA);
       expectProjected(calls, revA);
       expect(JSON.stringify(res?.body.pages)).not.toContain(BODY_MARKER);
+      // The caller's access rides on every row without widening it: no body, AST or collab state comes with it.
+      for (const row of res?.body.pages ?? []) expect(row).toHaveProperty('access');
+      expect(JSON.stringify(res?.body.pages)).not.toMatch(/yjsState|renderedAst/);
+      expect(res?.body.total).toBe(res?.body.pages.length);
     });
 
     it('trash branch returns body-less rows', async () => {

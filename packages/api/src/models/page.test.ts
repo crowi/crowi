@@ -1073,6 +1073,86 @@ describe('Page', () => {
       expect(bigUserCalls).toBe(smallUserCalls);
     });
 
+    describe('caller access of the output nodes', () => {
+      const access = (level: 'read' | 'edit' | 'manage') =>
+        ({
+          authorityMode: 'model',
+          accountLevel: level,
+          effectiveLevel: level,
+          operations: { readContent: true, addComment: true, editContent: true, revertRevision: true, writeAttachments: true, changePolicy: true },
+        }) as const;
+
+      test('without a callback every node answers null for both fields', async () => {
+        await Fixture.generate('Page', [publish('/acc/leaf'), publish('/acc/leaf/'), publish('/acc/dir/child')]);
+        const segments = await Page.findChildSegments('/acc', await viewerOf(author));
+        expect(segments.length).toBeGreaterThan(0);
+        for (const segment of segments) {
+          expect(segment.pageAccess).toBeNull();
+          expect(segment.portalAccess).toBeNull();
+        }
+      });
+
+      test('the callback receives only the leaf and published portal ids of the output nodes, once, and each field maps to its own page', async () => {
+        const [leaf, portal, nested, draftPortal, ownDraftLeaf] = await Fixture.generate('Page', [
+          publish('/acc/leaf'),
+          publish('/acc/leaf/'),
+          publish('/acc/dir/nested'),
+          { ...publish('/acc/ghost/'), status: 'draft' },
+          { ...publish('/acc/mine'), status: 'draft' },
+        ]);
+        const seen: string[][] = [];
+        const levels = new Map<string, ReturnType<typeof access> | null>([
+          [leaf._id.toString(), access('read')],
+          [portal._id.toString(), access('manage')],
+          [ownDraftLeaf._id.toString(), access('edit')],
+        ]);
+        const segments = await Page.findChildSegments('/acc', await viewerOf(author), 1, {
+          projectAccess: async (ids) => {
+            seen.push(ids.map(String).sort());
+            return levels;
+          },
+        });
+
+        expect(seen).toEqual([[leaf._id.toString(), portal._id.toString(), ownDraftLeaf._id.toString()].sort()]);
+        expect(seen.flat()).not.toContain(nested._id.toString());
+        expect(seen.flat()).not.toContain(draftPortal._id.toString());
+        const bySegment = (name: string) => segments.find((seg) => seg.segment === name);
+        expect(bySegment('leaf')).toMatchObject({ pageAccess: access('read'), portalAccess: access('manage') });
+        expect(bySegment('mine')).toMatchObject({ isPage: true, pageAccess: access('edit'), portalAccess: null });
+        // A directory inferred from a descendant has no page of its own, so the descendant's level is never reused.
+        expect(bySegment('dir')).toMatchObject({ isPage: false, hasPortal: false, pageAccess: null, portalAccess: null });
+        expect(bySegment('ghost')).toBeUndefined();
+      });
+
+      test('an id the callback does not answer is null, and the callback is not called when no node has a page', async () => {
+        await Fixture.generate('Page', [publish('/acc/leaf')]);
+        const partial = await Page.findChildSegments('/acc', await viewerOf(author), 1, { projectAccess: async () => new Map() });
+        expect(partial[0]).toMatchObject({ isPage: true, pageAccess: null, portalAccess: null });
+
+        await Page.deleteMany({});
+        await Fixture.generate('Page', [publish('/acc/dir/only')]);
+        const projectAccess = jest.fn(async () => new Map());
+        await Page.findChildSegments('/acc', await viewerOf(author), 1, { projectAccess });
+        expect(projectAccess).not.toHaveBeenCalled();
+      });
+
+      test('depth 2 passes the leaf and portal ids of every output row in one call', async () => {
+        const [spec, report, reportPortal] = await Fixture.generate('Page', [
+          publish('/s/2026/08/03/spec'),
+          publish('/s/2026/08/07/report'),
+          publish('/s/2026/08/07/report/'),
+        ]);
+        const calls: string[][] = [];
+        await Page.findChildSegments('/s/2026/08', await viewerOf(author), 2, {
+          projectAccess: async (ids) => {
+            calls.push(ids.map(String).sort());
+            return new Map();
+          },
+        });
+        expect(calls).toEqual([[spec._id.toString(), report._id.toString(), reportPortal._id.toString()].sort()]);
+      });
+    });
+
     // `depth` powers the sidebar's month expansion: one fetch of
     // `/<notebook>/YYYY/MM/` returns the day directories AND the pages
     // inside them, so the tree can open every day at once instead of

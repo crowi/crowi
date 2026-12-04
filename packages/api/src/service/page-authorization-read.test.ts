@@ -25,6 +25,7 @@ import {
 import { crowi } from 'src/test/setup';
 import { loadLivePageEvidence } from './page-access/inherited-from';
 import { readPolicyByScope } from 'src/models/page-access-policy';
+import { assessManagerLoss, compareAndSetRoleIds, readUserAuthorizationState } from 'src/models/user-authorization-state';
 import { buildReadEvidenceClause } from 'src/models/page-read-evidence';
 import type { Decision } from './page-authorization';
 import { describeModelPage, resolveModelAccessContext, setRequestAuthorityForTests } from './page-authorization-evaluator';
@@ -36,9 +37,12 @@ import {
   evaluatePageAccessLevel,
   AuthorizationQueryTooLargeError,
   MAX_AUTHORIZATION_QUERY_BSON_BYTES,
+  projectViewerCallerAccess,
+  readCallerAccessForPages,
   readSearchViewer,
   readViewer,
 } from './page-authorization-read';
+import * as callerAccessModule from './page-caller-access';
 
 // The suite runs with the logger floor at `error`, so warnings are captured at the logger factory instead. Boot has
 // already loaded `src/util/logger` (and this adapter, through the request handlers) before this file runs, so a
@@ -1007,5 +1011,307 @@ describe('evaluatePageAccessLevel', () => {
     expect(await evaluatePageAccessLevel(crowi, { ...view, head: otherHead }, other._id)).toEqual({ kind: 'moved' });
     await collectionOf('pages').updateOne({ _id: page }, { $inc: { accessGeneration: 1 } });
     expect(await evaluatePageAccessLevel(crowi, view, other._id)).toEqual({ kind: 'moved' });
+  });
+});
+
+describe('caller access of read results', () => {
+  let actor: { _id: Types.ObjectId };
+  let manager: { _id: Types.ObjectId };
+  const web = { kind: 'web', scopes: new Set(['read', 'write']) } as const;
+
+  const rowsOf = (ids: Types.ObjectId[]) =>
+    collectionOf('pages')
+      .find({ _id: { $in: ids } })
+      .toArray() as unknown as Promise<Record<string, unknown>[]>;
+  const viewerOf = async (user: { _id: Types.ObjectId }, lifecycle: 'live' | 'any' = 'live') => readViewer(crowi, user._id, 'read', { lifecycle });
+
+  beforeEach(async () => {
+    captureWarnings();
+    mockWarnings.length = 0;
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    actor = await makeUser(crowi);
+    manager = await makeUser(crowi);
+  });
+
+  afterEach(async () => {
+    setRequestAuthorityForTests(crowi, null);
+    jest.restoreAllMocks();
+    await clearCollections('pages', 'userauthorizationstates', 'rolememberships', 'pagelinkclaims');
+    await collectionOf('roles').deleteMany({ normalizedName: { $ne: 'everyone' } });
+    await resetNonRootPolicies();
+  });
+
+  describe('projectViewerCallerAccess', () => {
+    it('reports each principal source: everyone, an active Role, an exact user override and an exact claim', async () => {
+      const role = await makeRole(crowi);
+      await joinRole(crowi, role, actor._id);
+      const everyoneHead = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('user', manager._id, 'manage')]);
+      const roleHead = await publishPolicy(crowi, [binding('role', role, 'edit'), binding('user', manager._id, 'manage')]);
+      const overrideHead = await publishPolicy(crowi, [binding('role', role, 'manage'), binding('user', actor._id, 'comment')]);
+      const claimHead = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('linkClaimant', '*', 'comment')]);
+      const everyonePage = await pageUnder(everyoneHead);
+      const rolePage = await pageUnder(roleHead);
+      const overridePage = await pageUnder(overrideHead);
+      const claimed = await pageUnder(claimHead);
+      const sibling = await pageUnder(claimHead);
+      await claimPageFor(crowi, actor._id, claimed);
+
+      const viewer = await viewerOf(actor);
+      const rows = await rowsOf([everyonePage, rolePage, overridePage, claimed, sibling]);
+      const access = await projectViewerCallerAccess(crowi, viewer, rows, web);
+      const level = (id: Types.ObjectId) => access.get(hexOf(id))?.accountLevel;
+      expect(level(everyonePage)).toBe('read');
+      expect(level(rolePage)).toBe('edit');
+      expect(level(overridePage)).toBe('comment');
+      expect(level(claimed)).toBe('comment');
+      expect(level(sibling)).toBe('read');
+
+      const managerAccess = await projectViewerCallerAccess(crowi, await viewerOf(manager), await rowsOf([everyonePage]), web);
+      expect(managerAccess.get(hexOf(everyonePage))).toMatchObject({ authorityMode: 'model', accountLevel: 'manage', effectiveLevel: 'manage' });
+    });
+
+    it('follows Role membership: the Role grants nothing before the actor joins and its level after', async () => {
+      const role = await makeRole(crowi);
+      const head = await publishPolicy(crowi, [binding('role', role, 'edit'), binding('role', await everyoneId(), 'read')]);
+      const id = await pageUnder(head);
+      const before = await projectViewerCallerAccess(crowi, await viewerOf(actor), await rowsOf([id]), web);
+      expect(before.get(hexOf(id))?.accountLevel).toBe('read');
+      await joinRole(crowi, role, actor._id);
+      const after = await projectViewerCallerAccess(crowi, await viewerOf(actor), await rowsOf([id]), web);
+      expect(after.get(hexOf(id))?.accountLevel).toBe('edit');
+    });
+
+    it('drops the Role level once the actor leaves the Role, and once the Role is no longer active', async () => {
+      const role = await makeRole(crowi);
+      const head = await publishPolicy(crowi, [binding('role', role, 'edit'), binding('role', await everyoneId(), 'read')]);
+      const id = await pageUnder(head);
+      const levelNow = async () => (await projectViewerCallerAccess(crowi, await viewerOf(actor), await rowsOf([id]), web)).get(hexOf(id))?.accountLevel;
+
+      await joinRole(crowi, role, actor._id);
+      expect(await levelNow()).toBe('edit');
+      const state = await readUserAuthorizationState(crowi, actor._id);
+      const assessed = await assessManagerLoss(crowi, { roleId: role, userId: actor._id, expectedGeneration: state.generation });
+      if (assessed.kind !== 'none') throw new Error('expected no manager loss');
+      const left = await compareAndSetRoleIds(crowi, {
+        kind: 'remove',
+        operationId: newId(),
+        userId: actor._id,
+        expectedGeneration: state.generation,
+        roleId: role,
+        assessment: assessed.assessment,
+      });
+      expect(left.kind).toBe('accepted');
+      expect(await levelNow()).toBe('read');
+
+      const inactive = await makeRole(crowi, 'fixture-role-inactive');
+      const inactiveHead = await publishPolicy(crowi, [binding('role', inactive, 'edit'), binding('role', await everyoneId(), 'read')]);
+      const other = await pageUnder(inactiveHead);
+      await joinRole(crowi, inactive, actor._id);
+      const levelOf = async () => (await projectViewerCallerAccess(crowi, await viewerOf(actor), await rowsOf([other]), web)).get(hexOf(other))?.accountLevel;
+      expect(await levelOf()).toBe('edit');
+      await collectionOf('roles').updateOne({ _id: inactive }, { $set: { status: 'inactive', normalizedName: `inactive:${hexOf(inactive)}` } });
+      expect(await levelOf()).toBe('read');
+    });
+
+    it('nulls every row, without rejecting, when a version owner moved after the viewer was built', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]);
+      const ids = [await pageUnder(head), await pageUnder(head)];
+      const viewer = await viewerOf(actor);
+      await joinRole(crowi, await makeRole(crowi), actor._id);
+      const access = await projectViewerCallerAccess(crowi, viewer, await rowsOf(ids), web);
+      expect([...access.values()]).toEqual([null, null]);
+      expect(access.size).toBe(2);
+      expect(mockWarnings.map((w) => w.data?.code)).toEqual(['snapshot-moved']);
+    });
+
+    it('nulls every row when the actor stops being active, the authority moves, or the re-read fails', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]);
+      const id = await pageUnder(head);
+      const rows = await rowsOf([id]);
+
+      const inactiveViewer = await viewerOf(actor);
+      await collectionOf('users').updateOne({ _id: actor._id }, { $set: { status: 9 } });
+      expect((await projectViewerCallerAccess(crowi, inactiveViewer, rows, web)).get(hexOf(id))).toBeNull();
+      await collectionOf('users').updateOne({ _id: actor._id }, { $set: { status: crowi.model('User').STATUS_ACTIVE } });
+
+      const authorityViewer = await viewerOf(actor);
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 2 });
+      expect((await projectViewerCallerAccess(crowi, authorityViewer, rows, web)).get(hexOf(id))).toBeNull();
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+
+      const failingViewer = await viewerOf(actor);
+      const failure = failQueriesOf('User');
+      try {
+        expect((await projectViewerCallerAccess(crowi, failingViewer, rows, web)).get(hexOf(id))).toBeNull();
+      } finally {
+        failure.restore();
+      }
+      expect(mockWarnings.map((w) => w.data?.code)).toEqual(expect.arrayContaining(['revalidate-failed']));
+      expect(JSON.stringify(mockWarnings)).not.toMatch(/not authorized|crowi_test|MongoServerError/);
+    });
+
+    it('nulls every row for a viewer that carries no model context, and for a legacy viewer', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]);
+      const id = await pageUnder(head);
+      const rows = await rowsOf([id]);
+      const forged = { id: actor._id, readFilter: { _id: id }, authority: 'model' } as never;
+      expect((await projectViewerCallerAccess(crowi, forged, rows, web)).get(hexOf(id))).toBeNull();
+
+      setRequestAuthorityForTests(crowi, { mode: 'legacy', version: 1 });
+      const legacy = await viewerOf(actor);
+      expect((await projectViewerCallerAccess(crowi, legacy, rows, web)).get(hexOf(id))).toBeNull();
+    });
+
+    it('nulls only the row that is not valid read evidence and keeps the other rows', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]);
+      const good = await pageUnder(head);
+      const trashed = await pageUnder(head, { status: 'deleted' });
+      const populatedShape = await pageUnder(head, { creator: manager._id, grant: 2 });
+      const [goodRow, trashedRow, shapeRow] = await rowsOf([good, trashed, populatedShape]).then((rows) =>
+        [good, trashed, populatedShape].map((id) => rows.find((r) => hexOf(r._id as Types.ObjectId) === hexOf(id)) as Record<string, unknown>),
+      );
+      const populated = { ...shapeRow, creator: { _id: manager._id } };
+      const access = await projectViewerCallerAccess(crowi, await viewerOf(actor), [goodRow, trashedRow, populated], web);
+      expect(access.get(hexOf(good))).not.toBeNull();
+      expect(access.get(hexOf(trashed))).toBeNull();
+      expect(access.get(hexOf(populatedShape))).toBeNull();
+      expect(access.size).toBe(3);
+    });
+
+    it('nulls only the row whose projection throws', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]);
+      const ids = [await pageUnder(head), await pageUnder(head), await pageUnder(head)];
+      const real = callerAccessModule.projectCallerAccess;
+      let calls = 0;
+      jest.spyOn(callerAccessModule, 'projectCallerAccess').mockImplementation((input) => {
+        calls += 1;
+        if (calls === 2) throw new Error('boom at /secret/path');
+        return real(input);
+      });
+      const access = await projectViewerCallerAccess(crowi, await viewerOf(actor), await rowsOf(ids), web);
+      expect([...access.values()].filter((v) => v === null)).toHaveLength(1);
+      expect([...access.values()].filter((v) => v !== null)).toHaveLength(2);
+      expect(JSON.stringify(mockWarnings)).not.toMatch(/secret/);
+    });
+
+    it('uses the evidence captured when a document was hydrated, so a populated reference afterwards does not change the answer', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]);
+      const id = await pageUnder(head, { creator: manager._id });
+      const Page = crowi.model('Page');
+      const doc = await Page.findById(id);
+      await doc?.populate('creator');
+      const access = await projectViewerCallerAccess(crowi, await viewerOf(actor), [doc as never], web);
+      expect(access.get(hexOf(id))).toMatchObject({ accountLevel: 'read' });
+    });
+
+    it('issues the same number of queries for 1 and for 100 rows, and none while projecting', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]);
+      const many: Types.ObjectId[] = [];
+      for (let i = 0; i < 100; i++) many.push(await pageUnder(head));
+      const countCalls = async (ids: Types.ObjectId[]) => {
+        const rows = await rowsOf(ids);
+        const viewer = await viewerOf(actor);
+        const native = captureNativeCalls(['find', 'findOne', 'aggregate', 'countDocuments']);
+        const queries = captureQueries();
+        try {
+          await projectViewerCallerAccess(crowi, viewer, rows, web);
+          return native.calls.length + queries.records.length;
+        } finally {
+          native.restore();
+          queries.restore();
+        }
+      };
+      const one = await countCalls(many.slice(0, 1));
+      const hundred = await countCalls(many);
+      expect(hundred).toBe(one);
+      expect(one).toBeGreaterThan(0);
+    });
+
+    it('returns an empty Map for empty input without reading anything', async () => {
+      const viewer = await viewerOf(actor);
+      const queries = captureQueries();
+      try {
+        expect((await projectViewerCallerAccess(crowi, viewer, [], web)).size).toBe(0);
+        expect(queries.records).toHaveLength(0);
+      } finally {
+        queries.restore();
+      }
+    });
+  });
+
+  describe('readCallerAccessForPages', () => {
+    const docOf = async (id: Types.ObjectId) => (await crowi.model('Page').findById(id)) as never;
+
+    it('decides a fetched Page on a page-scoped snapshot, including trash and a past revision of the current Page', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('user', manager._id, 'manage')]);
+      const live = await pageUnder(head, { path: '/p/live' });
+      const trashed = await pageUnder(head, { path: '/p/trash', status: 'deleted' });
+      const asActor = await readCallerAccessForPages(crowi, [await docOf(live), await docOf(trashed)], actor._id, web);
+      expect(asActor.get(hexOf(live))).toMatchObject({ accountLevel: 'read', effectiveLevel: 'read' });
+      expect(asActor.get(hexOf(trashed))?.operations.readContent).toBe(true);
+
+      const asManager = await readCallerAccessForPages(crowi, [await docOf(live), await docOf(trashed)], manager._id, web);
+      expect(asManager.get(hexOf(live))?.operations).toMatchObject({ editContent: true, changePolicy: true });
+      expect(asManager.get(hexOf(trashed))?.operations).toMatchObject({ addComment: true, editContent: false, revertRevision: false, changePolicy: false });
+    });
+
+    it('is null for a redirect stub without evaluating it, and null under legacy authority with no query at all', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]);
+      const stub = await pageUnder(head, { redirectTo: '/elsewhere' });
+      const stubDoc = await docOf(stub);
+      const queries = captureQueries();
+      const native = captureNativeCalls(['find', 'findOne', 'aggregate', 'countDocuments']);
+      try {
+        expect((await readCallerAccessForPages(crowi, [stubDoc], actor._id, web)).get(hexOf(stub))).toBeNull();
+        expect(native.calls.length + queries.records.length).toBe(0);
+        setRequestAuthorityForTests(crowi, { mode: 'legacy', version: 1 });
+        const live = await pageUnder(head);
+        const liveDoc = await docOf(live);
+        queries.records.length = 0;
+        native.calls.length = 0;
+        expect((await readCallerAccessForPages(crowi, [liveDoc], actor._id, web)).get(hexOf(live))).toBeNull();
+        expect(native.calls.length + queries.records.length).toBe(0);
+      } finally {
+        queries.restore();
+        native.restore();
+      }
+    });
+
+    it('is null when the Page changed after it was read, and when the actor is unavailable', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]);
+      const moved = await pageUnder(head);
+      const movedDoc = await docOf(moved);
+      await collectionOf('pages').updateOne({ _id: moved }, { $set: { accessGeneration: 2 } });
+      expect((await readCallerAccessForPages(crowi, [movedDoc], actor._id, web)).get(hexOf(moved))).toBeNull();
+
+      const stable = await pageUnder(head);
+      await collectionOf('users').updateOne({ _id: actor._id }, { $set: { status: 9 } });
+      expect((await readCallerAccessForPages(crowi, [await docOf(stable)], actor._id, web)).get(hexOf(stable))).toBeNull();
+    });
+
+    it('is null for a Page a transition marker holds, and applies the credential scopes', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'manage')]);
+      const marked = await pageUnder(head, { accessPolicyTransition: { operationId: newId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } });
+      expect((await readCallerAccessForPages(crowi, [await docOf(marked)], actor._id, web)).get(hexOf(marked))).toBeNull();
+
+      const plain = await pageUnder(head);
+      const pat = { kind: 'pat', scopes: new Set(['pages:read']) } as const;
+      expect((await readCallerAccessForPages(crowi, [await docOf(plain)], actor._id, pat)).get(hexOf(plain))).toMatchObject({
+        accountLevel: 'manage',
+        effectiveLevel: 'read',
+      });
+    });
+
+    it('never rejects when the context cannot be resolved', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]);
+      const id = await pageUnder(head);
+      const doc = await docOf(id);
+      const failure = failQueriesOf('User');
+      try {
+        expect((await readCallerAccessForPages(crowi, [doc], actor._id, web)).get(hexOf(id))).toBeNull();
+      } finally {
+        failure.restore();
+      }
+    });
   });
 });

@@ -233,7 +233,9 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
         status: 200,
         body: {
           authorityMode: 'model',
+          accountLevel: 'manage',
           effectiveLevel: 'manage',
+          operations: { readContent: true, addComment: true, editContent: true, revertRevision: true, writeAttachments: true, changePolicy: true },
           canManage: true,
           policyState: 'inherited',
           inheritedFrom: { kind: 'root', path: null },
@@ -315,7 +317,16 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
         // The summary stays readable and says only that the legacy visibility applies.
         expect(await summary(token, page)).toEqual({
           status: 200,
-          body: { authorityMode: 'legacy', effectiveLevel: null, canManage: false, policyState: null, inheritedFrom: null, linkClaimantEnabled: null },
+          body: {
+            authorityMode: 'legacy',
+            accountLevel: null,
+            operations: null,
+            effectiveLevel: null,
+            canManage: false,
+            policyState: null,
+            inheritedFrom: null,
+            linkClaimantEnabled: null,
+          },
         });
       }
       expect(command).not.toHaveBeenCalled();
@@ -1089,6 +1100,8 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       const page = await pageUnder(null, { path: `${PREFIX}legacy-nopointer`, grant: 1 });
       expect((await summary(alice, page)).body).toEqual({
         authorityMode: 'legacy',
+        accountLevel: null,
+        operations: null,
         effectiveLevel: null,
         canManage: false,
         policyState: null,
@@ -1270,7 +1283,9 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
         status: 200,
         body: {
           authorityMode: 'model',
+          accountLevel: 'manage',
           effectiveLevel: 'manage',
+          operations: { readContent: true, addComment: true, editContent: true, revertRevision: true, writeAttachments: true, changePolicy: false },
           canManage: true,
           policyState: 'inherited',
           inheritedFrom: { kind: 'root', path: null },
@@ -1522,6 +1537,7 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
   describe('GET /pages/{pageId}/access/check', () => {
     const check = (actor: Actor | string | null, pageId: Types.ObjectId | string, query = '') =>
       call(actor, 'GET', `/pages/${String(pageId)}/access/check${query}`);
+    const affected = (actor: Actor | string | null, pageId: Types.ObjectId | string) => call(actor, 'GET', `/pages/${String(pageId)}/access/affected`);
     const adminActor = async (tag: string): Promise<Actor> => {
       const n = seq++;
       const created = await createTestUser({
@@ -1555,6 +1571,82 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       expect(viaRole).toMatchObject({ status: 200, body: { effectiveLevel: 'manage', canManage: true } });
       const self = await check(admin, page, `?userId=${hexOf(admin._id)}`);
       expect(self.body).toEqual(own.body);
+    });
+
+    it('R-8: answers a Web session the same effectiveLevel as its accountLevel at every level, so the Web gate does not move', async () => {
+      const actors = { read: await makeActor('r8web'), comment: await makeActor('r8web'), edit: await makeActor('r8web'), manage: await makeActor('r8web') };
+      const head = await publishPolicy(
+        crowi,
+        Object.entries(actors).map(([level, actor]) => binding('user', actor._id, level)),
+      );
+      const page = await pageUnder(head, { path: `${PREFIX}r8web` });
+      const expectedOps = {
+        read: { readContent: true, addComment: false, editContent: false, revertRevision: false, writeAttachments: false, changePolicy: false },
+        comment: { readContent: true, addComment: true, editContent: false, revertRevision: false, writeAttachments: false, changePolicy: false },
+        edit: { readContent: true, addComment: true, editContent: true, revertRevision: true, writeAttachments: true, changePolicy: false },
+        manage: { readContent: true, addComment: true, editContent: true, revertRevision: true, writeAttachments: true, changePolicy: true },
+      };
+      for (const [level, actor] of Object.entries(actors) as [keyof typeof actors, Actor][]) {
+        const body = (await summary(actor, page)).body;
+        expect(body).toMatchObject({ accountLevel: level, effectiveLevel: level, operations: expectedOps[level], canManage: level === 'manage' });
+        expect((await check(actor, page)).body).toMatchObject({
+          evaluation: 'caller-credential',
+          accountLevel: level,
+          effectiveLevel: level,
+          operations: expectedOps[level],
+        });
+      }
+    });
+
+    it('R-8: projects a token onto the caller but keeps canManage, the manager policy view and the affected pages, also on the top page', async () => {
+      const alice = await makeActor('r8tok');
+      const head = await publishPolicy(crowi, [binding('user', alice._id, 'manage')]);
+      const page = await pageUnder(head, { path: `${PREFIX}r8tok` });
+      const top = await pageUnder(head, { path: '/', authorizationPath: '/' });
+      try {
+        const pat = crowi.model('PersonalAccessToken');
+        const { token: patToken, tokenHash } = pat.generateToken();
+        await pat.create({ tokenHash, userId: alice._id, name: 'r8', scopes: ['pages:read'], expiresAt: null });
+        for (const token of [patToken, tokenWith(alice, ['pages:read'])]) {
+          for (const target of [page, top]) {
+            const res = await summary(token, target);
+            expect(res.status).toBe(200);
+            expect(res.body).toMatchObject({ accountLevel: 'manage', effectiveLevel: 'read', canManage: true });
+            expect((res.body.operations as Record<string, boolean>).changePolicy).toBe(false);
+            expect((res.body.operations as Record<string, boolean>).readContent).toBe(true);
+            expect((await policy(token, target)).body).toMatchObject({ view: 'manager' });
+            expect((await affected(token, target)).status).toBe(200);
+          }
+          expect((await check(token, page)).body).toMatchObject({
+            evaluation: 'caller-credential',
+            accountLevel: 'manage',
+            effectiveLevel: 'read',
+            canManage: true,
+            operations: { readContent: true, addComment: false, editContent: false, changePolicy: false },
+          });
+        }
+        // A Web manager of the top page manages it but cannot change its policy there.
+        const web = (await summary(alice, top)).body;
+        expect(web).toMatchObject({ canManage: true, effectiveLevel: 'manage', operations: { changePolicy: false } });
+      } finally {
+        await pages().deleteMany({ path: '/' });
+        await collectionOf('personalaccesstokens' as never).deleteMany({});
+      }
+    });
+
+    it("R-8: answers another account's own result with no operations and none of the caller's scopes", async () => {
+      const admin = await adminActor('r8other');
+      const bob = await makeActor('r8other');
+      const head = await publishPolicy(crowi, [binding('user', admin._id, 'manage'), binding('user', bob._id, 'edit')]);
+      const page = await pageUnder(head, { path: `${PREFIX}r8other` });
+      const narrow = tokenWith(admin, ['pages:read', 'roles:read']);
+      const other = await check(narrow, page, `?userId=${hexOf(bob._id)}`);
+      expect(other).toEqual({
+        status: 200,
+        body: expect.objectContaining({ evaluation: 'target-account', accountLevel: 'edit', effectiveLevel: 'edit', operations: null, canManage: false }),
+      });
+      const self = await check(narrow, page, `?userId=${hexOf(admin._id)}`);
+      expect(self.body).toMatchObject({ evaluation: 'caller-credential', accountLevel: 'manage', effectiveLevel: 'read', canManage: true });
     });
 
     it('needs the explicit roles:read scope and an active admin for another user, but not for the caller', async () => {

@@ -32,6 +32,7 @@ import {
   readPreferenceMode,
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
+import { normalizeDecisionPageEvidence } from 'src/models/page-read-evidence';
 import { crowi } from 'src/test/setup';
 import { createSnapshot, validatePageAccessBindings } from './page-access/policy-bindings';
 import { type Decision, getPageAuthorizationService } from './page-authorization';
@@ -42,9 +43,11 @@ import {
   decideByModel,
   describeModelHandle,
   describeModelPage,
+  describeModelQueryPageAccess,
   loadRawPageVersionEvidence,
   type ModelAccessHandle,
   resolveModelAccessContext,
+  revalidateModelQueryHandle,
   setRequestAuthorityForTests,
 } from './page-authorization-evaluator';
 import { authorizePageRead, authorizePagesRead, readViewer } from './page-authorization-read';
@@ -1072,6 +1075,192 @@ describe('model evaluator', () => {
       const oversized = { $or: [{ note: 'x'.repeat(MAX_AUTHORIZATION_QUERY_BSON_BYTES) }] };
       expect(() => assertAuthorizationFragmentWithinBudget(oversized)).toThrow(AuthorizationQueryTooLargeError);
       expect(new AuthorizationQueryTooLargeError().message).not.toMatch(/[0-9a-f]{24}/);
+    });
+  });
+});
+
+describe('query page access and handle revalidation', () => {
+  let actor: { _id: Types.ObjectId };
+  let manager: { _id: Types.ObjectId };
+
+  const evidenceOf = async (id: Types.ObjectId) => {
+    const evidence = normalizeDecisionPageEvidence((await rawRow(id)) as Record<string, unknown>);
+    if (!evidence) throw new Error('fixture evidence');
+    return evidence;
+  };
+
+  beforeEach(async () => {
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    actor = await makeUser(crowi);
+    manager = await makeUser(crowi);
+  });
+
+  afterEach(async () => {
+    setRequestAuthorityForTests(crowi, null);
+    jest.restoreAllMocks();
+    await clearCollections('pages', 'userauthorizationstates', 'rolememberships', 'pagelinkclaims');
+    await collectionOf('roles').deleteMany({ normalizedName: { $ne: 'everyone' } });
+    await resetNonRootPolicies();
+  });
+
+  describe('describeModelQueryPageAccess', () => {
+    it('answers the account level and operation eligibility of a readable row', async () => {
+      const role = await makeRole(crowi);
+      await joinRole(crowi, role, actor._id);
+      const head = await publishPolicy(crowi, [binding('role', role, 'edit'), binding('user', manager._id, 'manage')]);
+      const id = await pageUnder(head, { path: '/q/a' });
+      const handle = await queryHandle(actor);
+      const result = describeModelQueryPageAccess(handle, await evidenceOf(id), '/q/a', 'live');
+      expect(result).toMatchObject({ kind: 'ok', accountLevel: 'edit' });
+      if (result.kind === 'ok')
+        expect(result.eligibility).toEqual({
+          readContent: true,
+          addComment: true,
+          editContent: true,
+          revertRevision: true,
+          writeAttachments: true,
+          changePolicy: true,
+        });
+    });
+
+    it('lets an exact user binding beat the Role, and treats a level below read as invalid-read', async () => {
+      const role = await makeRole(crowi);
+      await joinRole(crowi, role, actor._id);
+      const head = await publishPolicy(crowi, [binding('role', role, 'manage'), binding('user', actor._id, 'none')]);
+      const id = await pageUnder(head);
+      expect(describeModelQueryPageAccess(await queryHandle(actor), await evidenceOf(id), '/x', 'live')).toEqual({ kind: 'invalid-read' });
+      const lower = await publishPolicy(crowi, [binding('role', role, 'manage'), binding('user', actor._id, 'comment')]);
+      const lowered = await pageUnder(lower);
+      expect(describeModelQueryPageAccess(await queryHandle(actor), await evidenceOf(lowered), '/x', 'live')).toMatchObject({
+        kind: 'ok',
+        accountLevel: 'comment',
+      });
+    });
+
+    it('applies the lifecycle of each operation: trash reads and comments but is not editable; the top page has no own policy change', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'manage')]);
+      const trashed = await pageUnder(head, { status: 'deleted' });
+      const handle = await queryHandle(actor);
+      const result = describeModelQueryPageAccess(handle, await evidenceOf(trashed), '/t', 'any');
+      expect(result.kind === 'ok' && result.eligibility).toEqual({
+        readContent: true,
+        addComment: true,
+        editContent: false,
+        revertRevision: false,
+        writeAttachments: true,
+        changePolicy: false,
+      });
+      const top = await pageUnder(head, { path: '/' });
+      const topResult = describeModelQueryPageAccess(handle, await evidenceOf(top), '/', 'live');
+      expect(topResult.kind === 'ok' && topResult.eligibility.changePolicy).toBe(false);
+      expect(topResult.kind === 'ok' && topResult.eligibility.editContent).toBe(true);
+    });
+
+    it('is invalid-read outside the read whitelist, for a stub, a transition marker, an unresolved pointer or a missing policy', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]);
+      const handle = await queryHandle(actor);
+      const ev = async (fields: Record<string, unknown>) => evidenceOf(await pageUnder(head, fields));
+      expect(describeModelQueryPageAccess(handle, await ev({ status: 'deleted' }), '/a', 'live')).toEqual({ kind: 'invalid-read' });
+      expect(describeModelQueryPageAccess(handle, await ev({ status: 'draft', creator: manager._id }), '/a', 'any')).toEqual({ kind: 'invalid-read' });
+      expect(describeModelQueryPageAccess(handle, await ev({ redirectTo: '/elsewhere' }), '/a', 'live')).toEqual({ kind: 'invalid-read' });
+      expect(
+        describeModelQueryPageAccess(
+          handle,
+          await ev({ accessPolicyTransition: { operationId: newId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } }),
+          '/a',
+          'live',
+        ),
+      ).toEqual({
+        kind: 'invalid-read',
+      });
+      expect(describeModelQueryPageAccess(handle, await ev({ grant: 2, creator: null }), '/a', 'live')).toEqual({ kind: 'invalid-read' });
+      expect(describeModelQueryPageAccess(handle, await ev({ effectiveAccessPolicyId: null }), '/a', 'live')).toEqual({ kind: 'invalid-read' });
+      expect(describeModelQueryPageAccess(handle, await ev({ effectiveAccessPolicyId: newId() }), '/a', 'live')).toEqual({ kind: 'invalid-read' });
+    });
+
+    it('requires a claimed Page to equal the evidence the handle captured for it', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('linkClaimant', '*', 'edit')]);
+      const id = await pageUnder(head, { path: '/c' });
+      await claimPageFor(crowi, actor._id, id);
+      const handle = await queryHandle(actor);
+      const captured = await evidenceOf(id);
+      expect(describeModelQueryPageAccess(handle, captured, '/c', 'live')).toMatchObject({ kind: 'ok', accountLevel: 'edit' });
+      // The same Page read later with another policy generation is not what the handle rests on.
+      expect(describeModelQueryPageAccess(handle, { ...captured, accessGeneration: captured.accessGeneration + 1 }, '/c', 'live')).toEqual({
+        kind: 'invalid-read',
+      });
+      // An unclaimed sibling gets only the base level.
+      const sibling = await pageUnder(head, { path: '/c2' });
+      expect(describeModelQueryPageAccess(handle, await evidenceOf(sibling), '/c2', 'live')).toMatchObject({ kind: 'ok', accountLevel: 'read' });
+    });
+
+    it('refuses a page-scoped handle: it describes Pages only through describeModelPage', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]);
+      const id = await pageUnder(head);
+      const handle = await handleFor(actor, [id]);
+      expect(() => describeModelQueryPageAccess(handle, { pageId: id } as never, '/x', 'live')).toThrow();
+      expect(describeModelPage(handle, id).kind).toBe('ok');
+    });
+  });
+
+  describe('revalidateModelQueryHandle', () => {
+    it('is current while nothing moved, and moved once the actor, a Role, a claim, a policy head or the authority changes', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('user', manager._id, 'manage')]);
+      const id = await pageUnder(head);
+      const handle = await queryHandle(actor);
+      expect(await revalidateModelQueryHandle(crowi, handle)).toBe('current');
+
+      const role = await makeRole(crowi);
+      await joinRole(crowi, role, actor._id);
+      expect(await revalidateModelQueryHandle(crowi, handle)).toBe('moved');
+
+      const claimHandle = await queryHandle(actor);
+      await claimPageFor(crowi, actor._id, id);
+      expect(await revalidateModelQueryHandle(crowi, claimHandle)).toBe('moved');
+
+      const policyHandle = await queryHandle(actor);
+      await publishPolicy(crowi, [binding('role', role, 'edit')]);
+      expect(await revalidateModelQueryHandle(crowi, policyHandle)).toBe('moved');
+
+      const authorityHandle = await queryHandle(actor);
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 2 });
+      expect(await revalidateModelQueryHandle(crowi, authorityHandle)).toBe('moved');
+    });
+
+    it('is moved for an actor who stopped being active', async () => {
+      const handle = await queryHandle(actor);
+      await collectionOf('users').updateOne({ _id: actor._id }, { $set: { status: 9 } });
+      expect(await revalidateModelQueryHandle(crowi, handle)).toBe('moved');
+    });
+
+    it('keeps the parity of resolveModelAccessContext: a claimed Page whose policy row is missing is current, and the context still resolves', async () => {
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]);
+      await pageUnder(head);
+      const claimed = await pageUnder(null, { effectiveAccessPolicyId: newId(), accessGeneration: 1 });
+      await claimPageFor(crowi, actor._id, claimed);
+      const handle = await queryHandle(actor);
+      expect(await revalidateModelQueryHandle(crowi, handle)).toBe('current');
+      expect(((await readViewer(crowi, actor._id)) as { authority: string }).authority).toBe('model');
+    });
+
+    it('keeps the parity for a claimed Page whose policy head is corrupt: current while it stays so, without throwing, and moved once it changes', async () => {
+      const anchorId = newId();
+      const corrupt = await publishPolicy(crowi, [binding('user', manager._id, 'manage')], { kind: 'page', anchorPageId: anchorId });
+      const claimed = await pageUnder(corrupt, { _id: anchorId });
+      await claimPageFor(crowi, actor._id, claimed);
+      await collectionOf('pageaccesspolicies').updateOne({ _id: corrupt._id }, { $set: { scopeKey: `page:${hexOf(newId())}` } });
+      const handle = await queryHandle(actor);
+      await expect(revalidateModelQueryHandle(crowi, handle)).resolves.toBe('current');
+      expect(((await readViewer(crowi, actor._id)) as { authority: string }).authority).toBe('model');
+      await expect(resolveModelAccessContext(crowi, actor._id, { kind: 'query' })).resolves.toMatchObject({ kind: 'ok' });
+
+      await collectionOf('pageaccesspolicies').updateOne({ _id: corrupt._id }, { $set: { scopeKey: `page:${hexOf(anchorId)}` } });
+      expect(await revalidateModelQueryHandle(crowi, handle)).toBe('moved');
+    });
+
+    it('refuses a page-scoped handle', async () => {
+      const id = await pageUnder(await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]));
+      await expect(revalidateModelQueryHandle(crowi, await handleFor(actor, [id]))).rejects.toThrow();
     });
   });
 });

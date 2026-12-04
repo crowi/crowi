@@ -55,7 +55,7 @@
  *     re-checked in this loop — that's already the populate filter's job
  *     immediately above, so an in-loop `isGrantedFor` would be redundant.
  */
-import { type SearchHit as SearchHitResponse, searchPagesRoute } from '@crowi/api-contract';
+import { PAGE_OPERATION_REQUIREMENTS, type SearchHit as SearchHitResponse, searchPagesRoute } from '@crowi/api-contract';
 import type { SearchDriver, SearchHits, SearchQuery } from '@crowi/plugin-api';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
@@ -63,7 +63,7 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
 import { compareSearchAuthorization } from 'src/service/page-access/cutover-compare';
-import { readSearchViewer, readViewer } from 'src/service/page-authorization-read';
+import { projectViewerCallerAccess, readSearchViewer, readViewer } from 'src/service/page-authorization-read';
 import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
 import { pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
 import { isDraftHiddenFrom } from 'src/util/ts-rest-helpers';
@@ -71,6 +71,7 @@ import { isDraftHiddenFrom } from 'src/util/ts-rest-helpers';
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
+import { callerCredentialOf } from './_helpers/caller-credential';
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:search');
@@ -113,7 +114,7 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
   app.use('/search', createJwtAuth(crowi));
 
   // RFC-0010 — search is a page read.
-  applyScope(app, searchPagesRoute, 'pages:read');
+  applyScope(app, searchPagesRoute, PAGE_OPERATION_REQUIREMENTS.readContent.scope);
 
   return app.openapi(searchPagesRoute, async (c) => {
     const user = c.get('user');
@@ -240,13 +241,20 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
         authorizedHits.map(({ page }) => page),
         user,
       );
-      const data: SearchHitResponse[] = authorizedHits.map(({ hit }, i) => ({
+      // Projected with the hydration viewer, on the hits it returned; a null never drops a hit nor counts as dropped.
+      const accessById = await projectViewerCallerAccess(
+        crowi,
+        viewer,
+        authorizedHits.map(({ page }) => page),
+        callerCredentialOf(c),
+      );
+      const data: SearchHitResponse[] = authorizedHits.map(({ hit, page }, i) => ({
         pageId: hit.id,
         path: hit.path,
         score: hit.score,
         snippet: hit.snippet,
         bookmarkCount: bookmarkCounts.get(hit.id) ?? 0,
-        page: pageToListRowResponse(enrichedPages[i]),
+        page: pageToListRowResponse(enrichedPages[i], accessById.get(page._id.toHexString()) ?? null),
       }));
 
       // `total` is the driver's count under the authorization filter. The

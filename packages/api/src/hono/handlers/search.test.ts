@@ -587,6 +587,45 @@ describe('Routes /api/search (Hono)', () => {
         hydrate.mockRestore();
       }
     });
+
+    it('states the access with the hydration viewer once, after the drops, keeping total, results and the creatorless correction', async () => {
+      const readViewerSpy = jest.spyOn(readAdapter, 'readViewer');
+      const searchViewerSpy = jest.spyOn(readAdapter, 'readSearchViewer');
+      const project = jest.spyOn(readAdapter, 'projectViewerCallerAccess');
+      const readable = await createPageViaApi(accessToken, `${PATH_PREFIX}access-readable`, '# access');
+      const creatorless = new Types.ObjectId();
+      await crowi.model('Page').collection.insertOne({
+        _id: creatorless,
+        path: `${PATH_PREFIX}access-creatorless`,
+        status: 'published',
+        grant: 3,
+        grantedUsers: [new Types.ObjectId(userId)],
+        redirectTo: null,
+      });
+      const hits = [
+        { id: creatorless.toString(), path: `${PATH_PREFIX}access-creatorless` },
+        { id: readable._id, path: readable.path },
+      ];
+      await withMockDriver(buildMockDriver({ total: 12, hits }), async () => {
+        const res = await search(accessToken, { q: 'access' });
+        expect(res.status).toBe(200);
+        expect(res.body.meta).toEqual({ total: 11, results: 1 });
+        expect(res.body.data.map((d: { pageId: string }) => d.pageId)).toEqual([readable._id]);
+        // Legacy authority here: the access is stated, and unknown.
+        expect(res.body.data[0].page).toHaveProperty('access', null);
+      });
+      expect(readViewerSpy).toHaveBeenCalledTimes(1);
+      expect(searchViewerSpy).toHaveBeenCalledTimes(1);
+      expect(project).toHaveBeenCalledTimes(1);
+      expect(project.mock.calls[0][1]).toBe(await readViewerSpy.mock.results[0].value);
+      expect((project.mock.calls[0][2] as { _id: Types.ObjectId }[]).map((page) => String(page._id))).toEqual([readable._id]);
+
+      // Nothing to hydrate: nothing to project.
+      await withMockDriver(buildMockDriver({ total: 0, hits: [] }), async () => {
+        expect((await search(accessToken, { q: 'none' })).body.data).toEqual([]);
+      });
+      expect(project).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('Grant refilter (SEC-SEARCH-DELEGATED defense-in-depth)', () => {

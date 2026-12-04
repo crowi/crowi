@@ -22,6 +22,7 @@ import { readUserAuthorizationState, type UserAuthorizationSnapshot } from 'src/
 import type { AccessScope, Decision, PageDecisionOptions, ReadLifecycle } from './page-authorization';
 import { getCutoverSnapshot } from './page-access/cutover-state';
 import { evaluateBindingLevel } from './page-access/effective-binding-level';
+import type { PageOperationEligibility } from './page-caller-access';
 
 export { normalizeDecisionPageEvidence };
 
@@ -789,6 +790,79 @@ export function describeModelPage(handle: ModelAccessHandle, pageId: Types.Objec
     head: policy.head,
     pageEvidence: evidence,
   };
+}
+
+/**
+ * Which operations a Page's current state permits at all, apart from any level or scope: the lifecycle each operation's
+ * route accepts (an own draft counts as live), and for a policy change a Page that is not the top page. `readLifecycle`
+ * is the lifecycle of the surface that returned the Page, which has already admitted it for reading.
+ */
+export function operationEligibility(
+  evidence: DecisionPageEvidence,
+  path: string,
+  actorId: Types.ObjectId,
+  readLifecycle: 'live' | 'any',
+): PageOperationEligibility {
+  const visibleUnder = (lifecycle: ReadLifecycle) => !isHiddenByLifecycle(evidence, actorId, lifecycle);
+  return {
+    readContent: visibleUnder(readLifecycle),
+    addComment: visibleUnder('any'),
+    editContent: visibleUnder('live'),
+    revertRevision: visibleUnder('live'),
+    writeAttachments: visibleUnder('any'),
+    changePolicy: visibleUnder('live') && path !== '/',
+  };
+}
+
+export type ModelQueryPageAccess =
+  | { kind: 'ok'; accountLevel: PagePermissionLevel; eligibility: PageOperationEligibility }
+  | { kind: 'unavailable' }
+  | { kind: 'invalid-read' };
+
+/**
+ * The caller's account level on one Page a query-scoped handle's predicate returned, decided on the handle's resolved
+ * policies and the evidence of the row itself. `invalid-read` means the row is not one the handle's read could have
+ * returned (lifecycle, read evidence, redirect, transition, an unresolved policy pointer, a claim the handle captured
+ * differently, or a level below read); `unavailable` means the handle cannot decide at all. A page-scoped handle is
+ * refused: its Pages are described by `describeModelPage`.
+ */
+export function describeModelQueryPageAccess(
+  handle: ModelAccessHandle,
+  evidence: DecisionPageEvidence,
+  path: string,
+  lifecycle: 'live' | 'any',
+): ModelQueryPageAccess {
+  const data = dataOf(handle);
+  if (data.scope.kind !== 'query') throw new AuthorizationModelError('wrong-scope', 'query page access requires a query-scoped handle');
+  if (data.broken) return { kind: 'unavailable' };
+
+  if (evidence.redirectTo !== null || evidence.accessPolicyTransition !== null) return { kind: 'invalid-read' };
+  if (isHiddenByLifecycle(evidence, data.actorId, lifecycle) || !isReadEvidenceValid(evidence)) return { kind: 'invalid-read' };
+  if (evidence.effectiveAccessPolicyId === null) return { kind: 'invalid-read' };
+  const policy = data.policies.get(hex(evidence.effectiveAccessPolicyId));
+  if (!policy || policy.kind !== 'ok') return { kind: 'invalid-read' };
+
+  const pageHex = hex(evidence.pageId);
+  if (data.claimHexes.has(pageHex)) {
+    const claimed = data.pages.get(pageHex);
+    if (claimed?.kind !== 'ok' || decisionEvidenceKey(claimed.evidence) !== decisionEvidenceKey(evidence)) return { kind: 'invalid-read' };
+  }
+
+  const accountLevel = effectiveLevel(data, policy.bindings, pageHex);
+  if (compareLevel(accountLevel, 'read') < 0) return { kind: 'invalid-read' };
+  return { kind: 'ok', accountLevel, eligibility: operationEligibility(evidence, path, data.actorId, lifecycle) };
+}
+
+/**
+ * Whether a query-scoped handle still describes the current state: one pass of the same re-read `resolveModelAccessContext`
+ * ends with, compared with the handle's fingerprint. An actor who is no longer active, or any moved version owner, is
+ * `moved`. It never builds a replacement handle.
+ */
+export async function revalidateModelQueryHandle(crowi: Crowi, handle: ModelAccessHandle): Promise<'current' | 'moved'> {
+  const data = dataOf(handle);
+  if (data.scope.kind !== 'query') throw new AuthorizationModelError('wrong-scope', 'revalidation requires a query-scoped handle');
+  const again = await gather({ crowi, actorId: data.actorId, scope: { kind: 'query' }, withGrants: false });
+  return again !== 'inactive' && again.fingerprint === data.fingerprint ? 'current' : 'moved';
 }
 
 /**

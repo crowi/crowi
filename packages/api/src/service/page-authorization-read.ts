@@ -1,11 +1,19 @@
-import { mongo, type QueryFilter, type Types } from 'mongoose';
+import type { PageCallerAccess } from '@crowi/api-contract';
+import { Document, mongo, type QueryFilter, type Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { AuthorizationModelError } from 'src/models/authorization-model-support';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import type { PageDocument } from 'src/models/page';
 import type { PolicySnapshotHead } from 'src/models/page-access-policy';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
-import { buildReadEvidenceClause, type DecisionPageEvidence } from 'src/models/page-read-evidence';
+import {
+  buildReadEvidenceClause,
+  type DecisionPageEvidence,
+  extractId,
+  hasPersistedReferenceShape,
+  normalizeDecisionPageEvidence,
+  normalizeReadPageEvidence,
+} from 'src/models/page-read-evidence';
 import { visiblePageGrantOr } from 'src/models/page-visibility';
 import { createLogger, type LogData } from 'src/util/logger';
 import { compareQueryAuthorization, isComparing } from './page-access/cutover-compare';
@@ -16,13 +24,18 @@ import {
   decideByModel,
   describeModelHandle,
   describeModelPage,
+  describeModelQueryPageAccess,
   loadRawPageVersionEvidence,
+  type ModelAccessHandle,
   modelHandleRestsOnEvidence,
+  operationEligibility,
   PageEvidenceMalformedError,
   type PageVersionEvidence,
   readRequestAuthority,
   resolveModelAccessContext,
+  revalidateModelQueryHandle,
 } from './page-authorization-evaluator';
+import { type CallerAccessCredential, projectCallerAccess } from './page-caller-access';
 import {
   type AuthorizationPageSnapshot,
   AuthorizationUnstableError,
@@ -190,6 +203,13 @@ export async function authorizePagesRead(
   return service.decideMany(pages, resolved.context, level, { lifecycle: opts?.lifecycle ?? 'live', ...readEntryFor(level) });
 }
 
+/**
+ * The resolved model snapshot a viewer's predicate was built from, keyed by the viewer object itself: the handle is
+ * opaque and must not travel inside a value that is serialized or shared across requests. A viewer that was never
+ * registered (legacy, shadow, denied) has no model context and projects to null.
+ */
+const viewerModelContexts = new WeakMap<PageViewer, { handle: ModelAccessHandle; lifecycle: 'live' | 'any' }>();
+
 async function modelViewer(
   crowi: Crowi,
   actorId: Types.ObjectId,
@@ -209,7 +229,9 @@ async function modelViewer(
   const readFilter = buildModelReadPredicate(resolved.handle, level, { lifecycle, ...opts });
   assertAuthorizationFragmentWithinBudget(readFilter);
   const sets = collectModelAuthorizationSets(resolved.handle, level);
-  return { viewer: { id: actorId, readFilter, authority: 'model' }, authorization: { ...sets, modelState: 'ready' }, authority: 'model' };
+  const viewer: PageViewer = { id: actorId, readFilter, authority: 'model' };
+  viewerModelContexts.set(viewer, { handle: resolved.handle, lifecycle });
+  return { viewer, authorization: { ...sets, modelState: 'ready' }, authority: 'model' };
 }
 
 /** The viewer a list or count query runs under. Legacy builds it from the legacy grant rule without touching the database. */
@@ -378,4 +400,205 @@ export async function evaluatePageAccessLevel(
     if (decision !== 'deny-forbidden') return { kind: 'moved' };
   }
   return { kind: 'ok', effectiveLevel: 'read', canManage: false };
+}
+
+type PageAccessInput = PageDocument | Readonly<Record<string, unknown>>;
+export type CallerAccessMap = ReadonlyMap<string, PageCallerAccess | null>;
+
+const nullMap = (ids: readonly string[]): Map<string, PageCallerAccess | null> => new Map(ids.map((id) => [id, null]));
+
+/** Records why caller access is null, once per classification code: a fixed sentence, the code and the error class, never a message or a value. */
+export type CallerAccessNullReporter = (code: string, err?: unknown) => void;
+
+/** A reporter for one request: every projection the request makes shares it, so each code is recorded once per request. */
+export function createCallerAccessNullReporter(): CallerAccessNullReporter {
+  const seen = new Set<string>();
+  return (code, err) => {
+    if (seen.has(code)) return;
+    seen.add(code);
+    log.warn('caller access could not be evaluated; answering null', { code, ...(err instanceof Error ? { errorName: err.name } : {}) });
+  };
+}
+
+const idOf = (page: PageAccessInput): string | null => extractId((page as { _id?: unknown })._id)?.toHexString() ?? null;
+
+/**
+ * The decision evidence of a Page a caller holds. A hydrated document uses what was captured from the raw row it was
+ * built from; a plain row must itself store every reference as a bare id. Anything else is not evidence.
+ */
+function evidenceOfPage(page: PageAccessInput): DecisionPageEvidence | null {
+  const record = page as Record<string, unknown>;
+  if (page instanceof Document) return normalizeReadPageEvidence(record);
+  return hasPersistedReferenceShape(record) ? normalizeDecisionPageEvidence(record) : null;
+}
+
+/** The Page's path, or null when the row does not carry one: a path decides the top-page condition, so it is never guessed. */
+const pathOf = (page: PageAccessInput): string | null => {
+  const path = (page as { path?: unknown }).path;
+  return typeof path === 'string' && path.length > 0 ? path : null;
+};
+
+/**
+ * The caller's access to the Pages a model viewer's query returned, as a Map of lowercase Page id to its access or
+ * null (unknown). It re-reads the viewer's resolved snapshot once and decides every row from the evidence the row was
+ * read with, with no further database access. It never rejects: a moved snapshot, a changed authority or a failed
+ * re-read nulls every id, and a row that cannot be decided or whose projection throws nulls only itself.
+ */
+export async function projectViewerCallerAccess(
+  crowi: Crowi,
+  viewer: PageViewer,
+  pages: readonly PageAccessInput[],
+  credential: CallerAccessCredential,
+  report: CallerAccessNullReporter = createCallerAccessNullReporter(),
+): Promise<CallerAccessMap> {
+  const ids = pages.map(idOf).filter((id): id is string => id !== null);
+  const result = nullMap(ids);
+  if (pages.length === 0) return result;
+  // A legacy viewer is not evaluated: null is its expected answer, not a failure to report.
+  if (viewer.authority !== 'model') return result;
+
+  const context = viewerModelContexts.get(viewer);
+  if (!context) {
+    report('no-model-context');
+    return result;
+  }
+  try {
+    if ((await revalidateModelQueryHandle(crowi, context.handle)) !== 'current') {
+      report('snapshot-moved');
+      return result;
+    }
+  } catch (err) {
+    report('revalidate-failed', err);
+    return result;
+  }
+
+  for (const page of pages) {
+    const id = idOf(page);
+    if (id === null) continue;
+    try {
+      const evidence = evidenceOfPage(page);
+      const path = pathOf(page);
+      if (!evidence || path === null) {
+        report('evidence-malformed');
+        continue;
+      }
+      const described = describeModelQueryPageAccess(context.handle, evidence, path, context.lifecycle);
+      if (described.kind === 'ok')
+        result.set(id, projectCallerAccess({ accountLevel: described.accountLevel, credential, eligibility: described.eligibility }));
+      else if (described.kind === 'invalid-read') report('invalid-read');
+    } catch (err) {
+      report('row-failed', err);
+    }
+  }
+
+  // The authority is the last thing read: one that moved while the rows were decided no longer governs them.
+  try {
+    const settled = readRequestAuthority(crowi);
+    if (settled.mode !== 'model' || settled.version !== describeModelHandle(context.handle).authorityVersion) {
+      report('authority-changed');
+      return nullMap(ids);
+    }
+  } catch (err) {
+    report('authority-unreadable', err);
+    return nullMap(ids);
+  }
+  return result;
+}
+
+const LEVELS_BELOW_MANAGE_DESCENDING: readonly PagePermissionLevel[] = ['manage', 'edit', 'comment'];
+
+/**
+ * The caller's access to Pages a point read already returned (a Page, or a revision of one), decided on one
+ * page-scoped snapshot pinned to the evidence each Page was read with. A redirect stub is not evaluated, and under
+ * legacy authority nothing is: both are null, as is any Page whose snapshot is unstable or no longer matches its
+ * evidence. It never rejects.
+ */
+export async function readCallerAccessForPages(
+  crowi: Crowi,
+  pages: readonly PageDocument[],
+  actorId: Types.ObjectId,
+  credential: CallerAccessCredential,
+  report: CallerAccessNullReporter = createCallerAccessNullReporter(),
+): Promise<CallerAccessMap> {
+  const ids = pages.map(idOf).filter((id): id is string => id !== null);
+  const result = nullMap(ids);
+  if (pages.length === 0) return result;
+
+  let authorityVersion: number;
+  try {
+    const authority = readRequestAuthority(crowi);
+    if (authority.mode !== 'model') return result;
+    authorityVersion = authority.version;
+  } catch (err) {
+    report('authority-unreadable', err);
+    return result;
+  }
+
+  const real = pages.filter((page) => ((page as { redirectTo?: unknown }).redirectTo ?? null) === null);
+  if (real.length === 0) return result;
+
+  let handle: ModelAccessHandle;
+  try {
+    const resolved = await resolveModelAccessContext(crowi, actorId, { kind: 'page', pageIds: real.map((page) => page._id) });
+    if (resolved.kind !== 'ok') {
+      report(resolved.kind === 'denied' ? 'actor-unavailable' : 'snapshot-unstable');
+      return result;
+    }
+    handle = resolved.handle;
+  } catch (err) {
+    report('context-failed', err);
+    return result;
+  }
+
+  for (const page of real) {
+    const id = idOf(page);
+    if (id === null) continue;
+    try {
+      const evidence = evidenceOfPage(page);
+      if (!evidence || !modelHandleRestsOnEvidence(handle, evidence.pageId, evidence)) {
+        report('evidence-mismatch');
+        continue;
+      }
+      if (decideByModel(evidence.pageId, handle, 'read', { readEntry: true, lifecycle: 'any' }) !== 'allow') {
+        report('read-not-allowed');
+        continue;
+      }
+      let accountLevel: PagePermissionLevel | null = 'read';
+      for (const level of LEVELS_BELOW_MANAGE_DESCENDING) {
+        const decision = decideByModel(evidence.pageId, handle, level, { lifecycle: 'any' });
+        if (decision === 'allow') {
+          accountLevel = level;
+          break;
+        }
+        if (decision !== 'deny-forbidden') {
+          accountLevel = null;
+          break;
+        }
+      }
+      if (accountLevel === null) {
+        report('level-undecidable');
+        continue;
+      }
+      const path = pathOf(page);
+      if (path === null) {
+        report('evidence-malformed');
+        continue;
+      }
+      result.set(id, projectCallerAccess({ accountLevel, credential, eligibility: operationEligibility(evidence, path, actorId, 'any') }));
+    } catch (err) {
+      report('row-failed', err);
+    }
+  }
+
+  try {
+    const settled = readRequestAuthority(crowi);
+    if (settled.mode !== 'model' || settled.version !== authorityVersion || describeModelHandle(handle).authorityVersion !== authorityVersion) {
+      report('authority-changed');
+      return nullMap(ids);
+    }
+  } catch (err) {
+    report('authority-unreadable', err);
+    return nullMap(ids);
+  }
+  return result;
 }

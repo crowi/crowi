@@ -1,4 +1,4 @@
-import type { PageContentType, PageUser } from '@crowi/api-contract';
+import type { PageCallerAccess, PageContentType, PageUser } from '@crowi/api-contract';
 import { RESERVED_TOP_LEVEL_NAMES, USER_TAB_NAMES } from '@crowi/api-contract';
 import type { InvalidateReason } from '@crowi/collab';
 import Debug from 'debug';
@@ -342,6 +342,11 @@ export type StartWithListOption = StartWithListSort & { includeDeletedPage?: boo
 /** The read option only the direct read of one Page (`GET /pages`) passes; see `AuthorizePageReadOptions.deniedRead`. */
 export type DirectPageReadOptions = Pick<AuthorizePageReadOptions, 'deniedRead'>;
 
+/** Options of `findChildSegments`: `projectAccess` resolves the caller's access to the output nodes' own leaf and portal ids (lowercase hex key; null is unknown). Absent, every node's access is null. */
+export interface ChildSegmentOptions {
+  projectAccess?: (pageIds: readonly Types.ObjectId[]) => Promise<ReadonlyMap<string, PageCallerAccess | null>>;
+}
+
 export interface PageModel extends Model<PageDocument> {
   GRANT_PUBLIC: number;
   GRANT_RESTRICTED: number;
@@ -415,6 +420,7 @@ export interface PageModel extends Model<PageDocument> {
     path: string,
     viewer: PageViewer,
     depth?: number,
+    options?: ChildSegmentOptions,
   ): Promise<
     Array<{
       segment: string;
@@ -425,6 +431,8 @@ export interface PageModel extends Model<PageDocument> {
       count: number;
       lastUpdatedAt: string | null;
       updater: PageUser | null;
+      pageAccess: PageCallerAccess | null;
+      portalAccess: PageCallerAccess | null;
     }>
   >;
   findUnfurlablePages(type, array, grants?: number[]): any;
@@ -1748,7 +1756,7 @@ export default (crowi: Crowi) => {
    * docs saved at that node. `contentType` (only alongside `isPage`) is that
    * node's own page's kind, for the sidebar's artifact marker.
    */
-  pageSchema.statics.findChildSegments = async function (path: string, viewer: PageViewer, depth = 1) {
+  pageSchema.statics.findChildSegments = async function (path: string, viewer: PageViewer, depth = 1, options?: ChildSegmentOptions) {
     const prefix = addTrailingSlash(path);
     const query = {
       path: new RegExp(`^${escapeRegExp(prefix)}`),
@@ -1757,6 +1765,7 @@ export default (crowi: Crowi) => {
     // Raw `lastUpdateUser` id only — resolving it to a `PageUser` happens
     // once, below, over just the representative ids (see doc comment).
     const docs: Array<{
+      _id: Types.ObjectId;
       path: string;
       status?: string | null;
       updatedAt?: Date;
@@ -1775,6 +1784,11 @@ export default (crowi: Crowi) => {
       // exactly one doc with no deeper remainder per segment).
       selfMeta: SegmentMeta | null;
       selfContentType: PageContentType;
+      // Ids of the node's own leaf page and published portal, kept apart from
+      // the representative metadata so the caller's access to each is evaluated
+      // on that page and never on a descendant.
+      leafId: Types.ObjectId | null;
+      portalId: Types.ObjectId | null;
       // The most-recently-updated metadata among the portal doc and
       // descendants seen so far.
       maxOtherMeta: SegmentMeta | null;
@@ -1811,6 +1825,8 @@ export default (crowi: Crowi) => {
           count: 0,
           selfMeta: null,
           selfContentType: 'markdown',
+          leafId: null,
+          portalId: null,
           maxOtherMeta: null,
           children: [],
         };
@@ -1854,11 +1870,13 @@ export default (crowi: Crowi) => {
           // draft portal (creator-visible via the status filter above) is
           // not yet a real portal, so it must not flag the node.
           entry.hasPortal = doc.status !== STATUS_DRAFT;
+          entry.portalId = entry.hasPortal ? doc._id : null;
           considerOtherMeta(entry, meta);
         } else {
           entry.isPage = true;
           entry.selfMeta = meta;
           entry.selfContentType = doc.contentType ?? 'markdown';
+          entry.leafId = doc._id;
         }
       }
     }
@@ -1902,6 +1920,16 @@ export default (crowi: Crowi) => {
       }
     }
 
+    // One callback for the output nodes' own leaf and portal ids, not for the whole scanned subtree.
+    const accessIds = new Map<string, Types.ObjectId>();
+    for (const { entry } of representatives) {
+      if (entry.isPage && entry.leafId) accessIds.set(entry.leafId.toHexString(), entry.leafId);
+      if (entry.hasPortal && entry.portalId) accessIds.set(entry.portalId.toHexString(), entry.portalId);
+    }
+    const accessById =
+      options?.projectAccess && accessIds.size > 0 ? await options.projectAccess([...accessIds.values()]) : new Map<string, PageCallerAccess | null>();
+    const accessOf = (id: Types.ObjectId | null): PageCallerAccess | null => (id ? (accessById.get(id.toHexString()) ?? null) : null);
+
     return representatives.map(({ entry: e, meta }) => {
       const updaterDoc = meta?.lastUpdateUser ? userMap.get(toStringId(meta.lastUpdateUser)) : undefined;
       return {
@@ -1913,6 +1941,8 @@ export default (crowi: Crowi) => {
         count: e.count,
         lastUpdatedAt: toISOStringOrNull(meta?.updatedAt),
         updater: updaterDoc ? toPageUser(updaterDoc) : null,
+        pageAccess: e.isPage ? accessOf(e.leafId) : null,
+        portalAccess: e.hasPortal ? accessOf(e.portalId) : null,
       };
     });
   };

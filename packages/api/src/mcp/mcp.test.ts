@@ -30,6 +30,8 @@ import { app, crowi, Fixture } from 'src/test/setup';
 import { createJwtUtil } from 'src/util/jwt';
 import request from 'supertest';
 import type { DispatchInit } from './dispatch';
+import { accessTools } from './tools/access';
+import * as readAdapter from 'src/service/page-authorization-read';
 
 /**
  * Send a JSON-RPC request to `/api/mcp`. The `@hono/mcp` transport replies
@@ -192,7 +194,7 @@ describe('MCP server (/api/mcp)', () => {
     expect(res.status).toBe(200);
     const result = parseRpc(res).result as { isError?: boolean; structuredContent?: Record<string, unknown> };
     expect(result.isError).toBeFalsy();
-    expect(Object.keys(result.structuredContent ?? {}).sort()).toEqual(['pager', 'pages']);
+    expect(Object.keys(result.structuredContent ?? {}).sort()).toEqual(['contentPage', 'pager', 'pages', 'portalPage']);
   });
 
   it('list tool rows carry no revision body while get_page keeps it', async () => {
@@ -224,6 +226,108 @@ describe('MCP server (/api/mcp)', () => {
       params: { name: 'crowi_get_page', arguments: { path } },
     });
     expect(JSON.stringify(parseRpc(got).result)).toContain('BODY-MARKER');
+  });
+
+  describe('caller access in read results', () => {
+    const DTO = {
+      authorityMode: 'model',
+      accountLevel: 'edit',
+      effectiveLevel: 'read',
+      operations: { readContent: true, addComment: false, editContent: false, revertRevision: false, writeAttachments: false, changePolicy: false },
+    } as const;
+    const callTool = async (name: string, args: Record<string, unknown>) => {
+      const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name, arguments: args } });
+      expect(res.status).toBe(200);
+      return parseRpc(res).result as { isError?: boolean; content: Array<{ text: string }>; structuredContent: Record<string, unknown> };
+    };
+    /** Every id the read asks about answers the DTO, so the placement is visible whatever authority the suite runs under. */
+    const answerDto = () => {
+      const all = (ids: string[]) => new Map(ids.map((id) => [id, DTO]));
+      const idsOf = (pages: readonly unknown[]) => pages.map((page) => String((page as { _id: unknown })._id));
+      jest.spyOn(readAdapter, 'readCallerAccessForPages').mockImplementation(async (_crowi, pages) => all(idsOf(pages)));
+      jest.spyOn(readAdapter, 'projectViewerCallerAccess').mockImplementation(async (_crowi, _viewer, pages) => all(idsOf(pages)));
+    };
+    afterEach(() => jest.restoreAllMocks());
+
+    it('places access on get, on each list row, on the children and on each search hit, and keeps null as null', async () => {
+      const nulls = await callTool('crowi_get_page', { page_id: pageId });
+      expect(nulls.structuredContent).toHaveProperty('access', null);
+      expect(nulls.structuredContent.trust).toBe('untrusted');
+
+      answerDto();
+      expect((await callTool('crowi_get_page', { page_id: pageId })).structuredContent.access).toEqual(DTO);
+      const listed = await callTool('crowi_list_pages', { path: PATH_PREFIX });
+      expect((listed.structuredContent.pages as Array<{ _id: string; access: unknown }>).find((p) => p._id === pageId)?.access).toEqual(DTO);
+      const children = await callTool('crowi_list_child_pages', { path: PATH_PREFIX });
+      const home = (children.structuredContent.children as Array<{ segment: string; pageAccess: unknown; portalAccess: unknown }>).find(
+        (c) => c.segment === 'home',
+      );
+      expect(home).toMatchObject({ pageAccess: DTO, portalAccess: null });
+
+      const driver = {
+        supportsAuthorizationFilter: true,
+        async index() {},
+        async remove() {},
+        async query() {
+          return { total: 1, hits: [{ id: pageId, path: `${PATH_PREFIX}home`, snippet: 'snip' }] };
+        },
+      };
+      const registries = crowi.pluginRegistries;
+      if (!registries) throw new Error('pluginRegistries not initialized');
+      const original = registries.active.search;
+      registries.active.search = driver;
+      try {
+        const found = await callTool('crowi_search_pages', { q: 'home' });
+        expect((found.structuredContent.data as Array<{ page: { access: unknown } }>)[0].page.access).toEqual(DTO);
+      } finally {
+        registries.active.search = original;
+      }
+    });
+
+    it('reduces the list portal and content pages to _id, path and access, so no body or AST leaves through either channel', async () => {
+      const Page = crowi.model('Page');
+      const portalPath = `${PATH_PREFIX}access-portal/`;
+      const portal = await Page.createPage(portalPath, '# PORTAL-BODY-MARKER', user, { creation: creationFor(user), grant: Page.GRANT_PUBLIC });
+      const contentPath = `${PATH_PREFIX}access-content`;
+      const content = await Page.createPage(contentPath, '# CONTENT-BODY-MARKER', user, { creation: creationFor(user), grant: Page.GRANT_PUBLIC });
+      answerDto();
+
+      const withPortal = await callTool('crowi_list_pages', { path: portalPath });
+      expect(withPortal.structuredContent.portalPage).toEqual({ _id: String(portal._id), path: portalPath, access: DTO });
+      expect(withPortal.structuredContent.contentPage).toBeNull();
+      const withContent = await callTool('crowi_list_pages', { path: `${contentPath}/` });
+      expect(withContent.structuredContent.portalPage).toBeNull();
+      expect(withContent.structuredContent.contentPage).toEqual({ _id: String(content._id), path: contentPath, access: DTO });
+      for (const result of [withPortal, withContent]) {
+        const both = JSON.stringify(result.structuredContent) + result.content.map((c) => c.text).join('\n');
+        for (const leak of ['BODY-MARKER', 'renderedAst', 'yjsState', '"revision"']) expect(both).not.toContain(leak);
+      }
+    });
+
+    it('leaves access out of a write result, whose page carries none', async () => {
+      const created = await callTool('crowi_create_page', { path: `${PATH_PREFIX}access-write`, body: 'w' });
+      expect(created.isError).toBeFalsy();
+      expect(created.structuredContent).not.toHaveProperty('access');
+    });
+
+    it('describes the summary and check tools by account level versus what the token can use, with unchanged names, routes and scopes', async () => {
+      const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+      const tools = (parseRpc(res).result?.tools ?? []) as Array<{ name: string; description: string }>;
+      const summary = tools.find((t) => t.name === 'crowi_get_page_access')?.description ?? '';
+      const check = tools.find((t) => t.name === 'crowi_check_page_access')?.description ?? '';
+      for (const text of [summary, check]) {
+        expect(text).toContain('accountLevel');
+        expect(text).toContain('effectiveLevel');
+        expect(text).toMatch(/scopes/);
+        expect(text).not.toContain('your effective level');
+      }
+      expect(check).toContain('target-account');
+      const descriptors = accessTools.filter((t) => t.name === 'crowi_get_page_access' || t.name === 'crowi_check_page_access');
+      expect(descriptors.map((t) => [t.name, t.method, t.path, t.scope])).toEqual([
+        ['crowi_get_page_access', 'GET', '/pages/{pageId}/access/summary', 'pages:read'],
+        ['crowi_check_page_access', 'GET', '/pages/{pageId}/access/check', 'pages:read (roles:read for another user)'],
+      ]);
+    });
   });
 
   it('advertises Crowi path conventions via the initialize `instructions`', async () => {

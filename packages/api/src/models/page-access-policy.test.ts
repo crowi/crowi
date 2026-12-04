@@ -83,6 +83,8 @@ describe('PageAccessPolicy', () => {
       // A row whose key does not match its anchor is corruption: readers throw a redacted integrity error.
       await policies().updateOne({ _id: pageHead._id }, { $set: { scopeKey: `page:${hexOf(newId())}` } });
       await expect(readCurrentPolicy(crowi, pageHead._id)).rejects.toBeInstanceOf(SnapshotIntegrityError);
+      // The code is what a query handle's re-check compares, so a head that stays corrupt keeps the same answer.
+      await expect(readCurrentPolicy(crowi, pageHead._id)).rejects.toMatchObject({ code: 'scope-mismatch' });
       await policies().updateOne({ _id: rootHead._id }, { $set: { anchorPageId: newId() } });
       await expect(readPolicyByScope(crowi, { kind: 'root' })).rejects.toMatchObject({ code: 'scope-mismatch' });
       await expect(readPolicyHeadsByPrincipals(crowi, { principalKeys: pageHead.headPrincipals as PrincipalKey[] })).rejects.toMatchObject({

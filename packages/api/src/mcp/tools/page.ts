@@ -259,6 +259,8 @@ const mapPageResult = (body: unknown) => {
     grant: page.grant,
     updatedAt: page.updatedAt,
     content_type: contentType,
+    // The read states the caller's access (null when unknown); a write's page carries none, so it stays absent.
+    ...(page.access !== undefined ? { access: page.access } : {}),
   });
 };
 
@@ -269,6 +271,17 @@ const mapRevisionResult = (body: unknown) => {
   // RFC-0020 §R-1b — this IS the revision (no page-level hint to fall back
   // to), so its own `contentType` is the whole answer.
   return okResultWithBody(text, { revision_id: revision._id, path: revision.path, createdAt: revision.createdAt, content_type: revision.contentType });
+};
+
+/**
+ * The listing's portal / content page reduced to which page it is and the caller's access to it. The HTTP response
+ * carries its full detail (revision body, rendered AST, ...); none of that is passed on, so a listing never becomes a
+ * second, unwrapped channel for page content.
+ */
+const pageIdentityWithAccess = (value: unknown): Json | null => {
+  if (value === null || typeof value !== 'object') return null;
+  const page = value as Json;
+  return { _id: page._id, path: page.path, access: page.access ?? null };
 };
 
 /**
@@ -293,7 +306,11 @@ const mapPageListResult = listMapper({
   noun: 'page',
   empty: 'No pages found.',
   formatLine: (p) => `- ${String(p.path)}`,
-  extra: (env) => ({ pager: env.pager }),
+  extra: (env) => ({
+    pager: env.pager,
+    ...(env.portalPage !== undefined ? { portalPage: pageIdentityWithAccess(env.portalPage) } : {}),
+    ...(env.contentPage !== undefined ? { contentPage: pageIdentityWithAccess(env.contentPage) } : {}),
+  }),
 });
 
 /** `{ children }` segment list. */
@@ -337,7 +354,7 @@ export const pageTools: ToolDescriptor[] = [
   {
     name: 'crowi_get_page',
     description:
-      'Read a wiki page (body + metadata) by `path` or `page_id`. Returns the page body as text — markdown for an ordinary page, or the single self-contained HTML document for an artifact page (see `content_type` in the result). Read this before updating a page so you have its current `revision_id`.',
+      "Read a wiki page (body + metadata) by `path` or `page_id`. Returns the page body as text — markdown for an ordinary page, or the single self-contained HTML document for an artifact page (see `content_type` in the result). Read this before updating a page so you have its current `revision_id`. `access` states what this token may do on the page: `accountLevel` (the account's level), `effectiveLevel` (the level this token's scopes reach) and `operations` (readContent / addComment / editContent / revertRevision / writeAttachments / changePolicy). `access: null` means unknown, neither permission nor denial; an operation's real answer is the response to trying it.",
     method: 'GET',
     path: '/pages',
     schema: GetPageRequestSchema.shape,
@@ -347,7 +364,8 @@ export const pageTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_list_pages',
-    description: 'List wiki pages under a `path` or created by a `user`, paginated. Returns page paths and metadata, not bodies.',
+    description:
+      'List wiki pages under a `path` or created by a `user`, paginated. Returns page paths and metadata, not bodies. Each `pages[].access` is what this token may do on that page (null: unknown); `portalPage` / `contentPage` carry only `_id`, `path` and `access`.',
     method: 'GET',
     path: '/pages/list',
     schema: ListPagesRequestSchema.omit({ path_prefix: true }).shape,
@@ -358,7 +376,7 @@ export const pageTools: ToolDescriptor[] = [
   {
     name: 'crowi_list_child_pages',
     description:
-      'List the child segments under a portal `path` (sidebar/tree navigation). Use `/` to list the top-level segments. `depth` (1-2, default 1) widens the result to that many levels, returned as one flat list where each row carries its own full path.',
+      'List the child segments under a portal `path` (sidebar/tree navigation). Use `/` to list the top-level segments. `depth` (1-2, default 1) widens the result to that many levels, returned as one flat list where each row carries its own full path. `pageAccess` / `portalAccess` are what this token may do on the page and on the portal saved at that row (null when there is none, or when unknown).',
     method: 'GET',
     path: '/pages/children',
     schema: ListPageChildrenRequestSchema.shape,
