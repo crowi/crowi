@@ -6,7 +6,7 @@ import { Command } from 'commander';
 
 import { upsertProfile } from '../lib/config';
 import { setRefreshHook } from '../lib/http';
-import { registerGet } from './get';
+import { registerCat, registerGet } from './get';
 
 function jsonResponse(status: number, body: unknown): Response {
   return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) } as Response;
@@ -43,13 +43,14 @@ afterEach(() => {
   setRefreshHook(undefined);
 });
 
-async function run(body: string, extra: string[] = []): Promise<string> {
-  fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/a', revision: { _id: 'r1', body } } }));
+async function run(body: string, extra: string[] = [], page: Record<string, unknown> = {}, command = 'get'): Promise<string> {
+  fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/a', revision: { _id: 'r1', body }, ...page } }));
   const program = new Command();
   program.exitOverride();
   program.option('-p, --profile <alias>').option('--url <baseUrl>').option('--token <accessToken>').option('--json').option('-q, --quiet');
   registerGet(program);
-  await program.parseAsync([...extra, 'get', '/a'], { from: 'user' });
+  registerCat(program);
+  await program.parseAsync([...extra, command, '/a'], { from: 'user' });
   const out = stdout.mock.calls.map(([chunk]) => String(chunk)).join('');
   stdout.mockClear();
   return out;
@@ -68,5 +69,26 @@ describe('crowi get — human output', () => {
   it('keeps --json body as the stored body', async () => {
     const out = JSON.parse(await run('a\n', ['--json']));
     expect(out.body).toBe('a\n');
+  });
+});
+
+describe('crowi get — caller access', () => {
+  const ACCESS = {
+    authorityMode: 'model',
+    accountLevel: 'edit',
+    effectiveLevel: 'read',
+    operations: { readContent: true, addComment: false, editContent: false, revertRevision: false, writeAttachments: false, changePolicy: false },
+  };
+
+  it.each(['get', 'cat'])('%s --json carries access beside the metadata, null kept as null', async (command) => {
+    const out = JSON.parse(await run('a\n', ['--json'], { access: ACCESS }, command));
+    expect(out).toMatchObject({ path: '/a', pageId: 'p1', revisionId: 'r1', access: ACCESS, body: 'a\n' });
+    expect(JSON.parse(await run('a\n', ['--json'], { access: null }, command)).access).toBeNull();
+  });
+
+  it('accepts a server that sends no access, and keeps the human output the body alone', async () => {
+    expect(JSON.parse(await run('a\n', ['--json']))).not.toHaveProperty('access');
+    expect(await run('a\n', [], { access: ACCESS })).toBe('a\n');
+    expect(await run('<html></html>', [], { access: ACCESS, contentType: 'artifact' }, 'cat')).toBe('<html></html>\n');
   });
 });

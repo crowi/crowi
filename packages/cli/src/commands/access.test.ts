@@ -100,6 +100,44 @@ describe('access show', () => {
   });
 });
 
+describe('access show / check keep the caller access fields', () => {
+  const SUMMARY = {
+    authorityMode: 'model',
+    accountLevel: 'manage',
+    effectiveLevel: 'read',
+    operations: { readContent: true, addComment: false, editContent: false, revertRevision: false, writeAttachments: false, changePolicy: false },
+    canManage: true,
+    policyState: 'inherited',
+    inheritedFrom: { kind: 'root', path: null },
+    linkClaimantEnabled: false,
+    ownPolicyAllowed: true,
+  };
+
+  it('still fetches affected for a manager whose token cannot change the policy, and prints every summary field', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, PAGE));
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, SUMMARY));
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { view: 'manager' }));
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { items: [] }));
+    await run(['access', 'show', '/a', '--json']);
+    expect(urls()[3]).toBe('https://wiki.example.com/api/pages/p1/access/affected');
+    expect(printed()).toEqual({ summary: SUMMARY, policy: { view: 'manager' }, affected: { items: [] } });
+  });
+
+  it('prints the check evaluation, account level and operations as the server sent them', async () => {
+    const check = {
+      evaluation: 'caller-credential',
+      accountLevel: 'manage',
+      effectiveLevel: 'read',
+      operations: { readContent: true, addComment: false, editContent: false, revertRevision: false, writeAttachments: false, changePolicy: false },
+      canManage: true,
+    };
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, PAGE));
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, check));
+    await run(['access', 'check', '/a', '--json']);
+    expect(printed()).toEqual(check);
+  });
+});
+
 describe('access check', () => {
   it('checks the caller without --user', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(200, PAGE));
