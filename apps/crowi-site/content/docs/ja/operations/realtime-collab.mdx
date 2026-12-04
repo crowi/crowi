@@ -11,6 +11,7 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 - WebSocket のエンドポイントは api と同じホストの `/collab` です。前段のリバースプロキシで `Upgrade` を透過させる必要があります (設定例は [デプロイ構成](./deployment))。
 - 接続は短命のトークンで認証されます。このトークンは `SECRET_TOKEN` で署名されます。`SECRET_TOKEN` は、api が発行する Web セッション・外部アカウント連携・メール内トークンと共通の署名鍵です。**`SECRET_TOKEN` は単一レプリカ構成でも必須**で、未設定・空・空白のみ・既知の placeholder のいずれかだと api は起動しません。複数レプリカ構成では、そのトークンを発行したレプリカと検証するレプリカが別になるため、`SECRET_TOKEN` を全レプリカで完全に同じ値にする必要があります。
+- 接続するときと、つないでいる間は 10 秒ごとに、その人がまだページを見られるかを確かめ直します。公開範囲の変更で見られなくなった人の接続は、変更を受けたレプリカではその場で、ほかのレプリカでも 10 秒以内に切れます。
 - ページ本文の正本は MongoDB です。Redis はライブのルーティングにしか使いません。全レプリカを止めても、編集内容は MongoDB から復元されます。
 - ページ単位の同時編集者上限 (既定 20) は Redis のカウンタで数えるため、レプリカをまたいでも正しく数えられます。上限を超えた人は読み取り専用で参加します。
 
@@ -29,6 +30,7 @@ services:
       SECRET_TOKEN: ${SECRET_TOKEN}
       CROWI_ENCRYPTION_KEY: ${CROWI_ENCRYPTION_KEY}
       REDIS_URL: redis://redis:6379   # 単一レプリカでは任意
+      CLIENT_URL: https://wiki.example.com   # Redis のキーの名前空間に使う
   web:
     image: crowi/crowi-web:2.0.0-alpha.17
   mongodb:
@@ -59,6 +61,7 @@ services:
     environment:
       MONGO_URI: mongodb://mongodb:27017/crowi
       REDIS_URL: redis://redis:6379           # 複数レプリカでは必須
+      CLIENT_URL: https://wiki.example.com   # Redis のキーの名前空間に使う
       CROWI_MULTI_INSTANCE: "2"
       SECRET_TOKEN: ${SECRET_TOKEN}
       CROWI_ENCRYPTION_KEY: ${CROWI_ENCRYPTION_KEY}
