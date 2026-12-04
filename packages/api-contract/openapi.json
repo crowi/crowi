@@ -1542,6 +1542,78 @@
               "markdown",
               "artifact"
             ]
+          },
+          "access": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "authorityMode": {
+                "type": "string",
+                "enum": [
+                  "model"
+                ]
+              },
+              "accountLevel": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "read",
+                  "comment",
+                  "edit",
+                  "manage"
+                ]
+              },
+              "effectiveLevel": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "read",
+                  "comment",
+                  "edit",
+                  "manage"
+                ]
+              },
+              "operations": {
+                "type": "object",
+                "properties": {
+                  "readContent": {
+                    "type": "boolean"
+                  },
+                  "addComment": {
+                    "type": "boolean"
+                  },
+                  "editContent": {
+                    "type": "boolean"
+                  },
+                  "revertRevision": {
+                    "type": "boolean"
+                  },
+                  "writeAttachments": {
+                    "type": "boolean"
+                  },
+                  "changePolicy": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "readContent",
+                  "addComment",
+                  "editContent",
+                  "revertRevision",
+                  "writeAttachments",
+                  "changePolicy"
+                ]
+              }
+            },
+            "required": [
+              "authorityMode",
+              "accountLevel",
+              "effectiveLevel",
+              "operations"
+            ],
+            "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
           }
         },
         "required": [
@@ -2038,6 +2110,78 @@
               "markdown",
               "artifact"
             ]
+          },
+          "access": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "authorityMode": {
+                "type": "string",
+                "enum": [
+                  "model"
+                ]
+              },
+              "accountLevel": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "read",
+                  "comment",
+                  "edit",
+                  "manage"
+                ]
+              },
+              "effectiveLevel": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "read",
+                  "comment",
+                  "edit",
+                  "manage"
+                ]
+              },
+              "operations": {
+                "type": "object",
+                "properties": {
+                  "readContent": {
+                    "type": "boolean"
+                  },
+                  "addComment": {
+                    "type": "boolean"
+                  },
+                  "editContent": {
+                    "type": "boolean"
+                  },
+                  "revertRevision": {
+                    "type": "boolean"
+                  },
+                  "writeAttachments": {
+                    "type": "boolean"
+                  },
+                  "changePolicy": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "readContent",
+                  "addComment",
+                  "editContent",
+                  "revertRevision",
+                  "writeAttachments",
+                  "changePolicy"
+                ]
+              }
+            },
+            "required": [
+              "authorityMode",
+              "accountLevel",
+              "effectiveLevel",
+              "operations"
+            ],
+            "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
           }
         },
         "required": [
@@ -2927,6 +3071,78 @@
                     "markdown",
                     "artifact"
                   ]
+                },
+                "access": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "authorityMode": {
+                      "type": "string",
+                      "enum": [
+                        "model"
+                      ]
+                    },
+                    "accountLevel": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "read",
+                        "comment",
+                        "edit",
+                        "manage"
+                      ]
+                    },
+                    "effectiveLevel": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "read",
+                        "comment",
+                        "edit",
+                        "manage"
+                      ]
+                    },
+                    "operations": {
+                      "type": "object",
+                      "properties": {
+                        "readContent": {
+                          "type": "boolean"
+                        },
+                        "addComment": {
+                          "type": "boolean"
+                        },
+                        "editContent": {
+                          "type": "boolean"
+                        },
+                        "revertRevision": {
+                          "type": "boolean"
+                        },
+                        "writeAttachments": {
+                          "type": "boolean"
+                        },
+                        "changePolicy": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "readContent",
+                        "addComment",
+                        "editContent",
+                        "revertRevision",
+                        "writeAttachments",
+                        "changePolicy"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "authorityMode",
+                    "accountLevel",
+                    "effectiveLevel",
+                    "operations"
+                  ],
+                  "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                 }
               },
               "required": [
@@ -2936,7 +3152,8 @@
                 "likerCount",
                 "seenUsersCount",
                 "isLiked",
-                "contentType"
+                "contentType",
+                "access"
               ]
             }
           },
@@ -3439,6 +3656,78 @@
                   "markdown",
                   "artifact"
                 ]
+              },
+              "access": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "authorityMode": {
+                    "type": "string",
+                    "enum": [
+                      "model"
+                    ]
+                  },
+                  "accountLevel": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "read",
+                      "comment",
+                      "edit",
+                      "manage"
+                    ]
+                  },
+                  "effectiveLevel": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "read",
+                      "comment",
+                      "edit",
+                      "manage"
+                    ]
+                  },
+                  "operations": {
+                    "type": "object",
+                    "properties": {
+                      "readContent": {
+                        "type": "boolean"
+                      },
+                      "addComment": {
+                        "type": "boolean"
+                      },
+                      "editContent": {
+                        "type": "boolean"
+                      },
+                      "revertRevision": {
+                        "type": "boolean"
+                      },
+                      "writeAttachments": {
+                        "type": "boolean"
+                      },
+                      "changePolicy": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "readContent",
+                      "addComment",
+                      "editContent",
+                      "revertRevision",
+                      "writeAttachments",
+                      "changePolicy"
+                    ]
+                  }
+                },
+                "required": [
+                  "authorityMode",
+                  "accountLevel",
+                  "effectiveLevel",
+                  "operations"
+                ],
+                "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
               }
             },
             "required": [
@@ -3448,7 +3737,8 @@
               "likerCount",
               "seenUsersCount",
               "isLiked",
-              "contentType"
+              "contentType",
+              "access"
             ]
           },
           "contentPage": {
@@ -3925,6 +4215,78 @@
                   "markdown",
                   "artifact"
                 ]
+              },
+              "access": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "authorityMode": {
+                    "type": "string",
+                    "enum": [
+                      "model"
+                    ]
+                  },
+                  "accountLevel": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "read",
+                      "comment",
+                      "edit",
+                      "manage"
+                    ]
+                  },
+                  "effectiveLevel": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "read",
+                      "comment",
+                      "edit",
+                      "manage"
+                    ]
+                  },
+                  "operations": {
+                    "type": "object",
+                    "properties": {
+                      "readContent": {
+                        "type": "boolean"
+                      },
+                      "addComment": {
+                        "type": "boolean"
+                      },
+                      "editContent": {
+                        "type": "boolean"
+                      },
+                      "revertRevision": {
+                        "type": "boolean"
+                      },
+                      "writeAttachments": {
+                        "type": "boolean"
+                      },
+                      "changePolicy": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "readContent",
+                      "addComment",
+                      "editContent",
+                      "revertRevision",
+                      "writeAttachments",
+                      "changePolicy"
+                    ]
+                  }
+                },
+                "required": [
+                  "authorityMode",
+                  "accountLevel",
+                  "effectiveLevel",
+                  "operations"
+                ],
+                "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
               }
             },
             "required": [
@@ -3934,7 +4296,8 @@
               "likerCount",
               "seenUsersCount",
               "isLiked",
-              "contentType"
+              "contentType",
+              "access"
             ]
           },
           "total": {
@@ -4408,6 +4771,78 @@
                   "markdown",
                   "artifact"
                 ]
+              },
+              "access": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "authorityMode": {
+                    "type": "string",
+                    "enum": [
+                      "model"
+                    ]
+                  },
+                  "accountLevel": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "read",
+                      "comment",
+                      "edit",
+                      "manage"
+                    ]
+                  },
+                  "effectiveLevel": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "read",
+                      "comment",
+                      "edit",
+                      "manage"
+                    ]
+                  },
+                  "operations": {
+                    "type": "object",
+                    "properties": {
+                      "readContent": {
+                        "type": "boolean"
+                      },
+                      "addComment": {
+                        "type": "boolean"
+                      },
+                      "editContent": {
+                        "type": "boolean"
+                      },
+                      "revertRevision": {
+                        "type": "boolean"
+                      },
+                      "writeAttachments": {
+                        "type": "boolean"
+                      },
+                      "changePolicy": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "readContent",
+                      "addComment",
+                      "editContent",
+                      "revertRevision",
+                      "writeAttachments",
+                      "changePolicy"
+                    ]
+                  }
+                },
+                "required": [
+                  "authorityMode",
+                  "accountLevel",
+                  "effectiveLevel",
+                  "operations"
+                ],
+                "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
               }
             },
             "required": [
@@ -4418,7 +4853,8 @@
               "likerCount",
               "seenUsersCount",
               "isLiked",
-              "contentType"
+              "contentType",
+              "access"
             ]
           }
         },
@@ -4994,6 +5430,78 @@
                     "markdown",
                     "artifact"
                   ]
+                },
+                "access": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "authorityMode": {
+                      "type": "string",
+                      "enum": [
+                        "model"
+                      ]
+                    },
+                    "accountLevel": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "read",
+                        "comment",
+                        "edit",
+                        "manage"
+                      ]
+                    },
+                    "effectiveLevel": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "read",
+                        "comment",
+                        "edit",
+                        "manage"
+                      ]
+                    },
+                    "operations": {
+                      "type": "object",
+                      "properties": {
+                        "readContent": {
+                          "type": "boolean"
+                        },
+                        "addComment": {
+                          "type": "boolean"
+                        },
+                        "editContent": {
+                          "type": "boolean"
+                        },
+                        "revertRevision": {
+                          "type": "boolean"
+                        },
+                        "writeAttachments": {
+                          "type": "boolean"
+                        },
+                        "changePolicy": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "readContent",
+                        "addComment",
+                        "editContent",
+                        "revertRevision",
+                        "writeAttachments",
+                        "changePolicy"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "authorityMode",
+                    "accountLevel",
+                    "effectiveLevel",
+                    "operations"
+                  ],
+                  "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                 }
               },
               "required": [
@@ -10787,6 +11295,16 @@
                   "model"
                 ]
               },
+              "accountLevel": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "read",
+                  "comment",
+                  "edit",
+                  "manage"
+                ]
+              },
               "effectiveLevel": {
                 "type": "string",
                 "enum": [
@@ -10795,6 +11313,37 @@
                   "comment",
                   "edit",
                   "manage"
+                ]
+              },
+              "operations": {
+                "type": "object",
+                "properties": {
+                  "readContent": {
+                    "type": "boolean"
+                  },
+                  "addComment": {
+                    "type": "boolean"
+                  },
+                  "editContent": {
+                    "type": "boolean"
+                  },
+                  "revertRevision": {
+                    "type": "boolean"
+                  },
+                  "writeAttachments": {
+                    "type": "boolean"
+                  },
+                  "changePolicy": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "readContent",
+                  "addComment",
+                  "editContent",
+                  "revertRevision",
+                  "writeAttachments",
+                  "changePolicy"
                 ]
               },
               "canManage": {
@@ -10841,7 +11390,9 @@
             },
             "required": [
               "authorityMode",
+              "accountLevel",
               "effectiveLevel",
+              "operations",
               "canManage",
               "policyState",
               "inheritedFrom",
@@ -10857,6 +11408,12 @@
                 "enum": [
                   "legacy"
                 ]
+              },
+              "accountLevel": {
+                "type": "null"
+              },
+              "operations": {
+                "type": "null"
               },
               "effectiveLevel": {
                 "type": "null"
@@ -10879,6 +11436,8 @@
             },
             "required": [
               "authorityMode",
+              "accountLevel",
+              "operations",
               "effectiveLevel",
               "canManage",
               "policyState",
@@ -11440,6 +11999,23 @@
               "path"
             ]
           },
+          "evaluation": {
+            "type": "string",
+            "enum": [
+              "caller-credential",
+              "target-account"
+            ]
+          },
+          "accountLevel": {
+            "type": "string",
+            "enum": [
+              "none",
+              "read",
+              "comment",
+              "edit",
+              "manage"
+            ]
+          },
           "effectiveLevel": {
             "type": "string",
             "enum": [
@@ -11448,6 +12024,40 @@
               "comment",
               "edit",
               "manage"
+            ]
+          },
+          "operations": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "readContent": {
+                "type": "boolean"
+              },
+              "addComment": {
+                "type": "boolean"
+              },
+              "editContent": {
+                "type": "boolean"
+              },
+              "revertRevision": {
+                "type": "boolean"
+              },
+              "writeAttachments": {
+                "type": "boolean"
+              },
+              "changePolicy": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "readContent",
+              "addComment",
+              "editContent",
+              "revertRevision",
+              "writeAttachments",
+              "changePolicy"
             ]
           },
           "canManage": {
@@ -11459,7 +12069,10 @@
           "userId",
           "policyState",
           "inheritedFrom",
+          "evaluation",
+          "accountLevel",
           "effectiveLevel",
+          "operations",
           "canManage"
         ]
       },
@@ -21429,6 +22042,78 @@
                               "markdown",
                               "artifact"
                             ]
+                          },
+                          "access": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "authorityMode": {
+                                "type": "string",
+                                "enum": [
+                                  "model"
+                                ]
+                              },
+                              "accountLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "effectiveLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "operations": {
+                                "type": "object",
+                                "properties": {
+                                  "readContent": {
+                                    "type": "boolean"
+                                  },
+                                  "addComment": {
+                                    "type": "boolean"
+                                  },
+                                  "editContent": {
+                                    "type": "boolean"
+                                  },
+                                  "revertRevision": {
+                                    "type": "boolean"
+                                  },
+                                  "writeAttachments": {
+                                    "type": "boolean"
+                                  },
+                                  "changePolicy": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "readContent",
+                                  "addComment",
+                                  "editContent",
+                                  "revertRevision",
+                                  "writeAttachments",
+                                  "changePolicy"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "authorityMode",
+                              "accountLevel",
+                              "effectiveLevel",
+                              "operations"
+                            ],
+                            "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                           }
                         },
                         "required": [
@@ -24316,6 +25001,78 @@
                               "markdown",
                               "artifact"
                             ]
+                          },
+                          "access": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "authorityMode": {
+                                "type": "string",
+                                "enum": [
+                                  "model"
+                                ]
+                              },
+                              "accountLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "effectiveLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "operations": {
+                                "type": "object",
+                                "properties": {
+                                  "readContent": {
+                                    "type": "boolean"
+                                  },
+                                  "addComment": {
+                                    "type": "boolean"
+                                  },
+                                  "editContent": {
+                                    "type": "boolean"
+                                  },
+                                  "revertRevision": {
+                                    "type": "boolean"
+                                  },
+                                  "writeAttachments": {
+                                    "type": "boolean"
+                                  },
+                                  "changePolicy": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "readContent",
+                                  "addComment",
+                                  "editContent",
+                                  "revertRevision",
+                                  "writeAttachments",
+                                  "changePolicy"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "authorityMode",
+                              "accountLevel",
+                              "effectiveLevel",
+                              "operations"
+                            ],
+                            "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                           }
                         },
                         "required": [
@@ -24714,6 +25471,78 @@
                                   "markdown",
                                   "artifact"
                                 ]
+                              },
+                              "access": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "authorityMode": {
+                                    "type": "string",
+                                    "enum": [
+                                      "model"
+                                    ]
+                                  },
+                                  "accountLevel": {
+                                    "type": "string",
+                                    "enum": [
+                                      "none",
+                                      "read",
+                                      "comment",
+                                      "edit",
+                                      "manage"
+                                    ]
+                                  },
+                                  "effectiveLevel": {
+                                    "type": "string",
+                                    "enum": [
+                                      "none",
+                                      "read",
+                                      "comment",
+                                      "edit",
+                                      "manage"
+                                    ]
+                                  },
+                                  "operations": {
+                                    "type": "object",
+                                    "properties": {
+                                      "readContent": {
+                                        "type": "boolean"
+                                      },
+                                      "addComment": {
+                                        "type": "boolean"
+                                      },
+                                      "editContent": {
+                                        "type": "boolean"
+                                      },
+                                      "revertRevision": {
+                                        "type": "boolean"
+                                      },
+                                      "writeAttachments": {
+                                        "type": "boolean"
+                                      },
+                                      "changePolicy": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "readContent",
+                                      "addComment",
+                                      "editContent",
+                                      "revertRevision",
+                                      "writeAttachments",
+                                      "changePolicy"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "authorityMode",
+                                  "accountLevel",
+                                  "effectiveLevel",
+                                  "operations"
+                                ],
+                                "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                               }
                             },
                             "required": [
@@ -25362,6 +26191,78 @@
                                   "markdown",
                                   "artifact"
                                 ]
+                              },
+                              "access": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "authorityMode": {
+                                    "type": "string",
+                                    "enum": [
+                                      "model"
+                                    ]
+                                  },
+                                  "accountLevel": {
+                                    "type": "string",
+                                    "enum": [
+                                      "none",
+                                      "read",
+                                      "comment",
+                                      "edit",
+                                      "manage"
+                                    ]
+                                  },
+                                  "effectiveLevel": {
+                                    "type": "string",
+                                    "enum": [
+                                      "none",
+                                      "read",
+                                      "comment",
+                                      "edit",
+                                      "manage"
+                                    ]
+                                  },
+                                  "operations": {
+                                    "type": "object",
+                                    "properties": {
+                                      "readContent": {
+                                        "type": "boolean"
+                                      },
+                                      "addComment": {
+                                        "type": "boolean"
+                                      },
+                                      "editContent": {
+                                        "type": "boolean"
+                                      },
+                                      "revertRevision": {
+                                        "type": "boolean"
+                                      },
+                                      "writeAttachments": {
+                                        "type": "boolean"
+                                      },
+                                      "changePolicy": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "readContent",
+                                      "addComment",
+                                      "editContent",
+                                      "revertRevision",
+                                      "writeAttachments",
+                                      "changePolicy"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "authorityMode",
+                                  "accountLevel",
+                                  "effectiveLevel",
+                                  "operations"
+                                ],
+                                "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                               }
                             },
                             "required": [
@@ -26030,6 +26931,78 @@
                               "markdown",
                               "artifact"
                             ]
+                          },
+                          "access": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "authorityMode": {
+                                "type": "string",
+                                "enum": [
+                                  "model"
+                                ]
+                              },
+                              "accountLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "effectiveLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "operations": {
+                                "type": "object",
+                                "properties": {
+                                  "readContent": {
+                                    "type": "boolean"
+                                  },
+                                  "addComment": {
+                                    "type": "boolean"
+                                  },
+                                  "editContent": {
+                                    "type": "boolean"
+                                  },
+                                  "revertRevision": {
+                                    "type": "boolean"
+                                  },
+                                  "writeAttachments": {
+                                    "type": "boolean"
+                                  },
+                                  "changePolicy": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "readContent",
+                                  "addComment",
+                                  "editContent",
+                                  "revertRevision",
+                                  "writeAttachments",
+                                  "changePolicy"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "authorityMode",
+                              "accountLevel",
+                              "effectiveLevel",
+                              "operations"
+                            ],
+                            "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                           }
                         },
                         "required": [
@@ -26627,6 +27600,78 @@
                               "markdown",
                               "artifact"
                             ]
+                          },
+                          "access": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "authorityMode": {
+                                "type": "string",
+                                "enum": [
+                                  "model"
+                                ]
+                              },
+                              "accountLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "effectiveLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "operations": {
+                                "type": "object",
+                                "properties": {
+                                  "readContent": {
+                                    "type": "boolean"
+                                  },
+                                  "addComment": {
+                                    "type": "boolean"
+                                  },
+                                  "editContent": {
+                                    "type": "boolean"
+                                  },
+                                  "revertRevision": {
+                                    "type": "boolean"
+                                  },
+                                  "writeAttachments": {
+                                    "type": "boolean"
+                                  },
+                                  "changePolicy": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "readContent",
+                                  "addComment",
+                                  "editContent",
+                                  "revertRevision",
+                                  "writeAttachments",
+                                  "changePolicy"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "authorityMode",
+                              "accountLevel",
+                              "effectiveLevel",
+                              "operations"
+                            ],
+                            "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                           }
                         },
                         "required": [
@@ -27838,6 +28883,78 @@
                                 "markdown",
                                 "artifact"
                               ]
+                            },
+                            "access": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "authorityMode": {
+                                  "type": "string",
+                                  "enum": [
+                                    "model"
+                                  ]
+                                },
+                                "accountLevel": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "read",
+                                    "comment",
+                                    "edit",
+                                    "manage"
+                                  ]
+                                },
+                                "effectiveLevel": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "read",
+                                    "comment",
+                                    "edit",
+                                    "manage"
+                                  ]
+                                },
+                                "operations": {
+                                  "type": "object",
+                                  "properties": {
+                                    "readContent": {
+                                      "type": "boolean"
+                                    },
+                                    "addComment": {
+                                      "type": "boolean"
+                                    },
+                                    "editContent": {
+                                      "type": "boolean"
+                                    },
+                                    "revertRevision": {
+                                      "type": "boolean"
+                                    },
+                                    "writeAttachments": {
+                                      "type": "boolean"
+                                    },
+                                    "changePolicy": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "readContent",
+                                    "addComment",
+                                    "editContent",
+                                    "revertRevision",
+                                    "writeAttachments",
+                                    "changePolicy"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "authorityMode",
+                                "accountLevel",
+                                "effectiveLevel",
+                                "operations"
+                              ],
+                              "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                             }
                           },
                           "required": [
@@ -28629,6 +29746,78 @@
                                   "markdown",
                                   "artifact"
                                 ]
+                              },
+                              "access": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "authorityMode": {
+                                    "type": "string",
+                                    "enum": [
+                                      "model"
+                                    ]
+                                  },
+                                  "accountLevel": {
+                                    "type": "string",
+                                    "enum": [
+                                      "none",
+                                      "read",
+                                      "comment",
+                                      "edit",
+                                      "manage"
+                                    ]
+                                  },
+                                  "effectiveLevel": {
+                                    "type": "string",
+                                    "enum": [
+                                      "none",
+                                      "read",
+                                      "comment",
+                                      "edit",
+                                      "manage"
+                                    ]
+                                  },
+                                  "operations": {
+                                    "type": "object",
+                                    "properties": {
+                                      "readContent": {
+                                        "type": "boolean"
+                                      },
+                                      "addComment": {
+                                        "type": "boolean"
+                                      },
+                                      "editContent": {
+                                        "type": "boolean"
+                                      },
+                                      "revertRevision": {
+                                        "type": "boolean"
+                                      },
+                                      "writeAttachments": {
+                                        "type": "boolean"
+                                      },
+                                      "changePolicy": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "readContent",
+                                      "addComment",
+                                      "editContent",
+                                      "revertRevision",
+                                      "writeAttachments",
+                                      "changePolicy"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "authorityMode",
+                                  "accountLevel",
+                                  "effectiveLevel",
+                                  "operations"
+                                ],
+                                "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                               }
                             },
                             "required": [
@@ -31307,7 +32496,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The requested page with populated revision. `revision.renderedAst` shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023): requests declaring `X-Crowi-Ast-Version: 1` receive the typed `{astVersion, root}` envelope; all other requests receive the stored bare mdast Root verbatim. The response varies on this header (`Vary: X-Crowi-Ast-Version`).",
+            "description": "The requested page with populated revision. `revision.renderedAst` shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023): requests declaring `X-Crowi-Ast-Version: 1` receive the typed `{astVersion, root}` envelope; all other requests receive the stored bare mdast Root verbatim. The response varies on this header (`Vary: X-Crowi-Ast-Version`). `page.access` is the access of the caller with this credential; `access: null` means it could not be evaluated (unknown: neither permission nor denial) and never fails the request.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31763,6 +32952,78 @@
                             "markdown",
                             "artifact"
                           ]
+                        },
+                        "access": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "authorityMode": {
+                              "type": "string",
+                              "enum": [
+                                "model"
+                              ]
+                            },
+                            "accountLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "effectiveLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "operations": {
+                              "type": "object",
+                              "properties": {
+                                "readContent": {
+                                  "type": "boolean"
+                                },
+                                "addComment": {
+                                  "type": "boolean"
+                                },
+                                "editContent": {
+                                  "type": "boolean"
+                                },
+                                "revertRevision": {
+                                  "type": "boolean"
+                                },
+                                "writeAttachments": {
+                                  "type": "boolean"
+                                },
+                                "changePolicy": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "readContent",
+                                "addComment",
+                                "editContent",
+                                "revertRevision",
+                                "writeAttachments",
+                                "changePolicy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "authorityMode",
+                            "accountLevel",
+                            "effectiveLevel",
+                            "operations"
+                          ],
+                          "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                         }
                       },
                       "required": [
@@ -31773,7 +33034,8 @@
                         "likerCount",
                         "seenUsersCount",
                         "isLiked",
-                        "contentType"
+                        "contentType",
+                        "access"
                       ]
                     }
                   },
@@ -32459,6 +33721,78 @@
                                 "markdown",
                                 "artifact"
                               ]
+                            },
+                            "access": {
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "authorityMode": {
+                                  "type": "string",
+                                  "enum": [
+                                    "model"
+                                  ]
+                                },
+                                "accountLevel": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "read",
+                                    "comment",
+                                    "edit",
+                                    "manage"
+                                  ]
+                                },
+                                "effectiveLevel": {
+                                  "type": "string",
+                                  "enum": [
+                                    "none",
+                                    "read",
+                                    "comment",
+                                    "edit",
+                                    "manage"
+                                  ]
+                                },
+                                "operations": {
+                                  "type": "object",
+                                  "properties": {
+                                    "readContent": {
+                                      "type": "boolean"
+                                    },
+                                    "addComment": {
+                                      "type": "boolean"
+                                    },
+                                    "editContent": {
+                                      "type": "boolean"
+                                    },
+                                    "revertRevision": {
+                                      "type": "boolean"
+                                    },
+                                    "writeAttachments": {
+                                      "type": "boolean"
+                                    },
+                                    "changePolicy": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "readContent",
+                                    "addComment",
+                                    "editContent",
+                                    "revertRevision",
+                                    "writeAttachments",
+                                    "changePolicy"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "authorityMode",
+                                "accountLevel",
+                                "effectiveLevel",
+                                "operations"
+                              ],
+                              "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                             }
                           },
                           "required": [
@@ -33391,6 +34725,78 @@
                             "markdown",
                             "artifact"
                           ]
+                        },
+                        "access": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "authorityMode": {
+                              "type": "string",
+                              "enum": [
+                                "model"
+                              ]
+                            },
+                            "accountLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "effectiveLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "operations": {
+                              "type": "object",
+                              "properties": {
+                                "readContent": {
+                                  "type": "boolean"
+                                },
+                                "addComment": {
+                                  "type": "boolean"
+                                },
+                                "editContent": {
+                                  "type": "boolean"
+                                },
+                                "revertRevision": {
+                                  "type": "boolean"
+                                },
+                                "writeAttachments": {
+                                  "type": "boolean"
+                                },
+                                "changePolicy": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "readContent",
+                                "addComment",
+                                "editContent",
+                                "revertRevision",
+                                "writeAttachments",
+                                "changePolicy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "authorityMode",
+                            "accountLevel",
+                            "effectiveLevel",
+                            "operations"
+                          ],
+                          "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                         }
                       },
                       "required": [
@@ -34381,6 +35787,78 @@
                             "markdown",
                             "artifact"
                           ]
+                        },
+                        "access": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "authorityMode": {
+                              "type": "string",
+                              "enum": [
+                                "model"
+                              ]
+                            },
+                            "accountLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "effectiveLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "operations": {
+                              "type": "object",
+                              "properties": {
+                                "readContent": {
+                                  "type": "boolean"
+                                },
+                                "addComment": {
+                                  "type": "boolean"
+                                },
+                                "editContent": {
+                                  "type": "boolean"
+                                },
+                                "revertRevision": {
+                                  "type": "boolean"
+                                },
+                                "writeAttachments": {
+                                  "type": "boolean"
+                                },
+                                "changePolicy": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "readContent",
+                                "addComment",
+                                "editContent",
+                                "revertRevision",
+                                "writeAttachments",
+                                "changePolicy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "authorityMode",
+                            "accountLevel",
+                            "effectiveLevel",
+                            "operations"
+                          ],
+                          "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                         }
                       },
                       "required": [
@@ -35346,7 +36824,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Page list (newest first) with optional portal page and an accurate `total` (the full, unpaginated count of the same viewer-visible set `pages` is a page of). The portal document is the only row carrying `revision.renderedAst`; its shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023, same semantics as GET /pages). The response varies on this header (`Vary: X-Crowi-Ast-Version`). A successful `path_prefix` request lists the viewer-visible pages whose path literally starts with the prefix (portalPage/contentPage are null) and echoes it as `appliedPathPrefix`, even for an empty result.",
+            "description": "Page list (newest first) with optional portal page and an accurate `total` (the full, unpaginated count of the same viewer-visible set `pages` is a page of). The portal document is the only row carrying `revision.renderedAst`; its shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023, same semantics as GET /pages). The response varies on this header (`Vary: X-Crowi-Ast-Version`). A successful `path_prefix` request lists the viewer-visible pages whose path literally starts with the prefix (portalPage/contentPage are null) and echoes it as `appliedPathPrefix`, even for an empty result. Each page carries `access`, the access of the caller with this credential; `access: null` means it could not be evaluated (unknown: neither permission nor denial) and never fails the request. `portalPage` / `contentPage` carry `access` too.",
             "content": {
               "application/json": {
                 "schema": {
@@ -35731,6 +37209,78 @@
                               "markdown",
                               "artifact"
                             ]
+                          },
+                          "access": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "authorityMode": {
+                                "type": "string",
+                                "enum": [
+                                  "model"
+                                ]
+                              },
+                              "accountLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "effectiveLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "operations": {
+                                "type": "object",
+                                "properties": {
+                                  "readContent": {
+                                    "type": "boolean"
+                                  },
+                                  "addComment": {
+                                    "type": "boolean"
+                                  },
+                                  "editContent": {
+                                    "type": "boolean"
+                                  },
+                                  "revertRevision": {
+                                    "type": "boolean"
+                                  },
+                                  "writeAttachments": {
+                                    "type": "boolean"
+                                  },
+                                  "changePolicy": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "readContent",
+                                  "addComment",
+                                  "editContent",
+                                  "revertRevision",
+                                  "writeAttachments",
+                                  "changePolicy"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "authorityMode",
+                              "accountLevel",
+                              "effectiveLevel",
+                              "operations"
+                            ],
+                            "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                           }
                         },
                         "required": [
@@ -35740,7 +37290,8 @@
                           "likerCount",
                           "seenUsersCount",
                           "isLiked",
-                          "contentType"
+                          "contentType",
+                          "access"
                         ]
                       }
                     },
@@ -36243,6 +37794,78 @@
                             "markdown",
                             "artifact"
                           ]
+                        },
+                        "access": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "authorityMode": {
+                              "type": "string",
+                              "enum": [
+                                "model"
+                              ]
+                            },
+                            "accountLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "effectiveLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "operations": {
+                              "type": "object",
+                              "properties": {
+                                "readContent": {
+                                  "type": "boolean"
+                                },
+                                "addComment": {
+                                  "type": "boolean"
+                                },
+                                "editContent": {
+                                  "type": "boolean"
+                                },
+                                "revertRevision": {
+                                  "type": "boolean"
+                                },
+                                "writeAttachments": {
+                                  "type": "boolean"
+                                },
+                                "changePolicy": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "readContent",
+                                "addComment",
+                                "editContent",
+                                "revertRevision",
+                                "writeAttachments",
+                                "changePolicy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "authorityMode",
+                            "accountLevel",
+                            "effectiveLevel",
+                            "operations"
+                          ],
+                          "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                         }
                       },
                       "required": [
@@ -36252,7 +37875,8 @@
                         "likerCount",
                         "seenUsersCount",
                         "isLiked",
-                        "contentType"
+                        "contentType",
+                        "access"
                       ]
                     },
                     "contentPage": {
@@ -36729,6 +38353,78 @@
                             "markdown",
                             "artifact"
                           ]
+                        },
+                        "access": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "authorityMode": {
+                              "type": "string",
+                              "enum": [
+                                "model"
+                              ]
+                            },
+                            "accountLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "effectiveLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "operations": {
+                              "type": "object",
+                              "properties": {
+                                "readContent": {
+                                  "type": "boolean"
+                                },
+                                "addComment": {
+                                  "type": "boolean"
+                                },
+                                "editContent": {
+                                  "type": "boolean"
+                                },
+                                "revertRevision": {
+                                  "type": "boolean"
+                                },
+                                "writeAttachments": {
+                                  "type": "boolean"
+                                },
+                                "changePolicy": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "readContent",
+                                "addComment",
+                                "editContent",
+                                "revertRevision",
+                                "writeAttachments",
+                                "changePolicy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "authorityMode",
+                            "accountLevel",
+                            "effectiveLevel",
+                            "operations"
+                          ],
+                          "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                         }
                       },
                       "required": [
@@ -36738,7 +38434,8 @@
                         "likerCount",
                         "seenUsersCount",
                         "isLiked",
-                        "contentType"
+                        "contentType",
+                        "access"
                       ]
                     },
                     "total": {
@@ -36974,7 +38671,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Child segments under the path, depth-first with siblings alphabetical, spanning `depth` levels (default 1). Flat — a row's own `path` places it in the tree.",
+            "description": "Child segments under the path, depth-first with siblings alphabetical, spanning `depth` levels (default 1). Flat — a row's own `path` places it in the tree. `pageAccess` / `portalAccess` are the caller's access to the page and portal saved at the row; null when there is none or access could not be evaluated (unknown: neither permission nor denial).",
             "content": {
               "application/json": {
                 "schema": {
@@ -37052,6 +38749,150 @@
                               "email",
                               "createdAt"
                             ]
+                          },
+                          "pageAccess": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "authorityMode": {
+                                "type": "string",
+                                "enum": [
+                                  "model"
+                                ]
+                              },
+                              "accountLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "effectiveLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "operations": {
+                                "type": "object",
+                                "properties": {
+                                  "readContent": {
+                                    "type": "boolean"
+                                  },
+                                  "addComment": {
+                                    "type": "boolean"
+                                  },
+                                  "editContent": {
+                                    "type": "boolean"
+                                  },
+                                  "revertRevision": {
+                                    "type": "boolean"
+                                  },
+                                  "writeAttachments": {
+                                    "type": "boolean"
+                                  },
+                                  "changePolicy": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "readContent",
+                                  "addComment",
+                                  "editContent",
+                                  "revertRevision",
+                                  "writeAttachments",
+                                  "changePolicy"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "authorityMode",
+                              "accountLevel",
+                              "effectiveLevel",
+                              "operations"
+                            ],
+                            "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
+                          },
+                          "portalAccess": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "authorityMode": {
+                                "type": "string",
+                                "enum": [
+                                  "model"
+                                ]
+                              },
+                              "accountLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "effectiveLevel": {
+                                "type": "string",
+                                "enum": [
+                                  "none",
+                                  "read",
+                                  "comment",
+                                  "edit",
+                                  "manage"
+                                ]
+                              },
+                              "operations": {
+                                "type": "object",
+                                "properties": {
+                                  "readContent": {
+                                    "type": "boolean"
+                                  },
+                                  "addComment": {
+                                    "type": "boolean"
+                                  },
+                                  "editContent": {
+                                    "type": "boolean"
+                                  },
+                                  "revertRevision": {
+                                    "type": "boolean"
+                                  },
+                                  "writeAttachments": {
+                                    "type": "boolean"
+                                  },
+                                  "changePolicy": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "readContent",
+                                  "addComment",
+                                  "editContent",
+                                  "revertRevision",
+                                  "writeAttachments",
+                                  "changePolicy"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "authorityMode",
+                              "accountLevel",
+                              "effectiveLevel",
+                              "operations"
+                            ],
+                            "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                           }
                         },
                         "required": [
@@ -37059,7 +38900,9 @@
                           "path",
                           "isPage",
                           "hasPortal",
-                          "count"
+                          "count",
+                          "pageAccess",
+                          "portalAccess"
                         ]
                       }
                     }
@@ -38040,6 +39883,78 @@
                             "markdown",
                             "artifact"
                           ]
+                        },
+                        "access": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "authorityMode": {
+                              "type": "string",
+                              "enum": [
+                                "model"
+                              ]
+                            },
+                            "accountLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "effectiveLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "operations": {
+                              "type": "object",
+                              "properties": {
+                                "readContent": {
+                                  "type": "boolean"
+                                },
+                                "addComment": {
+                                  "type": "boolean"
+                                },
+                                "editContent": {
+                                  "type": "boolean"
+                                },
+                                "revertRevision": {
+                                  "type": "boolean"
+                                },
+                                "writeAttachments": {
+                                  "type": "boolean"
+                                },
+                                "changePolicy": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "readContent",
+                                "addComment",
+                                "editContent",
+                                "revertRevision",
+                                "writeAttachments",
+                                "changePolicy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "authorityMode",
+                            "accountLevel",
+                            "effectiveLevel",
+                            "operations"
+                          ],
+                          "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                         }
                       },
                       "required": [
@@ -39117,6 +41032,78 @@
                             "markdown",
                             "artifact"
                           ]
+                        },
+                        "access": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "authorityMode": {
+                              "type": "string",
+                              "enum": [
+                                "model"
+                              ]
+                            },
+                            "accountLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "effectiveLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "operations": {
+                              "type": "object",
+                              "properties": {
+                                "readContent": {
+                                  "type": "boolean"
+                                },
+                                "addComment": {
+                                  "type": "boolean"
+                                },
+                                "editContent": {
+                                  "type": "boolean"
+                                },
+                                "revertRevision": {
+                                  "type": "boolean"
+                                },
+                                "writeAttachments": {
+                                  "type": "boolean"
+                                },
+                                "changePolicy": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "readContent",
+                                "addComment",
+                                "editContent",
+                                "revertRevision",
+                                "writeAttachments",
+                                "changePolicy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "authorityMode",
+                            "accountLevel",
+                            "effectiveLevel",
+                            "operations"
+                          ],
+                          "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                         }
                       },
                       "required": [
@@ -39755,6 +41742,78 @@
                             "markdown",
                             "artifact"
                           ]
+                        },
+                        "access": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "authorityMode": {
+                              "type": "string",
+                              "enum": [
+                                "model"
+                              ]
+                            },
+                            "accountLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "effectiveLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "operations": {
+                              "type": "object",
+                              "properties": {
+                                "readContent": {
+                                  "type": "boolean"
+                                },
+                                "addComment": {
+                                  "type": "boolean"
+                                },
+                                "editContent": {
+                                  "type": "boolean"
+                                },
+                                "revertRevision": {
+                                  "type": "boolean"
+                                },
+                                "writeAttachments": {
+                                  "type": "boolean"
+                                },
+                                "changePolicy": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "readContent",
+                                "addComment",
+                                "editContent",
+                                "revertRevision",
+                                "writeAttachments",
+                                "changePolicy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "authorityMode",
+                            "accountLevel",
+                            "effectiveLevel",
+                            "operations"
+                          ],
+                          "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                         }
                       },
                       "required": [
@@ -40372,6 +42431,78 @@
                             "markdown",
                             "artifact"
                           ]
+                        },
+                        "access": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "authorityMode": {
+                              "type": "string",
+                              "enum": [
+                                "model"
+                              ]
+                            },
+                            "accountLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "effectiveLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "operations": {
+                              "type": "object",
+                              "properties": {
+                                "readContent": {
+                                  "type": "boolean"
+                                },
+                                "addComment": {
+                                  "type": "boolean"
+                                },
+                                "editContent": {
+                                  "type": "boolean"
+                                },
+                                "revertRevision": {
+                                  "type": "boolean"
+                                },
+                                "writeAttachments": {
+                                  "type": "boolean"
+                                },
+                                "changePolicy": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "readContent",
+                                "addComment",
+                                "editContent",
+                                "revertRevision",
+                                "writeAttachments",
+                                "changePolicy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "authorityMode",
+                            "accountLevel",
+                            "effectiveLevel",
+                            "operations"
+                          ],
+                          "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                         }
                       },
                       "required": [
@@ -41475,6 +43606,78 @@
                             "markdown",
                             "artifact"
                           ]
+                        },
+                        "access": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "authorityMode": {
+                              "type": "string",
+                              "enum": [
+                                "model"
+                              ]
+                            },
+                            "accountLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "effectiveLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "operations": {
+                              "type": "object",
+                              "properties": {
+                                "readContent": {
+                                  "type": "boolean"
+                                },
+                                "addComment": {
+                                  "type": "boolean"
+                                },
+                                "editContent": {
+                                  "type": "boolean"
+                                },
+                                "revertRevision": {
+                                  "type": "boolean"
+                                },
+                                "writeAttachments": {
+                                  "type": "boolean"
+                                },
+                                "changePolicy": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "readContent",
+                                "addComment",
+                                "editContent",
+                                "revertRevision",
+                                "writeAttachments",
+                                "changePolicy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "authorityMode",
+                            "accountLevel",
+                            "effectiveLevel",
+                            "operations"
+                          ],
+                          "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                         }
                       },
                       "required": [
@@ -42605,6 +44808,78 @@
                             "markdown",
                             "artifact"
                           ]
+                        },
+                        "access": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "authorityMode": {
+                              "type": "string",
+                              "enum": [
+                                "model"
+                              ]
+                            },
+                            "accountLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "effectiveLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "operations": {
+                              "type": "object",
+                              "properties": {
+                                "readContent": {
+                                  "type": "boolean"
+                                },
+                                "addComment": {
+                                  "type": "boolean"
+                                },
+                                "editContent": {
+                                  "type": "boolean"
+                                },
+                                "revertRevision": {
+                                  "type": "boolean"
+                                },
+                                "writeAttachments": {
+                                  "type": "boolean"
+                                },
+                                "changePolicy": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "readContent",
+                                "addComment",
+                                "editContent",
+                                "revertRevision",
+                                "writeAttachments",
+                                "changePolicy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "authorityMode",
+                            "accountLevel",
+                            "effectiveLevel",
+                            "operations"
+                          ],
+                          "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                         }
                       },
                       "required": [
@@ -45101,6 +47376,78 @@
                             "markdown",
                             "artifact"
                           ]
+                        },
+                        "access": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "authorityMode": {
+                              "type": "string",
+                              "enum": [
+                                "model"
+                              ]
+                            },
+                            "accountLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "effectiveLevel": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "read",
+                                "comment",
+                                "edit",
+                                "manage"
+                              ]
+                            },
+                            "operations": {
+                              "type": "object",
+                              "properties": {
+                                "readContent": {
+                                  "type": "boolean"
+                                },
+                                "addComment": {
+                                  "type": "boolean"
+                                },
+                                "editContent": {
+                                  "type": "boolean"
+                                },
+                                "revertRevision": {
+                                  "type": "boolean"
+                                },
+                                "writeAttachments": {
+                                  "type": "boolean"
+                                },
+                                "changePolicy": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "readContent",
+                                "addComment",
+                                "editContent",
+                                "revertRevision",
+                                "writeAttachments",
+                                "changePolicy"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "authorityMode",
+                            "accountLevel",
+                            "effectiveLevel",
+                            "operations"
+                          ],
+                          "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                         }
                       },
                       "required": [
@@ -46721,6 +49068,16 @@
                             "model"
                           ]
                         },
+                        "accountLevel": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "read",
+                            "comment",
+                            "edit",
+                            "manage"
+                          ]
+                        },
                         "effectiveLevel": {
                           "type": "string",
                           "enum": [
@@ -46729,6 +49086,37 @@
                             "comment",
                             "edit",
                             "manage"
+                          ]
+                        },
+                        "operations": {
+                          "type": "object",
+                          "properties": {
+                            "readContent": {
+                              "type": "boolean"
+                            },
+                            "addComment": {
+                              "type": "boolean"
+                            },
+                            "editContent": {
+                              "type": "boolean"
+                            },
+                            "revertRevision": {
+                              "type": "boolean"
+                            },
+                            "writeAttachments": {
+                              "type": "boolean"
+                            },
+                            "changePolicy": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "readContent",
+                            "addComment",
+                            "editContent",
+                            "revertRevision",
+                            "writeAttachments",
+                            "changePolicy"
                           ]
                         },
                         "canManage": {
@@ -46775,7 +49163,9 @@
                       },
                       "required": [
                         "authorityMode",
+                        "accountLevel",
                         "effectiveLevel",
+                        "operations",
                         "canManage",
                         "policyState",
                         "inheritedFrom",
@@ -46791,6 +49181,12 @@
                           "enum": [
                             "legacy"
                           ]
+                        },
+                        "accountLevel": {
+                          "type": "null"
+                        },
+                        "operations": {
+                          "type": "null"
                         },
                         "effectiveLevel": {
                           "type": "null"
@@ -46813,6 +49209,8 @@
                       },
                       "required": [
                         "authorityMode",
+                        "accountLevel",
+                        "operations",
                         "effectiveLevel",
                         "canManage",
                         "policyState",
@@ -50162,6 +52560,23 @@
                         "path"
                       ]
                     },
+                    "evaluation": {
+                      "type": "string",
+                      "enum": [
+                        "caller-credential",
+                        "target-account"
+                      ]
+                    },
+                    "accountLevel": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "read",
+                        "comment",
+                        "edit",
+                        "manage"
+                      ]
+                    },
                     "effectiveLevel": {
                       "type": "string",
                       "enum": [
@@ -50170,6 +52585,40 @@
                         "comment",
                         "edit",
                         "manage"
+                      ]
+                    },
+                    "operations": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "readContent": {
+                          "type": "boolean"
+                        },
+                        "addComment": {
+                          "type": "boolean"
+                        },
+                        "editContent": {
+                          "type": "boolean"
+                        },
+                        "revertRevision": {
+                          "type": "boolean"
+                        },
+                        "writeAttachments": {
+                          "type": "boolean"
+                        },
+                        "changePolicy": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "readContent",
+                        "addComment",
+                        "editContent",
+                        "revertRevision",
+                        "writeAttachments",
+                        "changePolicy"
                       ]
                     },
                     "canManage": {
@@ -50181,7 +52630,10 @@
                     "userId",
                     "policyState",
                     "inheritedFrom",
+                    "evaluation",
+                    "accountLevel",
                     "effectiveLevel",
+                    "operations",
                     "canManage"
                   ]
                 }
@@ -106717,7 +109169,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Ranked search hits joined with page + bookmark count metadata",
+            "description": "Ranked search hits joined with page + bookmark count metadata. Each `page.access` is the caller's access with this credential; null means it could not be evaluated (unknown: neither permission nor denial) and never drops the hit",
             "content": {
               "application/json": {
                 "schema": {
@@ -107138,6 +109590,78 @@
                                   "markdown",
                                   "artifact"
                                 ]
+                              },
+                              "access": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "authorityMode": {
+                                    "type": "string",
+                                    "enum": [
+                                      "model"
+                                    ]
+                                  },
+                                  "accountLevel": {
+                                    "type": "string",
+                                    "enum": [
+                                      "none",
+                                      "read",
+                                      "comment",
+                                      "edit",
+                                      "manage"
+                                    ]
+                                  },
+                                  "effectiveLevel": {
+                                    "type": "string",
+                                    "enum": [
+                                      "none",
+                                      "read",
+                                      "comment",
+                                      "edit",
+                                      "manage"
+                                    ]
+                                  },
+                                  "operations": {
+                                    "type": "object",
+                                    "properties": {
+                                      "readContent": {
+                                        "type": "boolean"
+                                      },
+                                      "addComment": {
+                                        "type": "boolean"
+                                      },
+                                      "editContent": {
+                                        "type": "boolean"
+                                      },
+                                      "revertRevision": {
+                                        "type": "boolean"
+                                      },
+                                      "writeAttachments": {
+                                        "type": "boolean"
+                                      },
+                                      "changePolicy": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "readContent",
+                                      "addComment",
+                                      "editContent",
+                                      "revertRevision",
+                                      "writeAttachments",
+                                      "changePolicy"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "authorityMode",
+                                  "accountLevel",
+                                  "effectiveLevel",
+                                  "operations"
+                                ],
+                                "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
                               }
                             },
                             "required": [
@@ -107147,7 +109671,8 @@
                               "likerCount",
                               "seenUsersCount",
                               "isLiked",
-                              "contentType"
+                              "contentType",
+                              "access"
                             ]
                           }
                         },

@@ -2661,6 +2661,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access?: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             }[];
                         };
                     };
@@ -4087,6 +4104,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access?: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             }[];
                             recentBookmarks?: {
                                 _id: string;
@@ -4179,6 +4213,23 @@ export interface paths {
                                     isLiked: boolean;
                                     /** @enum {string} */
                                     contentType: "markdown" | "artifact";
+                                    /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                    access?: {
+                                        /** @enum {string} */
+                                        authorityMode: "model";
+                                        /** @enum {string} */
+                                        accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                        /** @enum {string} */
+                                        effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                        operations: {
+                                            readContent: boolean;
+                                            addComment: boolean;
+                                            editContent: boolean;
+                                            revertRevision: boolean;
+                                            writeAttachments: boolean;
+                                            changePolicy: boolean;
+                                        };
+                                    } | null;
                                 };
                                 user: string | {
                                     _id: string;
@@ -4378,6 +4429,23 @@ export interface paths {
                                     isLiked: boolean;
                                     /** @enum {string} */
                                     contentType: "markdown" | "artifact";
+                                    /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                    access?: {
+                                        /** @enum {string} */
+                                        authorityMode: "model";
+                                        /** @enum {string} */
+                                        accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                        /** @enum {string} */
+                                        effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                        operations: {
+                                            readContent: boolean;
+                                            addComment: boolean;
+                                            editContent: boolean;
+                                            revertRevision: boolean;
+                                            writeAttachments: boolean;
+                                            changePolicy: boolean;
+                                        };
+                                    } | null;
                                 };
                                 user: string | {
                                     _id: string;
@@ -4581,6 +4649,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access?: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             }[];
                             pager: {
                                 prev: number | null;
@@ -4768,6 +4853,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access?: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             }[];
                             pager: {
                                 prev: number | null;
@@ -5195,6 +5297,23 @@ export interface paths {
                                     isLiked: boolean;
                                     /** @enum {string} */
                                     contentType: "markdown" | "artifact";
+                                    /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                    access?: {
+                                        /** @enum {string} */
+                                        authorityMode: "model";
+                                        /** @enum {string} */
+                                        accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                        /** @enum {string} */
+                                        effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                        operations: {
+                                            readContent: boolean;
+                                            addComment: boolean;
+                                            editContent: boolean;
+                                            revertRevision: boolean;
+                                            writeAttachments: boolean;
+                                            changePolicy: boolean;
+                                        };
+                                    } | null;
                                 };
                                 user: string | {
                                     _id: string;
@@ -5466,6 +5585,23 @@ export interface paths {
                                     isLiked: boolean;
                                     /** @enum {string} */
                                     contentType: "markdown" | "artifact";
+                                    /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                    access?: {
+                                        /** @enum {string} */
+                                        authorityMode: "model";
+                                        /** @enum {string} */
+                                        accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                        /** @enum {string} */
+                                        effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                        operations: {
+                                            readContent: boolean;
+                                            addComment: boolean;
+                                            editContent: boolean;
+                                            revertRevision: boolean;
+                                            writeAttachments: boolean;
+                                            changePolicy: boolean;
+                                        };
+                                    } | null;
                                 };
                                 user: string | {
                                     _id: string;
@@ -6532,7 +6668,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description The requested page with populated revision. `revision.renderedAst` shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023): requests declaring `X-Crowi-Ast-Version: 1` receive the typed `{astVersion, root}` envelope; all other requests receive the stored bare mdast Root verbatim. The response varies on this header (`Vary: X-Crowi-Ast-Version`). */
+                /** @description The requested page with populated revision. `revision.renderedAst` shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023): requests declaring `X-Crowi-Ast-Version: 1` receive the typed `{astVersion, root}` envelope; all other requests receive the stored bare mdast Root verbatim. The response varies on this header (`Vary: X-Crowi-Ast-Version`). `page.access` is the access of the caller with this credential; `access: null` means it could not be evaluated (unknown: neither permission nor denial) and never fails the request. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -6648,6 +6784,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             };
                         };
                     };
@@ -6855,6 +7008,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access?: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             };
                         };
                     };
@@ -7129,6 +7299,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access?: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             };
                         } | components["schemas"]["PageCreationReceipt"];
                     };
@@ -7396,6 +7583,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access?: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             };
                         };
                     };
@@ -7675,7 +7879,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Page list (newest first) with optional portal page and an accurate `total` (the full, unpaginated count of the same viewer-visible set `pages` is a page of). The portal document is the only row carrying `revision.renderedAst`; its shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023, same semantics as GET /pages). The response varies on this header (`Vary: X-Crowi-Ast-Version`). A successful `path_prefix` request lists the viewer-visible pages whose path literally starts with the prefix (portalPage/contentPage are null) and echoes it as `appliedPathPrefix`, even for an empty result. */
+                /** @description Page list (newest first) with optional portal page and an accurate `total` (the full, unpaginated count of the same viewer-visible set `pages` is a page of). The portal document is the only row carrying `revision.renderedAst`; its shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023, same semantics as GET /pages). The response varies on this header (`Vary: X-Crowi-Ast-Version`). A successful `path_prefix` request lists the viewer-visible pages whose path literally starts with the prefix (portalPage/contentPage are null) and echoes it as `appliedPathPrefix`, even for an empty result. Each page carries `access`, the access of the caller with this credential; `access: null` means it could not be evaluated (unknown: neither permission nor denial) and never fails the request. `portalPage` / `contentPage` carry `access` too. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -7771,6 +7975,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             }[];
                             pager: {
                                 prev: number | null;
@@ -7886,6 +8107,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             } | null;
                             contentPage?: {
                                 _id: string;
@@ -7996,6 +8234,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             } | null;
                             total: number;
                             portalPathOccupied: boolean;
@@ -8106,7 +8361,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Child segments under the path, depth-first with siblings alphabetical, spanning `depth` levels (default 1). Flat — a row's own `path` places it in the tree. */
+                /** @description Child segments under the path, depth-first with siblings alphabetical, spanning `depth` levels (default 1). Flat — a row's own `path` places it in the tree. `pageAccess` / `portalAccess` are the caller's access to the page and portal saved at the row; null when there is none or access could not be evaluated (unknown: neither permission nor denial). */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -8131,6 +8386,40 @@ export interface paths {
                                     email: string;
                                     image?: string | null;
                                     createdAt: string;
+                                } | null;
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                pageAccess: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                portalAccess: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
                                 } | null;
                             }[];
                         };
@@ -8547,6 +8836,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access?: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             };
                         };
                     };
@@ -8966,6 +9272,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access?: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             };
                         };
                     };
@@ -9167,6 +9490,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access?: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             };
                         };
                     };
@@ -9368,6 +9708,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access?: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             };
                             granted: boolean;
                         };
@@ -9791,6 +10148,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access?: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             };
                         };
                     };
@@ -10132,6 +10506,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access?: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             };
                         };
                     };
@@ -10991,6 +11382,23 @@ export interface paths {
                                 isLiked: boolean;
                                 /** @enum {string} */
                                 contentType: "markdown" | "artifact";
+                                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                access?: {
+                                    /** @enum {string} */
+                                    authorityMode: "model";
+                                    /** @enum {string} */
+                                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    /** @enum {string} */
+                                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                    operations: {
+                                        readContent: boolean;
+                                        addComment: boolean;
+                                        editContent: boolean;
+                                        revertRevision: boolean;
+                                        writeAttachments: boolean;
+                                        changePolicy: boolean;
+                                    };
+                                } | null;
                             };
                             renamed_count: number;
                         };
@@ -11522,7 +11930,17 @@ export interface paths {
                             /** @enum {string} */
                             authorityMode: "model";
                             /** @enum {string} */
+                            accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                            /** @enum {string} */
                             effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                            operations: {
+                                readContent: boolean;
+                                addComment: boolean;
+                                editContent: boolean;
+                                revertRevision: boolean;
+                                writeAttachments: boolean;
+                                changePolicy: boolean;
+                            };
                             canManage: boolean;
                             /** @enum {string} */
                             policyState: "explicit" | "inherited";
@@ -11536,6 +11954,8 @@ export interface paths {
                         } | {
                             /** @enum {string} */
                             authorityMode: "legacy";
+                            accountLevel: null;
+                            operations: null;
                             effectiveLevel: null;
                             /** @enum {boolean} */
                             canManage: false;
@@ -12655,7 +13075,19 @@ export interface paths {
                                 path: string | null;
                             } | null;
                             /** @enum {string} */
+                            evaluation: "caller-credential" | "target-account";
+                            /** @enum {string} */
+                            accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                            /** @enum {string} */
                             effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                            operations: {
+                                readContent: boolean;
+                                addComment: boolean;
+                                editContent: boolean;
+                                revertRevision: boolean;
+                                writeAttachments: boolean;
+                                changePolicy: boolean;
+                            } | null;
                             canManage: boolean;
                         };
                     };
@@ -26511,7 +26943,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Ranked search hits joined with page + bookmark count metadata */
+                /** @description Ranked search hits joined with page + bookmark count metadata. Each `page.access` is the caller's access with this credential; null means it could not be evaluated (unknown: neither permission nor denial) and never drops the hit */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -26618,6 +27050,23 @@ export interface paths {
                                     isLiked: boolean;
                                     /** @enum {string} */
                                     contentType: "markdown" | "artifact";
+                                    /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                                    access: {
+                                        /** @enum {string} */
+                                        authorityMode: "model";
+                                        /** @enum {string} */
+                                        accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                        /** @enum {string} */
+                                        effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                                        operations: {
+                                            readContent: boolean;
+                                            addComment: boolean;
+                                            editContent: boolean;
+                                            revertRevision: boolean;
+                                            writeAttachments: boolean;
+                                            changePolicy: boolean;
+                                        };
+                                    } | null;
                                 };
                             }[];
                         };
@@ -36419,6 +36868,23 @@ export interface components {
             isLiked: boolean;
             /** @enum {string} */
             contentType: "markdown" | "artifact";
+            /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+            access?: {
+                /** @enum {string} */
+                authorityMode: "model";
+                /** @enum {string} */
+                accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                /** @enum {string} */
+                effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                operations: {
+                    readContent: boolean;
+                    addComment: boolean;
+                    editContent: boolean;
+                    revertRevision: boolean;
+                    writeAttachments: boolean;
+                    changePolicy: boolean;
+                };
+            } | null;
         };
         RenderedAstEnvelope: {
             /** @enum {number} */
@@ -36539,6 +37005,23 @@ export interface components {
             isLiked: boolean;
             /** @enum {string} */
             contentType: "markdown" | "artifact";
+            /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+            access?: {
+                /** @enum {string} */
+                authorityMode: "model";
+                /** @enum {string} */
+                accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                /** @enum {string} */
+                effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                operations: {
+                    readContent: boolean;
+                    addComment: boolean;
+                    editContent: boolean;
+                    revertRevision: boolean;
+                    writeAttachments: boolean;
+                    changePolicy: boolean;
+                };
+            } | null;
         };
         Revision: {
             _id: string;
@@ -36754,6 +37237,23 @@ export interface components {
                 isLiked: boolean;
                 /** @enum {string} */
                 contentType: "markdown" | "artifact";
+                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                access: {
+                    /** @enum {string} */
+                    authorityMode: "model";
+                    /** @enum {string} */
+                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                    /** @enum {string} */
+                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                    operations: {
+                        readContent: boolean;
+                        addComment: boolean;
+                        editContent: boolean;
+                        revertRevision: boolean;
+                        writeAttachments: boolean;
+                        changePolicy: boolean;
+                    };
+                } | null;
             }[];
             pager: {
                 prev: number | null;
@@ -36869,6 +37369,23 @@ export interface components {
                 isLiked: boolean;
                 /** @enum {string} */
                 contentType: "markdown" | "artifact";
+                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                access: {
+                    /** @enum {string} */
+                    authorityMode: "model";
+                    /** @enum {string} */
+                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                    /** @enum {string} */
+                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                    operations: {
+                        readContent: boolean;
+                        addComment: boolean;
+                        editContent: boolean;
+                        revertRevision: boolean;
+                        writeAttachments: boolean;
+                        changePolicy: boolean;
+                    };
+                } | null;
             } | null;
             contentPage?: {
                 _id: string;
@@ -36979,6 +37496,23 @@ export interface components {
                 isLiked: boolean;
                 /** @enum {string} */
                 contentType: "markdown" | "artifact";
+                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                access: {
+                    /** @enum {string} */
+                    authorityMode: "model";
+                    /** @enum {string} */
+                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                    /** @enum {string} */
+                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                    operations: {
+                        readContent: boolean;
+                        addComment: boolean;
+                        editContent: boolean;
+                        revertRevision: boolean;
+                        writeAttachments: boolean;
+                        changePolicy: boolean;
+                    };
+                } | null;
             } | null;
             total: number;
             portalPathOccupied: boolean;
@@ -37095,6 +37629,23 @@ export interface components {
                 isLiked: boolean;
                 /** @enum {string} */
                 contentType: "markdown" | "artifact";
+                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                access: {
+                    /** @enum {string} */
+                    authorityMode: "model";
+                    /** @enum {string} */
+                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                    /** @enum {string} */
+                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                    operations: {
+                        readContent: boolean;
+                        addComment: boolean;
+                        editContent: boolean;
+                        revertRevision: boolean;
+                        writeAttachments: boolean;
+                        changePolicy: boolean;
+                    };
+                } | null;
             };
         };
         UpdatePageRequest: {
@@ -37236,6 +37787,23 @@ export interface components {
                 isLiked: boolean;
                 /** @enum {string} */
                 contentType: "markdown" | "artifact";
+                /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
+                access?: {
+                    /** @enum {string} */
+                    authorityMode: "model";
+                    /** @enum {string} */
+                    accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+                    /** @enum {string} */
+                    effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+                    operations: {
+                        readContent: boolean;
+                        addComment: boolean;
+                        editContent: boolean;
+                        revertRevision: boolean;
+                        writeAttachments: boolean;
+                        changePolicy: boolean;
+                    };
+                } | null;
             }[];
         };
         Attachment: {
@@ -38546,7 +39114,17 @@ export interface components {
             /** @enum {string} */
             authorityMode: "model";
             /** @enum {string} */
+            accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+            /** @enum {string} */
             effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+            operations: {
+                readContent: boolean;
+                addComment: boolean;
+                editContent: boolean;
+                revertRevision: boolean;
+                writeAttachments: boolean;
+                changePolicy: boolean;
+            };
             canManage: boolean;
             /** @enum {string} */
             policyState: "explicit" | "inherited";
@@ -38560,6 +39138,8 @@ export interface components {
         } | {
             /** @enum {string} */
             authorityMode: "legacy";
+            accountLevel: null;
+            operations: null;
             effectiveLevel: null;
             /** @enum {boolean} */
             canManage: false;
@@ -38694,7 +39274,19 @@ export interface components {
                 path: string | null;
             } | null;
             /** @enum {string} */
+            evaluation: "caller-credential" | "target-account";
+            /** @enum {string} */
+            accountLevel: "none" | "read" | "comment" | "edit" | "manage";
+            /** @enum {string} */
             effectiveLevel: "none" | "read" | "comment" | "edit" | "manage";
+            operations: {
+                readContent: boolean;
+                addComment: boolean;
+                editContent: boolean;
+                revertRevision: boolean;
+                writeAttachments: boolean;
+                changePolicy: boolean;
+            } | null;
             canManage: boolean;
         };
         PageAccessError: {

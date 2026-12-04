@@ -1072,6 +1072,62 @@ components:
           enum:
             - markdown
             - artifact
+        access:
+          type:
+            - object
+            - 'null'
+          properties:
+            authorityMode:
+              type: string
+              enum:
+                - model
+            accountLevel:
+              type: string
+              enum:
+                - none
+                - read
+                - comment
+                - edit
+                - manage
+            effectiveLevel:
+              type: string
+              enum:
+                - none
+                - read
+                - comment
+                - edit
+                - manage
+            operations:
+              type: object
+              properties:
+                readContent:
+                  type: boolean
+                addComment:
+                  type: boolean
+                editContent:
+                  type: boolean
+                revertRevision:
+                  type: boolean
+                writeAttachments:
+                  type: boolean
+                changePolicy:
+                  type: boolean
+              required:
+                - readContent
+                - addComment
+                - editContent
+                - revertRevision
+                - writeAttachments
+                - changePolicy
+          required:
+            - authorityMode
+            - accountLevel
+            - effectiveLevel
+            - operations
+          description: >-
+            The caller's access to this Page with the credential of this
+            request. null means unknown: access could not be evaluated, and it
+            is neither permission nor denial. Decide an operation by trying it.
       required:
         - _id
         - path
@@ -1409,6 +1465,62 @@ components:
           enum:
             - markdown
             - artifact
+        access:
+          type:
+            - object
+            - 'null'
+          properties:
+            authorityMode:
+              type: string
+              enum:
+                - model
+            accountLevel:
+              type: string
+              enum:
+                - none
+                - read
+                - comment
+                - edit
+                - manage
+            effectiveLevel:
+              type: string
+              enum:
+                - none
+                - read
+                - comment
+                - edit
+                - manage
+            operations:
+              type: object
+              properties:
+                readContent:
+                  type: boolean
+                addComment:
+                  type: boolean
+                editContent:
+                  type: boolean
+                revertRevision:
+                  type: boolean
+                writeAttachments:
+                  type: boolean
+                changePolicy:
+                  type: boolean
+              required:
+                - readContent
+                - addComment
+                - editContent
+                - revertRevision
+                - writeAttachments
+                - changePolicy
+          required:
+            - authorityMode
+            - accountLevel
+            - effectiveLevel
+            - operations
+          description: >-
+            The caller's access to this Page with the credential of this
+            request. null means unknown: access could not be evaluated, and it
+            is neither permission nor denial. Decide an operation by trying it.
       required:
         - _id
         - path
@@ -2011,6 +2123,63 @@ components:
                 enum:
                   - markdown
                   - artifact
+              access:
+                type:
+                  - object
+                  - 'null'
+                properties:
+                  authorityMode:
+                    type: string
+                    enum:
+                      - model
+                  accountLevel:
+                    type: string
+                    enum:
+                      - none
+                      - read
+                      - comment
+                      - edit
+                      - manage
+                  effectiveLevel:
+                    type: string
+                    enum:
+                      - none
+                      - read
+                      - comment
+                      - edit
+                      - manage
+                  operations:
+                    type: object
+                    properties:
+                      readContent:
+                        type: boolean
+                      addComment:
+                        type: boolean
+                      editContent:
+                        type: boolean
+                      revertRevision:
+                        type: boolean
+                      writeAttachments:
+                        type: boolean
+                      changePolicy:
+                        type: boolean
+                    required:
+                      - readContent
+                      - addComment
+                      - editContent
+                      - revertRevision
+                      - writeAttachments
+                      - changePolicy
+                required:
+                  - authorityMode
+                  - accountLevel
+                  - effectiveLevel
+                  - operations
+                description: >-
+                  The caller's access to this Page with the credential of this
+                  request. null means unknown: access could not be evaluated,
+                  and it is neither permission nor denial. Decide an operation
+                  by trying it.
             required:
               - _id
               - path
@@ -2019,6 +2188,7 @@ components:
               - seenUsersCount
               - isLiked
               - contentType
+              - access
         pager:
           type: object
           properties:
@@ -2348,6 +2518,63 @@ components:
               enum:
                 - markdown
                 - artifact
+            access:
+              type:
+                - object
+                - 'null'
+              properties:
+                authorityMode:
+                  type: string
+                  enum:
+                    - model
+                accountLevel:
+                  type: string
+                  enum:
+                    - none
+                    - read
+                    - comment
+                    - edit
+                    - manage
+                effectiveLevel:
+                  type: string
+                  enum:
+                    - none
+                    - read
+                    - comment
+                    - edit
+                    - manage
+                operations:
+                  type: object
+                  properties:
+                    readContent:
+                      type: boolean
+                    addComment:
+                      type: boolean
+                    editContent:
+                      type: boolean
+                    revertRevision:
+                      type: boolean
+                    writeAttachments:
+                      type: boolean
+                    changePolicy:
+                      type: boolean
+                  required:
+                    - readContent
+                    - addComment
+                    - editContent
+                    - revertRevision
+                    - writeAttachments
+                    - changePolicy
+              required:
+                - authorityMode
+                - accountLevel
+                - effectiveLevel
+                - operations
+              description: >-
+                The caller's access to this Page with the credential of this
+                request. null means unknown: access could not be evaluated, and
+                it is neither permission nor denial. Decide an operation by
+                trying it.
           required:
             - _id
             - path
@@ -2356,6 +2583,7 @@ components:
             - seenUsersCount
             - isLiked
             - contentType
+            - access
         contentPage:
           type:
             - object
@@ -2668,6 +2896,63 @@ components:
               enum:
                 - markdown
                 - artifact
+            access:
+              type:
+                - object
+                - 'null'
+              properties:
+                authorityMode:
+                  type: string
+                  enum:
+                    - model
+                accountLevel:
+                  type: string
+                  enum:
+                    - none
+                    - read
+                    - comment
+                    - edit
+                    - manage
+                effectiveLevel:
+                  type: string
+                  enum:
+                    - none
+                    - read
+                    - comment
+                    - edit
+                    - manage
+                operations:
+                  type: object
+                  properties:
+                    readContent:
+                      type: boolean
+                    addComment:
+                      type: boolean
+                    editContent:
+                      type: boolean
+                    revertRevision:
+                      type: boolean
+                    writeAttachments:
+                      type: boolean
+                    changePolicy:
+                      type: boolean
+                  required:
+                    - readContent
+                    - addComment
+                    - editContent
+                    - revertRevision
+                    - writeAttachments
+                    - changePolicy
+              required:
+                - authorityMode
+                - accountLevel
+                - effectiveLevel
+                - operations
+              description: >-
+                The caller's access to this Page with the credential of this
+                request. null means unknown: access could not be evaluated, and
+                it is neither permission nor denial. Decide an operation by
+                trying it.
           required:
             - _id
             - path
@@ -2676,6 +2961,7 @@ components:
             - seenUsersCount
             - isLiked
             - contentType
+            - access
         total:
           type: number
         portalPathOccupied:
@@ -2999,6 +3285,63 @@ components:
               enum:
                 - markdown
                 - artifact
+            access:
+              type:
+                - object
+                - 'null'
+              properties:
+                authorityMode:
+                  type: string
+                  enum:
+                    - model
+                accountLevel:
+                  type: string
+                  enum:
+                    - none
+                    - read
+                    - comment
+                    - edit
+                    - manage
+                effectiveLevel:
+                  type: string
+                  enum:
+                    - none
+                    - read
+                    - comment
+                    - edit
+                    - manage
+                operations:
+                  type: object
+                  properties:
+                    readContent:
+                      type: boolean
+                    addComment:
+                      type: boolean
+                    editContent:
+                      type: boolean
+                    revertRevision:
+                      type: boolean
+                    writeAttachments:
+                      type: boolean
+                    changePolicy:
+                      type: boolean
+                  required:
+                    - readContent
+                    - addComment
+                    - editContent
+                    - revertRevision
+                    - writeAttachments
+                    - changePolicy
+              required:
+                - authorityMode
+                - accountLevel
+                - effectiveLevel
+                - operations
+              description: >-
+                The caller's access to this Page with the credential of this
+                request. null means unknown: access could not be evaluated, and
+                it is neither permission nor denial. Decide an operation by
+                trying it.
           required:
             - _id
             - path
@@ -3008,6 +3351,7 @@ components:
             - seenUsersCount
             - isLiked
             - contentType
+            - access
       required:
         - page
     UpdatePageRequest:
@@ -3390,6 +3734,63 @@ components:
                 enum:
                   - markdown
                   - artifact
+              access:
+                type:
+                  - object
+                  - 'null'
+                properties:
+                  authorityMode:
+                    type: string
+                    enum:
+                      - model
+                  accountLevel:
+                    type: string
+                    enum:
+                      - none
+                      - read
+                      - comment
+                      - edit
+                      - manage
+                  effectiveLevel:
+                    type: string
+                    enum:
+                      - none
+                      - read
+                      - comment
+                      - edit
+                      - manage
+                  operations:
+                    type: object
+                    properties:
+                      readContent:
+                        type: boolean
+                      addComment:
+                        type: boolean
+                      editContent:
+                        type: boolean
+                      revertRevision:
+                        type: boolean
+                      writeAttachments:
+                        type: boolean
+                      changePolicy:
+                        type: boolean
+                    required:
+                      - readContent
+                      - addComment
+                      - editContent
+                      - revertRevision
+                      - writeAttachments
+                      - changePolicy
+                required:
+                  - authorityMode
+                  - accountLevel
+                  - effectiveLevel
+                  - operations
+                description: >-
+                  The caller's access to this Page with the credential of this
+                  request. null means unknown: access could not be evaluated,
+                  and it is neither permission nor denial. Decide an operation
+                  by trying it.
             required:
               - _id
               - path
@@ -7463,6 +7864,14 @@ components:
               type: string
               enum:
                 - model
+            accountLevel:
+              type: string
+              enum:
+                - none
+                - read
+                - comment
+                - edit
+                - manage
             effectiveLevel:
               type: string
               enum:
@@ -7471,6 +7880,28 @@ components:
                 - comment
                 - edit
                 - manage
+            operations:
+              type: object
+              properties:
+                readContent:
+                  type: boolean
+                addComment:
+                  type: boolean
+                editContent:
+                  type: boolean
+                revertRevision:
+                  type: boolean
+                writeAttachments:
+                  type: boolean
+                changePolicy:
+                  type: boolean
+              required:
+                - readContent
+                - addComment
+                - editContent
+                - revertRevision
+                - writeAttachments
+                - changePolicy
             canManage:
               type: boolean
             policyState:
@@ -7501,7 +7932,9 @@ components:
               type: boolean
           required:
             - authorityMode
+            - accountLevel
             - effectiveLevel
+            - operations
             - canManage
             - policyState
             - inheritedFrom
@@ -7513,6 +7946,10 @@ components:
               type: string
               enum:
                 - legacy
+            accountLevel:
+              type: 'null'
+            operations:
+              type: 'null'
             effectiveLevel:
               type: 'null'
             canManage:
@@ -7527,6 +7964,8 @@ components:
               type: 'null'
           required:
             - authorityMode
+            - accountLevel
+            - operations
             - effectiveLevel
             - canManage
             - policyState
@@ -7925,6 +8364,19 @@ components:
           required:
             - kind
             - path
+        evaluation:
+          type: string
+          enum:
+            - caller-credential
+            - target-account
+        accountLevel:
+          type: string
+          enum:
+            - none
+            - read
+            - comment
+            - edit
+            - manage
         effectiveLevel:
           type: string
           enum:
@@ -7933,6 +8385,30 @@ components:
             - comment
             - edit
             - manage
+        operations:
+          type:
+            - object
+            - 'null'
+          properties:
+            readContent:
+              type: boolean
+            addComment:
+              type: boolean
+            editContent:
+              type: boolean
+            revertRevision:
+              type: boolean
+            writeAttachments:
+              type: boolean
+            changePolicy:
+              type: boolean
+          required:
+            - readContent
+            - addComment
+            - editContent
+            - revertRevision
+            - writeAttachments
+            - changePolicy
         canManage:
           type: boolean
       required:
@@ -7940,7 +8416,10 @@ components:
         - userId
         - policyState
         - inheritedFrom
+        - evaluation
+        - accountLevel
         - effectiveLevel
+        - operations
         - canManage
     PageAccessError:
       type: object
@@ -14751,6 +15230,63 @@ paths:
                           enum:
                             - markdown
                             - artifact
+                        access:
+                          type:
+                            - object
+                            - 'null'
+                          properties:
+                            authorityMode:
+                              type: string
+                              enum:
+                                - model
+                            accountLevel:
+                              type: string
+                              enum:
+                                - none
+                                - read
+                                - comment
+                                - edit
+                                - manage
+                            effectiveLevel:
+                              type: string
+                              enum:
+                                - none
+                                - read
+                                - comment
+                                - edit
+                                - manage
+                            operations:
+                              type: object
+                              properties:
+                                readContent:
+                                  type: boolean
+                                addComment:
+                                  type: boolean
+                                editContent:
+                                  type: boolean
+                                revertRevision:
+                                  type: boolean
+                                writeAttachments:
+                                  type: boolean
+                                changePolicy:
+                                  type: boolean
+                              required:
+                                - readContent
+                                - addComment
+                                - editContent
+                                - revertRevision
+                                - writeAttachments
+                                - changePolicy
+                          required:
+                            - authorityMode
+                            - accountLevel
+                            - effectiveLevel
+                            - operations
+                          description: >-
+                            The caller's access to this Page with the credential
+                            of this request. null means unknown: access could
+                            not be evaluated, and it is neither permission nor
+                            denial. Decide an operation by trying it.
                       required:
                         - _id
                         - path
@@ -16655,6 +17191,63 @@ paths:
                           enum:
                             - markdown
                             - artifact
+                        access:
+                          type:
+                            - object
+                            - 'null'
+                          properties:
+                            authorityMode:
+                              type: string
+                              enum:
+                                - model
+                            accountLevel:
+                              type: string
+                              enum:
+                                - none
+                                - read
+                                - comment
+                                - edit
+                                - manage
+                            effectiveLevel:
+                              type: string
+                              enum:
+                                - none
+                                - read
+                                - comment
+                                - edit
+                                - manage
+                            operations:
+                              type: object
+                              properties:
+                                readContent:
+                                  type: boolean
+                                addComment:
+                                  type: boolean
+                                editContent:
+                                  type: boolean
+                                revertRevision:
+                                  type: boolean
+                                writeAttachments:
+                                  type: boolean
+                                changePolicy:
+                                  type: boolean
+                              required:
+                                - readContent
+                                - addComment
+                                - editContent
+                                - revertRevision
+                                - writeAttachments
+                                - changePolicy
+                          required:
+                            - authorityMode
+                            - accountLevel
+                            - effectiveLevel
+                            - operations
+                          description: >-
+                            The caller's access to this Page with the credential
+                            of this request. null means unknown: access could
+                            not be evaluated, and it is neither permission nor
+                            denial. Decide an operation by trying it.
                       required:
                         - _id
                         - path
@@ -16919,6 +17512,64 @@ paths:
                               enum:
                                 - markdown
                                 - artifact
+                            access:
+                              type:
+                                - object
+                                - 'null'
+                              properties:
+                                authorityMode:
+                                  type: string
+                                  enum:
+                                    - model
+                                accountLevel:
+                                  type: string
+                                  enum:
+                                    - none
+                                    - read
+                                    - comment
+                                    - edit
+                                    - manage
+                                effectiveLevel:
+                                  type: string
+                                  enum:
+                                    - none
+                                    - read
+                                    - comment
+                                    - edit
+                                    - manage
+                                operations:
+                                  type: object
+                                  properties:
+                                    readContent:
+                                      type: boolean
+                                    addComment:
+                                      type: boolean
+                                    editContent:
+                                      type: boolean
+                                    revertRevision:
+                                      type: boolean
+                                    writeAttachments:
+                                      type: boolean
+                                    changePolicy:
+                                      type: boolean
+                                  required:
+                                    - readContent
+                                    - addComment
+                                    - editContent
+                                    - revertRevision
+                                    - writeAttachments
+                                    - changePolicy
+                              required:
+                                - authorityMode
+                                - accountLevel
+                                - effectiveLevel
+                                - operations
+                              description: >-
+                                The caller's access to this Page with the
+                                credential of this request. null means unknown:
+                                access could not be evaluated, and it is neither
+                                permission nor denial. Decide an operation by
+                                trying it.
                           required:
                             - _id
                             - path
@@ -17344,6 +17995,64 @@ paths:
                               enum:
                                 - markdown
                                 - artifact
+                            access:
+                              type:
+                                - object
+                                - 'null'
+                              properties:
+                                authorityMode:
+                                  type: string
+                                  enum:
+                                    - model
+                                accountLevel:
+                                  type: string
+                                  enum:
+                                    - none
+                                    - read
+                                    - comment
+                                    - edit
+                                    - manage
+                                effectiveLevel:
+                                  type: string
+                                  enum:
+                                    - none
+                                    - read
+                                    - comment
+                                    - edit
+                                    - manage
+                                operations:
+                                  type: object
+                                  properties:
+                                    readContent:
+                                      type: boolean
+                                    addComment:
+                                      type: boolean
+                                    editContent:
+                                      type: boolean
+                                    revertRevision:
+                                      type: boolean
+                                    writeAttachments:
+                                      type: boolean
+                                    changePolicy:
+                                      type: boolean
+                                  required:
+                                    - readContent
+                                    - addComment
+                                    - editContent
+                                    - revertRevision
+                                    - writeAttachments
+                                    - changePolicy
+                              required:
+                                - authorityMode
+                                - accountLevel
+                                - effectiveLevel
+                                - operations
+                              description: >-
+                                The caller's access to this Page with the
+                                credential of this request. null means unknown:
+                                access could not be evaluated, and it is neither
+                                permission nor denial. Decide an operation by
+                                trying it.
                           required:
                             - _id
                             - path
@@ -17781,6 +18490,63 @@ paths:
                           enum:
                             - markdown
                             - artifact
+                        access:
+                          type:
+                            - object
+                            - 'null'
+                          properties:
+                            authorityMode:
+                              type: string
+                              enum:
+                                - model
+                            accountLevel:
+                              type: string
+                              enum:
+                                - none
+                                - read
+                                - comment
+                                - edit
+                                - manage
+                            effectiveLevel:
+                              type: string
+                              enum:
+                                - none
+                                - read
+                                - comment
+                                - edit
+                                - manage
+                            operations:
+                              type: object
+                              properties:
+                                readContent:
+                                  type: boolean
+                                addComment:
+                                  type: boolean
+                                editContent:
+                                  type: boolean
+                                revertRevision:
+                                  type: boolean
+                                writeAttachments:
+                                  type: boolean
+                                changePolicy:
+                                  type: boolean
+                              required:
+                                - readContent
+                                - addComment
+                                - editContent
+                                - revertRevision
+                                - writeAttachments
+                                - changePolicy
+                          required:
+                            - authorityMode
+                            - accountLevel
+                            - effectiveLevel
+                            - operations
+                          description: >-
+                            The caller's access to this Page with the credential
+                            of this request. null means unknown: access could
+                            not be evaluated, and it is neither permission nor
+                            denial. Decide an operation by trying it.
                       required:
                         - _id
                         - path
@@ -18174,6 +18940,63 @@ paths:
                           enum:
                             - markdown
                             - artifact
+                        access:
+                          type:
+                            - object
+                            - 'null'
+                          properties:
+                            authorityMode:
+                              type: string
+                              enum:
+                                - model
+                            accountLevel:
+                              type: string
+                              enum:
+                                - none
+                                - read
+                                - comment
+                                - edit
+                                - manage
+                            effectiveLevel:
+                              type: string
+                              enum:
+                                - none
+                                - read
+                                - comment
+                                - edit
+                                - manage
+                            operations:
+                              type: object
+                              properties:
+                                readContent:
+                                  type: boolean
+                                addComment:
+                                  type: boolean
+                                editContent:
+                                  type: boolean
+                                revertRevision:
+                                  type: boolean
+                                writeAttachments:
+                                  type: boolean
+                                changePolicy:
+                                  type: boolean
+                              required:
+                                - readContent
+                                - addComment
+                                - editContent
+                                - revertRevision
+                                - writeAttachments
+                                - changePolicy
+                          required:
+                            - authorityMode
+                            - accountLevel
+                            - effectiveLevel
+                            - operations
+                          description: >-
+                            The caller's access to this Page with the credential
+                            of this request. null means unknown: access could
+                            not be evaluated, and it is neither permission nor
+                            denial. Decide an operation by trying it.
                       required:
                         - _id
                         - path
@@ -18964,6 +19787,64 @@ paths:
                             enum:
                               - markdown
                               - artifact
+                          access:
+                            type:
+                              - object
+                              - 'null'
+                            properties:
+                              authorityMode:
+                                type: string
+                                enum:
+                                  - model
+                              accountLevel:
+                                type: string
+                                enum:
+                                  - none
+                                  - read
+                                  - comment
+                                  - edit
+                                  - manage
+                              effectiveLevel:
+                                type: string
+                                enum:
+                                  - none
+                                  - read
+                                  - comment
+                                  - edit
+                                  - manage
+                              operations:
+                                type: object
+                                properties:
+                                  readContent:
+                                    type: boolean
+                                  addComment:
+                                    type: boolean
+                                  editContent:
+                                    type: boolean
+                                  revertRevision:
+                                    type: boolean
+                                  writeAttachments:
+                                    type: boolean
+                                  changePolicy:
+                                    type: boolean
+                                required:
+                                  - readContent
+                                  - addComment
+                                  - editContent
+                                  - revertRevision
+                                  - writeAttachments
+                                  - changePolicy
+                            required:
+                              - authorityMode
+                              - accountLevel
+                              - effectiveLevel
+                              - operations
+                            description: >-
+                              The caller's access to this Page with the
+                              credential of this request. null means unknown:
+                              access could not be evaluated, and it is neither
+                              permission nor denial. Decide an operation by
+                              trying it.
                         required:
                           - _id
                           - path
@@ -19477,6 +20358,64 @@ paths:
                               enum:
                                 - markdown
                                 - artifact
+                            access:
+                              type:
+                                - object
+                                - 'null'
+                              properties:
+                                authorityMode:
+                                  type: string
+                                  enum:
+                                    - model
+                                accountLevel:
+                                  type: string
+                                  enum:
+                                    - none
+                                    - read
+                                    - comment
+                                    - edit
+                                    - manage
+                                effectiveLevel:
+                                  type: string
+                                  enum:
+                                    - none
+                                    - read
+                                    - comment
+                                    - edit
+                                    - manage
+                                operations:
+                                  type: object
+                                  properties:
+                                    readContent:
+                                      type: boolean
+                                    addComment:
+                                      type: boolean
+                                    editContent:
+                                      type: boolean
+                                    revertRevision:
+                                      type: boolean
+                                    writeAttachments:
+                                      type: boolean
+                                    changePolicy:
+                                      type: boolean
+                                  required:
+                                    - readContent
+                                    - addComment
+                                    - editContent
+                                    - revertRevision
+                                    - writeAttachments
+                                    - changePolicy
+                              required:
+                                - authorityMode
+                                - accountLevel
+                                - effectiveLevel
+                                - operations
+                              description: >-
+                                The caller's access to this Page with the
+                                credential of this request. null means unknown:
+                                access could not be evaluated, and it is neither
+                                permission nor denial. Decide an operation by
+                                trying it.
                           required:
                             - _id
                             - path
@@ -21229,7 +22168,10 @@ paths:
             header (RFC-0023): requests declaring `X-Crowi-Ast-Version: 1`
             receive the typed `{astVersion, root}` envelope; all other requests
             receive the stored bare mdast Root verbatim. The response varies on
-            this header (`Vary: X-Crowi-Ast-Version`).
+            this header (`Vary: X-Crowi-Ast-Version`). `page.access` is the
+            access of the caller with this credential; `access: null` means it
+            could not be evaluated (unknown: neither permission nor denial) and
+            never fails the request.
           content:
             application/json:
               schema:
@@ -21541,6 +22483,63 @@ paths:
                         enum:
                           - markdown
                           - artifact
+                      access:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          authorityMode:
+                            type: string
+                            enum:
+                              - model
+                          accountLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          effectiveLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          operations:
+                            type: object
+                            properties:
+                              readContent:
+                                type: boolean
+                              addComment:
+                                type: boolean
+                              editContent:
+                                type: boolean
+                              revertRevision:
+                                type: boolean
+                              writeAttachments:
+                                type: boolean
+                              changePolicy:
+                                type: boolean
+                            required:
+                              - readContent
+                              - addComment
+                              - editContent
+                              - revertRevision
+                              - writeAttachments
+                              - changePolicy
+                        required:
+                          - authorityMode
+                          - accountLevel
+                          - effectiveLevel
+                          - operations
+                        description: >-
+                          The caller's access to this Page with the credential
+                          of this request. null means unknown: access could not
+                          be evaluated, and it is neither permission nor denial.
+                          Decide an operation by trying it.
                     required:
                       - _id
                       - path
@@ -21550,6 +22549,7 @@ paths:
                       - seenUsersCount
                       - isLiked
                       - contentType
+                      - access
                 required:
                   - page
         '401':
@@ -22004,6 +23004,64 @@ paths:
                             enum:
                               - markdown
                               - artifact
+                          access:
+                            type:
+                              - object
+                              - 'null'
+                            properties:
+                              authorityMode:
+                                type: string
+                                enum:
+                                  - model
+                              accountLevel:
+                                type: string
+                                enum:
+                                  - none
+                                  - read
+                                  - comment
+                                  - edit
+                                  - manage
+                              effectiveLevel:
+                                type: string
+                                enum:
+                                  - none
+                                  - read
+                                  - comment
+                                  - edit
+                                  - manage
+                              operations:
+                                type: object
+                                properties:
+                                  readContent:
+                                    type: boolean
+                                  addComment:
+                                    type: boolean
+                                  editContent:
+                                    type: boolean
+                                  revertRevision:
+                                    type: boolean
+                                  writeAttachments:
+                                    type: boolean
+                                  changePolicy:
+                                    type: boolean
+                                required:
+                                  - readContent
+                                  - addComment
+                                  - editContent
+                                  - revertRevision
+                                  - writeAttachments
+                                  - changePolicy
+                            required:
+                              - authorityMode
+                              - accountLevel
+                              - effectiveLevel
+                              - operations
+                            description: >-
+                              The caller's access to this Page with the
+                              credential of this request. null means unknown:
+                              access could not be evaluated, and it is neither
+                              permission nor denial. Decide an operation by
+                              trying it.
                         required:
                           - _id
                           - path
@@ -22650,6 +23708,63 @@ paths:
                         enum:
                           - markdown
                           - artifact
+                      access:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          authorityMode:
+                            type: string
+                            enum:
+                              - model
+                          accountLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          effectiveLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          operations:
+                            type: object
+                            properties:
+                              readContent:
+                                type: boolean
+                              addComment:
+                                type: boolean
+                              editContent:
+                                type: boolean
+                              revertRevision:
+                                type: boolean
+                              writeAttachments:
+                                type: boolean
+                              changePolicy:
+                                type: boolean
+                            required:
+                              - readContent
+                              - addComment
+                              - editContent
+                              - revertRevision
+                              - writeAttachments
+                              - changePolicy
+                        required:
+                          - authorityMode
+                          - accountLevel
+                          - effectiveLevel
+                          - operations
+                        description: >-
+                          The caller's access to this Page with the credential
+                          of this request. null means unknown: access could not
+                          be evaluated, and it is neither permission nor denial.
+                          Decide an operation by trying it.
                     required:
                       - _id
                       - path
@@ -23334,6 +24449,63 @@ paths:
                         enum:
                           - markdown
                           - artifact
+                      access:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          authorityMode:
+                            type: string
+                            enum:
+                              - model
+                          accountLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          effectiveLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          operations:
+                            type: object
+                            properties:
+                              readContent:
+                                type: boolean
+                              addComment:
+                                type: boolean
+                              editContent:
+                                type: boolean
+                              revertRevision:
+                                type: boolean
+                              writeAttachments:
+                                type: boolean
+                              changePolicy:
+                                type: boolean
+                            required:
+                              - readContent
+                              - addComment
+                              - editContent
+                              - revertRevision
+                              - writeAttachments
+                              - changePolicy
+                        required:
+                          - authorityMode
+                          - accountLevel
+                          - effectiveLevel
+                          - operations
+                        description: >-
+                          The caller's access to this Page with the credential
+                          of this request. null means unknown: access could not
+                          be evaluated, and it is neither permission nor denial.
+                          Decide an operation by trying it.
                     required:
                       - _id
                       - path
@@ -23982,7 +25154,11 @@ paths:
             X-Crowi-Ast-Version`). A successful `path_prefix` request lists the
             viewer-visible pages whose path literally starts with the prefix
             (portalPage/contentPage are null) and echoes it as
-            `appliedPathPrefix`, even for an empty result.
+            `appliedPathPrefix`, even for an empty result. Each page carries
+            `access`, the access of the caller with this credential; `access:
+            null` means it could not be evaluated (unknown: neither permission
+            nor denial) and never fails the request. `portalPage` /
+            `contentPage` carry `access` too.
           content:
             application/json:
               schema:
@@ -24239,6 +25415,63 @@ paths:
                           enum:
                             - markdown
                             - artifact
+                        access:
+                          type:
+                            - object
+                            - 'null'
+                          properties:
+                            authorityMode:
+                              type: string
+                              enum:
+                                - model
+                            accountLevel:
+                              type: string
+                              enum:
+                                - none
+                                - read
+                                - comment
+                                - edit
+                                - manage
+                            effectiveLevel:
+                              type: string
+                              enum:
+                                - none
+                                - read
+                                - comment
+                                - edit
+                                - manage
+                            operations:
+                              type: object
+                              properties:
+                                readContent:
+                                  type: boolean
+                                addComment:
+                                  type: boolean
+                                editContent:
+                                  type: boolean
+                                revertRevision:
+                                  type: boolean
+                                writeAttachments:
+                                  type: boolean
+                                changePolicy:
+                                  type: boolean
+                              required:
+                                - readContent
+                                - addComment
+                                - editContent
+                                - revertRevision
+                                - writeAttachments
+                                - changePolicy
+                          required:
+                            - authorityMode
+                            - accountLevel
+                            - effectiveLevel
+                            - operations
+                          description: >-
+                            The caller's access to this Page with the credential
+                            of this request. null means unknown: access could
+                            not be evaluated, and it is neither permission nor
+                            denial. Decide an operation by trying it.
                       required:
                         - _id
                         - path
@@ -24247,6 +25480,7 @@ paths:
                         - seenUsersCount
                         - isLiked
                         - contentType
+                        - access
                   pager:
                     type: object
                     properties:
@@ -24576,6 +25810,63 @@ paths:
                         enum:
                           - markdown
                           - artifact
+                      access:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          authorityMode:
+                            type: string
+                            enum:
+                              - model
+                          accountLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          effectiveLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          operations:
+                            type: object
+                            properties:
+                              readContent:
+                                type: boolean
+                              addComment:
+                                type: boolean
+                              editContent:
+                                type: boolean
+                              revertRevision:
+                                type: boolean
+                              writeAttachments:
+                                type: boolean
+                              changePolicy:
+                                type: boolean
+                            required:
+                              - readContent
+                              - addComment
+                              - editContent
+                              - revertRevision
+                              - writeAttachments
+                              - changePolicy
+                        required:
+                          - authorityMode
+                          - accountLevel
+                          - effectiveLevel
+                          - operations
+                        description: >-
+                          The caller's access to this Page with the credential
+                          of this request. null means unknown: access could not
+                          be evaluated, and it is neither permission nor denial.
+                          Decide an operation by trying it.
                     required:
                       - _id
                       - path
@@ -24584,6 +25875,7 @@ paths:
                       - seenUsersCount
                       - isLiked
                       - contentType
+                      - access
                   contentPage:
                     type:
                       - object
@@ -24896,6 +26188,63 @@ paths:
                         enum:
                           - markdown
                           - artifact
+                      access:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          authorityMode:
+                            type: string
+                            enum:
+                              - model
+                          accountLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          effectiveLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          operations:
+                            type: object
+                            properties:
+                              readContent:
+                                type: boolean
+                              addComment:
+                                type: boolean
+                              editContent:
+                                type: boolean
+                              revertRevision:
+                                type: boolean
+                              writeAttachments:
+                                type: boolean
+                              changePolicy:
+                                type: boolean
+                            required:
+                              - readContent
+                              - addComment
+                              - editContent
+                              - revertRevision
+                              - writeAttachments
+                              - changePolicy
+                        required:
+                          - authorityMode
+                          - accountLevel
+                          - effectiveLevel
+                          - operations
+                        description: >-
+                          The caller's access to this Page with the credential
+                          of this request. null means unknown: access could not
+                          be evaluated, and it is neither permission nor denial.
+                          Decide an operation by trying it.
                     required:
                       - _id
                       - path
@@ -24904,6 +26253,7 @@ paths:
                       - seenUsersCount
                       - isLiked
                       - contentType
+                      - access
                   total:
                     type: number
                   portalPathOccupied:
@@ -25065,7 +26415,10 @@ paths:
           description: >-
             Child segments under the path, depth-first with siblings
             alphabetical, spanning `depth` levels (default 1). Flat — a row's
-            own `path` places it in the tree.
+            own `path` places it in the tree. `pageAccess` / `portalAccess` are
+            the caller's access to the page and portal saved at the row; null
+            when there is none or access could not be evaluated (unknown:
+            neither permission nor denial).
           content:
             application/json:
               schema:
@@ -25123,12 +26476,128 @@ paths:
                             - name
                             - email
                             - createdAt
+                        pageAccess:
+                          type:
+                            - object
+                            - 'null'
+                          properties:
+                            authorityMode:
+                              type: string
+                              enum:
+                                - model
+                            accountLevel:
+                              type: string
+                              enum:
+                                - none
+                                - read
+                                - comment
+                                - edit
+                                - manage
+                            effectiveLevel:
+                              type: string
+                              enum:
+                                - none
+                                - read
+                                - comment
+                                - edit
+                                - manage
+                            operations:
+                              type: object
+                              properties:
+                                readContent:
+                                  type: boolean
+                                addComment:
+                                  type: boolean
+                                editContent:
+                                  type: boolean
+                                revertRevision:
+                                  type: boolean
+                                writeAttachments:
+                                  type: boolean
+                                changePolicy:
+                                  type: boolean
+                              required:
+                                - readContent
+                                - addComment
+                                - editContent
+                                - revertRevision
+                                - writeAttachments
+                                - changePolicy
+                          required:
+                            - authorityMode
+                            - accountLevel
+                            - effectiveLevel
+                            - operations
+                          description: >-
+                            The caller's access to this Page with the credential
+                            of this request. null means unknown: access could
+                            not be evaluated, and it is neither permission nor
+                            denial. Decide an operation by trying it.
+                        portalAccess:
+                          type:
+                            - object
+                            - 'null'
+                          properties:
+                            authorityMode:
+                              type: string
+                              enum:
+                                - model
+                            accountLevel:
+                              type: string
+                              enum:
+                                - none
+                                - read
+                                - comment
+                                - edit
+                                - manage
+                            effectiveLevel:
+                              type: string
+                              enum:
+                                - none
+                                - read
+                                - comment
+                                - edit
+                                - manage
+                            operations:
+                              type: object
+                              properties:
+                                readContent:
+                                  type: boolean
+                                addComment:
+                                  type: boolean
+                                editContent:
+                                  type: boolean
+                                revertRevision:
+                                  type: boolean
+                                writeAttachments:
+                                  type: boolean
+                                changePolicy:
+                                  type: boolean
+                              required:
+                                - readContent
+                                - addComment
+                                - editContent
+                                - revertRevision
+                                - writeAttachments
+                                - changePolicy
+                          required:
+                            - authorityMode
+                            - accountLevel
+                            - effectiveLevel
+                            - operations
+                          description: >-
+                            The caller's access to this Page with the credential
+                            of this request. null means unknown: access could
+                            not be evaluated, and it is neither permission nor
+                            denial. Decide an operation by trying it.
                       required:
                         - segment
                         - path
                         - isPage
                         - hasPortal
                         - count
+                        - pageAccess
+                        - portalAccess
                 required:
                   - children
         '401':
@@ -25768,6 +27237,63 @@ paths:
                         enum:
                           - markdown
                           - artifact
+                      access:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          authorityMode:
+                            type: string
+                            enum:
+                              - model
+                          accountLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          effectiveLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          operations:
+                            type: object
+                            properties:
+                              readContent:
+                                type: boolean
+                              addComment:
+                                type: boolean
+                              editContent:
+                                type: boolean
+                              revertRevision:
+                                type: boolean
+                              writeAttachments:
+                                type: boolean
+                              changePolicy:
+                                type: boolean
+                            required:
+                              - readContent
+                              - addComment
+                              - editContent
+                              - revertRevision
+                              - writeAttachments
+                              - changePolicy
+                        required:
+                          - authorityMode
+                          - accountLevel
+                          - effectiveLevel
+                          - operations
+                        description: >-
+                          The caller's access to this Page with the credential
+                          of this request. null means unknown: access could not
+                          be evaluated, and it is neither permission nor denial.
+                          Decide an operation by trying it.
                     required:
                       - _id
                       - path
@@ -26475,6 +28001,63 @@ paths:
                         enum:
                           - markdown
                           - artifact
+                      access:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          authorityMode:
+                            type: string
+                            enum:
+                              - model
+                          accountLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          effectiveLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          operations:
+                            type: object
+                            properties:
+                              readContent:
+                                type: boolean
+                              addComment:
+                                type: boolean
+                              editContent:
+                                type: boolean
+                              revertRevision:
+                                type: boolean
+                              writeAttachments:
+                                type: boolean
+                              changePolicy:
+                                type: boolean
+                            required:
+                              - readContent
+                              - addComment
+                              - editContent
+                              - revertRevision
+                              - writeAttachments
+                              - changePolicy
+                        required:
+                          - authorityMode
+                          - accountLevel
+                          - effectiveLevel
+                          - operations
+                        description: >-
+                          The caller's access to this Page with the credential
+                          of this request. null means unknown: access could not
+                          be evaluated, and it is neither permission nor denial.
+                          Decide an operation by trying it.
                     required:
                       - _id
                       - path
@@ -26893,6 +28476,63 @@ paths:
                         enum:
                           - markdown
                           - artifact
+                      access:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          authorityMode:
+                            type: string
+                            enum:
+                              - model
+                          accountLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          effectiveLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          operations:
+                            type: object
+                            properties:
+                              readContent:
+                                type: boolean
+                              addComment:
+                                type: boolean
+                              editContent:
+                                type: boolean
+                              revertRevision:
+                                type: boolean
+                              writeAttachments:
+                                type: boolean
+                              changePolicy:
+                                type: boolean
+                            required:
+                              - readContent
+                              - addComment
+                              - editContent
+                              - revertRevision
+                              - writeAttachments
+                              - changePolicy
+                        required:
+                          - authorityMode
+                          - accountLevel
+                          - effectiveLevel
+                          - operations
+                        description: >-
+                          The caller's access to this Page with the credential
+                          of this request. null means unknown: access could not
+                          be evaluated, and it is neither permission nor denial.
+                          Decide an operation by trying it.
                     required:
                       - _id
                       - path
@@ -27307,6 +28947,63 @@ paths:
                         enum:
                           - markdown
                           - artifact
+                      access:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          authorityMode:
+                            type: string
+                            enum:
+                              - model
+                          accountLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          effectiveLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          operations:
+                            type: object
+                            properties:
+                              readContent:
+                                type: boolean
+                              addComment:
+                                type: boolean
+                              editContent:
+                                type: boolean
+                              revertRevision:
+                                type: boolean
+                              writeAttachments:
+                                type: boolean
+                              changePolicy:
+                                type: boolean
+                            required:
+                              - readContent
+                              - addComment
+                              - editContent
+                              - revertRevision
+                              - writeAttachments
+                              - changePolicy
+                        required:
+                          - authorityMode
+                          - accountLevel
+                          - effectiveLevel
+                          - operations
+                        description: >-
+                          The caller's access to this Page with the credential
+                          of this request. null means unknown: access could not
+                          be evaluated, and it is neither permission nor denial.
+                          Decide an operation by trying it.
                     required:
                       - _id
                       - path
@@ -28022,6 +29719,63 @@ paths:
                         enum:
                           - markdown
                           - artifact
+                      access:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          authorityMode:
+                            type: string
+                            enum:
+                              - model
+                          accountLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          effectiveLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          operations:
+                            type: object
+                            properties:
+                              readContent:
+                                type: boolean
+                              addComment:
+                                type: boolean
+                              editContent:
+                                type: boolean
+                              revertRevision:
+                                type: boolean
+                              writeAttachments:
+                                type: boolean
+                              changePolicy:
+                                type: boolean
+                            required:
+                              - readContent
+                              - addComment
+                              - editContent
+                              - revertRevision
+                              - writeAttachments
+                              - changePolicy
+                        required:
+                          - authorityMode
+                          - accountLevel
+                          - effectiveLevel
+                          - operations
+                        description: >-
+                          The caller's access to this Page with the credential
+                          of this request. null means unknown: access could not
+                          be evaluated, and it is neither permission nor denial.
+                          Decide an operation by trying it.
                     required:
                       - _id
                       - path
@@ -28758,6 +30512,63 @@ paths:
                         enum:
                           - markdown
                           - artifact
+                      access:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          authorityMode:
+                            type: string
+                            enum:
+                              - model
+                          accountLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          effectiveLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          operations:
+                            type: object
+                            properties:
+                              readContent:
+                                type: boolean
+                              addComment:
+                                type: boolean
+                              editContent:
+                                type: boolean
+                              revertRevision:
+                                type: boolean
+                              writeAttachments:
+                                type: boolean
+                              changePolicy:
+                                type: boolean
+                            required:
+                              - readContent
+                              - addComment
+                              - editContent
+                              - revertRevision
+                              - writeAttachments
+                              - changePolicy
+                        required:
+                          - authorityMode
+                          - accountLevel
+                          - effectiveLevel
+                          - operations
+                        description: >-
+                          The caller's access to this Page with the credential
+                          of this request. null means unknown: access could not
+                          be evaluated, and it is neither permission nor denial.
+                          Decide an operation by trying it.
                     required:
                       - _id
                       - path
@@ -30423,6 +32234,63 @@ paths:
                         enum:
                           - markdown
                           - artifact
+                      access:
+                        type:
+                          - object
+                          - 'null'
+                        properties:
+                          authorityMode:
+                            type: string
+                            enum:
+                              - model
+                          accountLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          effectiveLevel:
+                            type: string
+                            enum:
+                              - none
+                              - read
+                              - comment
+                              - edit
+                              - manage
+                          operations:
+                            type: object
+                            properties:
+                              readContent:
+                                type: boolean
+                              addComment:
+                                type: boolean
+                              editContent:
+                                type: boolean
+                              revertRevision:
+                                type: boolean
+                              writeAttachments:
+                                type: boolean
+                              changePolicy:
+                                type: boolean
+                            required:
+                              - readContent
+                              - addComment
+                              - editContent
+                              - revertRevision
+                              - writeAttachments
+                              - changePolicy
+                        required:
+                          - authorityMode
+                          - accountLevel
+                          - effectiveLevel
+                          - operations
+                        description: >-
+                          The caller's access to this Page with the credential
+                          of this request. null means unknown: access could not
+                          be evaluated, and it is neither permission nor denial.
+                          Decide an operation by trying it.
                     required:
                       - _id
                       - path
@@ -31473,6 +33341,14 @@ paths:
                         type: string
                         enum:
                           - model
+                      accountLevel:
+                        type: string
+                        enum:
+                          - none
+                          - read
+                          - comment
+                          - edit
+                          - manage
                       effectiveLevel:
                         type: string
                         enum:
@@ -31481,6 +33357,28 @@ paths:
                           - comment
                           - edit
                           - manage
+                      operations:
+                        type: object
+                        properties:
+                          readContent:
+                            type: boolean
+                          addComment:
+                            type: boolean
+                          editContent:
+                            type: boolean
+                          revertRevision:
+                            type: boolean
+                          writeAttachments:
+                            type: boolean
+                          changePolicy:
+                            type: boolean
+                        required:
+                          - readContent
+                          - addComment
+                          - editContent
+                          - revertRevision
+                          - writeAttachments
+                          - changePolicy
                       canManage:
                         type: boolean
                       policyState:
@@ -31511,7 +33409,9 @@ paths:
                         type: boolean
                     required:
                       - authorityMode
+                      - accountLevel
                       - effectiveLevel
+                      - operations
                       - canManage
                       - policyState
                       - inheritedFrom
@@ -31523,6 +33423,10 @@ paths:
                         type: string
                         enum:
                           - legacy
+                      accountLevel:
+                        type: 'null'
+                      operations:
+                        type: 'null'
                       effectiveLevel:
                         type: 'null'
                       canManage:
@@ -31537,6 +33441,8 @@ paths:
                         type: 'null'
                     required:
                       - authorityMode
+                      - accountLevel
+                      - operations
                       - effectiveLevel
                       - canManage
                       - policyState
@@ -33873,6 +35779,19 @@ paths:
                     required:
                       - kind
                       - path
+                  evaluation:
+                    type: string
+                    enum:
+                      - caller-credential
+                      - target-account
+                  accountLevel:
+                    type: string
+                    enum:
+                      - none
+                      - read
+                      - comment
+                      - edit
+                      - manage
                   effectiveLevel:
                     type: string
                     enum:
@@ -33881,6 +35800,30 @@ paths:
                       - comment
                       - edit
                       - manage
+                  operations:
+                    type:
+                      - object
+                      - 'null'
+                    properties:
+                      readContent:
+                        type: boolean
+                      addComment:
+                        type: boolean
+                      editContent:
+                        type: boolean
+                      revertRevision:
+                        type: boolean
+                      writeAttachments:
+                        type: boolean
+                      changePolicy:
+                        type: boolean
+                    required:
+                      - readContent
+                      - addComment
+                      - editContent
+                      - revertRevision
+                      - writeAttachments
+                      - changePolicy
                   canManage:
                     type: boolean
                 required:
@@ -33888,7 +35831,10 @@ paths:
                   - userId
                   - policyState
                   - inheritedFrom
+                  - evaluation
+                  - accountLevel
                   - effectiveLevel
+                  - operations
                   - canManage
         '400':
           description: VALIDATION_ERROR (page id)
@@ -73238,7 +75184,11 @@ paths:
           in: query
       responses:
         '200':
-          description: Ranked search hits joined with page + bookmark count metadata
+          description: >-
+            Ranked search hits joined with page + bookmark count metadata. Each
+            `page.access` is the caller's access with this credential; null
+            means it could not be evaluated (unknown: neither permission nor
+            denial) and never drops the hit
           content:
             application/json:
               schema:
@@ -73520,6 +75470,64 @@ paths:
                               enum:
                                 - markdown
                                 - artifact
+                            access:
+                              type:
+                                - object
+                                - 'null'
+                              properties:
+                                authorityMode:
+                                  type: string
+                                  enum:
+                                    - model
+                                accountLevel:
+                                  type: string
+                                  enum:
+                                    - none
+                                    - read
+                                    - comment
+                                    - edit
+                                    - manage
+                                effectiveLevel:
+                                  type: string
+                                  enum:
+                                    - none
+                                    - read
+                                    - comment
+                                    - edit
+                                    - manage
+                                operations:
+                                  type: object
+                                  properties:
+                                    readContent:
+                                      type: boolean
+                                    addComment:
+                                      type: boolean
+                                    editContent:
+                                      type: boolean
+                                    revertRevision:
+                                      type: boolean
+                                    writeAttachments:
+                                      type: boolean
+                                    changePolicy:
+                                      type: boolean
+                                  required:
+                                    - readContent
+                                    - addComment
+                                    - editContent
+                                    - revertRevision
+                                    - writeAttachments
+                                    - changePolicy
+                              required:
+                                - authorityMode
+                                - accountLevel
+                                - effectiveLevel
+                                - operations
+                              description: >-
+                                The caller's access to this Page with the
+                                credential of this request. null means unknown:
+                                access could not be evaluated, and it is neither
+                                permission nor denial. Decide an operation by
+                                trying it.
                           required:
                             - _id
                             - path
@@ -73528,6 +75536,7 @@ paths:
                             - seenUsersCount
                             - isLiked
                             - contentType
+                            - access
                       required:
                         - pageId
                         - path
