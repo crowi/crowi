@@ -34967,8 +34967,100 @@
               }
             }
           },
+          "403": {
+            "description": "INSUFFICIENT_SCOPE (the credential lacks pages:write; details.requiredScope names it) / PAGE_NOT_GRANTED (the caller can read the Page but may not edit it; details.requiredLevel is edit)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "PAGE_NOT_GRANTED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "Page is not granted for the user"
+                              ]
+                            },
+                            "details": {
+                              "type": "object",
+                              "properties": {
+                                "requiredLevel": {
+                                  "type": "string",
+                                  "enum": [
+                                    "edit"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "requiredLevel"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message",
+                            "details"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "INSUFFICIENT_SCOPE"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "details": {
+                              "type": "object",
+                              "properties": {
+                                "requiredScope": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "requiredScope"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "404": {
-            "description": "Page not found (also covers grant-denied)",
+            "description": "Page not found (missing, unreadable to the caller, or hidden)",
             "content": {
               "application/json": {
                 "schema": {
@@ -45050,8 +45142,100 @@
               }
             }
           },
+          "403": {
+            "description": "INSUFFICIENT_SCOPE (the credential lacks pages:write; details.requiredScope names it) / PAGE_NOT_GRANTED (the caller can read the Page but may not edit it; details.requiredLevel is edit)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "PAGE_NOT_GRANTED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "enum": [
+                                "Page is not granted for the user"
+                              ]
+                            },
+                            "details": {
+                              "type": "object",
+                              "properties": {
+                                "requiredLevel": {
+                                  "type": "string",
+                                  "enum": [
+                                    "edit"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "requiredLevel"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message",
+                            "details"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "INSUFFICIENT_SCOPE"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "details": {
+                              "type": "object",
+                              "properties": {
+                                "requiredScope": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "requiredScope"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "404": {
-            "description": "Page not found (also covers grant-denied)",
+            "description": "Page not found (missing, unreadable to the caller, or hidden)",
             "content": {
               "application/json": {
                 "schema": {

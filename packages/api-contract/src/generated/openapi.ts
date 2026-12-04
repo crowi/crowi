@@ -7072,7 +7072,36 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Page not found (also covers grant-denied) */
+                /** @description INSUFFICIENT_SCOPE (the credential lacks pages:write; details.requiredScope names it) / PAGE_NOT_GRANTED (the caller can read the Page but may not edit it; details.requiredLevel is edit) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                                details: {
+                                    /** @enum {string} */
+                                    requiredLevel: "edit";
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found (missing, unreadable to the caller, or hidden) */
                 404: {
                     headers: {
                         [name: string]: unknown;
@@ -10570,7 +10599,36 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Page not found (also covers grant-denied) */
+                /** @description INSUFFICIENT_SCOPE (the credential lacks pages:write; details.requiredScope names it) / PAGE_NOT_GRANTED (the caller can read the Page but may not edit it; details.requiredLevel is edit) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                                details: {
+                                    /** @enum {string} */
+                                    requiredLevel: "edit";
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found (missing, unreadable to the caller, or hidden) */
                 404: {
                     headers: {
                         [name: string]: unknown;
