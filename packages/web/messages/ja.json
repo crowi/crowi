@@ -720,6 +720,8 @@
   "me.access_tokens.revoke_dialog_confirm": "失効する",
   "me.access_tokens.revoke_dialog_title": "アクセストークンを失効",
   "me.access_tokens.revoke_dialog_warn": "トークン「{name}」は直ちに使用できなくなります。この操作は取り消せません。",
+  "me.access_tokens.scope_read_all_hint": "すべての読み取り",
+  "me.access_tokens.scope_write_all_hint": "すべての書き込みと読み取り",
   "me.access_tokens.scopes_label": "スコープ",
   "me.account_info.account_id": "アカウントID",
   "me.account_info.created_at": "作成日時",
