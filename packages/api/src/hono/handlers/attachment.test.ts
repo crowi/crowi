@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { UPLOAD_ALLOWED_MIME } from '@crowi/api-contract';
 import { Types } from 'mongoose';
@@ -672,6 +673,51 @@ describe('Routes /api attachments (Hono)', () => {
         const Attachment = crowi.model('Attachment');
         const stored = await Attachment.findById(res.body.attachment._id);
         expect(stored?.fileFormat).toBe('application/octet-stream');
+      });
+    });
+
+    describe('storage failure after the upload reached disk', () => {
+      // `crowi.tmpDir` is one fixed directory shared by every jest worker, so
+      // the no-leftover assertion only looks at a directory of its own.
+      let originalTmpDir: string;
+      let isolatedTmpDir: string;
+
+      beforeEach(async () => {
+        originalTmpDir = crowi.tmpDir;
+        isolatedTmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'crowi-add-attachment-tmpdir-'));
+        crowi.tmpDir = isolatedTmpDir;
+      });
+
+      afterEach(async () => {
+        crowi.tmpDir = originalTmpDir;
+        await fs.promises.rm(isolatedTmpDir, { recursive: true, force: true });
+      });
+
+      it('returns 500 UPLOAD_FAILED and leaves no tmp file when Attachment.create fails', async () => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}create-fails`, '# add');
+        const Attachment = crowi.model('Attachment');
+        const createSpy = jest.spyOn(Attachment, 'create').mockRejectedValueOnce(new Error('simulated write failure'));
+        let res: request.Response;
+        try {
+          res = await request(app)
+            .post(`/api/pages/${page._id}/attachments`)
+            .set(authHeaders(accessToken))
+            .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+          expect(createSpy).toHaveBeenCalledTimes(1);
+        } finally {
+          createSpy.mockRestore();
+        }
+
+        expect(res.status).toBe(500);
+        expect(res.body.error.code).toBe('UPLOAD_FAILED');
+        expect(await Attachment.countDocuments({ page: new Types.ObjectId(page._id) })).toBe(0);
+
+        // The tmp file is unlinked without being awaited; give it a moment.
+        const deadline = Date.now() + 2000;
+        while ((await fs.promises.readdir(isolatedTmpDir)).length > 0 && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        expect(await fs.promises.readdir(isolatedTmpDir)).toEqual([]);
       });
     });
 

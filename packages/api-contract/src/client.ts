@@ -173,7 +173,9 @@ import type {
   AddAttachmentResponseSchema,
   AttachmentMetaSchema,
   AttachmentUsageResponseSchema,
+  BeginAttachmentUploadResponseSchema,
   ListAttachmentsResponseSchema,
+  PutAttachmentUploadResponseSchema,
   RemoveAttachmentResponseSchema,
   UploadAttachmentResponseSchema,
   UploadPolicyResponseSchema,
@@ -272,6 +274,8 @@ type AttachmentMeta = z.infer<typeof AttachmentMetaSchema>;
 type UploadAttachmentResponse = z.infer<typeof UploadAttachmentResponseSchema>;
 type RemoveAttachmentResponse = z.infer<typeof RemoveAttachmentResponseSchema>;
 type UploadPolicyResponse = z.infer<typeof UploadPolicyResponseSchema>;
+type BeginAttachmentUploadResponse = z.infer<typeof BeginAttachmentUploadResponseSchema>;
+type PutAttachmentUploadResponse = z.infer<typeof PutAttachmentUploadResponseSchema>;
 // admin sub-contract response types
 type GetAppSettingsResponse = z.infer<typeof GetAppSettingsResponseSchema>;
 type UpdateAppSettingsResponse = z.infer<typeof UpdateAppSettingsResponseSchema>;
@@ -578,6 +582,19 @@ const stubUploadPolicy: UploadPolicyResponse = {
   maxBytes: { attachment: 0 },
   profilePicture: { allowedMimeTypes: [], maxBytes: 0 },
 };
+const stubBeginAttachmentUpload: BeginAttachmentUploadResponse = {
+  upload_url: '',
+  method: 'PUT',
+  headers: {},
+  expires_at: '',
+  max_bytes: 0,
+  instructions: '',
+};
+const stubPutAttachmentUpload: PutAttachmentUploadResponse = {
+  attachment: { id: '', originalName: '', fileFormat: '', fileSize: 0, url: '', createdAt: '' },
+  url: '',
+  markdown: '',
+};
 const stubSearchPages: SearchPagesResponse = { meta: { total: 0, results: 0 }, data: [] };
 const stubCryptoStatus: CryptoStatusResponse = {
   encryptionConfigured: false,
@@ -804,6 +821,8 @@ const lateContractApp = new OpenAPIHono()
   .openapi(attachmentRoutes.getAttachmentMetaRoute, (c) => c.json(stubAttachmentMeta, 200))
   .openapi(attachmentRoutes.removeAttachmentRoute, (c) => c.json(stubRemoveAttachment, 200))
   .openapi(attachmentRoutes.getUploadPolicyRoute, (c) => c.json(stubUploadPolicy, 200))
+  .openapi(attachmentRoutes.beginAttachmentUploadRoute, (c) => c.json(stubBeginAttachmentUpload, 200))
+  .openapi(attachmentRoutes.putAttachmentUploadRoute, (c) => c.json(stubPutAttachmentUpload, 201))
   // Batch 7 — search. Singleton literal path `/search`, installs jwtAuth
   // on the path itself (no other handler owns `/search`). Registered
   // before notification to mirror the buildHonoApp chain.

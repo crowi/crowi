@@ -25483,6 +25483,737 @@ paths:
                       - message
                 required:
                   - error
+  /pages/{pageId}/attachment-uploads:
+    post:
+      tags:
+        - attachment
+      security:
+        - bearerAuth: []
+      summary: Issue a temporary upload URL for one file on a page
+      description: >-
+        Returns `upload_url`, valid for 10 minutes and bound to this page,
+        `filename` and `size_bytes`. Send the raw file bytes to it with `PUT
+        /attachment-uploads/{token}`; that request needs no `Authorization`
+        header because the URL itself is the credential. The URL is not
+        single-use. Requires the `attachments:write` scope.
+      parameters:
+        - schema:
+            type: string
+            description: Page id (24-char hex ObjectId)
+            example: 507f1f77bcf86cd799439011
+          required: true
+          description: Page id (24-char hex ObjectId)
+          name: pageId
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                filename:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                  pattern: ^[^\u0000-\u001f\u007f/\\]+$
+                  description: >-
+                    The file name to store, including its extension (e.g.
+                    photo.png).
+                mime_type:
+                  type: string
+                  minLength: 1
+                  maxLength: 255
+                  description: >-
+                    The MIME type of the file. Omit to infer it from the
+                    filename extension.
+                size_bytes:
+                  type: integer
+                  minimum: 1
+                  description: The exact byte size of the file you will PUT.
+              required:
+                - filename
+                - size_bytes
+      responses:
+        '200':
+          description: Upload URL issued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  upload_url:
+                    type: string
+                  method:
+                    type: string
+                    enum:
+                      - PUT
+                  headers:
+                    type: object
+                    additionalProperties:
+                      type: string
+                  expires_at:
+                    type: string
+                  max_bytes:
+                    type: integer
+                  instructions:
+                    type: string
+                required:
+                  - upload_url
+                  - method
+                  - headers
+                  - expires_at
+                  - max_bytes
+                  - instructions
+        '400':
+          description: >-
+            Invalid page id (`INVALID_PAGE_ID`) or invalid request body
+            (`VALIDATION_ERROR`)
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INVALID_PAGE_ID
+                              - PAGE_NOT_FOUND
+                              - FILE_TOO_LARGE
+                              - DISALLOWED_MIME
+                              - UPLOAD_FAILED
+                              - UPLOAD_URL_INVALID
+                              - UPLOAD_FORBIDDEN
+                              - CONTENT_LENGTH_REQUIRED
+                              - SIZE_MISMATCH
+                              - EMPTY_BODY
+                              - PUBLIC_ORIGIN_UNSET
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - VALIDATION_ERROR
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              fieldErrors:
+                                type: object
+                                additionalProperties:
+                                  type: array
+                                  items:
+                                    type: string
+                              formErrors:
+                                type: array
+                                items:
+                                  type: string
+                            required:
+                              - fieldErrors
+                              - formErrors
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: The credential lacks the `attachments:write` scope
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INSUFFICIENT_SCOPE
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          requiredScope:
+                            type: string
+                        required:
+                          - requiredScope
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: Page not found or not granted (`PAGE_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INVALID_PAGE_ID
+                          - PAGE_NOT_FOUND
+                          - FILE_TOO_LARGE
+                          - DISALLOWED_MIME
+                          - UPLOAD_FAILED
+                          - UPLOAD_URL_INVALID
+                          - UPLOAD_FORBIDDEN
+                          - CONTENT_LENGTH_REQUIRED
+                          - SIZE_MISMATCH
+                          - EMPTY_BODY
+                          - PUBLIC_ORIGIN_UNSET
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '413':
+          description: '`size_bytes` exceeds the upload size limit (`FILE_TOO_LARGE`)'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INVALID_PAGE_ID
+                          - PAGE_NOT_FOUND
+                          - FILE_TOO_LARGE
+                          - DISALLOWED_MIME
+                          - UPLOAD_FAILED
+                          - UPLOAD_URL_INVALID
+                          - UPLOAD_FORBIDDEN
+                          - CONTENT_LENGTH_REQUIRED
+                          - SIZE_MISMATCH
+                          - EMPTY_BODY
+                          - PUBLIC_ORIGIN_UNSET
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '415':
+          description: MIME type not in the upload allow-list (`DISALLOWED_MIME`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INVALID_PAGE_ID
+                          - PAGE_NOT_FOUND
+                          - FILE_TOO_LARGE
+                          - DISALLOWED_MIME
+                          - UPLOAD_FAILED
+                          - UPLOAD_URL_INVALID
+                          - UPLOAD_FORBIDDEN
+                          - CONTENT_LENGTH_REQUIRED
+                          - SIZE_MISMATCH
+                          - EMPTY_BODY
+                          - PUBLIC_ORIGIN_UNSET
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '503':
+          description: >-
+            The public origin (`CLIENT_URL`) is not configured in production
+            (`PUBLIC_ORIGIN_UNSET`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INVALID_PAGE_ID
+                          - PAGE_NOT_FOUND
+                          - FILE_TOO_LARGE
+                          - DISALLOWED_MIME
+                          - UPLOAD_FAILED
+                          - UPLOAD_URL_INVALID
+                          - UPLOAD_FORBIDDEN
+                          - CONTENT_LENGTH_REQUIRED
+                          - SIZE_MISMATCH
+                          - EMPTY_BODY
+                          - PUBLIC_ORIGIN_UNSET
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /attachment-uploads/{token}:
+    put:
+      tags:
+        - attachment
+      security: []
+      summary: Upload the raw bytes of a file to a temporary upload URL
+      description: >-
+        Authorized by the signed `{token}` from `POST
+        /pages/{pageId}/attachment-uploads`; any `Authorization` header is
+        ignored. The body is the raw file bytes (not multipart).
+        `Content-Length` is required and must equal the declared `size_bytes`;
+        chunked requests are rejected. The response `markdown` can be placed in
+        the page body to embed or link the file.
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 4096
+            description: Signed upload token from `upload_url`
+          required: true
+          description: Signed upload token from `upload_url`
+          name: token
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: Attachment created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  attachment:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      originalName:
+                        type: string
+                      fileFormat:
+                        type: string
+                      fileSize:
+                        type: integer
+                      url:
+                        type: string
+                      createdAt:
+                        type: string
+                    required:
+                      - id
+                      - originalName
+                      - fileFormat
+                      - fileSize
+                      - url
+                      - createdAt
+                  url:
+                    type: string
+                  markdown:
+                    type: string
+                required:
+                  - attachment
+                  - url
+                  - markdown
+        '400':
+          description: >-
+            Invalid page id (`INVALID_PAGE_ID`), empty body (`EMPTY_BODY`), body
+            length differs from the declared size (`SIZE_MISMATCH`), or
+            malformed token parameter (`VALIDATION_ERROR`)
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INVALID_PAGE_ID
+                              - PAGE_NOT_FOUND
+                              - FILE_TOO_LARGE
+                              - DISALLOWED_MIME
+                              - UPLOAD_FAILED
+                              - UPLOAD_URL_INVALID
+                              - UPLOAD_FORBIDDEN
+                              - CONTENT_LENGTH_REQUIRED
+                              - SIZE_MISMATCH
+                              - EMPTY_BODY
+                              - PUBLIC_ORIGIN_UNSET
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - VALIDATION_ERROR
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              fieldErrors:
+                                type: object
+                                additionalProperties:
+                                  type: array
+                                  items:
+                                    type: string
+                              formErrors:
+                                type: array
+                                items:
+                                  type: string
+                            required:
+                              - fieldErrors
+                              - formErrors
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '401':
+          description: >-
+            The upload URL is expired, tampered with, or its issuer no longer
+            exists (`UPLOAD_URL_INVALID`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INVALID_PAGE_ID
+                          - PAGE_NOT_FOUND
+                          - FILE_TOO_LARGE
+                          - DISALLOWED_MIME
+                          - UPLOAD_FAILED
+                          - UPLOAD_URL_INVALID
+                          - UPLOAD_FORBIDDEN
+                          - CONTENT_LENGTH_REQUIRED
+                          - SIZE_MISMATCH
+                          - EMPTY_BODY
+                          - PUBLIC_ORIGIN_UNSET
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: The issuing user is no longer active (`UPLOAD_FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INVALID_PAGE_ID
+                          - PAGE_NOT_FOUND
+                          - FILE_TOO_LARGE
+                          - DISALLOWED_MIME
+                          - UPLOAD_FAILED
+                          - UPLOAD_URL_INVALID
+                          - UPLOAD_FORBIDDEN
+                          - CONTENT_LENGTH_REQUIRED
+                          - SIZE_MISMATCH
+                          - EMPTY_BODY
+                          - PUBLIC_ORIGIN_UNSET
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: Page not found or no longer granted (`PAGE_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INVALID_PAGE_ID
+                          - PAGE_NOT_FOUND
+                          - FILE_TOO_LARGE
+                          - DISALLOWED_MIME
+                          - UPLOAD_FAILED
+                          - UPLOAD_URL_INVALID
+                          - UPLOAD_FORBIDDEN
+                          - CONTENT_LENGTH_REQUIRED
+                          - SIZE_MISMATCH
+                          - EMPTY_BODY
+                          - PUBLIC_ORIGIN_UNSET
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '411':
+          description: >-
+            `Content-Length` is missing, e.g. chunked transfer
+            (`CONTENT_LENGTH_REQUIRED`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INVALID_PAGE_ID
+                          - PAGE_NOT_FOUND
+                          - FILE_TOO_LARGE
+                          - DISALLOWED_MIME
+                          - UPLOAD_FAILED
+                          - UPLOAD_URL_INVALID
+                          - UPLOAD_FORBIDDEN
+                          - CONTENT_LENGTH_REQUIRED
+                          - SIZE_MISMATCH
+                          - EMPTY_BODY
+                          - PUBLIC_ORIGIN_UNSET
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '413':
+          description: Body exceeds the upload size limit (`FILE_TOO_LARGE`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INVALID_PAGE_ID
+                          - PAGE_NOT_FOUND
+                          - FILE_TOO_LARGE
+                          - DISALLOWED_MIME
+                          - UPLOAD_FAILED
+                          - UPLOAD_URL_INVALID
+                          - UPLOAD_FORBIDDEN
+                          - CONTENT_LENGTH_REQUIRED
+                          - SIZE_MISMATCH
+                          - EMPTY_BODY
+                          - PUBLIC_ORIGIN_UNSET
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '415':
+          description: >-
+            The signed MIME type is no longer in the upload allow-list
+            (`DISALLOWED_MIME`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INVALID_PAGE_ID
+                          - PAGE_NOT_FOUND
+                          - FILE_TOO_LARGE
+                          - DISALLOWED_MIME
+                          - UPLOAD_FAILED
+                          - UPLOAD_URL_INVALID
+                          - UPLOAD_FORBIDDEN
+                          - CONTENT_LENGTH_REQUIRED
+                          - SIZE_MISMATCH
+                          - EMPTY_BODY
+                          - PUBLIC_ORIGIN_UNSET
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '429':
+          description: Per-user rate limit exceeded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum:
+                      - too_large
+                      - disallowed_type
+                      - DISALLOWED_MIME
+                      - rate_limited
+                      - no_permission
+                  message:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties: {}
+                required:
+                  - error
+                  - message
+        '500':
+          description: Storage failure (`UPLOAD_FAILED`)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INVALID_PAGE_ID
+                          - PAGE_NOT_FOUND
+                          - FILE_TOO_LARGE
+                          - DISALLOWED_MIME
+                          - UPLOAD_FAILED
+                          - UPLOAD_URL_INVALID
+                          - UPLOAD_FORBIDDEN
+                          - CONTENT_LENGTH_REQUIRED
+                          - SIZE_MISMATCH
+                          - EMPTY_BODY
+                          - PUBLIC_ORIGIN_UNSET
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /search:
     get:
       tags:

@@ -22,6 +22,7 @@ import type { ZodRawShape } from 'zod';
 
 import type { Dispatch, DispatchInit } from './dispatch';
 import { type McpToolResult, okResult, runTool } from './result';
+import { attachmentTools } from './tools/attachment';
 import { pageTools } from './tools/page';
 import { searchTools } from './tools/search';
 
@@ -155,7 +156,7 @@ export interface McpServerContext {
  */
 export const buildMcpServer = (ctx: McpServerContext): McpServer => {
   const server = new McpServer(SERVER_INFO, { instructions: SERVER_INSTRUCTIONS });
-  const descriptors: ToolDescriptor[] = [...pageTools, ...searchTools];
+  const descriptors: ToolDescriptor[] = [...pageTools, ...searchTools, ...attachmentTools];
 
   for (const tool of descriptors) {
     // The SDK validates `args` against `tool.schema` before invoking the

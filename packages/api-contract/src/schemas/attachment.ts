@@ -301,3 +301,105 @@ export const UploadPolicyResponseSchema = z.object({
   }),
 });
 export type UploadPolicyResponse = z.infer<typeof UploadPolicyResponseSchema>;
+
+/**
+ * `POST /pages/{pageId}/attachment-uploads` — request a signed upload URL.
+ *
+ * `filename` may not contain control characters or path separators: the
+ * stored object key takes its extension from the text after the last dot,
+ * and the name becomes a Markdown link label. `size_bytes` is the exact
+ * byte size of the file the client will PUT; the PUT's `Content-Length`
+ * must equal it, which catches a client that wraps the bytes in multipart
+ * or re-encodes them (the length changes, the request is refused before
+ * anything is stored). `mime_type` is optional; when omitted (or
+ * `application/octet-stream`) it is guessed from the filename extension.
+ */
+export const BeginAttachmentUploadRequestSchema = z.object({
+  filename: z
+    .string()
+    .min(1)
+    .max(255)
+    // eslint-disable-next-line no-control-regex -- rejecting control characters is the point of this pattern.
+    .regex(/^[^\u0000-\u001f\u007f/\\]+$/, 'filename must not contain control characters, "/" or "\\"')
+    .describe('The file name to store, including its extension (e.g. photo.png).'),
+  mime_type: z.string().min(1).max(255).optional().describe('The MIME type of the file. Omit to infer it from the filename extension.'),
+  size_bytes: z.number().int().min(1).describe('The exact byte size of the file you will PUT.'),
+});
+export type BeginAttachmentUploadRequest = z.infer<typeof BeginAttachmentUploadRequestSchema>;
+
+export const BeginAttachmentUploadResponseSchema = z.object({
+  upload_url: z.string(),
+  method: z.literal('PUT'),
+  headers: z.record(z.string(), z.string()),
+  /** ISO 8601. */
+  expires_at: z.string(),
+  max_bytes: z.number().int(),
+  instructions: z.string(),
+});
+export type BeginAttachmentUploadResponse = z.infer<typeof BeginAttachmentUploadResponseSchema>;
+
+/**
+ * Payload of the signed upload token (`crowi-attachment-upload` issuer, see
+ * `packages/api/src/util/attachment-upload-token.ts`). It records only what
+ * was true when the URL was issued; the PUT re-checks the user and the page.
+ */
+export const AttachmentUploadTokenPayloadSchema = z.object({
+  sub: z.string(),
+  pageId: z.string(),
+  filename: z.string(),
+  mime: z.string(),
+  size: z.number().int().positive(),
+  // iat / exp are injected and verified by the JWT layer.
+  iat: z.number().optional(),
+  exp: z.number().optional(),
+});
+export type AttachmentUploadTokenPayload = z.infer<typeof AttachmentUploadTokenPayloadSchema>;
+
+/**
+ * `PUT /attachment-uploads/{token}` — 201 response. Deliberately not
+ * `AddAttachmentResponseSchema`: that carries the creator's public profile
+ * (email, admin, status), and this route is authorized by the URL alone, so
+ * whoever holds a leaked URL must not learn anything about the issuer.
+ */
+export const PutAttachmentUploadResponseSchema = z.object({
+  attachment: z.object({
+    id: z.string(),
+    originalName: z.string(),
+    fileFormat: z.string(),
+    fileSize: z.number().int(),
+    url: z.string(),
+    createdAt: z.string(),
+  }),
+  url: z.string(),
+  /** Ready to paste into the page body (image embed for `image/*`, link otherwise). */
+  markdown: z.string(),
+});
+export type PutAttachmentUploadResponse = z.infer<typeof PutAttachmentUploadResponseSchema>;
+
+/**
+ * Error codes of the signed-URL upload routes. A separate enum so the
+ * existing `AttachmentErrorCodeSchema` (validated by `@crowi/cli`'s
+ * `attach add`) does not change.
+ */
+export const AttachmentUploadUrlErrorCodeSchema = z.enum([
+  'INVALID_PAGE_ID',
+  'PAGE_NOT_FOUND',
+  'FILE_TOO_LARGE',
+  'DISALLOWED_MIME',
+  'UPLOAD_FAILED',
+  'UPLOAD_URL_INVALID',
+  'UPLOAD_FORBIDDEN',
+  'CONTENT_LENGTH_REQUIRED',
+  'SIZE_MISMATCH',
+  'EMPTY_BODY',
+  'PUBLIC_ORIGIN_UNSET',
+]);
+export type AttachmentUploadUrlErrorCode = z.infer<typeof AttachmentUploadUrlErrorCodeSchema>;
+
+export const AttachmentUploadUrlErrorSchema = z.object({
+  error: z.object({
+    code: AttachmentUploadUrlErrorCodeSchema,
+    message: z.string(),
+  }),
+});
+export type AttachmentUploadUrlError = z.infer<typeof AttachmentUploadUrlErrorSchema>;

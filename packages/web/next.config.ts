@@ -31,6 +31,15 @@ const ALLOWED_DEV_ORIGINS = process.env.ALLOWED_DEV_ORIGINS?.split(',')
   .map((s) => s.trim())
   .filter(Boolean);
 
+// Next copies the body of every request the proxy (`src/proxy.ts`) runs on,
+// and the rewrite to the api forwards that copy. Past this size the copy is
+// silently cut short while the original `Content-Length` still goes to the
+// api, so a large upload through the rewrite arrives broken. Sized to the
+// api's upload ceiling (`UPLOAD_MAX_BYTES_CEILING`, 50 MiB) plus its
+// multipart framing allowance (`MULTIPART_OVERHEAD_ALLOWANCE_BYTES`, 64 KiB);
+// the values are copied because `@crowi/web` cannot import `@crowi/api`.
+const UPLOAD_PROXY_CLIENT_MAX_BODY_BYTES = 50 * 1024 * 1024 + 64 * 1024;
+
 // next.config is exported as a FUNCTION (phase) => NextConfig — Next's
 // documented function-config form, called with the build/dev phase as the
 // first argument (a second `{ defaultConfig }` argument is also passed but
@@ -112,7 +121,7 @@ function nextConfig(phase: PHASE_TYPE): NextConfig {
 
     // Optimistic routing matches the server's raw `%5F…` folder names against the URL's `_…`, so a Link into any `/_*` route is
     // prefetched in an endless loop (seen in Next 16.3.8 and 16.4.2). Remove once Next matches the escaped names.
-    experimental: { optimisticRouting: false },
+    experimental: { optimisticRouting: false, proxyClientMaxBodySize: UPLOAD_PROXY_CLIENT_MAX_BODY_BYTES },
 
     // Proxy `/api/*` to the Crowi API server (`CROWI_API_URL`). In dev the
     // API runs on a different port (4301) than the web app (4302), so relative
