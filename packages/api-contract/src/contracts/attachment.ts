@@ -8,6 +8,10 @@
  *   GET    /attachments/{id}/meta             — single attachment meta
  *   POST   /attachments/upload                — editor paste / D&D upload (multipart)
  *   DELETE /attachments/{id}                  — remove
+ *   POST   /pages/{pageId}/attachment-uploads — issue a signed upload URL
+ *   PUT    /attachment-uploads/{token}        — raw-bytes upload to that URL
+ *                                               (the token is the credential;
+ *                                               no auth middleware)
  *
  * Note: the raw streaming routes (`GET /attachments/{id}` /
  * `GET /attachments/by-key/{key}`) remain Express-mounted in the
@@ -51,6 +55,10 @@ import { createRoute, z } from '@hono/zod-openapi';
 import {
   AddAttachmentResponseSchema,
   AttachmentErrorSchema,
+  AttachmentUploadUrlErrorSchema,
+  BeginAttachmentUploadRequestSchema,
+  BeginAttachmentUploadResponseSchema,
+  PutAttachmentUploadResponseSchema,
   AttachmentMetaSchema,
   AttachmentUsageResponseSchema,
   ListAttachmentsResponseSchema,
@@ -59,7 +67,8 @@ import {
   UploadAttachmentResponseSchema,
   UploadPolicyResponseSchema,
 } from '../schemas/attachment';
-import { AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../schemas/common';
+import { AuthenticationRequiredErrorSchema, InternalServerErrorSchema, ValidationErrorSchema } from '../schemas/common';
+import { InsufficientScopeErrorSchema } from '../schemas/oauth';
 
 const PageIdPathParamsSchema = z.object({
   pageId: z.string().openapi({ description: 'Page id (24-char hex ObjectId)', example: '507f1f77bcf86cd799439011' }),
@@ -341,6 +350,136 @@ export const getUploadPolicyRoute = createRoute({
   },
 });
 
+/**
+ * Signed-URL upload, step 1: issue a short-lived URL bound to this page and
+ * to one filename and byte size. Nothing is stored by this call. Used by the
+ * MCP tool `crowi_begin_attachment_upload`, whose arguments cannot carry
+ * binary data.
+ */
+export const beginAttachmentUploadRoute = createRoute({
+  method: 'post',
+  path: '/pages/{pageId}/attachment-uploads',
+  tags: ['attachment'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Issue a temporary upload URL for one file on a page',
+  description:
+    'Returns `upload_url`, valid for 10 minutes and bound to this page, `filename` and `size_bytes`. Send the raw file bytes to it with `PUT /attachment-uploads/{token}`; that request needs no `Authorization` header because the URL itself is the credential. The URL is not single-use. Requires the `attachments:write` scope.',
+  request: {
+    params: PageIdPathParamsSchema,
+    body: {
+      required: true,
+      content: { 'application/json': { schema: BeginAttachmentUploadRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: 'Upload URL issued',
+      content: { 'application/json': { schema: BeginAttachmentUploadResponseSchema } },
+    },
+    400: {
+      description: 'Invalid page id (`INVALID_PAGE_ID`) or invalid request body (`VALIDATION_ERROR`)',
+      content: { 'application/json': { schema: z.union([AttachmentUploadUrlErrorSchema, ValidationErrorSchema]) } },
+    },
+    401: {
+      description: 'Authentication required',
+      content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+    },
+    403: {
+      description: 'The credential lacks the `attachments:write` scope',
+      content: { 'application/json': { schema: InsufficientScopeErrorSchema } },
+    },
+    404: {
+      description: 'Page not found or not granted (`PAGE_NOT_FOUND`)',
+      content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
+    },
+    413: {
+      description: '`size_bytes` exceeds the upload size limit (`FILE_TOO_LARGE`)',
+      content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
+    },
+    415: {
+      description: 'MIME type not in the upload allow-list (`DISALLOWED_MIME`)',
+      content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
+    },
+    500: {
+      description: 'Internal server error',
+      content: { 'application/json': { schema: InternalServerErrorSchema } },
+    },
+    503: {
+      description: 'The public origin (`CLIENT_URL`) is not configured in production (`PUBLIC_ORIGIN_UNSET`)',
+      content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
+    },
+  },
+});
+
+/**
+ * Signed-URL upload, step 2: the raw file bytes as the request body. The
+ * `{token}` path segment is the only credential (no `Authorization`
+ * header is read). `Content-Length` is required and must equal the
+ * `size_bytes` declared in step 1; `Content-Type` is ignored and the MIME
+ * resolved in step 1 is stored.
+ */
+export const putAttachmentUploadRoute = createRoute({
+  method: 'put',
+  path: '/attachment-uploads/{token}',
+  tags: ['attachment'],
+  security: [],
+  summary: 'Upload the raw bytes of a file to a temporary upload URL',
+  description:
+    'Authorized by the signed `{token}` from `POST /pages/{pageId}/attachment-uploads`; any `Authorization` header is ignored. The body is the raw file bytes (not multipart). `Content-Length` is required and must equal the declared `size_bytes`; chunked requests are rejected. The response `markdown` can be placed in the page body to embed or link the file.',
+  request: {
+    params: z.object({
+      token: z.string().min(1).max(4096).openapi({ description: 'Signed upload token from `upload_url`' }),
+    }),
+    body: {
+      required: true,
+      content: { 'application/octet-stream': { schema: z.any().openapi({ type: 'string', format: 'binary' }) } },
+    },
+  },
+  responses: {
+    201: {
+      description: 'Attachment created',
+      content: { 'application/json': { schema: PutAttachmentUploadResponseSchema } },
+    },
+    400: {
+      description:
+        'Invalid page id (`INVALID_PAGE_ID`), empty body (`EMPTY_BODY`), body length differs from the declared size (`SIZE_MISMATCH`), or malformed token parameter (`VALIDATION_ERROR`)',
+      content: { 'application/json': { schema: z.union([AttachmentUploadUrlErrorSchema, ValidationErrorSchema]) } },
+    },
+    401: {
+      description: 'The upload URL is expired, tampered with, or its issuer no longer exists (`UPLOAD_URL_INVALID`)',
+      content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
+    },
+    403: {
+      description: 'The issuing user is no longer active (`UPLOAD_FORBIDDEN`)',
+      content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
+    },
+    404: {
+      description: 'Page not found or no longer granted (`PAGE_NOT_FOUND`)',
+      content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
+    },
+    411: {
+      description: '`Content-Length` is missing, e.g. chunked transfer (`CONTENT_LENGTH_REQUIRED`)',
+      content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
+    },
+    413: {
+      description: 'Body exceeds the upload size limit (`FILE_TOO_LARGE`)',
+      content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
+    },
+    415: {
+      description: 'The signed MIME type is no longer in the upload allow-list (`DISALLOWED_MIME`)',
+      content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
+    },
+    429: {
+      description: 'Per-user rate limit exceeded',
+      content: { 'application/json': { schema: UploadAttachmentErrorSchema } },
+    },
+    500: {
+      description: 'Storage failure (`UPLOAD_FAILED`)',
+      content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
+    },
+  },
+});
+
 export const attachmentRoutes = {
   // `/pages/{pageId}/attachments/usage` MUST register before
   // `/pages/{pageId}/attachments` so the literal `/usage` suffix wins;
@@ -354,4 +493,6 @@ export const attachmentRoutes = {
   getAttachmentMetaRoute,
   removeAttachmentRoute,
   getUploadPolicyRoute,
+  beginAttachmentUploadRoute,
+  putAttachmentUploadRoute,
 };
