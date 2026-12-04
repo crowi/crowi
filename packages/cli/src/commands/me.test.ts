@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { Command } from 'commander';
 
-import { upsertProfile } from '../lib/config';
+import { loadConfig, upsertProfile } from '../lib/config';
 import { CliError, EXIT, setRefreshHook } from '../lib/http';
 import { registerMe } from './me';
 import { registerWhoami } from './whoami';
@@ -87,11 +87,39 @@ describe('me roles', () => {
   });
 });
 
-describe('whoami (unchanged)', () => {
-  it('still reads /auth/me under the default scopes', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, { user: { username: 'alice' } }));
+describe('whoami', () => {
+  it('reads /auth/me once and shows the server credential beside the stored scope, never merged', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { user: { username: 'alice' }, credential: { kind: 'pat', scopes: ['comments:read'] } }));
     await run(['whoami']);
     expect(urls()).toEqual(['https://wiki.example.com/api/auth/me']);
-    expect(stdout.mock.calls.map((c) => String(c[0])).join('')).toContain('alice');
+    const out = stdout.mock.calls.map((c) => String(c[0])).join('');
+    expect(out).toContain('alice');
+    expect(out).toMatch(/stored scope\s+pages:read pages:write/);
+    expect(out).toMatch(/credential\s+pat/);
+    expect(out).toMatch(/server scopes\s+comments:read/);
+    expect(out).toContain('Access overview: crowi access me');
+  });
+
+  it('keeps the JSON keys, adds the credential, and adds no guidance line to --json', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { user: { username: 'alice' }, credential: { kind: 'web', scopes: ['pages:read'] } }));
+    await run(['whoami', '--json']);
+    const out = stdout.mock.calls.map((c) => String(c[0])).join('');
+    expect(JSON.parse(out)).toEqual({
+      profile: 'work',
+      endpoint: 'https://wiki.example.com',
+      scope: 'pages:read pages:write',
+      user: { username: 'alice' },
+      credential: { kind: 'web', scopes: ['pages:read'] },
+    });
+    expect(out).not.toContain('Access overview');
+  });
+
+  it('marks the credential unknown against an older server without changing the stored profile', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { user: { username: 'alice' } }));
+    await run(['whoami']);
+    const out = stdout.mock.calls.map((c) => String(c[0])).join('');
+    expect(out).toMatch(/credential\s+unknown \(older server\)/);
+    expect(out).toMatch(/server scopes\s+unknown \(older server\)/);
+    expect(loadConfig().profiles.work.tokens?.scope).toBe('pages:read pages:write');
   });
 });

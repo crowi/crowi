@@ -180,3 +180,106 @@ describe('access check', () => {
     await expect(run(['access', 'check', '/a'])).rejects.toMatchObject({ exitCode: EXIT.UNAVAILABLE });
   });
 });
+
+describe('access me', () => {
+  const A = 'a'.repeat(24);
+  const B = 'b'.repeat(24);
+  const OPS = { readContent: true, addComment: false, editContent: false, revertRevision: false, writeAttachments: false, changePolicy: false };
+  const ME = {
+    authorityMode: 'model',
+    roles: [{ id: A, name: 'Editors' }],
+    implicitRoles: [{ id: B, name: 'everyone' }],
+    root: {
+      scope: 'root',
+      bindings: [{ principalType: 'role', principalId: B, bindingLevel: 'manage' }],
+      accountLevel: 'manage',
+      effectiveLevel: 'read',
+      operations: { createPage: false },
+    },
+    policies: [
+      {
+        policyId: A,
+        anchor: { pageId: B, path: '/team/spec' },
+        bindings: [{ principalType: 'user', principalId: B, bindingLevel: 'read' }],
+        accountLevel: 'read',
+        effectiveLevel: 'read',
+        operations: OPS,
+      },
+    ],
+    next: A,
+  };
+
+  it('prints the same response as --json and sends no query by default', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, ME));
+    await run(['access', 'me', '--json']);
+    expect(urls()).toEqual(['https://wiki.example.com/api/access/me']);
+    expect(printed()).toEqual(ME);
+  });
+
+  it('shows the three levels apart, the true operations, "-" for none and the continuation', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, ME));
+    await run(['access', 'me']);
+    const out = stdout.mock.calls.map((c) => String(c[0])).join('');
+    expect(out).toContain('Editors');
+    expect(out).toMatch(/root account level\s+manage/);
+    expect(out).toMatch(/root effective level\s+read/);
+    expect(out).toMatch(/root createPage\s+false/);
+    expect(out).toContain('/team/spec');
+    expect(out).toMatch(/binding level\s+user:b+=read/);
+    expect(out).toMatch(/operations\s+readContent$/m);
+    expect(out).toContain(`Continue: crowi access me --after ${A}`);
+    expect(out).not.toContain('pat-1');
+  });
+
+  it('says there is nothing to list when no policy names you', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { ...ME, policies: [], next: null }));
+    await run(['access', 'me']);
+    const out = stdout.mock.calls.map((c) => String(c[0])).join('');
+    expect(out).toContain('No readable policy anchors');
+    expect(out).not.toContain('Continue:');
+  });
+
+  it('passes --after and --limit as the query', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { ...ME, policies: [], next: null }));
+    await run(['access', 'me', '--after', A, '--limit', '25', '--json']);
+    expect(urls()).toEqual([`https://wiki.example.com/api/access/me?after=${A}&limit=25`]);
+  });
+
+  it('refuses a malformed --after or --limit before any request, and an unknown flag', async () => {
+    for (const args of [
+      ['--after', 'XYZ'],
+      ['--after', A.toUpperCase()],
+      ['--limit', '0'],
+      ['--limit', '201'],
+      ['--limit', '1.5'],
+      ['--limit', '1e1'],
+      ['--limit', 'x'],
+    ]) {
+      const err = await fail(run(['access', 'me', ...args]));
+      expect(err).toBeInstanceOf(CliError);
+      expect([args, err.exitCode]).toEqual([args, EXIT.INVALID]);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(run(['access', 'me', '--user', A])).rejects.toBeDefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('maps scope, model, stale, unavailable and an older server to their exits', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(403, errBody('INSUFFICIENT_SCOPE')));
+    const scope = await fail(run(['access', 'me']));
+    expect([scope.exitCode, scope.message]).toEqual([EXIT.FORBIDDEN, expect.stringContaining('crowi login --scope "pages:read pages:write"')]);
+
+    fetchMock.mockResolvedValueOnce(jsonResponse(409, errBody('POLICY_MODEL_REQUIRED')));
+    expect((await fail(run(['access', 'me']))).exitCode).toBe(EXIT.UNAVAILABLE);
+
+    fetchMock.mockResolvedValueOnce(jsonResponse(409, errBody('POLICY_REVISION_STALE')));
+    expect((await fail(run(['access', 'me']))).exitCode).toBe(EXIT.CONFLICT);
+
+    fetchMock.mockResolvedValueOnce(jsonResponse(503, errBody('AUTHORIZATION_UNAVAILABLE')));
+    expect((await fail(run(['access', 'me']))).exitCode).toBe(EXIT.UNAVAILABLE);
+
+    fetchMock.mockResolvedValueOnce(jsonResponse(404, errBody('NOT_FOUND')));
+    const older = await fail(run(['access', 'me']));
+    expect([older.exitCode, older.message]).toEqual([EXIT.NOT_FOUND, expect.stringContaining('`access me`')]);
+  });
+});

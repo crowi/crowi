@@ -13,7 +13,7 @@ interface MyRolesResponse {
   implicitRoles?: NamedRole[];
 }
 
-/** Re-login scope string: keeps the default scopes and adds `profile:read`. */
+/** An older server still guards this route with `profile:read`; its INSUFFICIENT_SCOPE answer gets this re-login hint. */
 const PROFILE_READ_LOGIN_SCOPE = 'pages:read pages:write profile:read';
 
 const names = (roles: NamedRole[] | undefined): string => (roles && roles.length > 0 ? roles.map((r) => r.name ?? r.id ?? '?').join(', ') : '-');
@@ -23,7 +23,7 @@ export function registerMe(program: Command): void {
   const me = program.command('me').description('Show information about the signed-in user');
 
   me.command('roles')
-    .description('Show the Roles you belong to (explicit) and the ones everyone gets (implicit)')
+    .description('Show the Roles you belong to (explicit) and the ones everyone gets (implicit); needs no scope')
     .action(async (_options: unknown, command: Command) => {
       const { profile, globals } = requireProfile(command);
       let body: MyRolesResponse;

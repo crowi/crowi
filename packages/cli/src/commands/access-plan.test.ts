@@ -335,7 +335,7 @@ describe('registration', () => {
   it('attaches to the access group and offers no approval command', () => {
     const p = program();
     const access = p.commands.find((c) => c.name() === 'access');
-    expect(access?.commands.map((c) => c.name()).sort()).toEqual(['apply', 'check', 'plan', 'show', 'status']);
+    expect(access?.commands.map((c) => c.name()).sort()).toEqual(['apply', 'check', 'me', 'plan', 'show', 'status']);
     const apply = access?.commands.find((c) => c.name() === 'apply');
     expect(apply?.options.map((o) => o.long)).not.toContain('--yes');
   });
