@@ -112,6 +112,7 @@ import { accessChangeApprovalRoutes } from './contracts/access-change-approval';
 import { accessChangePlanRoutes } from './contracts/access-change-plans';
 import { accessChangeRestoreRoutes } from './contracts/access-change-restore';
 import { accessRoleRoutes } from './contracts/access-roles';
+import { selfAccessRoutes } from './contracts/self-access';
 import { pageAccessRoutes } from './contracts/page-access';
 import { pageCollabRoutes } from './contracts/page-collab';
 import { getPageHistoryRoute } from './contracts/page-history';
@@ -715,6 +716,7 @@ const appAuthMeUserChain = new OpenAPIHono()
           admin: false,
           createdAt: '',
         },
+        credential: { kind: 'web' as const, scopes: [] },
       },
       200,
     ),
@@ -728,7 +730,7 @@ const appAuthMeUserChain = new OpenAPIHono()
     c.json({ status: 'ok', message: '', accessToken: '', refreshToken: '', expiresIn: 0 } satisfies PasswordUpdateSuccess, 200),
   )
   .openapi(meRoutes.recentlyViewedPagesRoute, (c) => c.json({ pages: [] } satisfies RecentlyViewedPagesResponse, 200))
-  .openapi(meRoutes.myRolesRoute, (c) => c.json({ roles: [] }, 200))
+  .openapi(meRoutes.myRolesRoute, (c) => c.json({ roles: [], implicitRoles: [] }, 200))
   .openapi(accessTokenRoutes.listAccessTokensRoute, (c) => c.json({ accessTokens: [] } satisfies ListAccessTokensResponse, 200))
   .openapi(accessTokenRoutes.createAccessTokenRoute, (c) => c.json(stubCreateAccessToken, 201))
   .openapi(accessTokenRoutes.deleteAccessTokenRoute, (c) => c.json(stubAccessToken, 200))
@@ -1188,6 +1190,21 @@ const accessRolesContractApp = new OpenAPIHono()
   .openapi(accessRoleRoutes.getAccessRoleUsageRoute, (c) => c.json({ items: [], next: null, members: false }, 200))
   .openapi(accessRoleRoutes.listAccessRoleMembersRoute, (c) => c.json({ items: [], next: null }, 200));
 
+/** The caller's own access overview (`/access/me`), on its own chain (TS2589 mitigation, see the file header). */
+const selfAccessContractApp = new OpenAPIHono().openapi(selfAccessRoutes.getMyAccessRoute, (c) =>
+  c.json(
+    {
+      authorityMode: 'model' as const,
+      roles: [],
+      implicitRoles: [],
+      root: { scope: 'root' as const, bindings: [], accountLevel: 'none' as const, effectiveLevel: 'none' as const, operations: { createPage: false } },
+      policies: [],
+      next: null,
+    },
+    200,
+  ),
+);
+
 const adminPageDeletionContractApp = new OpenAPIHono()
   .openapi(adminPageDeletionRoutes.listPageDeletionsRoute, (c) => c.json({ records: [] }, 200))
   .openapi(adminPageDeletionRoutes.getPageDeletionsByPathRoute, (c) => c.json({ records: [] }, 200))
@@ -1269,6 +1286,7 @@ export type AccessChangePlanContractApp = typeof accessChangePlanContractApp;
 export type AccessChangeApprovalContractApp = typeof accessChangeApprovalContractApp;
 export type AccessChangeRestoreContractApp = typeof accessChangeRestoreContractApp;
 export type AccessRolesContractApp = typeof accessRolesContractApp;
+export type SelfAccessContractApp = typeof selfAccessContractApp;
 export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp;
 export type OAuthContractApp = typeof oauthContractApp;
 export type FederatedAuthContractApp = typeof federatedAuthContractApp;
@@ -1316,6 +1334,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<AccessChangeApprovalContractApp>> &
   ReturnType<typeof hc<AccessChangeRestoreContractApp>> &
   ReturnType<typeof hc<AccessRolesContractApp>> &
+  ReturnType<typeof hc<SelfAccessContractApp>> &
   ReturnType<typeof hc<AdminAuthorizationContractApp>> &
   ReturnType<typeof hc<OAuthContractApp>> &
   ReturnType<typeof hc<FederatedAuthContractApp>> &

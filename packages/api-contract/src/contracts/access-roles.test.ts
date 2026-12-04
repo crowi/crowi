@@ -10,6 +10,9 @@ import { PageAccessCheckQuerySchema, PageAccessCheckSchema } from '../schemas/pa
 import type { CrowiApiClient } from '../client';
 import { accessRoleRoutes } from './access-roles';
 import { pageAccessRoutes } from './page-access';
+import { selfAccessRoutes } from './self-access';
+import { SelfAccessQuerySchema, SelfAccessResponseSchema } from '../schemas/self-access';
+import { TokenMeResponseSchema } from './token-auth';
 
 const ID = 'a'.repeat(24);
 
@@ -107,7 +110,53 @@ describe('typed client', () => {
       void client['access-roles'].users[':userId'].$get;
       void client['access-roles'][':roleId'].usage.$get;
       void client.pages[':pageId'].access.check.$get;
+      void client.access.me.$get;
     };
     assert.equal(typeof typeOnly, 'function');
+  });
+});
+
+describe('self access route', () => {
+  const route = selfAccessRoutes.getMyAccessRoute;
+  const level = { accountLevel: 'read', effectiveLevel: 'read' };
+  const ok = {
+    authorityMode: 'model',
+    roles: [{ id: ID, name: 'a' }],
+    implicitRoles: [],
+    root: { scope: 'root', bindings: [{ principalType: 'role', principalId: ID, bindingLevel: 'none' }], ...level, operations: { createPage: false } },
+    policies: [],
+    next: null,
+  };
+
+  it('is GET /access/me documenting 200/400/401/403/409/500/503', () => {
+    assert.equal(route.method, 'get');
+    assert.equal(route.path, '/access/me');
+    for (const status of [200, 400, 401, 403, 409, 500, 503]) assert.ok(status in route.responses, `documents ${status}`);
+  });
+
+  it('has a strict query', () => {
+    assert.ok(SelfAccessQuerySchema.safeParse({ after: ID, limit: '200' }).success);
+    assert.equal(SelfAccessQuerySchema.safeParse({ userId: ID }).success, false);
+    assert.equal(SelfAccessQuerySchema.safeParse({ limit: '0' }).success, false);
+    assert.equal(SelfAccessQuerySchema.safeParse({ limit: '201' }).success, false);
+    assert.equal(SelfAccessQuerySchema.safeParse({ limit: '1.5' }).success, false);
+    assert.equal(SelfAccessQuerySchema.safeParse({ after: 'X' }).success, false);
+  });
+
+  it('has a strict response that accepts root none and refuses other principals', () => {
+    assert.ok(SelfAccessResponseSchema.safeParse({ ...ok, root: { ...ok.root, accountLevel: 'none', effectiveLevel: 'none' } }).success);
+    assert.equal(SelfAccessResponseSchema.safeParse({ ...ok, extra: 1 }).success, false);
+    const linkClaimant = { ...ok.root, bindings: [{ principalType: 'linkClaimant', principalId: ID, bindingLevel: 'read' }] };
+    assert.equal(SelfAccessResponseSchema.safeParse({ ...ok, root: linkClaimant }).success, false);
+  });
+});
+
+describe('TokenMeResponseSchema', () => {
+  const user = { id: ID, username: 'u', email: 'u@example.com', name: 'u', status: 1, createdAt: '' };
+
+  it('requires the credential', () => {
+    assert.ok(TokenMeResponseSchema.safeParse({ user, credential: { kind: 'pat', scopes: [] } }).success);
+    assert.equal(TokenMeResponseSchema.safeParse({ user }).success, false);
+    assert.equal(TokenMeResponseSchema.safeParse({ user, credential: { kind: 'x', scopes: [] } }).success, false);
   });
 });

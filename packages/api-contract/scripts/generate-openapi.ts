@@ -51,6 +51,7 @@ import {
   accessChangePlanRoutes,
   accessChangeRestoreRoutes,
   accessRoleRoutes,
+  selfAccessRoutes,
   adminUsersRoutes,
   appRoutes,
   artifactRoutes,
@@ -89,6 +90,7 @@ import {
   RestorePolicyRequestSchema,
   AccessChangeReviewSchema,
   AccessRoleResponseSchema,
+  SelfAccessResponseSchema,
   AccessUserRolesResponseSchema,
   AdminAuthorizationPendingSchema,
   AdminExternalKeyResultSchema,
@@ -380,6 +382,7 @@ const schemas = [
   ['PageAccessError', PageAccessErrorSchema],
   ['AccessRoleResponse', AccessRoleResponseSchema],
   ['AccessUserRolesResponse', AccessUserRolesResponseSchema],
+  ['SelfAccessResponse', SelfAccessResponseSchema],
 
   // permission-change plans
   ['AccessChangeProposeRequest', AccessChangeProposeRequestSchema],
@@ -446,6 +449,8 @@ const routeGroups = [
   pageAccessRoutes,
   // Read-only Role routes for an admin's agent, registered right after the page access routes.
   accessRoleRoutes,
+  // The caller's own access overview, right after the Role routes.
+  selfAccessRoutes,
   // Permission-change plans, registered after the access routes they propose changes to.
   accessChangePlanRoutes,
   accessChangeApprovalRoutes,

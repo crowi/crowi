@@ -231,7 +231,7 @@ export const myRolesRoute = createRoute({
   security: [{ bearerAuth: [] }],
   summary: "List the current user's own Roles",
   description:
-    'The active Roles the caller is an explicit member of (`roles`), as id and display name, so a page manager can choose a Role by name, and the implicit everyone Role (`implicitRoles`, one entry when an active everyone Role exists, otherwise empty). Never lists Roles the caller is not a member of or inactive Roles.',
+    'The active Roles the caller is an explicit member of (`roles`), as id and display name, so a page manager can choose a Role by name, and the implicit everyone Role (`implicitRoles`, one entry when an active everyone Role exists, otherwise empty). Never lists Roles the caller is not a member of or inactive Roles. Needs a valid credential but no scope.',
   responses: {
     200: {
       description: "The caller's active Role memberships",

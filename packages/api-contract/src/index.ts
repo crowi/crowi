@@ -45,6 +45,7 @@ export * from './schemas/access-change-plans';
 export * from './schemas/access-change-approval';
 export * from './schemas/access-change-restore';
 export * from './schemas/access-roles';
+export * from './schemas/self-access';
 export * from './schemas/page-history';
 export * from './schemas/page-preview';
 export * from './schemas/password-reset';
