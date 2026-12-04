@@ -1,4 +1,4 @@
-import { type ListPagesResponse, type PageListRow, PageStatusEnum } from '@crowi/api-contract';
+import { type ListPagesResponse, type Page, type PageListRow, PageStatusEnum } from '@crowi/api-contract';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -53,9 +53,25 @@ import { PageList } from './page-list';
 /** A row at `path`, with an `_id` of its own so rows can share a list. */
 const pageAt = (path: string) => makePage({ _id: `id:${path}`, path });
 
-const serve = (response: Partial<ListPagesResponse>) => {
+/** A listing as the server sends it: every page states the caller's access, unknown (null) in these fixtures. */
+type ListFixture = Omit<Partial<ListPagesResponse>, 'pages' | 'portalPage' | 'contentPage'> & {
+  pages?: PageListRow[];
+  portalPage?: Page | null;
+  contentPage?: Page | null;
+};
+const withAccess = <T extends object>(page: T) => ({ ...page, access: null });
+
+const serve = ({ pages, portalPage, contentPage, ...response }: ListFixture) => {
   usePageList.mockReturnValue({
-    data: { pages: [], pager: { prev: null, next: null, offset: 0 }, portalPage: null, contentPage: null, total: 0, portalPathOccupied: false, ...response },
+    data: {
+      pages: (pages ?? []).map(withAccess),
+      pager: { prev: null, next: null, offset: 0 },
+      portalPage: portalPage ? withAccess(portalPage) : null,
+      contentPage: contentPage ? withAccess(contentPage) : null,
+      total: 0,
+      portalPathOccupied: false,
+      ...response,
+    } satisfies ListPagesResponse,
     isLoading: false,
     error: null,
   });

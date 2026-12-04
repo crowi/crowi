@@ -55,9 +55,12 @@ const OWN_POLICY = id('c');
 const OWN_HEAD = id('d');
 const DIGEST = 'f'.repeat(64);
 
+const ALL_OPERATIONS = { readContent: true, addComment: true, editContent: true, revertRevision: true, writeAttachments: true, changePolicy: true };
 const summary = (overrides: Record<string, unknown> = {}) => ({
   authorityMode: 'model',
+  accountLevel: 'manage',
   effectiveLevel: 'manage',
+  operations: ALL_OPERATIONS,
   canManage: true,
   policyState: 'inherited',
   inheritedFrom: { kind: 'root', path: null },
@@ -65,7 +68,16 @@ const summary = (overrides: Record<string, unknown> = {}) => ({
   ownPolicyAllowed: true,
   ...overrides,
 });
-const LEGACY = { authorityMode: 'legacy', effectiveLevel: null, canManage: false, policyState: null, inheritedFrom: null, linkClaimantEnabled: null };
+const LEGACY = {
+  authorityMode: 'legacy',
+  accountLevel: null,
+  operations: null,
+  effectiveLevel: null,
+  canManage: false,
+  policyState: null,
+  inheritedFrom: null,
+  linkClaimantEnabled: null,
+};
 const inheritedPolicy = (overrides: Record<string, unknown> = {}) => ({
   view: 'manager',
   policyState: 'inherited',
@@ -748,7 +760,9 @@ describe('ユーザーの binding は policy read が返した名前で示し、
 });
 
 describe('the top page follows the wiki-wide default and holds no policy of its own', () => {
-  const rootSummary = (overrides: Record<string, unknown> = {}) => summary({ ownPolicyAllowed: false, ...overrides });
+  // The top page's policy never changes from here, so even its manager is told changePolicy false.
+  const rootSummary = (overrides: Record<string, unknown> = {}) =>
+    summary({ ownPolicyAllowed: false, operations: { ...ALL_OPERATIONS, changePolicy: false }, ...overrides });
   const followsDefault = () => m['edit.page_access.root_follows_default']();
   const editDefault = () => m['edit.page_access.root_edit_default']();
 
@@ -772,8 +786,38 @@ describe('the top page follows the wiki-wide default and holds no policy of its 
     expect(screen.queryByRole('button', { name: m['edit.page_access.create_own']() })).toBeNull();
   });
 
+  // The pages-below region follows `canManage`, never `operations.changePolicy`: a manager the summary says cannot
+  // change the policy (as on the top page) still reads it. The top page itself is not a portal path, so it is shown
+  // on a portal here.
+  it('lists the pages below to a manager whose summary says the policy cannot change', async () => {
+    const top = summary({ operations: { ...ALL_OPERATIONS, changePolicy: false } });
+    api.summary.mockImplementation(() => respond(200, top));
+    api.affected.mockImplementation(() =>
+      respond(200, {
+        affected: { pages: [{ pageId: id('1'), path: '/a' }], total: 1, hiddenCount: 0 },
+        ownPolicy: { pages: [], total: 0, hiddenCount: 0 },
+        limit: 50,
+        truncated: false,
+      }),
+    );
+    renderPanel({ pagePath: '/hr/' });
+    const list = await screen.findByTestId('page-access-affected-pages');
+    expect(within(list).getByRole('link').getAttribute('href')).toBe('/a');
+    expect(api.affected).toHaveBeenCalledWith({ param: { pageId: 'page1' } });
+  });
+
   it('tells a reader who cannot manage that the page follows the default, and shows them its entries', async () => {
-    api.summary.mockImplementation(() => respond(200, rootSummary({ canManage: false, effectiveLevel: 'read' })));
+    api.summary.mockImplementation(() =>
+      respond(
+        200,
+        rootSummary({
+          canManage: false,
+          accountLevel: 'read',
+          effectiveLevel: 'read',
+          operations: { ...ALL_OPERATIONS, addComment: false, editContent: false, revertRevision: false, writeAttachments: false, changePolicy: false },
+        }),
+      ),
+    );
     renderPanel();
     await waitFor(() => expect(screen.getByText(followsDefault())).toBeTruthy());
     await waitFor(() => expect(screen.getByTestId('page-access-bindings')).toBeTruthy());

@@ -20,6 +20,8 @@ const dir = (path: string, count = 1): PageChildSegment => ({
   isPage: false,
   hasPortal: false,
   count,
+  pageAccess: null,
+  portalAccess: null,
 });
 
 const page = (path: string): PageChildSegment => ({ ...dir(path, 0), isPage: true });

@@ -85,7 +85,9 @@ describe('shouldShowRestrictedShareBanner', () => {
 
 const modelSummary = (linkClaimantEnabled: boolean): PageAccessSummary => ({
   authorityMode: 'model',
+  accountLevel: 'read',
   effectiveLevel: 'read',
+  operations: { readContent: true, addComment: false, editContent: false, revertRevision: false, writeAttachments: false, changePolicy: false },
   canManage: false,
   policyState: 'inherited',
   inheritedFrom: { kind: 'root', path: null },
@@ -94,6 +96,8 @@ const modelSummary = (linkClaimantEnabled: boolean): PageAccessSummary => ({
 });
 const LEGACY_SUMMARY: PageAccessSummary = {
   authorityMode: 'legacy',
+  accountLevel: null,
+  operations: null,
   effectiveLevel: null,
   canManage: false,
   policyState: null,
