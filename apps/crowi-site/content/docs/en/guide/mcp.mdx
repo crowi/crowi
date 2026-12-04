@@ -38,6 +38,23 @@ The tools, and the scope each one needs, are listed on [HTTP API](../reference/a
 
 `crowi_update_page` takes the revision the client read along with the update. If someone else saved the page in the meantime the call fails as a conflict, and the AI re-reads the page and tries again.
 
+### Checking what you can do on a page
+
+The results of the tools that read pages state what **the token the client connects with** may do on each page.
+
+| Tool | Where (`structuredContent`) |
+| --- | --- |
+| `crowi_get_page` | `access` |
+| `crowi_list_pages` | `pages[].access`; `portalPage` / `contentPage` carry only `_id`, `path` and `access` |
+| `crowi_list_child_pages` | `children[].pageAccess` / `children[].portalAccess` |
+| `crowi_search_pages` | `data[].page.access` |
+
+`accountLevel` is the account's own level, `effectiveLevel` the level this token's scopes reach, and `operations` what this token may try (`readContent` / `addComment` / `editContent` / `revertRevision` / `writeAttachments` / `changePolicy`). Changing the policy (`changePolicy`) is always `false` for a token.
+
+It tells you what is worth trying, not that the call will succeed: input validation or someone else's change at the same time can still make it fail, so the tool's own response is the final answer. `access: null` means the access could not be evaluated, neither permission nor denial. The results of tools that change things carry no `access`. For the details of each field, see [HTTP API](../reference/api#the-callers-access-access).
+
+The `effectiveLevel` of `crowi_get_page_access` and `crowi_check_page_access` (for yourself) is also the level this token can use; your account's own level is `accountLevel`.
+
 ### Writing an artifact page
 
 `crowi_create_page` / `crowi_update_page` accept an optional `content_type` field, `'markdown'` or `'artifact'`. Omit it and the server falls back to its own default: `crowi_create_page` makes a markdown page, `crowi_update_page` keeps the page's current kind — an update call that omits `content_type` never turns an artifact page back into markdown. Set it to `'artifact'` and `body` must be a single self-contained HTML document: no external `<script>` / `<link>` / `<img>` / module references, and no relative resource paths — embed any binary asset as a `data:` URI. Links to other wiki pages are the one exception: an HTML `a` / `area` `href` may be a page path relative to the artifact's own page (`/team/guide`, `./guide`, `../guide#section`, `guide`). A literal `%` in a page name is written `%25` in the `href` (`100%25done` resolves to the page `100%done`; `100%done` is rejected). See the [CLI artifact guide](./cli#linking-from-an-artifact-to-a-wiki-page) for the details of how links are written and behave. The kind is never inferred from the body's content, so declare it explicitly whenever you mean an artifact.

@@ -43,6 +43,71 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 
 トークンの発行手順は [アカウントとセキュリティ](../guide/account-security) を参照してください。
 
+## 呼び出し元の権限 (`access`)
+
+ページを読む応答は、そのページで **今回のリクエストの資格情報** で何ができるかを一緒に返します。返す場所は次のとおりです。
+
+| 読み取り | フィールド |
+| --- | --- |
+| `GET /api/pages` | `page.access` |
+| `GET /api/pages/list` | `pages[].access`、`portalPage.access`、`contentPage.access` |
+| `GET /api/pages/children` | `children[].pageAccess` (その位置のページ)、`children[].portalAccess` (その位置のポータル) |
+| `GET /api/search` | `data[].page.access` |
+
+```json
+{
+  "authorityMode": "model",
+  "accountLevel": "manage",
+  "effectiveLevel": "read",
+  "operations": {
+    "readContent": true,
+    "addComment": false,
+    "editContent": false,
+    "revertRevision": false,
+    "writeAttachments": false,
+    "changePolicy": false
+  }
+}
+```
+
+上の例は、ページを管理できるアカウントが `pages:read` だけのトークンで読んだ場合です。
+
+- `accountLevel` — アカウント自身のレベルです。Role・個人の設定・everyone・リンクを開いて得たアクセスを合わせたもので、トークンのスコープはまだ掛けていません。
+- `effectiveLevel` — `accountLevel` 以下で、このトークンのスコープで使える最も高いレベルです。read は `pages:read`、comment は `comments:write`、edit と manage は `pages:write` で判定します。
+- `operations` — このトークンで試せる操作です。レベルだけでは決まりません (下の表)。たとえば `comments:write` を持たないトークンでは、edit のアカウントでも `addComment` は `false` です。
+
+| 操作 | 必要なレベル | 必要なスコープ | そのほかの条件 |
+| --- | --- | --- | --- |
+| `readContent` | read | `pages:read` | — |
+| `addComment` | comment | `comments:write` | — |
+| `editContent` | edit | `pages:write` | ゴミ箱のページでは不可 |
+| `revertRevision` | edit | `pages:write` | ゴミ箱のページでは不可 |
+| `writeAttachments` | edit | `attachments:write` | — |
+| `changePolicy` | manage | `pages:write` | ブラウザのセッションのみ。トップページ `/` では不可 |
+
+`true` は、いまのアクセスの条件を満たしているという案内です。入力の検証や、ほかの人の同時の変更で実行が失敗することはあります。操作の可否は、実行したときの応答で判断してください。
+
+`null` は「評価できなかった」を表し、許可とも拒否とも扱いません。次の場合に `null` になります。
+
+- ページの権限がまだ有効になっていないサーバ (従来の公開範囲で判定している間)
+- 子一覧で、その位置にページやポータルが無い (配下のページから推定したフォルダ) とき
+- リダイレクト (リネームで残った転送用のページ) のとき
+- 読み取りの最中に権限が変わったなど、その場で確かめられなかったとき
+
+`null` でも、ページの本文・一覧・件数・検索結果・子一覧はそのまま返ります。
+
+変更や作成の応答、ブックマーク・最近見たページ・プロフィールの一覧のページには `access` が付かないことがあります。古いサーバも付けません。無いときは「不明」として扱ってください。
+
+### 権限の要約と確認
+
+`GET /api/pages/{pageId}/access/summary` と `GET /api/pages/{pageId}/access/check` (自分自身) も同じ意味で `accountLevel` / `effectiveLevel` / `operations` を返します。`effectiveLevel` は今回の資格情報で使えるレベルで、アカウント自身のレベルは `accountLevel` です。`canManage` はアカウントがページを管理できるかどうかで、トークンのスコープでは狭まりません。`pages:read` だけのトークンでも、管理者向けの情報 (policy の詳細や影響を受けるページ) はそのまま読めます。policy を変更できるかは `operations.changePolicy` を見てください。
+
+`check` の `evaluation` は、自分を確かめたときは `caller-credential`、ほかのユーザーを確かめたときは `target-account` です。ほかのユーザーのときは、そのアカウント自身の評価を返し、`operations` は `null` です。
+
+### 更新するときの手順
+
+この機能を含む版へ上げるときは、api のプロセスをすべて止めてから、同じ版をすべてに入れて起動してください。データの移行はありません。古い版と新しい版が同時に動いていると、応答によって `access` の有無や要約の `effectiveLevel` の意味が変わります。
+
 ## MCP ツール
 
 `/api/mcp` に接続したクライアントに現れるツールの一覧です。

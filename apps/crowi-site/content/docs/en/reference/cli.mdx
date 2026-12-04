@@ -52,8 +52,8 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `bookmark list` | List your bookmarks | `--limit <n>` / `--offset <n>` | `bookmarks:read` |
 | `bookmark add <path-or-id>` | Add a bookmark | — | `bookmarks:write` |
 | `bookmark remove <path-or-id>` | Remove a bookmark | — | `bookmarks:write` |
-| `access show <path-or-id>` | Show a page's access summary (your effective level, whether you can manage it, where its policy comes from) | — | `pages:read` |
-| `access check <path-or-id>` | Show a user's effective access level (another user needs an admin token) | `--user <userId>` | `pages:read` (`roles:read` for another user) |
+| `access show <path-or-id>` | Show a page's access summary (your account's level, the level and operations this token can use, whether you can manage it, where its policy comes from) | — | `pages:read` |
+| `access check <path-or-id>` | Show a user's access level (for yourself, the level and operations this token can use; for another user, that account's level, which needs an admin token) | `--user <userId>` | `pages:read` (`roles:read` for another user) |
 | `access plan <path-or-id>` | Store a proposal to change a page's permissions (approval is on the Web) | `--file <json>` (`-` for stdin) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `page-access:propose` |
 | `access apply <planId>` | Request execution of a proposal (does not approve) | — | `pages:read` / `page-access:propose` |
 | `access status <planId>` | Read the state of a proposal | — | `pages:read` / `page-access:propose` |
@@ -84,6 +84,21 @@ When the server refuses with `PREVIEW_STALE` or `HIERARCHY_CONFIRMATION_REQUIRED
 ### An operation that was accepted but not finished
 
 When the server accepts an operation but it does not finish within the request, `mv` / `rm` do not report it as done: they print the operation id and the key and exit with code `1`. Running the same command with the same arguments and `--idempotency-key <key>` continues the same operation. If it still does not finish, ask an administrator to run the repair.
+
+## Page access in JSON
+
+The `--json` output of the commands that read pages states what **the credential of this run (its token)** may do on each page. Its content and the meaning of `null` are the same as in [the caller's access in the HTTP API](./api#the-callers-access-access).
+
+| Command | Where |
+| --- | --- |
+| `get --json` (`cat --json`) | `access` (beside `path` and `revisionId`) |
+| `ls --json` | `children[].pageAccess` / `children[].portalAccess` |
+| `search --json` | `data[].page.access` |
+| `recent --json` | `pages[].access` |
+
+`accountLevel` is the account's own level, `effectiveLevel` the level this token's scopes reach, and `operations` what this token may try. `null` means it could not be evaluated, neither permission nor denial. Older servers send no `access`; treat a missing field as unknown too. The human output (the body from `get`, the paths from `ls`, the lines from `search`) gains nothing.
+
+`access show` and `access check` print the server response as it is. For yourself, `effectiveLevel` is the level this token can use, and the account's own level is `accountLevel`. `canManage` says whether the account manages the page and is not narrowed by the token's scopes, so `access show` still fetches the affected pages (`affected`) with a `pages:read` token. Whether the policy can be changed is `operations.changePolicy`, always `false` for a token (change it on the Web, or store a proposal with `access plan`). When `access check --user` checks another user, `evaluation` is `target-account`: it returns that account's own evaluation, with `operations: null`.
 
 ## recent
 

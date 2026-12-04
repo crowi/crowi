@@ -63,14 +63,24 @@ renaming, deleting, and watching pages plus `whoami`. Commands that work with
 comments, attachments or bookmarks need their own scope granted at login; the
 command table in [crowi CLI](../reference/cli) lists which needs what.
 
-`--scope` **replaces** the default set, so include `pages:read pages:write` if
-you still want the page commands — or request the umbrella `read write`, which
-the server expands to every issuable `*:read` / `*:write`:
+`--scope` **replaces** the default set (it does not add to it), so include `pages:read pages:write` if you still want the page commands, or request the umbrella `read write`. `read write` covers every `*:read` / `*:write`, but not the scopes that must be named explicitly: `page-access:propose`, `roles:read` and `roles:propose`.
 
 ```bash
+crowi login https://wiki.example.com --scope "pages:read"                                   # read only
+crowi login https://wiki.example.com --scope "pages:read comments:write"                    # read and comment
 crowi login https://wiki.example.com --scope "pages:read pages:write comments:read comments:write"
-crowi login https://wiki.example.com --scope "read write"   # everything issuable
+crowi login https://wiki.example.com --scope "read write"   # read and write every area (not the explicit-only scopes)
 ```
+
+### Checking what you can do on a page
+
+What you can do on a page depends on both your account's level and your token's scopes. The `access` in `crowi get --json` shows the operations this token may try:
+
+```bash
+crowi get /team/guide --json | jq .access
+```
+
+`accountLevel` is your account's own level, `effectiveLevel` the level this token's scopes reach, and `operations` what you may try. An account that can edit the page, logged in with only `pages:read`, gets `effectiveLevel: read` and `editContent: false`. Without `comments:write`, `addComment` is `false`, and changing the policy (`changePolicy`) is always `false` for a token. `access: null` means the access could not be evaluated, neither permission nor denial. See [Page access in JSON in crowi CLI](../reference/cli#page-access-in-json).
 
 `--scope` is validated against the server's issuable catalog before any request
 leaves your machine, so a typo — or an admin scope, which is never issuable to a

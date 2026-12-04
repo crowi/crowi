@@ -63,14 +63,24 @@ crowi login --token <pat> https://wiki.example.com
 それぞれのスコープを追加します。どのコマンドに何が必要かは
 [crowi CLI](../reference/cli) のコマンド表を参照してください。
 
-`--scope` は **既定を上書き** します。ページ系も使い続けるなら
-`pages:read pages:write` も含めて列挙するか、すべての対象をまとめて指定する `read write` を要求
-してください (サーバ側が発行可能な全 `*:read` / `*:write` に展開します)。
+`--scope` は **既定を上書き** します (追加ではなく置き換え)。ページ系も使い続けるなら `pages:read pages:write` も含めて列挙するか、すべての対象をまとめて指定する `read write` を要求してください。`read write` はすべての `*:read` / `*:write` を含みますが、明示して指定する必要がある `page-access:propose` / `roles:read` / `roles:propose` は含みません。
 
 ```bash
+crowi login https://wiki.example.com --scope "pages:read"                                   # 読むだけ
+crowi login https://wiki.example.com --scope "pages:read comments:write"                    # 読んでコメントする
 crowi login https://wiki.example.com --scope "pages:read pages:write comments:read comments:write"
-crowi login https://wiki.example.com --scope "read write"   # 発行可能な全権限
+crowi login https://wiki.example.com --scope "read write"   # すべての対象の読み書き (明示専用の scope は含まない)
 ```
+
+### そのページで何ができるかを確かめる
+
+ページで何ができるかは、アカウントのレベルとトークンのスコープの両方で決まります。`crowi get --json` の `access` で、このトークンで試せる操作を確かめられます。
+
+```bash
+crowi get /team/guide --json | jq .access
+```
+
+`accountLevel` がアカウント自身のレベル、`effectiveLevel` がこのトークンのスコープで使えるレベル、`operations` が試せる操作です。たとえばページを編集できるアカウントでも、`pages:read` だけでログインしたトークンでは `effectiveLevel` は `read` で、`editContent` は `false` です。`comments:write` が無いと `addComment` は `false` になり、policy の変更 (`changePolicy`) はトークンでは常に `false` です。`access` が `null` のときは、権限を評価できなかったことを表し、許可とも拒否とも扱いません。詳しくは [crowi CLI の「ページの権限の JSON」](../reference/cli#ページの権限の-json) を参照してください。
 
 `--scope` はリクエスト送信前に **サーバの発行可能カタログと照合** されるため、
 タイプミスや、そもそも発行できない管理者向けスコープは即座に弾かれます。

@@ -43,6 +43,71 @@ Every scope a token can carry. `write` implies the `read` of the same resource, 
 
 For how to issue one, see [Account and security](../guide/account-security).
 
+## The caller's access (`access`)
+
+Responses that read pages also state what **the credential of this request** may do on each page. They carry it here:
+
+| Read | Field |
+| --- | --- |
+| `GET /api/pages` | `page.access` |
+| `GET /api/pages/list` | `pages[].access`, `portalPage.access`, `contentPage.access` |
+| `GET /api/pages/children` | `children[].pageAccess` (the page at that position), `children[].portalAccess` (the portal at that position) |
+| `GET /api/search` | `data[].page.access` |
+
+```json
+{
+  "authorityMode": "model",
+  "accountLevel": "manage",
+  "effectiveLevel": "read",
+  "operations": {
+    "readContent": true,
+    "addComment": false,
+    "editContent": false,
+    "revertRevision": false,
+    "writeAttachments": false,
+    "changePolicy": false
+  }
+}
+```
+
+The example is an account that manages the page, reading it with a token that holds only `pages:read`.
+
+- `accountLevel` — the account's own level: its Roles, the entries naming it, everyone, and access gained by opening a link, before the token's scopes apply.
+- `effectiveLevel` — the highest level at or below `accountLevel` that this token's scopes reach. read is decided by `pages:read`, comment by `comments:write`, edit and manage by `pages:write`.
+- `operations` — what this token may try. The level alone does not decide it (see the table): a token without `comments:write` gets `addComment: false` even for an account with edit.
+
+| Operation | Level needed | Scope needed | Other conditions |
+| --- | --- | --- | --- |
+| `readContent` | read | `pages:read` | — |
+| `addComment` | comment | `comments:write` | — |
+| `editContent` | edit | `pages:write` | Not on a page in the trash |
+| `revertRevision` | edit | `pages:write` | Not on a page in the trash |
+| `writeAttachments` | edit | `attachments:write` | — |
+| `changePolicy` | manage | `pages:write` | Browser sessions only; never on the top page `/` |
+
+`true` means the current access conditions are met. The request can still fail on input validation or on someone else's change made at the same time; the response to the request itself is the answer.
+
+`null` means the access could not be evaluated. Treat it as neither permission nor denial. It is `null`:
+
+- on a server where page permissions are not in effect yet (while the earlier visibility rules decide),
+- in the child list, where no page or portal sits at that position (a folder inferred from the pages below it),
+- for a redirect (the forwarding page a rename leaves behind),
+- when it could not be confirmed during the read, for example because the permissions changed meanwhile.
+
+With `null`, the page body, the list, the counts, the search results and the child list are returned unchanged.
+
+The responses to changes and creations, and the pages in bookmark, recently viewed and profile lists, may carry no `access`; older servers carry none. Treat a missing field as unknown.
+
+### Access summary and check
+
+`GET /api/pages/{pageId}/access/summary` and `GET /api/pages/{pageId}/access/check` (for yourself) return `accountLevel` / `effectiveLevel` / `operations` with the same meaning. `effectiveLevel` is the level this credential can use; the account's own level is `accountLevel`. `canManage` says whether the account manages the page and is not narrowed by the token's scopes, so a `pages:read` token still reads what a manager sees (the policy detail and the affected pages). Whether the policy can be changed is `operations.changePolicy`.
+
+`check` sets `evaluation` to `caller-credential` when you check yourself and `target-account` when you check another user. For another user it returns that account's own evaluation, with `operations: null`.
+
+### Upgrading
+
+To upgrade to a release that includes this, stop every api process, then start them all on the same release. There is no data migration. While an older and a newer release run side by side, whether `access` is present, and what the summary's `effectiveLevel` means, changes from one response to the next.
+
 ## MCP tools
 
 The tools a client sees after connecting to `/api/mcp`.

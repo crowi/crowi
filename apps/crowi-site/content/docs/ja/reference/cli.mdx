@@ -52,8 +52,8 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `bookmark list` | ブックマークを一覧する | `--limit <n>` / `--offset <n>` | `bookmarks:read` |
 | `bookmark add <path-or-id>` | ブックマークに追加する | — | `bookmarks:write` |
 | `bookmark remove <path-or-id>` | ブックマークから外す | — | `bookmarks:write` |
-| `access show <path-or-id>` | ページの権限の要約 (自分の有効なレベル・管理できるか・policy の由来) を表示する | — | `pages:read` |
-| `access check <path-or-id>` | ユーザーの有効なアクセスレベルを表示する (他のユーザーは管理者のトークンが必要) | `--user <userId>` | `pages:read` (他のユーザーは `roles:read`) |
+| `access show <path-or-id>` | ページの権限の要約 (アカウントのレベル・このトークンで使えるレベルと操作・管理できるか・policy の由来) を表示する | — | `pages:read` |
+| `access check <path-or-id>` | ユーザーのアクセスレベルを表示する (自分はこのトークンで使えるレベルと操作、他のユーザーはそのアカウントのレベル。他のユーザーは管理者のトークンが必要) | `--user <userId>` | `pages:read` (他のユーザーは `roles:read`) |
 | `access plan <path-or-id>` | ページの権限の変更案を保存する (承認は Web) | `--file <json>` (`-` で標準入力) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `page-access:propose` |
 | `access apply <planId>` | 変更案の実行を要求する (承認はしない) | — | `pages:read` / `page-access:propose` |
 | `access status <planId>` | 変更案の状態を読む | — | `pages:read` / `page-access:propose` |
@@ -84,6 +84,21 @@ crowi mv /team/a /team/b --preview-token <token> --confirm-scope-change <digest>
 ### 受け付けられたが完了していない操作
 
 サーバが操作を受け付けたものの、そのリクエスト内で完了しなかった場合、`mv` / `rm` は完了した旨を表示せず、操作 ID と鍵を表示して終了コード `1` で終わります。同じコマンドを同じ引数と `--idempotency-key <key>` で実行すると、同じ操作の続きから再開します。それでも完了しない場合は管理者に修復を依頼してください。
+
+## ページの権限の JSON
+
+ページを読むコマンドの `--json` には、そのページで **今回の資格情報 (トークン)** で何ができるかが入ります。中身と `null` の意味は [HTTP API の呼び出し元の権限](./api#呼び出し元の権限-access) と同じです。
+
+| コマンド | 位置 |
+| --- | --- |
+| `get --json` (`cat --json`) | `access` (`path` や `revisionId` と同じ階層) |
+| `ls --json` | `children[].pageAccess` / `children[].portalAccess` |
+| `search --json` | `data[].page.access` |
+| `recent --json` | `pages[].access` |
+
+`accountLevel` はアカウント自身のレベル、`effectiveLevel` はこのトークンのスコープで使えるレベル、`operations` はこのトークンで試せる操作です。`null` は「評価できなかった」で、許可とも拒否とも扱いません。古いサーバは `access` を返さないので、無いときも「不明」として扱ってください。人間向けの表示 (`get` の本文、`ls` のパス、`search` の行) には何も足しません。
+
+`access show` と `access check` の JSON は、サーバの応答をそのまま出力します。自分についての `effectiveLevel` は今回のトークンで使えるレベルで、アカウント自身のレベルは `accountLevel` です。`canManage` はアカウントがページを管理できるかどうかでトークンのスコープでは狭まらないため、`pages:read` だけのトークンでも `access show` は影響を受けるページ (`affected`) を取得します。policy を変更できるかは `operations.changePolicy` で、トークンでは常に `false` です (変更は Web で行うか、`access plan` で変更案を保存します)。`access check --user` でほかのユーザーを確かめたときは `evaluation` が `target-account` になり、そのアカウント自身の評価を返し、`operations` は `null` です。
 
 ## recent
 

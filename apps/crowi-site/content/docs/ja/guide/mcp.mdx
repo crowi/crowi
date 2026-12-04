@@ -38,6 +38,23 @@ claude mcp add --transport http crowi https://wiki.example.com/api/mcp \
 
 `crowi_update_page` は、読み込んだときのリビジョンを一緒に渡す形で更新します。その間に誰かが同じページを更新していると競合エラーになるので、AI は読み直してからやり直します。
 
+### そのページで何ができるかを確かめる
+
+ページを読むツールの結果には、そのページで **接続に使っているトークン** で何ができるかが入ります。
+
+| ツール | 位置 (`structuredContent`) |
+| --- | --- |
+| `crowi_get_page` | `access` |
+| `crowi_list_pages` | `pages[].access`。`portalPage` / `contentPage` は `_id`・`path`・`access` だけ |
+| `crowi_list_child_pages` | `children[].pageAccess` / `children[].portalAccess` |
+| `crowi_search_pages` | `data[].page.access` |
+
+`accountLevel` はアカウント自身のレベル、`effectiveLevel` はこのトークンのスコープで使えるレベル、`operations` はこのトークンで試せる操作 (`readContent` / `addComment` / `editContent` / `revertRevision` / `writeAttachments` / `changePolicy`) です。トークンでは policy の変更 (`changePolicy`) は常に `false` です。
+
+これは試してよいかの目安で、実行の成功を約束するものではありません。入力の検証やほかの人の同時の変更で失敗することはあるので、最終的な結果は実行したツールの応答で判断してください。`access` が `null` のときは、権限を評価できなかったことを表し、許可とも拒否とも扱いません。変更系のツールの結果には `access` は入りません。読み取りの項目の詳細は [HTTP API](../reference/api#呼び出し元の権限-access) を参照してください。
+
+`crowi_get_page_access` と `crowi_check_page_access` (自分自身) の `effectiveLevel` も、このトークンで使えるレベルです。アカウント自身のレベルは `accountLevel` で確かめます。
+
 ### artifact ページを書く
 
 `crowi_create_page` / `crowi_update_page` は省略可能な `content_type` フィールド(`'markdown'` または `'artifact'`)を受け取ります。省略したときはサーバの既定に従い、`crowi_create_page` は markdown のページになり、`crowi_update_page` は現在の種別をそのまま保ちます。`content_type` を省略した update が artifact ページを markdown に戻すことはありません。`'artifact'` を指定するときは、`body` が**単一の自己完結 HTML document** である必要があります。つまり、外部の `<script>` / `<link>` / `<img>` / module を参照せず、リソースを指す相対パスも使わず、バイナリは `data:` URI で埋め込みます。他の wiki ページへのリンクだけは例外で、HTML の `a` / `area` の `href` にはページのパスを artifact 自身のページからの相対 (`/team/guide` / `./guide` / `../guide#section` / `guide`) で書けます。ページ名に含まれる `%` は `href` では `%25` と書きます (`100%25done` はページ `100%done` に解決され、`100%done` は拒否されます)。書き方と動作の詳細は [crowi CLI の artifact ガイド](./cli#artifact-から-wiki-ページへリンクする) にあります。種別は本文の中身から推測されないので、artifact のつもりのときは必ず明示してください。
