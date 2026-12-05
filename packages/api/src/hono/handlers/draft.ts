@@ -39,6 +39,7 @@ import { type PageDocument, STATUS_DRAFT } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
 import { isAuthorizationFrozenError } from 'src/service/page-access/cutover-state';
 import { readViewer } from 'src/service/page-authorization-read';
+import { authorizeCreateScope } from 'src/service/page-authorization-write';
 import { isArtifactBody } from 'src/service/page-body-write';
 import { deletePageWithMode } from 'src/service/page-history/deletion';
 import { isDraftHiddenFrom, isValidObjectId, toISOStringOrNull } from 'src/util/ts-rest-helpers';
@@ -133,6 +134,11 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
               return c.json({ error: 'invalid_path' as const, message: ARTIFACT_DRAFT_REJECTED_MESSAGE }, 400);
             }
             return c.json({ pageId: existing._id.toString() }, 201);
+          }
+          // Another user's draft is hidden: name its owner only to a caller who may create at this path, and answer
+          // anyone else exactly as a refused creation at a free path would.
+          if ((await authorizeCreateScope(crowi, path, user._id)) !== 'allow') {
+            return c.json({ error: 'invalid_path' as const, message: 'Page is not granted for the user' }, 400);
           }
           const owner = existing.creator ? ((await User.findById(existing.creator)) as UserDocument | null) : null;
           return c.json(

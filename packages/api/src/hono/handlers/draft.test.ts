@@ -965,3 +965,57 @@ describe('modelの既定PUBLIC draft成功とlifecycle隠蔽、frozenはstaging/
     expect(await crowi.model('Revision').countDocuments({ path })).toBe(0);
   });
 });
+
+describe('POST /api/pages/drafts names another user’s draft only to a caller who may create there', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const evaluator = require('src/service/page-authorization-evaluator') as typeof import('src/service/page-authorization-evaluator');
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const helpers = require('src/test/page-write-helpers') as typeof import('src/test/page-write-helpers');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const PREFIX = '/hono-draft-scope/';
+  type Seeded = Awaited<ReturnType<typeof createTestUser>>;
+  let owner: Seeded;
+  let editor: Seeded;
+  let stranger: Seeded;
+
+  beforeAll(async () => {
+    [owner, editor, stranger] = await Promise.all([
+      createTestUser({ name: 'Scope Owner', username: 'draftScopeOwner', email: 'draft-scope-owner@example.com' }),
+      createTestUser({ name: 'Scope Editor', username: 'draftScopeEditor', email: 'draft-scope-editor@example.com' }),
+      createTestUser({ name: 'Scope Stranger', username: 'draftScopeStranger', email: 'draft-scope-stranger@example.com' }),
+    ]);
+  });
+
+  afterEach(async () => {
+    evaluator.setRequestAuthorityForTests(crowi, null);
+    await cutover.resetCutover(crowi);
+    await helpers.resetArmsForTest();
+    await fixtures.collectionOf('pages').deleteMany({ path: { $regex: `^${PREFIX}` } });
+    await fixtures.collectionOf('userauthorizationstates').deleteMany({});
+    await fixtures.resetNonRootPolicies();
+  });
+
+  it('answers a caller without create permission like any refused creation, without the draft owner', async () => {
+    const secret = await hierarchy.readyPage(`${PREFIX}secret`, owner.user);
+    const head = await fixtures.publishPolicy(crowi, [fixtures.binding('user', owner.user._id, 'manage'), fixtures.binding('user', editor.user._id, 'edit')], {
+      kind: 'page',
+      anchorPageId: secret._id,
+    });
+    await fixtures.collectionOf('pages').updateOne({ _id: secret._id }, { $set: { effectiveAccessPolicyId: head._id, authorizationPath: secret.path } });
+    const draft = await hierarchy.readyPage(`${PREFIX}secret/plan`, owner.user, { status: 'draft' });
+    await fixtures.collectionOf('pages').updateOne({ _id: draft._id }, { $set: { effectiveAccessPolicyId: head._id } });
+
+    await helpers.enableArmsForTest('model-authority');
+    evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    await cutover.withCutoverSnapshot(crowi, { mode: 'model' }, async () => {
+      const refused = await request(app).post('/api/pages/drafts').set(authHeaders(stranger.accessToken)).send({ path: draft.path });
+      expect(refused.status).toBe(400);
+      expect(refused.body).toEqual({ error: 'invalid_path', message: 'Page is not granted for the user' });
+      const named = await request(app).post('/api/pages/drafts').set(authHeaders(editor.accessToken)).send({ path: draft.path });
+      expect(named.status).toBe(409);
+      expect(named.body.owner.username).toBe('draftScopeOwner');
+    });
+  });
+});
