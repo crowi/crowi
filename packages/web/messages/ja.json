@@ -633,6 +633,8 @@
   "collab.recovery_restore": "復元する",
   "collab.recovery_separator": "--- 復元した未保存の変更 ---",
   "collab.recovery_storage_failed": "このブラウザに本文を保存できませんでした。再読み込みする前にダウンロードするか破棄してください。再読み込みすると失われます。",
+  "collab.recovery_more_pending": "回収待ちの本文がもう1件あります。この本文を破棄すると次の本文を表示します。",
+  "collab.recovery_text_not_kept": "編集中の本文はまだ回収用に保存できていません。回収待ちの本文を1件破棄するまで再読み込みはできません。",
   "collab.same_block_warning": "{names} さんが同じ段落を編集中です",
   "collab.same_block_warning_others": "{names} さんと他 {count} 人が同じ段落を編集中です",
   "collab.save_failed": "保存に失敗しました: {message}",

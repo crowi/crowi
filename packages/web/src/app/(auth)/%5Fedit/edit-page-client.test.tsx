@@ -51,9 +51,20 @@ vi.mock('@/lib/use-auth', () => ({
 
 // --- heavy editor / collab deps (only the update branch needs them) --
 // Each editor session's Y.Doc, in creation order, so a test can push a co-editor's (non-local) update into it.
-const { collabDocs } = vi.hoisted(() => ({ collabDocs: [] as import('yjs').Doc[] }));
+// `sessionControl` drives the live session from a test, the way `useCollabDocument` would: a token swap (held while
+// the document has text no capture kept and `holdExchange` says so; otherwise the dropped document is handed to
+// `onBeforeDispose`; the new document starts unsynced and empty), a server stop (captured at once; a refused capture
+// leaves the text unkept), and the first sync of the current document to the server's text.
+const { collabDocs, sessionControl } = vi.hoisted(() => ({
+  collabDocs: [] as import('yjs').Doc[],
+  sessionControl: {
+    swap: null as null | (() => 'swapped' | 'held'),
+    stop: null as null | (() => 'kept' | 'refused'),
+    syncTo: null as null | ((serverText: string) => void),
+  },
+}));
 vi.mock('@/components/editor/collaborative-markdown-editor', async () => {
-  const { useEffect, useMemo, useState } = await import('react');
+  const { useEffect, useMemo, useRef, useState } = await import('react');
   const Y = await import('yjs');
   // Like the real editor: the Y.Text is mirrored up through `onYTextChange` at once (empty before sync) and on every
   // change, local or not; typing is a local Y transaction. The button drives the collab readonly flip.
@@ -97,29 +108,98 @@ vi.mock('@/components/editor/collaborative-markdown-editor', async () => {
   };
   return {
     CollaborativeMarkdownEditor,
-    useCollabSession: (pageId: string | null | undefined) => {
-      const [doc] = useState(() => {
+    useCollabSession: (
+      pageId: string | null | undefined,
+      options: {
+        onBeforeDispose?: (pageId: string, text: string, reason: string, info: { locallyEdited: boolean }) => unknown;
+        holdExchange?: (pageId: string) => boolean;
+      } = {},
+    ) => {
+      const create = () => {
         const created = new Y.Doc();
         collabDocs.push(created);
         return created;
+      };
+      const [doc, setDoc] = useState(create);
+      const [synced, setSynced] = useState(false);
+      const [stopped, setStopped] = useState<string | null>(null);
+      const [uncapturedText, setUncapturedText] = useState(false);
+      const optionsRef = useRef(options);
+      useEffect(() => {
+        optionsRef.current = options;
       });
+      useEffect(() => {
+        if (!pageId) return;
+        let locallyEdited = false;
+        let unkept = false;
+        let captured = false;
+        const markUnkept = (value: boolean) => {
+          unkept = value;
+          setUncapturedText(value);
+        };
+        const onTransaction = (transaction: import('yjs').Transaction) => {
+          if (!transaction.local) return;
+          locallyEdited = true;
+          markUnkept(true);
+        };
+        const capture = (reason: string) => {
+          const kept = optionsRef.current.onBeforeDispose?.(pageId, doc.getText('body').toString(), reason, { locallyEdited });
+          captured = kept !== false;
+          if (captured) markUnkept(false);
+          return captured;
+        };
+        doc.on('afterTransaction', onTransaction);
+        sessionControl.syncTo = (serverText: string) => {
+          // A remote update, as SyncStep2 applies it: not a local transaction.
+          const server = new Y.Doc();
+          server.getText('body').insert(0, serverText);
+          Y.applyUpdate(doc, Y.encodeStateAsUpdate(server));
+          setSynced(true);
+        };
+        sessionControl.stop = () => {
+          setStopped('epoch-changed');
+          return capture('epoch-changed') ? 'kept' : 'refused';
+        };
+        sessionControl.swap = () => {
+          if (unkept && optionsRef.current.holdExchange?.(pageId)) return 'held';
+          if (!captured) capture('token-swap');
+          setStopped(null);
+          setUncapturedText(false);
+          setSynced(false);
+          setDoc(create());
+          return 'swapped';
+        };
+        return () => doc.off('afterTransaction', onTransaction);
+      }, [doc, pageId]);
       return useMemo(
         () => ({
           status: 'connecting',
           yText: pageId ? doc.getText('body') : null,
           yUndoManager: null,
           awareness: null,
-          synced: false,
-          hasEverSynced: false,
+          synced,
+          hasEverSynced: synced,
           authRecoveryExhausted: false,
+          stopped,
+          uncapturedText,
           subscribeStateless: () => () => undefined,
           sendStateless: () => undefined,
           doc,
         }),
-        [doc, pageId],
+        [doc, pageId, synced, stopped, uncapturedText],
       );
     },
   };
+});
+// The real sonner `toast`, observed: the recovery prompt is shown through it.
+const { toastCalls } = vi.hoisted(() => ({ toastCalls: [] as unknown[][] }));
+vi.mock('sonner', async () => {
+  const actual = await vi.importActual<typeof import('sonner')>('sonner');
+  const toast = Object.assign((...args: Parameters<typeof actual.toast>) => {
+    toastCalls.push(args);
+    return actual.toast(...args);
+  }, actual.toast);
+  return { ...actual, toast };
 });
 vi.mock('@/components/editor/markdown-editor', () => ({ MarkdownEditor: () => null }));
 vi.mock('@/components/editor/markdown-preview', () => ({ MarkdownPreview: () => null }));
@@ -189,6 +269,7 @@ vi.mock('@/lib/api-client', () => ({
 import { PageGrantEnum } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { useQueryClient } from '@tanstack/react-query';
+import { Toaster, toast } from 'sonner';
 import * as Y from 'yjs';
 import { type NotifyPayload, setNotifyBackend } from '@/lib/notify';
 import { levelLabel } from '@/lib/page-access-labels';
@@ -955,5 +1036,180 @@ describe('EditPageClient — a viewer known to be below edit is sent to the page
     expect(screen.getAllByTestId('body-mock').length).toBeGreaterThan(0);
     expect(replace).toHaveBeenCalledTimes(1);
     expect(notices).toEqual([]);
+  });
+});
+
+describe('EditPageClient — unsynced text across two token swaps (RBAC-WEB-001)', () => {
+  const PAGE = {
+    _id: 'page-swap',
+    path: '/team/swap',
+    grant: 1,
+    revision: { _id: 'rev-1', path: '/team/swap', body: '', contentType: 'markdown' },
+  };
+  const KEY = 'crowi:collab-recovery:page-swap';
+  type PromptOptions = {
+    id: string;
+    action: { onClick: (event: { preventDefault: () => void }) => void };
+    cancel: { onClick: () => void };
+    onDismiss: () => void;
+  };
+  const type = (value: string) => fireEvent.change(screen.getAllByTestId('body-mock')[0], { target: { value } });
+  const swap = () => {
+    let outcome: 'swapped' | 'held' | undefined;
+    act(() => {
+      outcome = sessionControl.swap?.();
+    });
+    return outcome;
+  };
+  const stop = () => {
+    let outcome: 'kept' | 'refused' | undefined;
+    act(() => {
+      outcome = sessionControl.stop?.();
+    });
+    return outcome;
+  };
+  const recoveryPrompts = () => toastCalls.filter(([message]) => message === m['collab.recovery_prompt']());
+  /** Longer than sonner's delay between closing a toast and removing it by id. */
+  const afterToastRemoval = () => act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+  const renderEditor = () =>
+    renderWithClient(
+      <>
+        <EditPageClient />
+        <Toaster />
+      </>,
+    );
+  /**
+   * Two token swaps with unsynced text fill both slots; with `syncEach` each new session first syncs to server text
+   * that differs, so the copy is compared and offered. The third text stays in the live document.
+   */
+  const fillBothSlots = async ({ syncEach }: { syncEach: boolean }) => {
+    await waitFor(() => expect(sessionControl.swap).not.toBeNull());
+    type('first unsynced batch');
+    expect(swap()).toBe('swapped');
+    if (syncEach) act(() => sessionControl.syncTo?.('server text one'));
+    type('second unsynced batch');
+    expect(swap()).toBe('swapped');
+    if (syncEach) act(() => sessionControl.syncTo?.('server text two'));
+    expect(JSON.parse(window.localStorage.getItem(KEY)!)).toMatchObject({ text: 'first unsynced batch', retention: 'until-resolved' });
+    expect(JSON.parse(window.localStorage.getItem(`${KEY}:next`)!)).toMatchObject({ text: 'second unsynced batch', retention: 'until-resolved' });
+    type('third unsynced batch');
+  };
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    toastCalls.length = 0;
+    sessionControl.swap = null;
+    sessionControl.stop = null;
+    sessionControl.syncTo = null;
+    useAppInfo.mockReturnValue({ data: { authorityMode: 'legacy' }, refetch: vi.fn() });
+    searchParamsGet.mockImplementation((key: string) => (key === 'page_id' ? 'page-swap' : null));
+    pageResults.byId.set('page-swap', { page: PAGE, isLoading: false, isError: false, error: null, notFound: false, notGranted: false });
+  });
+  afterEach(() => {
+    window.localStorage.clear();
+  });
+
+  it('keeps both texts, refuses a third at a stop and holds the exchange; discarding the first prompt shows the second one on screen', async () => {
+    renderEditor();
+    await fillBothSlots({ syncEach: true });
+    // Offered once the next session synced to different text.
+    await waitFor(() => expect(screen.getByText(m['collab.recovery_prompt']())).toBeTruthy());
+
+    // The server stops the session: the capture is refused, the dialog says why Reload is disabled, the exchange waits.
+    expect(stop()).toBe('refused');
+    await waitFor(() => expect(screen.getByText(m['collab.recovery_text_not_kept']())).toBeTruthy());
+    expect(swap()).toBe('held');
+    expect(collabDocs[collabDocs.length - 1].getText('body').toString()).toBe('third unsynced batch');
+
+    // Discard the first copy from the rendered prompt: the second copy's prompt must stay on screen past the removal
+    // of the closed one.
+    fireEvent.click(screen.getByRole('button', { name: m['collab.recovery_dismiss']() }));
+    await afterToastRemoval();
+    expect(JSON.parse(window.localStorage.getItem(KEY)!)).toMatchObject({ text: 'second unsynced batch' });
+    expect(screen.getAllByText(m['collab.recovery_prompt']())).toHaveLength(1);
+    expect(screen.queryByText(m['collab.recovery_text_not_kept']())).toBeNull();
+
+    // A slot is free: the exchange goes ahead and the third text is kept.
+    expect(swap()).toBe('swapped');
+    expect(JSON.parse(window.localStorage.getItem(`${KEY}:next`)!)).toMatchObject({ text: 'third unsynced batch' });
+  });
+
+  it('while the document cannot sync the prompt stays reachable: Restore keeps it open, a swipe brings it back, Dismiss frees a slot', async () => {
+    renderEditor();
+    // No session ever syncs: with both slots taken the copies are offered anyway.
+    await fillBothSlots({ syncEach: false });
+    expect(stop()).toBe('refused');
+    expect(swap()).toBe('held');
+    await waitFor(() => expect(recoveryPrompts()).toHaveLength(1));
+    // Restore before any sync: the prompt stays open.
+    fireEvent.click(screen.getByRole('button', { name: m['collab.recovery_restore']() }));
+    await afterToastRemoval();
+    expect(screen.getByText(m['collab.recovery_prompt']())).toBeTruthy();
+    // Closing it (as a swipe does) answers nothing: it comes back.
+    const [, prompt] = recoveryPrompts()[0] as [unknown, PromptOptions];
+    act(() => {
+      toast.dismiss(prompt.id);
+    });
+    await waitFor(() => expect(recoveryPrompts()).toHaveLength(2));
+    await afterToastRemoval();
+    fireEvent.click(screen.getByRole('button', { name: m['collab.recovery_dismiss']() }));
+    expect(swap()).toBe('swapped');
+    expect(JSON.parse(window.localStorage.getItem(`${KEY}:next`)!)).toMatchObject({ text: 'third unsynced batch' });
+  });
+
+  it('ordinary reconnects whose text the new session syncs to take no slot, so repeated ones never hold the exchange', async () => {
+    renderEditor();
+    await waitFor(() => expect(sessionControl.swap).not.toBeNull());
+    for (const text of ['first edit', 'second edit', 'third edit']) {
+      type(text);
+      // Every exchange keeps the full text, whatever was acknowledged...
+      expect(swap()).toBe('swapped');
+      expect(JSON.parse(window.localStorage.getItem(KEY)!)).toMatchObject({ text, retention: 'until-resolved' });
+      // ...and drops it when the new session syncs to the same text.
+      act(() => sessionControl.syncTo?.(text));
+      await waitFor(() => expect(window.localStorage.getItem(KEY)).toBeNull());
+    }
+    expect(recoveryPrompts()).toHaveLength(0);
+  });
+
+  it('a kept copy that differs from what the new session syncs to is offered after the sync', async () => {
+    renderEditor();
+    await waitFor(() => expect(sessionControl.swap).not.toBeNull());
+    type('edit the server never got');
+    expect(swap()).toBe('swapped');
+    // Not offered before the comparison.
+    expect(recoveryPrompts()).toHaveLength(0);
+    act(() => sessionControl.syncTo?.('older server text'));
+    await waitFor(() => expect(screen.getByText(m['collab.recovery_prompt']())).toBeTruthy());
+    expect(JSON.parse(window.localStorage.getItem(KEY)!)).toMatchObject({ text: 'edit the server never got' });
+  });
+
+  it("closing the prompt of an earlier visit's snapshot dismisses it, and the pending copy behind it is offered next", async () => {
+    window.localStorage.setItem(KEY, JSON.stringify({ text: 'kept copy', savedAt: 1, retention: 'until-resolved' }));
+    window.localStorage.setItem(`${KEY}:latest`, JSON.stringify({ text: 'left behind', savedAt: 2 }));
+    renderEditor();
+    await waitFor(() => expect(sessionControl.syncTo).not.toBeNull());
+    act(() => sessionControl.syncTo?.('server text'));
+    await waitFor(() => expect(recoveryPrompts()).toHaveLength(1));
+    const [, prompt] = recoveryPrompts()[0] as [unknown, PromptOptions];
+    act(() => {
+      toast.dismiss(prompt.id);
+    });
+    await waitFor(() => expect(window.localStorage.getItem(`${KEY}:latest`)).toBeNull());
+    await waitFor(() => expect(recoveryPrompts()).toHaveLength(2));
+    await afterToastRemoval();
+    expect(screen.getAllByText(m['collab.recovery_prompt']())).toHaveLength(1);
+    expect(JSON.parse(window.localStorage.getItem(KEY)!)).toMatchObject({ text: 'kept copy' });
+  });
+
+  it('a rebuilt document the user never typed into is not captured', async () => {
+    renderEditor();
+    await waitFor(() => expect(sessionControl.swap).not.toBeNull());
+    type('typed in the first document');
+    expect(swap()).toBe('swapped');
+    // Nothing typed into the second document: its teardown takes no slot.
+    expect(swap()).toBe('swapped');
+    expect(JSON.parse(window.localStorage.getItem(KEY)!)).toMatchObject({ text: 'typed in the first document' });
+    expect(window.localStorage.getItem(`${KEY}:next`)).toBeNull();
   });
 });

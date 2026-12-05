@@ -39,6 +39,10 @@ const { getYjsToken, FakeProvider, providerInstances } = vi.hoisted(() => {
     destroy = vi.fn();
     disconnect = vi.fn();
     sendStateless = vi.fn();
+    // As Hocuspocus 4 behaves on a socket open whose authentication then fails: the counter is reset to 1 and no sync
+    // status ever brings it back to 0. The recovery path must not rely on it.
+    unsyncedChanges = 1;
+    hasUnsyncedChanges = true;
     constructor(config: Instance['config']) {
       this.config = config;
       this.document = config.document as Y.Doc;
@@ -63,7 +67,7 @@ vi.mock('@hocuspocus/provider', () => ({
   WebSocketStatus: { Connecting: 'connecting', Connected: 'connected', Disconnected: 'disconnected' },
 }));
 
-import { captureRecoveryBeforeDispose, useCollabRecoveryBuffer } from '@/lib/use-collab-recovery-buffer';
+import { captureRecoveryBeforeDispose, isRecoveryFull, useCollabRecoveryBuffer } from '@/lib/use-collab-recovery-buffer';
 import { useCollabSession } from './collaborative-markdown-editor';
 
 afterEach(() => {
@@ -189,11 +193,12 @@ describe('useCollabSession lifecycle (D1 / D2)', () => {
 function useEditorShell(pageId: string) {
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(false);
-  const captureRef = useRef<(pageId: string, text: string) => unknown>(captureRecoveryBeforeDispose);
-  const onBeforeDispose = useCallback((disposed: string, text: string) => {
-    if (dirtyRef.current) captureRef.current(disposed, text);
+  const captureRef = useRef<(pageId: string, text: string) => { kept: boolean }>(captureRecoveryBeforeDispose);
+  const onBeforeDispose = useCallback((disposed: string, text: string, _reason: string, info: { locallyEdited: boolean }) => {
+    if (!dirtyRef.current || !info.locallyEdited) return;
+    return captureRef.current(disposed, text).kept;
   }, []);
-  const session = useCollabSession(pageId, { onBeforeDispose });
+  const session = useCollabSession(pageId, { onBeforeDispose, holdExchange: isRecoveryFull });
   const recovery = useCollabRecoveryBuffer({ pageId, getText: () => session.yText?.toString() ?? null, enabled: false });
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -296,6 +301,67 @@ describe('D-8: 別sessionのrename直後のローカル入力、force-reload/440
     expect(result.current.session.readonly).toBe(true);
     expect(result.current.session.stopped).toBeNull();
   });
+
+  it('two exchanges keep both unsynced texts; a third waits on the old token with its text alive, and goes ahead once one copy is resolved', async () => {
+    const { result } = await editingSession();
+    const typeAndClose = (text: string) => {
+      act(() => {
+        current().document.getText('content').insert(0, text);
+        result.current.setDirty(true);
+      });
+      act(() => {
+        current().config.onClose?.({ event: { code: 4409 } });
+      });
+    };
+    typeAndClose('first unsynced');
+    await waitFor(() => expect(providerInstances).toHaveLength(2));
+    typeAndClose('second unsynced');
+    await waitFor(() => expect(providerInstances).toHaveLength(3));
+    expect(result.current.recovery.pendingCopies.map((copy) => copy.text)).toEqual(['first unsynced', 'second unsynced']);
+
+    // Both slots are taken: the stop's capture is refused, the fresh token is fetched but not used.
+    typeAndClose('third unsynced');
+    await waitFor(() => expect(getYjsToken).toHaveBeenCalledTimes(4));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(providerInstances).toHaveLength(3);
+    expect(current().document.getText('content').toString()).toBe('third unsynced');
+
+    act(() => {
+      result.current.recovery.resolve(result.current.recovery.pendingCopies[0]);
+    });
+    await waitFor(() => expect(providerInstances).toHaveLength(4));
+    expect(current().config.token).toBe('jwt.4');
+    expect(result.current.recovery.pendingCopies.map((copy) => copy.text)).toEqual(['second unsynced', 'third unsynced']);
+  });
+
+  it('ordinary reconnects (auth failure, fresh token) keep each text until the new session syncs to it, then free the slot; they never hold the exchange', async () => {
+    const { result } = await editingSession();
+    for (const [index, text] of ['first edit', 'second edit', 'third edit'].entries()) {
+      act(() => {
+        const content = current().document.getText('content');
+        content.delete(0, content.length);
+        content.insert(0, text);
+        result.current.setDirty(true);
+      });
+      act(() => {
+        current().config.onAuthenticationFailed?.();
+      });
+      await waitFor(() => expect(providerInstances).toHaveLength(index + 2), { timeout: 5000 });
+      expect(result.current.recovery.pendingCopies.map((copy) => copy.text)).toEqual([text]);
+      // The new session syncs to the same text (the server had it): the copy is compared and dropped.
+      act(() => {
+        const server = new Y.Doc();
+        server.getText('content').insert(0, text);
+        Y.applyUpdate(current().document, Y.encodeStateAsUpdate(server));
+        current().config.onAuthenticated?.({ scope: 'read-write' });
+        current().config.onSynced?.({ state: true });
+        result.current.recovery.settleAgainstSynced(current().document.getText('content').toString());
+      });
+      expect(result.current.recovery.pendingCopies).toEqual([]);
+    }
+  }, 20000);
 
   it('a session with no unsaved local edits keeps nothing', async () => {
     const { result } = await editingSession();

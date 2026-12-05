@@ -34,6 +34,18 @@ interface CollabForceReloadDialogProps {
    * and explicit discard; it is never restored into the new document from here.
    */
   recovery?: { text: string; persisted?: boolean } | null;
+  /** Another kept copy waits behind this one; it is shown once this one is discarded. */
+  morePending?: boolean;
+  /**
+   * The editor still holds text that could not be kept because both copies were pending. Reload stays disabled until
+   * a copy is discarded and that text is kept.
+   */
+  textNotKept?: boolean;
+  /**
+   * A copy waiting behind this one lives only in this tab's memory (the browser refused to store it). Reload stays
+   * disabled until it is shown (this one discarded) and handled.
+   */
+  otherCopyUnpersisted?: boolean;
   /** The user discarded the recovered text, or finished with it after copying / downloading. */
   onResolveRecovery?: () => void;
   /** Override the download for tests. */
@@ -75,11 +87,21 @@ function downloadText(text: string): void {
  * driven by the `subscribeStateless` listener that hears
  * `crowi:force-reload` arrive.
  */
-export function CollabForceReloadDialog({ open, reason, onReload, recovery, onResolveRecovery, onDownload }: CollabForceReloadDialogProps) {
+export function CollabForceReloadDialog({
+  open,
+  reason,
+  onReload,
+  recovery,
+  morePending = false,
+  textNotKept = false,
+  otherCopyUnpersisted = false,
+  onResolveRecovery,
+  onDownload,
+}: CollabForceReloadDialogProps) {
   const [handled, setHandled] = useState(false);
   const [copied, setCopied] = useState(false);
   const memoryOnly = recovery != null && recovery.persisted === false;
-  const reloadBlocked = memoryOnly && !handled;
+  const reloadBlocked = (memoryOnly && !handled) || otherCopyUnpersisted || textNotKept;
 
   const handleReload = () => {
     if (reloadBlocked) return;
@@ -120,14 +142,21 @@ export function CollabForceReloadDialog({ open, reason, onReload, recovery, onRe
           <AlertDialogTitle>{m['collab.force_reload_title']()}</AlertDialogTitle>
           <AlertDialogDescription>{m['collab.force_reload_description']({ reason: reason ?? '' })}</AlertDialogDescription>
         </AlertDialogHeader>
+        {/* Every reason Reload is disabled is said here, with or without a copy on show. */}
+        {memoryOnly || otherCopyUnpersisted ? (
+          <p role="alert" className="text-destructive text-sm">
+            {m['collab.recovery_storage_failed']()}
+          </p>
+        ) : null}
+        {textNotKept ? (
+          <p role="alert" className="text-destructive text-sm">
+            {m['collab.recovery_text_not_kept']()}
+          </p>
+        ) : null}
         {recovery ? (
           <div className="space-y-2 text-sm" data-testid="collab-recovery-copy">
             <p>{m['collab.recovery_copy_description']()}</p>
-            {memoryOnly ? (
-              <p role="alert" className="text-destructive">
-                {m['collab.recovery_storage_failed']()}
-              </p>
-            ) : null}
+            {morePending ? <p role="status">{m['collab.recovery_more_pending']()}</p> : null}
             <textarea
               readOnly
               aria-label={m['collab.recovery_copy_label']()}

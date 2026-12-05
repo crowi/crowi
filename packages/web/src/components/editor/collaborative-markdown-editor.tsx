@@ -76,6 +76,8 @@ export interface CollabSession {
    * authenticates. The text given up was already handed to `onBeforeDispose`.
    */
   stopped: CollabStopReason | null;
+  /** The current document holds text no recovery capture has kept (see `useCollabDocument`). */
+  uncapturedText: boolean;
   subscribeStateless: (listener: StatelessListener) => () => void;
   sendStateless: (payload: string) => boolean;
 }
@@ -149,6 +151,8 @@ export type CollaborativeMarkdownEditorProps = CollaborativeMarkdownEditorCommon
 export interface UseCollabSessionOptions {
   /** Receives the text of a document a forced exchange is about to drop (see `useCollabDocument`). */
   onBeforeDispose?: BeforeDocumentDispose;
+  /** See `useCollabDocument`'s option of the same name. */
+  holdExchange?: (pageId: string) => boolean;
 }
 
 export function useCollabSession(pageId: string | null | undefined, options: UseCollabSessionOptions = {}): CollabSession {
@@ -163,13 +167,26 @@ export function useCollabSession(pageId: string | null | undefined, options: Use
   const tokenQuery = useYjsToken(pageId, { getConnectionStatus });
   const wsToken = tokenQuery.data?.wsToken ?? null;
   const tokenReadonly = tokenQuery.data?.readonly ?? false;
-  const { yText, yUndoManager, awareness, status, synced, hasEverSynced, readonly, stopped, setLocalAwareness, subscribeStateless, sendStateless } =
-    useCollabDocument({
-      pageId,
-      wsToken,
-      initialReadonly: tokenReadonly,
-      onBeforeDispose: options.onBeforeDispose,
-    });
+  const {
+    yText,
+    yUndoManager,
+    awareness,
+    status,
+    synced,
+    hasEverSynced,
+    readonly,
+    stopped,
+    uncapturedText,
+    setLocalAwareness,
+    subscribeStateless,
+    sendStateless,
+  } = useCollabDocument({
+    pageId,
+    wsToken,
+    initialReadonly: tokenReadonly,
+    onBeforeDispose: options.onBeforeDispose,
+    holdExchange: options.holdExchange,
+  });
   useEffect(() => {
     connectionStatusRef.current = status;
   }, [status]);
@@ -351,6 +368,7 @@ export function useCollabSession(pageId: string | null | undefined, options: Use
     authRecoveryExhausted,
     readonly,
     stopped,
+    uncapturedText,
     subscribeStateless,
     sendStateless,
   };

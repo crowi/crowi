@@ -633,6 +633,8 @@
   "collab.recovery_restore": "Restore",
   "collab.recovery_separator": "--- recovered unsaved changes ---",
   "collab.recovery_storage_failed": "This browser could not store the copy. Download or discard it before reloading, or it will be lost.",
+  "collab.recovery_more_pending": "Another kept copy is waiting. Discard this one to see the next.",
+  "collab.recovery_text_not_kept": "The text in the editor could not be kept yet. Discard one of the kept copies before reloading.",
   "collab.same_block_warning": "{names} is editing the same paragraph",
   "collab.same_block_warning_others": "{names} and {count} others are editing the same paragraph",
   "collab.save_failed": "Save failed: {message}",

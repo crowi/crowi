@@ -46,7 +46,13 @@ const { FakeProvider, providerInstances } = vi.hoisted(() => {
         on: vi.fn(),
         off: vi.fn(),
       };
-      instances.push({ destroy: this.destroy, disconnect: this.disconnect, document: this.document, awareness: this.awareness, config });
+      instances.push({
+        destroy: this.destroy,
+        disconnect: this.disconnect,
+        document: this.document,
+        awareness: this.awareness,
+        config,
+      });
     }
     sendStateless = vi.fn();
   }
@@ -222,7 +228,7 @@ describe('useCollabDocument', () => {
       expect(result.current.readonly).toBe(true);
       expect(result.current.synced).toBe(false);
       expect(providerInstances[0].disconnect).toHaveBeenCalled();
-      expect(onBeforeDispose).toHaveBeenCalledWith('page-1', 'typed just before the close', reason);
+      expect(onBeforeDispose).toHaveBeenCalledWith('page-1', 'typed just before the close', reason, { locallyEdited: true });
     });
 
     it('a normal close neither stops nor captures', () => {
@@ -242,7 +248,7 @@ describe('useCollabDocument', () => {
         providerInstances[0].config.onStateless?.({ payload: JSON.stringify({ kind: 'crowi:force-reload', reason: 'page-renamed' }) });
       });
       expect(result.current.stopped).toBe('force-reload');
-      expect(onBeforeDispose).toHaveBeenCalledWith('page-1', '', 'force-reload');
+      expect(onBeforeDispose).toHaveBeenCalledWith('page-1', '', 'force-reload', { locallyEdited: false });
     });
 
     it('the old token is refused, a new token rebuilds an editable session and the stop is cleared', () => {
@@ -266,6 +272,75 @@ describe('useCollabDocument', () => {
       expect(onBeforeDispose).toHaveBeenCalledTimes(1);
     });
 
+    it('a capture that was not kept is offered again', () => {
+      const onBeforeDispose = vi.fn().mockReturnValueOnce(false);
+      const { rerender } = renderHook(({ token }) => useCollabDocument({ pageId: 'page-1', wsToken: token, onBeforeDispose }), {
+        initialProps: { token: 'jwt.old' },
+      });
+      act(() => {
+        providerInstances[0].document.getText('content').insert(0, 'not kept yet');
+        providerInstances[0].config.onClose?.({ event: { code: 4409 } });
+      });
+      rerender({ token: 'jwt.new' });
+      expect(onBeforeDispose).toHaveBeenNthCalledWith(1, 'page-1', 'not kept yet', 'epoch-changed', { locallyEdited: true });
+      // Nothing holds it (no holdExchange), so the stopped document is offered again at once, and not a third time at
+      // the teardown.
+      expect(onBeforeDispose).toHaveBeenNthCalledWith(2, 'page-1', 'not kept yet', 'epoch-changed', { locallyEdited: true });
+      expect(onBeforeDispose).toHaveBeenCalledTimes(2);
+    });
+
+    it('a document that only received remote updates is reported as not locally edited', () => {
+      const onBeforeDispose = vi.fn();
+      const { rerender } = renderHook(({ token }) => useCollabDocument({ pageId: 'page-1', wsToken: token, onBeforeDispose }), {
+        initialProps: { token: 'jwt.a' },
+      });
+      const remote = new Y.Doc();
+      remote.getText('content').insert(0, 'from a co-editor');
+      act(() => {
+        Y.applyUpdate(providerInstances[0].document, Y.encodeStateAsUpdate(remote));
+      });
+      rerender({ token: 'jwt.b' });
+      expect(onBeforeDispose).toHaveBeenCalledWith('page-1', 'from a co-editor', 'token-swap', { locallyEdited: false });
+    });
+
+    it('holds a new token while the document has local edits no capture kept and holdExchange says so, and takes it once released', () => {
+      let hold = true;
+      const onBeforeDispose = vi.fn();
+      const { result, rerender } = renderHook(
+        ({ token }) => useCollabDocument({ pageId: 'page-1', wsToken: token, onBeforeDispose, holdExchange: () => hold }),
+        { initialProps: { token: 'jwt.a' } },
+      );
+      act(() => {
+        providerInstances[0].document.getText('content').insert(0, 'not acknowledged');
+      });
+      expect(result.current.uncapturedText).toBe(true);
+      rerender({ token: 'jwt.b' });
+      expect(providerInstances).toHaveLength(1);
+      expect(onBeforeDispose).not.toHaveBeenCalled();
+      hold = false;
+      rerender({ token: 'jwt.b' });
+      expect(providerInstances).toHaveLength(2);
+      expect(providerInstances[1].config.token).toBe('jwt.b');
+      expect(onBeforeDispose).toHaveBeenCalledTimes(1);
+    });
+
+    it('a stopped document whose capture was refused is kept as soon as holdExchange frees, without waiting for a new token', () => {
+      let hold = true;
+      const onBeforeDispose = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+      const { result, rerender } = renderHook(() => useCollabDocument({ pageId: 'page-1', wsToken: 'jwt.a', onBeforeDispose, holdExchange: () => hold }));
+      act(() => {
+        providerInstances[0].document.getText('content').insert(0, 'refused at the stop');
+        providerInstances[0].config.onClose?.({ event: { code: 4403 } });
+      });
+      expect(onBeforeDispose).toHaveBeenCalledTimes(1);
+      expect(result.current.uncapturedText).toBe(true);
+      hold = false;
+      rerender();
+      expect(onBeforeDispose).toHaveBeenCalledTimes(2);
+      expect(onBeforeDispose).toHaveBeenLastCalledWith('page-1', 'refused at the stop', 'revoked', { locallyEdited: true });
+      expect(result.current.uncapturedText).toBe(false);
+    });
+
     it('a token reissue for the same page captures the dropped document synchronously; a page change or unmount does not', () => {
       const onBeforeDispose = vi.fn();
       const { rerender, unmount } = renderHook(({ pageId, token }) => useCollabDocument({ pageId, wsToken: token, onBeforeDispose }), {
@@ -275,7 +350,7 @@ describe('useCollabDocument', () => {
         providerInstances[0].document.getText('content').insert(0, 'local input');
       });
       rerender({ pageId: 'page-1', token: 'jwt.b' });
-      expect(onBeforeDispose).toHaveBeenCalledWith('page-1', 'local input', 'token-swap');
+      expect(onBeforeDispose).toHaveBeenCalledWith('page-1', 'local input', 'token-swap', { locallyEdited: true });
       rerender({ pageId: 'page-2', token: 'jwt.b' });
       unmount();
       expect(onBeforeDispose).toHaveBeenCalledTimes(1);

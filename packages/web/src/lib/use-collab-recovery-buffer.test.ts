@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { captureRecoveryBeforeDispose, useCollabRecoveryBuffer } from './use-collab-recovery-buffer';
+import { captureRecoveryBeforeDispose, isRecoveryFull, useCollabRecoveryBuffer } from './use-collab-recovery-buffer';
 
 /**
  * editor-preview-reliability §3 — local recovery buffer tests. Drives
@@ -276,7 +276,7 @@ describe('D-8: teardown直前の全文/空文字、旧snapshotを新seed/別save
     act(() => {
       outcome = result.current.captureBeforeDispose('p1', text);
     });
-    expect(outcome).toEqual({ stored: true });
+    expect(outcome).toEqual({ stored: true, kept: true });
     const stored = JSON.parse(window.localStorage.getItem(KEY('p1'))!);
     expect(stored).toMatchObject({ text, retention: 'until-resolved' });
     expect(result.current.pending).toMatchObject({ text, retention: 'until-resolved', persisted: true });
@@ -336,17 +336,193 @@ describe('D-8: teardown直前の全文/空文字、旧snapshotを新seed/別save
     expect(result.current.pending?.text).toBe('old session text');
   });
 
-  it('a second, different capture does not replace an unresolved one', () => {
+  it('a second, different capture is kept next to the unresolved one, oldest first', () => {
     const { result } = mount('p1');
     act(() => {
       result.current.captureBeforeDispose('p1', 'first');
     });
-    let second: { stored: boolean } | undefined;
+    let second: { stored: boolean; kept: boolean } | undefined;
     act(() => {
       second = result.current.captureBeforeDispose('p1', 'second');
     });
-    expect(second).toEqual({ stored: false });
+    expect(second).toEqual({ stored: true, kept: true });
     expect(result.current.pending?.text).toBe('first');
+    expect(result.current.pendingCopies.map((copy) => copy.text)).toEqual(['first', 'second']);
+    expect(JSON.parse(window.localStorage.getItem(KEY('p1'))!)).toMatchObject({ text: 'first', retention: 'until-resolved' });
+    // Both survive a reload of the page.
+    expect(mount('p1').result.current.pendingCopies.map((copy) => copy.text)).toEqual(['first', 'second']);
+  });
+
+  it('two token swaps with different unsynced text: both stay recoverable, offered one after the other', () => {
+    let live = 'typed before the first drop';
+    const { result } = mount('p1', () => live, true);
+    // First exchange: the old document is captured, and offered at once (not only on the next mount).
+    act(() => {
+      result.current.captureBeforeDispose('p1', live);
+    });
+    expect(result.current.recoverable).toMatchObject({ text: 'typed before the first drop', retention: 'until-resolved' });
+    // The user keeps typing in the new session; the periodic snapshot still keeps that text.
+    live = 'typed before the second drop';
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(JSON.parse(window.localStorage.getItem(`${KEY('p1')}:latest`)!).text).toBe('typed before the second drop');
+    // Second exchange before the first copy was resolved.
+    act(() => {
+      result.current.captureBeforeDispose('p1', live);
+    });
+    expect(result.current.pendingCopies.map((copy) => copy.text)).toEqual(['typed before the first drop', 'typed before the second drop']);
+    expect(result.current.recoverable?.text).toBe('typed before the first drop');
+    // Resolving the first offers the second.
+    act(() => {
+      result.current.resolve(result.current.pendingCopies[0]);
+    });
+    expect(result.current.recoverable).toMatchObject({ text: 'typed before the second drop', retention: 'until-resolved' });
+    expect(JSON.parse(window.localStorage.getItem(KEY('p1'))!)).toMatchObject({ text: 'typed before the second drop', retention: 'until-resolved' });
+    expect(window.localStorage.getItem(`${KEY('p1')}:next`)).toBeNull();
+  });
+
+  it('resolving the last copy mid-session keeps the periodic snapshot running', () => {
+    let text = 'before the resolve';
+    const { result } = mount('p1', () => text, true);
+    act(() => {
+      result.current.captureBeforeDispose('p1', 'kept copy');
+    });
+    act(() => {
+      result.current.resolve();
+    });
+    text = 'typed after the resolve';
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(JSON.parse(window.localStorage.getItem(KEY('p1'))!)).toMatchObject({ text: 'typed after the resolve' });
+  });
+
+  it('a resolve for a copy that is no longer pending is a no-op', () => {
+    const { result } = mount('p1');
+    act(() => {
+      result.current.captureBeforeDispose('p1', 'first');
+      result.current.captureBeforeDispose('p1', 'second');
+    });
+    const first = result.current.pendingCopies[0];
+    act(() => {
+      result.current.resolve(first);
+    });
+    act(() => {
+      result.current.resolve(first);
+    });
+    expect(result.current.pendingCopies.map((copy) => copy.text)).toEqual(['second']);
+  });
+
+  it('a third, different capture is refused while two are pending, and kept once one is resolved', () => {
+    const { result } = mount('p1');
+    act(() => {
+      result.current.captureBeforeDispose('p1', 'first');
+      result.current.captureBeforeDispose('p1', 'second');
+    });
+    expect(isRecoveryFull('p1')).toBe(true);
+    let third: { stored: boolean; kept: boolean } | undefined;
+    act(() => {
+      third = result.current.captureBeforeDispose('p1', 'third');
+    });
+    expect(third).toEqual({ stored: false, kept: false });
+    expect(result.current.pendingCopies.map((copy) => copy.text)).toEqual(['first', 'second']);
+    act(() => {
+      result.current.resolve();
+    });
+    expect(isRecoveryFull('p1')).toBe(false);
+    act(() => {
+      third = result.current.captureBeforeDispose('p1', 'third');
+    });
+    expect(third).toEqual({ stored: true, kept: true });
+    expect(result.current.pendingCopies.map((copy) => copy.text)).toEqual(['second', 'third']);
+  });
+
+  it('after the last copy is resolved, the side snapshot moves to the main key without being offered to this session', () => {
+    const { result } = mount('p1', () => 'current session text', true);
+    act(() => {
+      result.current.captureBeforeDispose('p1', 'old session text');
+    });
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    act(() => {
+      result.current.resolve();
+    });
+    expect(result.current.recoverable).toBeNull();
+    expect(JSON.parse(window.localStorage.getItem(KEY('p1'))!)).toMatchObject({ text: 'current session text' });
+    expect(window.localStorage.getItem(`${KEY('p1')}:latest`)).toBeNull();
+    // clear() (after a save) removes it, so a later mount is not prompted.
+    act(() => {
+      result.current.clear();
+    });
+    expect(window.localStorage.getItem(KEY('p1'))).toBeNull();
+  });
+
+  it('a side snapshot an earlier visit left behind is offered first as an ordinary snapshot, never taking a slot or being overwritten', () => {
+    const first = mount('p1', () => 'typed after the copy');
+    act(() => {
+      first.result.current.captureBeforeDispose('p1', 'old copy');
+      first.result.current.snapshotNow();
+    });
+    first.unmount();
+    const again = mount('p1', () => 'next visit text', true);
+    expect(again.result.current.recoverable).toEqual({ text: 'typed after the copy', savedAt: expect.any(Number) });
+    expect(again.result.current.pendingCopies.map((copy) => copy.text)).toEqual(['old copy']);
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(JSON.parse(window.localStorage.getItem(`${KEY('p1')}:latest`)!).text).toBe('typed after the copy');
+    // Answering it (restore, dismiss, or it matched the synced document) hands over to the pending copy.
+    act(() => {
+      again.result.current.clear();
+    });
+    expect(again.result.current.recoverable?.text).toBe('old copy');
+    expect(again.result.current.pendingCopies.map((copy) => copy.text)).toEqual(['old copy']);
+  });
+
+  it('a left-behind side snapshot stays offered while a pending copy is resolved under it', () => {
+    const first = mount('p1', () => 'typed after both copies');
+    act(() => {
+      first.result.current.captureBeforeDispose('p1', 'copy one');
+      first.result.current.captureBeforeDispose('p1', 'copy two');
+      first.result.current.snapshotNow();
+    });
+    first.unmount();
+    const again = mount('p1', () => 'next visit text', true);
+    expect(again.result.current.recoverable?.text).toBe('typed after both copies');
+    act(() => {
+      again.result.current.resolve();
+    });
+    expect(again.result.current.recoverable?.text).toBe('typed after both copies');
+    expect(again.result.current.pendingCopies.map((copy) => copy.text)).toEqual(['copy two']);
+  });
+
+  it('a copy equal to the text the next session syncs to is dropped; a different one is kept and marked compared, once', () => {
+    const { result } = mount('p1');
+    act(() => {
+      result.current.captureBeforeDispose('p1', 'already on the server');
+    });
+    act(() => {
+      result.current.settleAgainstSynced('already on the server');
+    });
+    expect(result.current.pendingCopies).toEqual([]);
+    expect(window.localStorage.getItem(KEY('p1'))).toBeNull();
+
+    act(() => {
+      result.current.captureBeforeDispose('p1', 'never reached the server');
+    });
+    const copy = result.current.pendingCopies[0];
+    expect(result.current.isSettled(copy)).toBe(false);
+    act(() => {
+      result.current.settleAgainstSynced('what the server has');
+    });
+    expect(result.current.isSettled(copy)).toBe(true);
+    // Compared once: a later document that happens to match does not drop it.
+    act(() => {
+      result.current.settleAgainstSynced('never reached the server');
+    });
+    expect(result.current.pendingCopies.map((c) => c.text)).toEqual(['never reached the server']);
   });
 
   it('only an explicit resolve clears it', () => {
@@ -372,7 +548,7 @@ describe('D-8: teardown直前の全文/空文字、旧snapshotを新seed/別save
       act(() => {
         outcome = result.current.captureBeforeDispose('p-refused', 'only in memory');
       });
-      expect(outcome).toEqual({ stored: false });
+      expect(outcome).toEqual({ stored: false, kept: true });
       expect(result.current.pending).toMatchObject({ text: 'only in memory', persisted: false });
       act(() => {
         result.current.resolve();
@@ -384,7 +560,7 @@ describe('D-8: teardown直前の全文/空文字、旧snapshotを新seed/別save
   });
 
   it('the module-level capture works with no hook mounted (synchronous teardown)', () => {
-    expect(captureRecoveryBeforeDispose('p-direct', 'from teardown')).toEqual({ stored: true });
+    expect(captureRecoveryBeforeDispose('p-direct', 'from teardown')).toEqual({ stored: true, kept: true });
     expect(mount('p-direct').result.current.pending?.text).toBe('from teardown');
   });
 });
