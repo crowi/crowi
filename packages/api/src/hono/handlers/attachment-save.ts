@@ -59,15 +59,14 @@ export const runDisplayDerivativeGeneration = async (crowi: Crowi, attachmentId:
   });
 };
 
-/**
- * M-6: adding, uploading and removing an attachment need `edit` on its Page, over every lifecycle a reader reaches.
- */
-export const canWriteAttachments = async (crowi: Crowi, page: PageDocument, user: UserDocument): Promise<boolean> =>
+/** M-6: adding, uploading and removing an attachment need `edit` on its Page, over every lifecycle a reader reaches. */
+const canWriteAttachments = async (crowi: Crowi, page: PageDocument, user: UserDocument): Promise<boolean> =>
   (await authorizePageMutation(crowi, page, user._id, PAGE_OPERATION_REQUIREMENTS.writeAttachments.level, { lifecycle: 'any' })) === 'allow';
 
 /**
- * The single "may this user attach files to this page" decision shared by the begin and PUT routes of the signed-URL
- * upload. A Page the caller can read but not edit answers the same 404 as one they cannot read, as `addAttachmentRoute` does.
+ * The single "may this user write attachments on this page" decision, shared by every attachment write route (add,
+ * upload, remove, and the signed-URL begin and PUT). A Page the caller can read but not edit is refused the same way
+ * as one they cannot read.
  */
 export const loadAttachableGrantedPage = async (
   crowi: Crowi,

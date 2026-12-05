@@ -93,7 +93,6 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { AttachmentDocument } from 'src/models/attachment';
 import type { PageDocument } from 'src/models/page';
-import type { UserDocument } from 'src/models/user';
 import { isCanonicalPointerRow, requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
 import { authorizeRevisionPage } from 'src/service/page-authorization-read';
 import FileUploader from 'src/util/file-uploader';
@@ -117,7 +116,7 @@ import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
-import { allocateUploadTmpPath, canWriteAttachments, cleanupTmp, runDisplayDerivativeGeneration, saveAttachmentFromTmp } from './attachment-save';
+import { allocateUploadTmpPath, loadAttachableGrantedPage, saveAttachmentFromTmp } from './attachment-save';
 
 const debug = Debug('crowi:hono:handlers:attachment');
 
@@ -476,7 +475,6 @@ const rejectOversizedContentLength = (maxBytes: number, tooLargeBody: () => Reco
 export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
   const Attachment = crowi.model('Attachment');
   const Page = crowi.model('Page');
-  const canEdit = (page: PageDocument, user: UserDocument): Promise<boolean> => canWriteAttachments(crowi, page, user);
   const fileUploader = FileUploader(crowi);
 
   // Resolved here (not at module load, see the doc comment above
@@ -714,14 +712,13 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         // cannot live here (including why a missing/malformed
         // `Content-Length` is rejected there too, not just an over-limit
         // one).
-        const grant = await loadGrantedPage(Page, pageId, user);
+        // M-6: attaching a file edits the Page; decided before the body is parsed or any blob is stored.
+        const grant = await loadAttachableGrantedPage(crowi, Page, pageId, user);
         if ('error' in grant) {
           if (grant.error.status === 400) return c.json(INVALID_PAGE_ID_FOR_ATTACHMENT_BODY, 400);
           return c.json(PAGE_NOT_FOUND_FOR_ATTACHMENT_BODY, 404);
         }
         const pageData: PageDocument = grant.page;
-        // M-6: attaching a file edits the Page; decided before the body is parsed or any blob is stored.
-        if (!(await canEdit(pageData, user))) return c.json(PAGE_NOT_FOUND_FOR_ATTACHMENT_BODY, 404);
 
         let parsed: Record<string, string | File | (string | File)[]>;
         try {
@@ -842,40 +839,28 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
 
         // M-6: attaching a file edits the Page (same rule as `addAttachment`), decided before anything is stored.
         // Any refusal → 403.
-        const grant = await loadGrantedPage(Page, pageId, user);
-        if ('error' in grant || !(await canEdit(grant.page, user))) {
+        const grant = await loadAttachableGrantedPage(crowi, Page, pageId, user);
+        if ('error' in grant) {
           return c.json(uploadErrorBody('no_permission', 'You do not have permission to attach files to this page.'), 403);
         }
         const pageData: PageDocument = grant.page;
 
-        let tmpPath: string | null = null;
         try {
           const persisted = await persistUploadToTmp(file, crowi.tmpDir);
-          tmpPath = persisted.tmpPath;
-
+          // `saveAttachmentFromTmp` owns the tmp file from here on and removes it whether it succeeds or throws.
+          const created = await saveAttachmentFromTmp({
+            crowi,
+            Attachment,
+            fileUploader,
+            page: pageData,
+            user,
+            tmpPath: persisted.tmpPath,
+            mimetype: fileType,
+            originalName: persisted.originalname,
+            size: persisted.size,
+          });
           const originalName = persisted.originalname;
-          const fileName = path.basename(persisted.tmpPath) + persisted.originalname;
           const fileSize = persisted.size;
-
-          const filePath = Attachment.createAttachmentFilePath(pageData._id, fileName, fileType);
-          const tmpFileStream = fs.createReadStream(persisted.tmpPath, { flags: 'r', autoClose: true });
-
-          await fileUploader.uploadFile(filePath, fileType, tmpFileStream, {});
-
-          const created = (await Attachment.create({
-            page: pageData._id,
-            creator: user._id,
-            filePath,
-            originalName,
-            fileName,
-            fileFormat: fileType,
-            fileSize,
-          })) as AttachmentDocument;
-
-          await runDisplayDerivativeGeneration(crowi, created._id, pageData._id, persisted.tmpPath);
-
-          cleanupTmp(tmpPath);
-          tmpPath = null;
 
           debug('editor upload ok', { pageId, attachmentId: created._id.toString() });
           return c.json(
@@ -889,7 +874,6 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           );
         } catch (err) {
           debug('editor upload error', err);
-          cleanupTmp(tmpPath);
           return c.json(INTERNAL_ERROR_BODY, 500);
         }
       })
@@ -950,9 +934,9 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           return c.json(ATTACHMENT_NOT_FOUND_BODY, 404);
         }
 
-        const grant = await loadGrantedPage(Page, attachment.page.toString(), user);
         // M-6: removing a file edits its Page; decided before the blob is deleted.
-        if ('error' in grant || !(await canEdit(grant.page, user))) {
+        const grant = await loadAttachableGrantedPage(crowi, Page, attachment.page.toString(), user);
+        if ('error' in grant) {
           return c.json(ATTACHMENT_NOT_FOUND_BODY, 404);
         }
 

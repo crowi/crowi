@@ -63,15 +63,6 @@ export function isExplicitPermissionScope(value: string): value is (typeof EXPLI
   return EXPLICIT_PERMISSION_SCOPE_SET.has(value);
 }
 
-/**
- * Does `value` belong to a read-only delegation (the umbrella `read` or a `*:read` that is not explicit)? A PAT's
- * default selection and a read-only cap follow this classification.
- */
-export function isReadOnlyDelegationScope(value: string): boolean {
-  if (isExplicitPermissionScope(value)) return false;
-  return value === 'read' || value.endsWith(':read');
-}
-
 /** Every catalog scope as a `Set`, used to grant web sessions all scopes. */
 export const ALL_SCOPES: ReadonlySet<Scope> = new Set(SCOPES);
 

@@ -4,7 +4,6 @@ import {
   ISSUABLE_SCOPES,
   SCOPES,
   isExplicitPermissionScope,
-  isReadOnlyDelegationScope,
   parseScopeClaim,
   scopeSatisfies,
 } from '@crowi/api-contract';
@@ -135,15 +134,5 @@ describe('explicit permission scopes', () => {
   it('do not change what the umbrella and resource scopes imply', () => {
     expect(scopeSatisfies('pages:read', new Set(['read']))).toBe(true);
     expect(scopeSatisfies('pages:write', new Set(['write']))).toBe(true);
-  });
-
-  it('are never part of a read-only delegation', () => {
-    expect(isReadOnlyDelegationScope('read')).toBe(true);
-    expect(isReadOnlyDelegationScope('pages:read')).toBe(true);
-    expect(isReadOnlyDelegationScope('pages:write')).toBe(false);
-    expect(isReadOnlyDelegationScope('write')).toBe(false);
-    for (const scope of EXPLICIT_PERMISSION_SCOPES) {
-      expect(isReadOnlyDelegationScope(scope)).toBe(false);
-    }
   });
 });
