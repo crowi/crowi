@@ -332,6 +332,13 @@ describe('isReadableByEveryoneがlegacyはPUBLIC/live、modelはeveryone READ、
     };
     const ownerShared = await anchored('owner-shared', 4, [fixtures.binding('role', everyone, 'read'), fixtures.binding('user', creator._id, 'manage')]);
     const publicClosed = await anchored('public-closed', 1, [fixtures.binding('user', creator._id, 'manage')]);
+    const excluded = await fixtures.makeUser(crowi);
+    // An exact user binding overrides the user's Roles, so `none` for one user means not everyone may read.
+    const everyoneButOne = await anchored('everyone-but-one', 1, [
+      fixtures.binding('role', everyone, 'read'),
+      fixtures.binding('user', creator._id, 'manage'),
+      fixtures.binding('user', excluded._id, 'none'),
+    ]);
     const publicRoot = await fixtures.insertRawPage({
       path: `${PREFIX}/root`,
       grant: 1,
@@ -358,16 +365,32 @@ describe('isReadableByEveryoneがlegacyはPUBLIC/live、modelはeveryone READ、
     const read = async () =>
       Object.fromEntries(
         await Promise.all(
-          Object.entries({ ownerShared, publicClosed, publicRoot, marked, unpointed, trashed }).map(async ([name, id]) => [
+          Object.entries({ ownerShared, publicClosed, everyoneButOne, publicRoot, marked, unpointed, trashed }).map(async ([name, id]) => [
             name,
             await ctx.pageAccess.isReadableByEveryone(String(id)),
           ]),
         ),
       );
 
-    expect(await read()).toEqual({ ownerShared: false, publicClosed: true, publicRoot: true, marked: false, unpointed: true, trashed: false });
+    expect(await read()).toEqual({
+      ownerShared: false,
+      publicClosed: true,
+      everyoneButOne: true,
+      publicRoot: true,
+      marked: false,
+      unpointed: true,
+      trashed: false,
+    });
     evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
-    expect(await read()).toEqual({ ownerShared: true, publicClosed: false, publicRoot: true, marked: false, unpointed: false, trashed: false });
+    expect(await read()).toEqual({
+      ownerShared: true,
+      publicClosed: false,
+      everyoneButOne: false,
+      publicRoot: true,
+      marked: false,
+      unpointed: false,
+      trashed: false,
+    });
     expect(await ctx.pageAccess.isReadableByEveryone('not-an-id')).toBe(false);
     expect(await ctx.pageAccess.isReadableByEveryone(String(fixtures.newId()))).toBe(false);
   });

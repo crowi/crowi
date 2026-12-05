@@ -201,7 +201,8 @@ const LIVE_STATUSES = new Set<unknown>([undefined, null, 'published']);
 /**
  * Whether every signed-in user may read one Page, under the authority this process runs under. Legacy: the legacy point
  * decision of an actor who is nobody in particular (a live, unmarked PUBLIC real Page). Model: a live, unmarked real
- * Page whose pointer names a policy whose verified bindings give `everyone` READ or more. Every failure is `false`.
+ * Page whose pointer names a policy whose verified bindings give `everyone` READ or more and hold no user below READ.
+ * Every failure is `false`.
  */
 export async function isPageReadableByEveryone(crowi: Crowi, pageId: string): Promise<boolean> {
   try {
@@ -221,7 +222,11 @@ export async function isPageReadableByEveryone(crowi: Crowi, pageId: string): Pr
     if (!everyone || !head) return false;
     const everyoneHex = everyone._id.toHexString();
     const bindings = await readCurrentPolicyGrants(crowi, head);
-    return bindings.some((binding) => binding.principalType === 'role' && binding.principalId === everyoneHex && compareLevel(binding.level, 'read') >= 0);
+    const everyoneReads = bindings.some(
+      (binding) => binding.principalType === 'role' && binding.principalId === everyoneHex && compareLevel(binding.level, 'read') >= 0,
+    );
+    // An exact user binding replaces that user's Roles, so a user held below READ means not everyone may read.
+    return everyoneReads && !bindings.some((binding) => binding.principalType === 'user' && compareLevel(binding.level, 'read') < 0);
   } catch {
     return false;
   }
