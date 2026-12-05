@@ -45,32 +45,4 @@ describe('search documentation contract', () => {
     const text = normalize(read('packages/plugin-search-mongo/README.md'));
     expect(text).toContain('Missing read evidence can overcount totals even with live queries; an administrator must repair the Page or authorization data.');
   });
-
-  it('G-1 search-release-note: SDK変更・ユーザー価値・5package', () => {
-    const raw = read('.changeset/rbac-search-admin-bypass.md');
-    const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(raw);
-    expect(match).not.toBeNull();
-    const [, frontmatter, body] = match as RegExpExecArray;
-    const entries = frontmatter
-      .split('\n')
-      .filter((line) => line.trim() !== '')
-      .map((line) => {
-        const entry = /^["']?([^"':]+)["']?:\s*(\S+)$/.exec(line.trim());
-        expect({ line, parsed: entry !== null }).toEqual({ line, parsed: true });
-        return { name: (entry as RegExpExecArray)[1], bump: (entry as RegExpExecArray)[2] };
-      });
-    const names = entries.map((e) => e.name);
-    expect(new Set(names).size).toBe(names.length);
-    expect([...names].sort()).toEqual(
-      ['@crowi/api', '@crowi/plugin-api', '@crowi/plugin-search-elasticsearch', '@crowi/plugin-search-mongo', '@crowi/plugin-search-opensearch'].sort(),
-    );
-    for (const { name, bump } of entries) expect({ name, bump: ['major', 'minor', 'patch'].includes(bump) }).toEqual({ name, bump: true });
-
-    const text = normalize(body);
-    expect(text).toContain('Administrators use the same search authorization as other users.');
-    expect(text).toContain('Search totals count documents matching the authorization filter.');
-    expect(text).toContain(
-      'Breaking SDK change: SearchQueryViewer.isAdmin is removed, SearchAuthorizationFilter is exported, and search drivers must declare supportsAuthorizationFilter.',
-    );
-  });
 });

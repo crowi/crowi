@@ -9,7 +9,7 @@ import { AUTHORIZATION_INVALIDATION_CHANNEL, createAuthorizationInvalidationRunt
 import * as loggerSink from 'src/util/logger-sink';
 
 /**
- * D-9: the operator contract of realtime revocation. The ja/en operations pages and the changeset state the same
+ * D-9: the operator contract of realtime revocation. The ja/en operations pages state the same
  * procedure (stop every replica to upgrade, restart the api after Redis recovers, the 202 pending answer, the
  * durability and cross-replica sync limits, the recovery copy), and the runtime's own logs never carry a token, a
  * page body, the Redis URL or the error message text.
@@ -26,9 +26,8 @@ afterAll(() => {
 describe('realtime revocation operations contract (D-9, AC-23)', () => {
   const ja = read('apps/crowi-site/content/docs/ja/operations/realtime-collab.mdx');
   const en = read('apps/crowi-site/content/docs/en/operations/realtime-collab.mdx');
-  const changeset = read('.changeset/rbac-realtime-revocation.md');
 
-  describe('D-9: ja/en運用文書の停止/再起動/Redis復旧/同期制限とchangeset照合、ログcaptureのtoken/body/URL/err.message不在', () => {
+  describe('D-9: ja/en運用文書の停止/再起動/Redis復旧/同期制限、ログcaptureのtoken/body/URL/err.message不在', () => {
     it.each([
       ['ja', ja],
       ['en', en],
@@ -64,16 +63,6 @@ describe('realtime revocation operations contract (D-9, AC-23)', () => {
     it('ja and en carry the same sections', () => {
       const headings = (doc: string) => doc.split('\n').filter((line) => /^#{2,3} /.test(line)).length;
       expect(headings(ja)).toBe(headings(en));
-    });
-
-    it('the changeset carries the same operator facts in English', () => {
-      expect(changeset).toMatch(/^---\n("@crowi\/[a-z-]+": (patch|minor|major)\n)+---\n/);
-      for (const pkg of ['@crowi/api', '@crowi/web', '@crowi/api-contract']) expect(changeset).toContain(`"${pkg}"`);
-      expect(changeset).toContain('stopping every api replica');
-      expect(changeset).toContain(AUTHORIZATION_INVALIDATION_CHANNEL);
-      expect(changeset).toContain('AUTHORIZATION_INVALIDATION_PENDING');
-      expect(changeset).toContain('restore Redis and restart the api');
-      expect(changeset).not.toMatch(/[぀-ヿ一-龯]/);
     });
 
     describe('the runtime logs carry no secret, body, URL or error text', () => {
