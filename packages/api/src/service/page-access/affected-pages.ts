@@ -5,7 +5,7 @@ import { objectIdHex } from 'src/models/page-access-canonical';
 import type { PageDocument } from 'src/models/page';
 import { STATUS_DELETED } from 'src/models/page-visibility';
 import { readViewer } from '../page-authorization-read';
-import { isWithinSegment, nestedAnchors, readOwnAnchorPolicy, scanRegion, segmentBase } from './anchor-resolver';
+import { anchorCovers, nestedAnchors, readOwnAnchorPolicy, scanRegion } from './anchor-resolver';
 
 export const AFFECTED_PAGES_LIMIT = 50;
 const SCAN_BATCH = 100;
@@ -50,9 +50,8 @@ export async function readAffectedPages(
 
   const anchors = await nestedAnchors(crowi, page.path, page._id);
   // Only the outermost: an anchor inside another nested anchor's subtree is already out of this Page's reach.
-  const outermost = anchors.filter(
-    (anchor) => !anchors.some((other) => segmentBase(other.path) !== segmentBase(anchor.path) && isWithinSegment(anchor.path, other.path)),
-  );
+  const anchorPaths = new Set([page.path, ...anchors.map((anchor) => anchor.path)]);
+  const outermost = anchors.filter((anchor) => !anchors.some((other) => anchorCovers(anchor.path, other.path, anchorPaths)));
   const ownPolicy = groupOf(await readable(outermost.map((anchor) => anchor._id)), outermost.length);
 
   const own = await readOwnAnchorPolicy(crowi, page);

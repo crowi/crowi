@@ -13,7 +13,7 @@ import {
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
-import { anchorCandidatePaths, authorizeStructuralPolicy, isWithinSegment, resolveNearestAnchor, scanRegion } from './anchor-resolver';
+import { anchorCandidatePaths, anchorCovers, authorizeStructuralPolicy, isWithinSegment, resolveNearestAnchor, scanRegion } from './anchor-resolver';
 
 /**
  * AC-1 (R-1 / R-2): the anchor a path resolves to and the region an anchor governs. An anchor is a real Page whose
@@ -58,6 +58,17 @@ describe('anchor resolver and region (AC-1)', () => {
     expect(isWithinSegment('/a/b/c', '/a/b/')).toBe(true);
     expect(isWithinSegment('/a/bc', '/a/b')).toBe(false);
     expect(isWithinSegment('/a', '/a/b')).toBe(false);
+  });
+
+  it('lets an anchor cover a deeper one, except between twins and for a page whose portal twin is also an anchor', () => {
+    const anchors = new Set(['/a', '/a/', '/b', '/c/']);
+    expect(anchorCovers('/a/x', '/a', anchors)).toBe(false);
+    expect(anchorCovers('/a/x', '/a/', anchors)).toBe(true);
+    expect(anchorCovers('/a/', '/a', anchors)).toBe(false);
+    expect(anchorCovers('/a', '/a/', anchors)).toBe(false);
+    expect(anchorCovers('/b/x', '/b', anchors)).toBe(true);
+    expect(anchorCovers('/c/x', '/c/', anchors)).toBe(true);
+    expect(anchorCovers('/a', '/a', anchors)).toBe(false);
     expect(anchorCandidatePaths('/a/b/')).toEqual(['/a/b/', '/a/b', '/a/', '/a']);
     expect(anchorCandidatePaths('/')).toEqual([]);
   });

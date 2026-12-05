@@ -1481,6 +1481,23 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       expect(JSON.stringify(res.body)).not.toContain('theirs');
     });
 
+    it('keeps a deeper anchor among the own-policy Pages when the twin Page of the portal is itself an anchor', async () => {
+      const alice = await makeActor('aff-twin');
+      const portal = await pageUnder(root, { path: `${PREFIX}afftwin/` });
+      const twin = await anchorFixture(`${PREFIX}afftwin`, [binding('user', alice._id, 'manage')]);
+      const deeper = await anchorFixture(`${PREFIX}afftwin/x`, [binding('user', alice._id, 'manage')]);
+      const res = await affected(alice, portal);
+      expect(res.status).toBe(200);
+      expect(res.body.ownPolicy).toEqual({
+        pages: [
+          { pageId: hexOf(twin.pageId), path: `${PREFIX}afftwin` },
+          { pageId: hexOf(deeper.pageId), path: `${PREFIX}afftwin/x` },
+        ],
+        total: 2,
+        hiddenCount: 0,
+      });
+    });
+
     it('does not count a trashed anchor inside the region as a Page that keeps its own policy', async () => {
       const alice = await makeActor('aff-trash');
       const portal = await pageUnder(root, { path: `${PREFIX}afftrash/` });

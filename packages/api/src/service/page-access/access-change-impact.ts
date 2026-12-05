@@ -33,7 +33,7 @@ import { compareLevel, type PagePermissionLevel } from 'src/models/page-permissi
 import { isDraftStatusHiddenFrom, STATUS_DELETED } from 'src/models/page-visibility';
 import { normalizeRoleName, readActiveRoles, type RoleSnapshot } from 'src/models/role';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError, readRequestAuthority } from '../page-authorization-evaluator';
-import { anchorCandidatePaths, isTopPagePath, isWithinSegment } from './anchor-resolver';
+import { anchorCandidatePaths, anchorCovers, isTopPagePath } from './anchor-resolver';
 import {
   type CaptureBudget,
   type CapturedActiveUser,
@@ -1119,8 +1119,10 @@ async function captureParentPolicy(
   return root ? { kind: 'ok', head: root } : { kind: 'unavailable' };
 }
 
-const outermostCount = (anchors: ReadonlyArray<{ path: string }>): number =>
-  anchors.filter((a) => !anchors.some((other) => other.path !== a.path && isWithinSegment(a.path, other.path))).length;
+const outermostCount = (rootPath: string, anchors: ReadonlyArray<{ path: string }>): number => {
+  const anchorPaths = new Set([rootPath, ...anchors.map((a) => a.path)]);
+  return anchors.filter((a) => !anchors.some((other) => anchorCovers(a.path, other.path, anchorPaths))).length;
+};
 
 /**
  * One capture of everything the command's evaluation reads, in the order R-3 / R-8 (g) needs: the target and the
@@ -1284,7 +1286,7 @@ async function capturePageStages(
     const region = await captureRegion(crowi, { rootPath: page.path, rootPageId: pageId, after: null, limit: IMPACT_LIMITS.pages, budget });
     if (region.limitExceeded) return { kind: 'region-incomplete', limit: 'pages' };
     if (region.incomplete) return { kind: 'region-incomplete', limit: region.incomplete };
-    ev.nestedAnchorCount = outermostCount(region.nestedAnchors);
+    ev.nestedAnchorCount = outermostCount(page.path, region.nestedAnchors);
     const realIds = region.items.filter((m) => m.kind === 'page').map((m) => m._id);
     const captured = await captureAnchorPages(crowi, { ids: realIds, budget });
     if (captured.incomplete) return { kind: 'region-incomplete', limit: captured.incomplete };
@@ -1341,7 +1343,7 @@ async function capturePageStages(
         if (batch.limitExceeded || batch.incomplete || !batch.next) break;
         after = batch.next;
       }
-      ev.nestedAnchorCount = outermostCount(nested);
+      ev.nestedAnchorCount = outermostCount(page.path, nested);
     }
   }
   if (ev.limit) return { kind: 'ok', evidence: finishEvidence(ev) };

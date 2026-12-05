@@ -56,6 +56,16 @@ export function isWithinSegment(path: string, root: string): boolean {
   return path === base || path.startsWith(`${base}/`);
 }
 
+/**
+ * Whether the anchor at `coverPath` takes `path` out of a wider region: `path` lies in its segment, the two are not
+ * twins (a Page and its portal never cover each other), and `coverPath` is not a Page whose portal twin is also among
+ * `anchorPaths` (then the portal governs what lies below, and the Page only itself).
+ */
+export function anchorCovers(path: string, coverPath: string, anchorPaths: ReadonlySet<string>): boolean {
+  if (segmentBase(path) === segmentBase(coverPath) || !isWithinSegment(path, coverPath)) return false;
+  return coverPath.endsWith('/') || !anchorPaths.has(`${coverPath}/`);
+}
+
 /** The regular expression of the same region, for a primary query. */
 export const segmentRegex = (root: string): string => {
   const base = segmentBase(root);
