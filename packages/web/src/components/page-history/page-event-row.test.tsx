@@ -182,3 +182,213 @@ describe('PageEventRow detail', () => {
     expect(Object.keys(jaMessages).sort()).toEqual(Object.keys(enMessages).sort());
   });
 });
+
+describe('PageEventRow access policy changes', () => {
+  const everyone = 'e'.repeat(24);
+  const board = 'b'.repeat(24);
+  const yamada = 'a'.repeat(24);
+  const gone = 'd'.repeat(24);
+  const names = {
+    everyoneRoleId: everyone,
+    roleNames: { [board]: '経営会議' },
+    userNames: { [yamada]: { name: '山田', username: 'yamada' } },
+  };
+  const policyEvent = (accessPolicyChange?: PageHistoryEventRow['accessPolicyChange']) =>
+    eventRow({
+      kind: 'access_policy_changed',
+      payload: { action: 'install', operationId: 'f'.repeat(24) },
+      ...(accessPolicyChange ? { accessPolicyChange } : {}),
+    });
+
+  function renderWithNames(event: PageHistoryEventRow) {
+    return render(
+      <table>
+        <tbody>
+          <PageEventRow event={event} principalNames={names} />
+        </tbody>
+      </table>,
+    );
+  }
+
+  it('lists each principal whose level changed, by name, and omits the unchanged ones', () => {
+    renderWithNames(
+      policyEvent({
+        before: {
+          inheritedFrom: { kind: 'root', path: null },
+          bindings: [
+            { principalType: 'role', principalId: everyone, level: 'read' },
+            { principalType: 'user', principalId: yamada, level: 'edit' },
+          ],
+        },
+        after: {
+          inheritedFrom: null,
+          bindings: [
+            { principalType: 'role', principalId: board, level: 'manage' },
+            { principalType: 'user', principalId: yamada, level: 'edit' },
+            { principalType: 'linkClaimant', principalId: '*', level: 'read' },
+            { principalType: 'user', principalId: gone, level: 'none' },
+          ],
+        },
+      }),
+    );
+
+    const lines = within(screen.getByTestId('access-policy-changes'))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent);
+    // A Role or the link holder is never stored at none, so an absent one reads as none, as in the access panel. A user can
+    // be denied with an explicit none, so an absent user reads as not set.
+    expect(lines).toEqual([
+      '全員 (everyone): 閲覧 → なし',
+      'ロール 経営会議: なし → 管理',
+      'リンクを知っている人: なし → 閲覧',
+      `ユーザー 不明なユーザー (${gone}): 設定なし → なし`,
+    ]);
+    expect(screen.getByTestId('event-detail')).toHaveTextContent('このページ専用の権限を設定');
+  });
+
+  it("shows removing a user's explicit none, and omits a user absent on both sides or unchanged", () => {
+    renderWithNames(
+      policyEvent({
+        before: {
+          inheritedFrom: null,
+          bindings: [
+            { principalType: 'user', principalId: gone, level: 'none' },
+            { principalType: 'user', principalId: yamada, level: 'none' },
+          ],
+        },
+        after: { inheritedFrom: null, bindings: [{ principalType: 'user', principalId: yamada, level: 'none' }] },
+      }),
+    );
+
+    const lines = within(screen.getByTestId('access-policy-changes'))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent);
+    expect(lines).toEqual([`ユーザー 不明なユーザー (${gone}): なし → 設定なし`]);
+  });
+
+  it('names a user by name and username, and a deleted user or Role as unknown with the id', () => {
+    const unknownRole = 'c'.repeat(24);
+    renderWithNames(
+      policyEvent({
+        before: { inheritedFrom: null, bindings: [{ principalType: 'user', principalId: yamada, level: 'read' }] },
+        after: {
+          inheritedFrom: null,
+          bindings: [
+            { principalType: 'user', principalId: yamada, level: 'manage' },
+            { principalType: 'user', principalId: gone, level: 'comment' },
+            { principalType: 'role', principalId: unknownRole, level: 'edit' },
+          ],
+        },
+      }),
+    );
+
+    const lines = within(screen.getByTestId('access-policy-changes'))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent);
+    // An unknown user reads as in the access panel: under the user kind, by id.
+    expect(lines).toEqual([
+      'ユーザー 山田 (@yamada): 閲覧 → 管理',
+      `ユーザー 不明なユーザー (${gone}): 設定なし → コメント`,
+      `不明なロール (${unknownRole}): なし → 編集`,
+    ]);
+  });
+
+  it('shows only what happened for an entry recorded without its bindings', () => {
+    renderWithNames(policyEvent());
+
+    expect(screen.getByTestId('event-detail')).toHaveTextContent('このページ専用の権限を設定');
+    expect(screen.queryByTestId('access-policy-changes')).toBeNull();
+  });
+});
+
+describe('PageEventRow follow entries', () => {
+  const yamada = 'a'.repeat(24);
+  const names = { everyoneRoleId: 'e'.repeat(24), roleNames: {}, userNames: { [yamada]: { name: '山田', username: 'yamada' } } };
+  const followEvent = (overrides: Partial<PageHistoryEventRow> & { cause: string }) => {
+    const { cause, ...rest } = overrides;
+    return eventRow({ kind: 'access_policy_changed', payload: { action: 'follow', operationId: 'f'.repeat(24), cause }, ...rest });
+  };
+  const change = (after: PageHistoryEventRow['accessPolicyChange'] extends infer C ? (C extends { after: infer A } ? A : never) : never) => ({
+    before: {
+      inheritedFrom: { kind: 'root' as const, path: null },
+      bindings: [{ principalType: 'user' as const, principalId: yamada, level: 'read' as const }],
+    },
+    after,
+  });
+
+  function renderFollow(event: PageHistoryEventRow) {
+    return render(
+      <table>
+        <tbody>
+          <PageEventRow event={event} principalNames={names} />
+        </tbody>
+      </table>,
+    );
+  }
+
+  it('says which anchor caused it and what the page follows now, with each principal before and after', () => {
+    renderFollow(
+      followEvent({
+        cause: 'install',
+        accessPolicyTrigger: { kind: 'page', path: '/hr/salary/' },
+        accessPolicyChange: change({
+          inheritedFrom: { kind: 'page', path: '/hr/salary/' },
+          bindings: [{ principalType: 'user', principalId: yamada, level: 'manage' }],
+        }),
+      }),
+    );
+
+    expect(screen.getByText('このページが従う権限が変わりました')).toBeInTheDocument();
+    // Exactly, not whitespace-normalised: a path label's spacing must not leave a space at the start or doubled.
+    expect(screen.getByTestId('event-detail-text').textContent).toBe(
+      '/hr/salary/ に権限が設定されたため、このページは /hr/salary/ の権限に従うようになりました',
+    );
+    const lines = within(screen.getByTestId('access-policy-changes'))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent);
+    expect(lines).toEqual(['ユーザー 山田 (@yamada): 閲覧 → 管理']);
+  });
+
+  it('names an anchor the reader cannot view as such, and the default policy by name', () => {
+    renderFollow(
+      followEvent({
+        cause: 'remove',
+        accessPolicyTrigger: { kind: 'page', path: null },
+        accessPolicyChange: change({ inheritedFrom: { kind: 'root', path: null }, bindings: [] }),
+      }),
+    );
+
+    expect(screen.getByTestId('event-detail')).toHaveTextContent(
+      '閲覧できないページの権限が解除されたため、このページは Wiki 全体の既定の権限に従うようになりました',
+    );
+  });
+
+  it('describes its own move, a repair, and an entry that recorded no bindings', () => {
+    const { rerender } = renderFollow(
+      followEvent({
+        cause: 'move',
+        accessPolicyTrigger: { kind: 'self' },
+        accessPolicyChange: change({ inheritedFrom: { kind: 'page', path: null }, bindings: [] }),
+      }),
+    );
+    expect(screen.getByTestId('event-detail')).toHaveTextContent('このページは移動によって閲覧できないページの権限に従うようになりました');
+
+    rerender(
+      <table>
+        <tbody>
+          <PageEventRow event={followEvent({ cause: 'recovery' })} principalNames={names} />
+        </tbody>
+      </table>,
+    );
+    expect(screen.getByTestId('event-detail')).toHaveTextContent('管理者が権限の不整合を修復したため、このページは別の権限に従うようになりました');
+    expect(screen.queryByTestId('access-policy-changes')).not.toBeInTheDocument();
+  });
+
+  it('has an English string for every Japanese one it uses', () => {
+    const follow = Object.keys(jaMessages).filter(
+      (key) => key.startsWith('page_history.detail_access_follow_') || key === 'page_history.event_access_policy_followed',
+    );
+    expect(follow.length).toBeGreaterThan(0);
+    for (const key of follow) expect(enMessages).toHaveProperty([key]);
+  });
+});

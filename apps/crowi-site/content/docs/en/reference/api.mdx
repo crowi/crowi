@@ -33,12 +33,132 @@ Every scope a token can carry. `write` implies the `read` of the same resource, 
 | `notifications:write` | Marking notifications read and changing subscriptions | Yes |
 | `profile:read` | Reading your own and other users' profiles | Yes |
 | `profile:write` | Updating your own profile | Yes |
+| `page-access:propose` | Storing proposals to change page permissions (approval is on the Web). Not part of the umbrellas | Yes |
+| `roles:read` | Reading Roles and membership (admin token). Not part of the umbrellas | Yes |
+| `roles:propose` | Storing proposals to change Roles and membership (approval is on the Web). Not part of the umbrellas | Yes |
 | `admin:read` | Reading the admin API | No (reserved) |
 | `admin:write` | Writing through the admin API | No (reserved) |
 
-`admin:read` and `admin:write` are reserved and cannot be issued to a token — the admin API is reachable only from a browser session. That leaves the other 14 issuable to a personal access token.
+`admin:read` and `admin:write` are reserved and cannot be issued to a token — the admin API is reachable only from a browser session. That leaves the other 17 issuable to a personal access token.
 
 For how to issue one, see [Account and security](../guide/account-security).
+
+## The caller's access (`access`)
+
+Responses that read pages also state what **the credential of this request** may do on each page. They carry it here:
+
+| Read | Field |
+| --- | --- |
+| `GET /api/pages` | `page.access` |
+| `GET /api/pages/list` | `pages[].access`, `portalPage.access`, `contentPage.access` |
+| `GET /api/pages/children` | `children[].pageAccess` (the page at that position), `children[].portalAccess` (the portal at that position) |
+| `GET /api/search` | `data[].page.access` |
+
+```json
+{
+  "authorityMode": "model",
+  "accountLevel": "manage",
+  "effectiveLevel": "read",
+  "operations": {
+    "readContent": true,
+    "addComment": false,
+    "editContent": false,
+    "revertRevision": false,
+    "writeAttachments": false,
+    "changePolicy": false
+  }
+}
+```
+
+The example is an account that manages the page, reading it with a token that holds only `pages:read`.
+
+- `accountLevel` — the account's own level: its Roles, the entries naming it, everyone, and access gained by opening a link, before the token's scopes apply.
+- `effectiveLevel` — the highest level at or below `accountLevel` that this token's scopes reach. read is decided by `pages:read`, comment by `comments:write`, edit and manage by `pages:write`.
+- `operations` — what this token may try. The level alone does not decide it (see the table): a token without `comments:write` gets `addComment: false` even for an account with edit.
+
+| Operation | Level needed | Scope needed | Other conditions |
+| --- | --- | --- | --- |
+| `readContent` | read | `pages:read` | — |
+| `addComment` | comment | `comments:write` | — |
+| `editContent` | edit | `pages:write` | Not on a page in the trash |
+| `revertRevision` | edit | `pages:write` | Not on a page in the trash |
+| `writeAttachments` | edit | `attachments:write` | — |
+| `changePolicy` | manage | `pages:write` | Browser sessions only; never on the top page `/` |
+
+`true` means the current access conditions are met. The request can still fail on input validation or on someone else's change made at the same time; the response to the request itself is the answer.
+
+`null` means the access could not be evaluated. Treat it as neither permission nor denial. It is `null`:
+
+- on a server where page permissions are not in effect yet (while the earlier visibility rules decide),
+- in the child list, where no page or portal sits at that position (a folder inferred from the pages below it),
+- for a redirect (the forwarding page a rename leaves behind),
+- when it could not be confirmed during the read, for example because the permissions changed meanwhile.
+
+With `null`, the page body, the list, the counts, the search results and the child list are returned unchanged.
+
+The responses to changes and creations, and the pages in bookmark, recently viewed and profile lists, may carry no `access`; older servers carry none. Treat a missing field as unknown.
+
+### Access summary and check
+
+`GET /api/pages/{pageId}/access/summary` and `GET /api/pages/{pageId}/access/check` (for yourself) return `accountLevel` / `effectiveLevel` / `operations` with the same meaning. `effectiveLevel` is the level this credential can use; the account's own level is `accountLevel`. `canManage` says whether the account manages the page and is not narrowed by the token's scopes, so a `pages:read` token still reads what a manager sees (the policy detail and the affected pages). Whether the policy can be changed is `operations.changePolicy`.
+
+`check` sets `evaluation` to `caller-credential` when you check yourself and `target-account` when you check another user. For another user it returns that account's own evaluation, with `operations: null`.
+
+### Your own Roles and access (`GET /api/access/me`)
+
+Returns, in one response, the Roles you belong to, your permission at the wiki default, and the anchor pages of the policies that name you or one of your Roles as a principal. The scope is `pages:read` alone (`pages:write` and the umbrella `read` / `write` imply it); no admin, `profile:read` or `roles:read` is needed. The query accepts only `after` (the `next` of the previous page) and `limit` (1-200, default 100); any other key (such as `userId`) is a `400`.
+
+```json
+{
+  "authorityMode": "model",
+  "roles": [{ "id": "...", "name": "Editors" }],
+  "implicitRoles": [{ "id": "...", "name": "everyone" }],
+  "root": { "scope": "root", "bindings": [], "accountLevel": "manage", "effectiveLevel": "read", "operations": { "createPage": false } },
+  "policies": [
+    {
+      "policyId": "...",
+      "anchor": { "pageId": "...", "path": "/team/spec" },
+      "bindings": [{ "principalType": "role", "principalId": "...", "bindingLevel": "manage" }],
+      "accountLevel": "read",
+      "effectiveLevel": "read",
+      "operations": { "readContent": true, "addComment": false, "editContent": false, "revertRevision": false, "writeAttachments": false, "changePolicy": false }
+    }
+  ],
+  "next": null
+}
+```
+
+- `bindings[].bindingLevel` is the level stored in the policy. A binding that names you directly overrides your Roles' bindings, none included, so it can differ from `accountLevel`. `accountLevel` / `effectiveLevel` / `operations` mean what they mean in `access` above.
+- `policies` holds readable pages only. It is not a list of every page that inherits a policy, and the number, ids and paths of pages you cannot read are never returned. The same boundary applies to an admin.
+- `root` is the wiki default, not the page `/`. `createPage` is a necessary condition for creating a page under it, not a guarantee. A root level of none is a normal value.
+- When `next` is not `null`, pass it as `after` for the following page. If something changes between pages you may need to read again from the start.
+- `409 POLICY_MODEL_REQUIRED` (page permissions are not in effect on this server), `409 POLICY_REVISION_STALE` (the permissions kept changing while reading; retry), and `503 AUTHORIZATION_UNAVAILABLE` (the state could not be evaluated; no partial result is returned). The response carries `Cache-Control: private, no-store`.
+
+`GET /api/me/roles` needs a valid credential and no scope. `GET /api/auth/me` adds, to the existing user fields, the credential the server authenticated for this request: `credential: { kind: "web" | "pat" | "oauth", scopes: [...] }`. `scopes` is the sorted set in force for that request, with no umbrella expansion and no merging with stored values. An older server sends no `credential`.
+
+### When a write is refused
+
+`PUT /api/pages` (update) and `POST /api/pages/revert-to-revision` (restore a revision) tell the two refusals apart with a `403`.
+
+When the token lacks the `pages:write` scope, `INSUFFICIENT_SCOPE` is returned before the page is looked at. Issue the token again with the scope added.
+
+```json
+{ "error": { "code": "INSUFFICIENT_SCOPE", "message": "...", "details": { "requiredScope": "pages:write" } } }
+```
+
+When you can read the page but lack edit permission (`edit`), `PAGE_NOT_GRANTED` carries the required level. Adding a scope does not help; you need the permission on the page. `requiredLevel` is a necessary condition, not a promise that changing a Role will make the write succeed.
+
+```json
+{ "error": { "code": "PAGE_NOT_GRANTED", "message": "Page is not granted for the user", "details": { "requiredLevel": "edit" } } }
+```
+
+A page you cannot read, a page that does not exist, and targets whose existence is hidden (another user's draft, a page in the trash) still answer `404 PAGE_NOT_FOUND` with no `details`. While permissions are still decided by the legacy mechanism, no reason is attached and the answer stays `404`. When a restore is refused for lack of edit permission, the same `403` is returned whether or not the requested revision exists.
+
+Creating a page (`POST /api/pages`) and creating a draft (`POST /api/pages/drafts`) do not return a refusal reason. They keep their existing answers (`400 PAGE_EXISTS` for a page, `400 invalid_path` for a draft). Check the page's `access` to know whether you can create.
+
+### Upgrading
+
+To upgrade to a release that includes this and `/api/access/me`, stop every api process, then start them all on the same release. There is no data migration. While an older and a newer release run side by side, whether `access` is present, and what the summary's `effectiveLevel` means, changes from one response to the next.
 
 ## MCP tools
 
@@ -60,13 +180,31 @@ The tools a client sees after connecting to `/api/mcp`.
 | `crowi_delete_page` | Move a page to the trash (or delete it outright) | `pages:write` |
 | `crowi_revert_page` | Restore a page from the trash | `pages:write` |
 | `crowi_revert_to_revision` | Roll a page back to a past revision | `pages:write` |
+| `crowi_get_page_access` | Read a page's access summary | `pages:read` |
+| `crowi_get_page_access_policy` | Read a page's own policy | `pages:read` |
+| `crowi_get_page_access_affected` | Read the pages affected by changing the policy (people who can manage it only) | `pages:read` |
+| `crowi_check_page_access` | Read a user's effective access level | `pages:read` (`roles:read` for another user) |
+| `crowi_list_roles` | List Roles | `roles:read` |
+| `crowi_get_role` | Read one Role | `roles:read` |
+| `crowi_get_role_usage` | List the policies that use a Role | `roles:read` |
+| `crowi_list_role_members` | List the members of a Role | `roles:read` |
+| `crowi_get_user_roles` | Read the Roles a user belongs to | `roles:read` |
+| `crowi_get_my_roles` | Read the Roles you belong to | None (a valid token only) |
+| `crowi_whoami` | Read the signed-in user and the kind and scopes of this token | None (a valid token only) |
+| `crowi_get_my_access` | Read your Roles, your permission at the wiki default and the readable policy anchor pages (`after` / `limit`) | `pages:read` |
+| `crowi_preview_access_change` | Check a change and its impact without storing a proposal | `pages:read` and `page-access:propose`, or `roles:read` and `roles:propose` |
+| `crowi_propose_access_change` | Store a proposal (a person approves it on the Web) | Same |
+| `crowi_get_access_change_plan` | Read the state of a proposal | Same |
+| `crowi_apply_access_change_plan` | Request execution of a proposal (does not approve) | Same |
+| `crowi_preview_policy_restore` | Check the undo of a completed page permission change without storing it | `pages:read` and `page-access:propose` |
+| `crowi_propose_policy_restore` | Store a proposal that undoes a completed page permission change (a person approves it on the Web) | `pages:read` and `page-access:propose` |
 | `crowi_begin_attachment_upload` | Issue a temporary upload URL for an attachment | `attachments:write` |
 
 ### Attachment upload URLs
 
 `crowi_begin_attachment_upload` uses two routes. The steps are on [Using Crowi from AI tools (MCP)](../guide/mcp#adding-an-attachment).
 
-- `POST /api/pages/{pageId}/attachment-uploads` — takes `{ filename, size_bytes, mime_type? }` and returns `{ upload_url, method, headers, expires_at, max_bytes, instructions }`. Needs normal authentication and `attachments:write`. Stores nothing.
+- `POST /api/pages/{pageId}/attachment-uploads` — takes `{ filename, size_bytes, mime_type? }` and returns `{ upload_url, method, headers, expires_at, max_bytes, instructions }`. Needs normal authentication, `attachments:write` and edit permission (`edit`) on the page. Stores nothing.
 - `PUT /api/attachment-uploads/{token}` — this is `upload_url` itself. The body is the file's raw bytes, and `Authorization` is not read (the URL is the credential). `Content-Length` is required and must equal `size_bytes`; `Content-Type` is ignored. On success it returns 201 with `{ attachment, url, markdown }`. The URL expires after 10 minutes and is not single-use. At most 20 requests per user per minute.
 
 PUT errors (`{ error: { code, message } }`, except 429, which is `{ error: 'rate_limited', message, details }`):
@@ -78,14 +216,14 @@ PUT errors (`{ error: { code, message } }`, except 429, which is `{ error: 'rate
 | 400 | `SIZE_MISMATCH` | `Content-Length` or the bytes received differ from `size_bytes` (wrapped in multipart, line endings dropped, cut off part-way, …) |
 | 401 | `UPLOAD_URL_INVALID` | The URL has expired or been tampered with, or the user who issued it no longer exists |
 | 403 | `UPLOAD_FORBIDDEN` | The user who issued the URL is no longer active |
-| 404 | `PAGE_NOT_FOUND` | The page does not exist or is no longer viewable |
+| 404 | `PAGE_NOT_FOUND` | The page does not exist, or the user who issued the URL can no longer edit it |
 | 411 | `CONTENT_LENGTH_REQUIRED` | No `Content-Length` (chunked) |
 | 413 | `FILE_TOO_LARGE` | Over the size limit |
 | 415 | `DISALLOWED_MIME` | A file type that cannot be uploaded |
 | 429 | `rate_limited` | Rate limit reached (with `Retry-After`) |
 | 500 | `UPLOAD_FAILED` | Saving failed |
 
-The issuing route returns 400 `INVALID_PAGE_ID` for a malformed page id, 404 `PAGE_NOT_FOUND` for a page you cannot view, 413 `FILE_TOO_LARGE` when `size_bytes` is over the limit and 415 `DISALLOWED_MIME` for a type that cannot be uploaded, and 503 `PUBLIC_ORIGIN_UNSET` when `CLIENT_URL` is not set in production.
+The issuing route returns 400 `INVALID_PAGE_ID` for a malformed page id, 404 `PAGE_NOT_FOUND` for a page you cannot edit (including one you can only read), 413 `FILE_TOO_LARGE` when `size_bytes` is over the limit and 415 `DISALLOWED_MIME` for a type that cannot be uploaded, and 503 `PUBLIC_ORIGIN_UNSET` when `CLIENT_URL` is not set in production.
 
 ## Related pages
 

@@ -11,7 +11,7 @@
  * in the Crowi monorepo.
  */
 
-export type { AppInfo, PageMetadataAccessor, PluginContext, PluginLogger, StateCell } from './context';
+export type { AppInfo, PageAccessAccessor, PageMetadataAccessor, PluginContext, PluginLogger, StateCell } from './context';
 export { CONFIG_VERIFICATION_KEY_PREFIX } from './config-verification';
 export type {
   PluginConfigVerificationOptions,
@@ -48,6 +48,7 @@ export type {
   SearchHit,
   SearchHits,
   SearchPageType,
+  SearchAuthorizationFilter,
   SearchQuery,
   SearchQueryGrants,
   SearchQueryViewer,

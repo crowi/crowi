@@ -10,8 +10,8 @@
  *
  * Wire-format parity with the ts-rest era is preserved. Notable points:
  *
- *  - `addComment` reuses `findPageByIdAndGrantedUser` so the legacy
- *    grant-failure -> 404 (existence-leak guard) behaviour stays.
+ *  - `addComment` authorizes `comment` on the Page through the facade and
+ *    answers every refusal with the same 404 (existence-leak guard).
  *  - `deleteComment` separates grant (403 PAGE_NOT_GRANTED) from
  *    missing comment (404 COMMENT_NOT_FOUND) — the ts-rest tests
  *    asserted both branches explicitly.
@@ -19,7 +19,7 @@
  *    runs independently of this handler; we do not duplicate that
  *    work.
  */
-import { addCommentRoute, deleteCommentRoute, listCommentsRoute, type PageUser } from '@crowi/api-contract';
+import { addCommentRoute, deleteCommentRoute, listCommentsRoute, PAGE_OPERATION_REQUIREMENTS, type PageUser } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
@@ -27,8 +27,11 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { CommentDocument } from 'src/models/comment';
 import type { PageDocument } from 'src/models/page';
+import { findReachableRevisionRef, findRevisionOwnerRef } from 'src/service/page-access/revision-reachability';
+import { authorizePageRead, authorizeRevisionPage } from 'src/service/page-authorization-read';
+import { authorizePageMutation } from 'src/service/page-authorization-write';
 import { autoWatchPage } from 'src/util/auto-watch';
-import { isDraftHiddenFrom, isPopulatedUser, isValidObjectId, resolveGrantedRevisionOwner, toISOStringOrNull, toPageUser } from 'src/util/ts-rest-helpers';
+import { isPopulatedUser, isValidObjectId, toISOStringOrNull, toPageUser } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
@@ -80,7 +83,6 @@ const commentToResponse = (comment: CommentDocument) => {
 export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
   const Comment = crowi.model('Comment');
   const Page = crowi.model('Page');
-  const Revision = crowi.model('Revision');
   const Watcher = crowi.model('Watcher');
 
   app.use('/comments/*', createJwtAuth(crowi));
@@ -88,7 +90,7 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
 
   // RFC-0010 — comment scopes.
   applyScope(app, listCommentsRoute, 'comments:read');
-  applyScope(app, addCommentRoute, 'comments:write');
+  applyScope(app, addCommentRoute, PAGE_OPERATION_REQUIREMENTS.addComment.scope);
   applyScope(app, deleteCommentRoute, 'comments:write');
 
   return app
@@ -115,22 +117,28 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
           // leak through a reused path); the fail-closed semantics live once
           // in `resolveGrantedRevisionOwner` (`ts-rest-helpers.ts`). 404
           // hides page existence, matching GET /pages/revisions/:id.
-          const revision = (await Revision.findById(new Types.ObjectId(revision_id)).select('page').exec()) as { page?: Types.ObjectId | null } | null;
-          const page = await resolveGrantedRevisionOwner(Page, revision?.page, user);
-          if (!page) {
+          // R-A, metadata only: the owner → its authorization (evidence and all) → the Revision must be reachable
+          // under that evidence. A missing, foreign or unreachable revision is the same 404 as an unreadable Page.
+          const revisionId = new Types.ObjectId(revision_id);
+          const owner = await findRevisionOwnerRef(crowi, revisionId);
+          const authorized =
+            owner.kind === 'ok' && owner.ref.page ? await authorizeRevisionPage(crowi, owner.ref.page, user._id, 'read', { lifecycle: 'any' }) : null;
+          if (
+            !authorized ||
+            authorized.decision !== 'allow' ||
+            !(await findReachableRevisionRef(crowi, revisionId, authorized.evidence.pageId, authorized.evidence))
+          ) {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
-          comments = await Comment.getCommentsByRevisionId(new Types.ObjectId(revision_id));
+          comments = await Comment.getCommentsByRevisionId(revisionId);
         } else {
           if (!isValidObjectId(page_id!)) {
             return c.json(invalidRequestBody('Invalid page_id'), 400);
           }
-          // Same boundary keyed on page_id: grant, plus the draft rule the
-          // grant cannot express (a draft is GRANT_PUBLIC — see
-          // `isDraftHiddenFrom`). Both collapse to 404 so a draft's existence
-          // is not leaked.
+          // Same boundary keyed on page_id. Every refusal collapses to 404 so
+          // neither a draft's nor a private page's existence is leaked.
           const page = (await Page.findPageById(page_id!)) as PageDocument | null;
-          if (!page || !page.isGrantedFor(user) || isDraftHiddenFrom(page, user)) {
+          if (!page || (await authorizePageRead(crowi, page, user._id, 'read', { lifecycle: 'any' })) !== 'allow') {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
           comments = await Comment.getCommentsByPageId(new Types.ObjectId(page_id!));
@@ -154,10 +162,15 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
       }
 
       try {
-        const page = (await Page.findPageByIdAndGrantedUser(page_id, user)) as PageDocument | null;
-        if (!page) {
+        // M-5: commenting needs `comment` on the Page, and the revision the comment is pinned to must be one this
+        // very snapshot can reach (R-A1). Either refusal writes no Comment and no comment count.
+        const pageId = new Types.ObjectId(page_id);
+        const revisionId = new Types.ObjectId(revision_id);
+        const authorized = await authorizeRevisionPage(crowi, pageId, user._id, PAGE_OPERATION_REQUIREMENTS.addComment.level, { lifecycle: 'any' });
+        if (authorized.decision !== 'allow' || !(await findReachableRevisionRef(crowi, revisionId, pageId, authorized.evidence))) {
           return c.json(PAGE_NOT_FOUND_BODY, 404);
         }
+        const page = { status: authorized.evidence.status, path: authorized.evidence.path };
 
         // RFC-0021 §7.1 (feature-page-history-phase1-model, Phase 1) —
         // authorization and insert are two separate operations; stash what
@@ -197,9 +210,9 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
         const error = err as Error;
         debug('Error adding comment:', error.message);
 
-        // findPageByIdAndGrantedUser throws on not-found / not-granted; collapse
-        // both to 404 to match the existence-leak guard from the ts-rest era.
-        if (error.message === 'Page not found' || error.message === 'Page is not granted for the user') {
+        // The post-insert hook removed the Comment because the Page moved after it was authorized: the same 404 as
+        // any other refusal.
+        if (error.message === 'Page not found') {
           return c.json(PAGE_NOT_FOUND_BODY, 404);
         }
 
@@ -221,13 +234,15 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
         if (!pageData) {
           return c.json(COMMENT_NOT_FOUND_BODY, 404);
         }
-        // A draft answers 404, not 403: to a non-author the page does not
-        // exist, and a "not granted" reply would confirm that it does.
-        if (isDraftHiddenFrom(pageData, user)) {
-          return c.json(COMMENT_NOT_FOUND_BODY, 404);
-        }
-        if (!pageData.isGrantedFor(user)) {
+        // A hidden page (a foreign draft, a page mid-move or mid-transition)
+        // answers 404, not 403: to the caller it does not exist, and a "not
+        // granted" reply would confirm that it does.
+        const decision = await authorizePageRead(crowi, pageData, user._id, 'read', { lifecycle: 'any' });
+        if (decision === 'deny-forbidden') {
           return c.json(PAGE_NOT_GRANTED_BODY, 403);
+        }
+        if (decision !== 'allow') {
+          return c.json(COMMENT_NOT_FOUND_BODY, 404);
         }
 
         // Scope the lookup to the authorized page (crowi-review CLS-002):
@@ -236,6 +251,16 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
         // granted on ANY page could delete a comment on a private page by id.
         const existing = await Comment.findOne({ _id: new Types.ObjectId(comment_id), page: new Types.ObjectId(page_id) }).exec();
         if (!existing) {
+          return c.json(COMMENT_NOT_FOUND_BODY, 404);
+        }
+
+        // M-5: removing your own comment needs `comment`; removing someone else's needs `manage`.
+        const ownComment = existing.creator != null && String(existing.creator) === String(user._id);
+        const removal = await authorizePageMutation(crowi, pageData, user._id, ownComment ? 'comment' : 'manage', { lifecycle: 'any' });
+        if (removal === 'deny-forbidden') {
+          return c.json(PAGE_NOT_GRANTED_BODY, 403);
+        }
+        if (removal !== 'allow') {
           return c.json(COMMENT_NOT_FOUND_BODY, 404);
         }
 

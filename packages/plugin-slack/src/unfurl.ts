@@ -1,4 +1,3 @@
-import { GRANT_PUBLIC } from './constants-grant';
 import { extractHtmlPreview, type HtmlPreview } from './html-preview';
 import { markdownToMrkdwn } from './mrkdwn';
 
@@ -30,8 +29,9 @@ export type SlackUnfurls = Record<string, SlackUnfurlAttachment>;
  */
 export interface ResolvedPage {
   path: string;
-  grant: number;
-  /** Revision body markdown (public pages only need it). */
+  /** Whether every signed-in user may read the Page, as the server decided it (`ctx.pageAccess.isReadableByEveryone`). */
+  readableByEveryone: boolean;
+  /** Revision body markdown (only a Page everyone may read needs it). */
   body: string | null;
   /** Storage format of the current revision; `'artifact'` means an HTML page. */
   contentType: 'markdown' | 'artifact';
@@ -58,12 +58,12 @@ const SOURCE_SCAN_CHARS = EXCERPT_MAX_CHARS * 4;
  * Build the `chat.unfurl` attachment for one shared Crowi link.
  *
  * **Data-leakage guard (RFC-0013 §7.1 / §8)**: a Slack unfurl is visible
- * to everyone in the channel, with no Crowi auth in the loop. So only
- * `GRANT_PUBLIC` pages get the rich card (title + excerpt + breadcrumb +
- * updated-at). Any non-public page (restricted / specified / owner) gets
- * a minimal "🔒 restricted" card with NO body and NO path (the path can
- * itself be sensitive) — grant-aware full unfurl needs a Slack-user ↔
- * Crowi-user mapping (Phase 2 account linking) and is out of scope for v1.
+ * to everyone in the channel, with no Crowi auth in the loop. So only a
+ * Page every signed-in user may read gets the rich card (title + excerpt +
+ * breadcrumb + updated-at). Any other Page gets a minimal "🔒 restricted"
+ * card with NO body and NO path (the path can itself be sensitive) —
+ * per-viewer unfurl needs a Slack-user ↔ Crowi-user mapping (Phase 2 account
+ * linking) and is out of scope for v1.
  *
  * The card text is English-only on purpose: it renders inside Slack, not
  * the Crowi UI, and Slack workspaces have no Crowi locale to key off.
@@ -74,7 +74,7 @@ const SOURCE_SCAN_CHARS = EXCERPT_MAX_CHARS * 4;
  * text).
  */
 export function buildUnfurlAttachment(url: string, page: ResolvedPage, baseUrl: string | null = null): SlackUnfurlAttachment {
-  if (page.grant !== GRANT_PUBLIC) {
+  if (!page.readableByEveryone) {
     // Restricted: no body AND no footer. The footer would otherwise carry
     // the page path (`pageBreadcrumb`), which can itself be sensitive — and
     // for an opaque `/<id>` permalink the posted URL hides the path, so

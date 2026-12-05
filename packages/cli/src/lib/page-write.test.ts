@@ -1,6 +1,6 @@
 import type { Profile } from './config';
 import { CliError, EXIT, setRefreshHook } from './http';
-import { fetchCurrentPage, isRevisionConflict, postPage, putPage } from './page-write';
+import { cancelCreation, fetchCurrentPage, isRevisionConflict, postPage, putPage, resumeCreation } from './page-write';
 
 /**
  * The write helpers are the "v2 floor": they validate outgoing args with the
@@ -84,6 +84,36 @@ describe('putPage validation (v2 floor)', () => {
   });
 });
 
+describe('D-5 の postPage grant=4を保持してPOST、putPageはgrant/undefined keyを送らず、通常create/edit成功', () => {
+  describe('D-5 create keeps its initial grant, update never carries one', () => {
+    it('POSTs grant=4 unchanged as the new page initial visibility', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p4', path: '/secret', revision: { _id: 'r1' } } }));
+      const result = await postPage(PROFILE, { path: '/secret', body: 'hidden', grant: 4 });
+      expect(result).toEqual({ outcome: 'created', pageId: 'p4', page: { pageId: 'p4', path: '/secret', revisionId: 'r1', created: true } });
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ path: '/secret', body: 'hidden', grant: 4 });
+    });
+
+    it('PUTs only page_id, body and a present revision_id: no grant key, no undefined key', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/x', revision: { _id: 'rev2' } } }));
+      await putPage(PROFILE, { pageId: 'p1', body: 'new', revisionId: 'rev1' });
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({ page_id: 'p1', body: 'new', revision_id: 'rev1' });
+
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/x', revision: { _id: 'rev3' } } }));
+      const result = await putPage(PROFILE, { pageId: 'p1', body: 'newer' });
+      const sent = JSON.parse(fetchMock.mock.calls[1][1].body as string);
+      expect(sent).toEqual({ page_id: 'p1', body: 'newer' });
+      expect(Object.keys(sent)).toEqual(['page_id', 'body']);
+      expect(result).toEqual({ pageId: 'p1', path: '/x', revisionId: 'rev3', created: false });
+    });
+
+    it('never copies a cast-in grant into the update request', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/x', revision: { _id: 'rev2' } } }));
+      await putPage(PROFILE, { pageId: 'p1', body: 'x', grant: 4 } as unknown as Parameters<typeof putPage>[1]);
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).not.toHaveProperty('grant');
+    });
+  });
+});
+
 describe('postPage validation (v2 floor)', () => {
   it('rejects a non-string body via the request schema before any request', async () => {
     await expect(postPage(PROFILE, { path: '/n', body: 42 as unknown as string })).rejects.toMatchObject({
@@ -95,7 +125,7 @@ describe('postPage validation (v2 floor)', () => {
   it('POSTs path + body and marks the result created', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p9', path: '/n', revision: { _id: 'r1' } } }));
     const result = await postPage(PROFILE, { path: '/n', body: 'hello', grant: 1 });
-    expect(result).toEqual({ pageId: 'p9', path: '/n', revisionId: 'r1', created: true });
+    expect(result).toEqual({ outcome: 'created', pageId: 'p9', page: { pageId: 'p9', path: '/n', revisionId: 'r1', created: true } });
     const [, init] = fetchMock.mock.calls[0];
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body as string)).toMatchObject({ path: '/n', body: 'hello', grant: 1 });
@@ -202,5 +232,41 @@ describe('fetchCurrentPage', () => {
   it('falls back to the page-level contentType hint when the response has no populated revision', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/x', contentType: 'artifact' } }));
     await expect(fetchCurrentPage(PROFILE, '/x')).resolves.toMatchObject({ contentType: 'artifact' });
+  });
+});
+
+describe('C-4b: a 202 from POST /pages is pending, never a SaveResult', () => {
+  it('returns the pending outcome with the page id and no saved state', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(202, { outcome: 'pending', pageId: '66a1f2c3d4e5f60718293a4b' }));
+    const result = await postPage(PROFILE, { path: '/n', body: 'hello' });
+    expect(result).toEqual({ outcome: 'pending', pageId: '66a1f2c3d4e5f60718293a4b' });
+    expect(result).not.toHaveProperty('page');
+    expect(result).not.toHaveProperty('created');
+  });
+
+  it('keeps an id-only created receipt as created, without inventing a path or revision', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { outcome: 'created', pageId: '66a1f2c3d4e5f60718293a4b' }));
+    expect(await postPage(PROFILE, { path: '/n', body: 'hello' })).toEqual({ outcome: 'created', pageId: '66a1f2c3d4e5f60718293a4b' });
+  });
+
+  it('resumes and cancels by id with no request body', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { outcome: 'created', pageId: '66a1f2c3d4e5f60718293a4b' }));
+    expect(await resumeCreation(PROFILE, '66a1f2c3d4e5f60718293a4b')).toEqual({ outcome: 'created', pageId: '66a1f2c3d4e5f60718293a4b' });
+    const [resumeUrl, resumeInit] = fetchMock.mock.calls[0];
+    expect(resumeUrl).toBe('https://wiki.example.com/api/pages/66a1f2c3d4e5f60718293a4b/creation/resume');
+    expect(resumeInit.method).toBe('POST');
+    expect(resumeInit.body).toBeUndefined();
+
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { outcome: 'cancelled', pageId: '66a1f2c3d4e5f60718293a4b' }));
+    expect(await cancelCreation(PROFILE, '66a1f2c3d4e5f60718293a4b')).toEqual({ outcome: 'cancelled', pageId: '66a1f2c3d4e5f60718293a4b' });
+    const [cancelUrl, cancelInit] = fetchMock.mock.calls[1];
+    expect(cancelUrl).toBe('https://wiki.example.com/api/pages/66a1f2c3d4e5f60718293a4b/creation');
+    expect(cancelInit.method).toBe('DELETE');
+    expect(cancelInit.body).toBeUndefined();
+  });
+
+  it('maps a pending resume to pending again', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(202, { outcome: 'pending', pageId: '66a1f2c3d4e5f60718293a4b' }));
+    expect(await resumeCreation(PROFILE, '66a1f2c3d4e5f60718293a4b')).toEqual({ outcome: 'pending', pageId: '66a1f2c3d4e5f60718293a4b' });
   });
 });

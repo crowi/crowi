@@ -1,0 +1,521 @@
+import { Types } from 'mongoose';
+import { collectionOf, makeUser, newId } from 'src/test/authorization-fixtures';
+import { openClient, type RealtimeHarness, spawnRealtimeHarness, type TestClient, until } from 'src/test/realtime-harness-client';
+import { REDIS_SMOKE_URLS, redisSmokeReachable } from 'src/test/redis-smoke';
+import { crowi } from 'src/test/setup';
+import * as Y from 'yjs';
+
+/**
+ * D-3 / D-6 / D-7 with a real Hocuspocus engine: the one admission point of an editable delta, the drain of a normal
+ * peer close, the journal stamped with the document's own epoch, the checkpoint merge across two replicas, and the
+ * explicit save that lands its body in the checkpoint before the pointer moves.
+ */
+
+const pages = () => collectionOf('pages');
+const revisions = () => collectionOf('revisions');
+const journal = () => collectionOf('pageyjsupdates');
+
+const decodeCheckpoint = (row: Record<string, unknown> | null): string => {
+  const doc = new Y.Doc();
+  const state = row?.yjsState as { buffer?: Buffer } | null | undefined;
+  if (state?.buffer) Y.applyUpdate(doc, new Uint8Array(state.buffer));
+  return doc.getText('content').toString();
+};
+
+const varUint = (value: number): number[] => {
+  const out: number[] = [];
+  let rest = value;
+  while (rest > 0x7f) {
+    out.push(0x80 | (rest & 0x7f));
+    rest >>>= 7;
+  }
+  out.push(rest);
+  return out;
+};
+
+/** A Hocuspocus sync frame built by hand, so a test can send one y-protocols sync type on its own. */
+const syncFrame = (documentName: string, syncType: 0 | 1 | 2, payload: Uint8Array): Uint8Array => {
+  const name = new TextEncoder().encode(documentName);
+  const MESSAGE_TYPE_SYNC = 0;
+  return new Uint8Array([...varUint(name.length), ...name, MESSAGE_TYPE_SYNC, syncType, ...varUint(payload.length), ...payload]);
+};
+
+describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)', () => {
+  let harness: RealtimeHarness;
+  let user: { _id: Types.ObjectId };
+  const clients: TestClient[] = [];
+
+  const seedPage = async (body = '', fields: Record<string, unknown> = {}) => {
+    const pageId = newId();
+    const revisionId = newId();
+    const path = `/realtime-admission/${pageId.toHexString()}`;
+    await revisions().insertOne({ _id: revisionId, page: pageId, path, body, format: 'markdown', author: user._id, createdAt: new Date() });
+    await pages().insertOne({
+      _id: pageId,
+      path,
+      status: 'published',
+      grant: 1,
+      creator: user._id,
+      grantedUsers: [],
+      redirectTo: null,
+      revision: revisionId,
+      currentRevision: revisionId,
+      collabLifecycleVersion: 0,
+      contentType: 'markdown',
+      ...fields,
+    });
+    return pageId.toHexString();
+  };
+
+  const connect = async (on: RealtimeHarness, pageId: string, options: { readonly?: boolean } = {}) => {
+    const token = await on.call<string>('mint', { pageId, userId: user._id.toHexString(), readonly: options.readonly ?? false });
+    const client = openClient(on.port, pageId, token);
+    clients.push(client);
+    return client;
+  };
+
+  const serverText = async (on: RealtimeHarness, pageId: string) => (await on.call<{ text: string | null }>('document', { pageId })).text;
+  const rows = (pageId: string) =>
+    journal()
+      .find({ pageId: new Types.ObjectId(pageId) })
+      .toArray();
+  const page = (pageId: string) => pages().findOne({ _id: new Types.ObjectId(pageId) });
+  const resetFaults = async (on: RealtimeHarness) => {
+    for (const point of [
+      'authorization.probe',
+      'authorization.readCollabAdmissionFacts',
+      'persistence.appendJournal',
+      'persistence.commitCheckpoint',
+      'persistence.beginCheckpoint',
+      'persistence.prepareRevision',
+      'persistence.commitPointer',
+      'persistence.pruneJournal',
+      'persistence.readPage',
+    ]) {
+      await on.call('fault', { point, hold: false, fail: 0, delayMs: 0, reset: true });
+    }
+    await on.call('decide', { clear: true, userId: user._id.toHexString() });
+  };
+
+  beforeAll(async () => {
+    user = await makeUser(crowi);
+    harness = await spawnRealtimeHarness({ label: 'admission', retryMs: 200 });
+  }, 90000);
+
+  afterAll(async () => {
+    await harness?.stop();
+  }, 30000);
+
+  afterEach(async () => {
+    for (const client of clients.splice(0)) client.destroy();
+    await resetFaults(harness);
+  });
+
+  describe('D-3: primary epoch不一致、別document世代、closed、DB失敗、type0/1/2、throw後queue', () => {
+    it('a Page whose epoch moved under the document closes the connection with 4409 and applies nothing', async () => {
+      const pageId = await seedPage('');
+      const client = await connect(harness, pageId);
+      await client.synced();
+      await pages().updateOne({ _id: new Types.ObjectId(pageId) }, { $inc: { collabLifecycleVersion: 1 } });
+      client.text.insert(0, 'refused');
+      await until(() => client.closes.length > 0, 10000, 'closed');
+      expect(client.closes).toEqual([4409]);
+      expect(await rows(pageId)).toHaveLength(0);
+      // The next document generation is materialised at the new epoch and never carries the refused frame.
+      await until(async () => (await harness.call<{ connections: number }>('document', { pageId })).connections === 0, 10000, 'old generation drained');
+      const fresh = await connect(harness, pageId);
+      await fresh.synced();
+      expect(fresh.text.toString()).toBe('');
+      fresh.text.insert(0, 'new generation');
+      await until(async () => (await rows(pageId)).length === 1, 5000, 'new generation journalled');
+      expect((await rows(pageId))[0].collabLifecycleVersion).toBe(1);
+    });
+
+    it('a state request (type 0) reads nothing at the admission; a sync reply (type 1) and an update (type 2) each read the primary Page once before they apply', async () => {
+      const pageId = await seedPage('');
+      const client = await connect(harness, pageId);
+      await client.synced();
+      const admissions = () => harness.call<number>('entered', { point: 'authorization.readCollabAdmissionFacts' });
+      const send = (syncType: 0 | 1 | 2, payload: Uint8Array) => client.socket.send(syncFrame(client.provider.effectiveName, syncType, payload));
+      // With the admission read held, the server still answers a state request: type 0 never waits on it.
+      let answers = 0;
+      client.provider.on('message', ({ event }: { event: MessageEvent }) => {
+        const bytes = new Uint8Array(event.data as ArrayBuffer);
+        let offset = 0;
+        let nameLength = 0;
+        for (let shift = 0; ; shift += 7) {
+          const byte = bytes[offset++];
+          nameLength |= (byte & 0x7f) << shift;
+          if (byte < 0x80) break;
+        }
+        offset += nameLength;
+        // A sync message (0) of type SyncStep2 (1) is the answer to a state request.
+        if (bytes[offset] === 0 && bytes[offset + 1] === 1) answers += 1;
+      });
+      await harness.call('fault', { point: 'authorization.readCollabAdmissionFacts', hold: true });
+      send(0, Y.encodeStateVector(new Y.Doc()));
+      await until(() => answers > 0, 5000, 'type 0 answered while the admission read is held');
+      await harness.call('fault', { point: 'authorization.readCollabAdmissionFacts', hold: false });
+      // The provider's own sync reply to the server's state request goes through the admission; let it settle.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const before = await admissions();
+      const reply = new Y.Doc();
+      reply.getText('content').insert(0, 'X');
+      send(1, Y.encodeStateAsUpdate(reply));
+      await until(async () => (await serverText(harness, pageId))?.includes('X') === true, 5000, 'type 1 applied');
+      expect(await admissions()).toBe(before + 1);
+      const update = new Y.Doc();
+      update.getText('content').insert(0, 'Y');
+      send(2, Y.encodeStateAsUpdate(update));
+      await until(async () => (await serverText(harness, pageId))?.includes('Y') === true, 5000, 'type 2 applied');
+      expect(await admissions()).toBe(before + 2);
+      expect(client.closes).toEqual([]);
+    });
+
+    it('an admission read that fails closes with 1013; the frame and everything queued behind it are refused', async () => {
+      const pageId = await seedPage('');
+      const client = await connect(harness, pageId);
+      await client.synced();
+      await harness.call('fault', { point: 'authorization.readCollabAdmissionFacts', fail: 1 });
+      client.text.insert(0, 'F');
+      client.text.insert(1, 'G');
+      await until(() => client.closes.length > 0, 10000, 'closed');
+      expect(client.closes).toEqual([1013]);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(await rows(pageId)).toHaveLength(0);
+    });
+
+    it('a readonly connection syncs without any admission read; its changes go to the readonly branch and are not applied', async () => {
+      const pageId = await seedPage('seed');
+      const before = await harness.call<number>('entered', { point: 'authorization.readCollabAdmissionFacts' });
+      const viewer = await connect(harness, pageId, { readonly: true });
+      await viewer.synced();
+      expect(viewer.text.toString()).toBe('seed');
+      viewer.text.insert(0, 'readonly edit ');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(await harness.call<number>('entered', { point: 'authorization.readCollabAdmissionFacts' })).toBe(before);
+      expect(await serverText(harness, pageId)).toBe('seed');
+      expect(viewer.closes).toEqual([]);
+    });
+
+    it('a connection the registry closed refuses its queued frames at the entry', async () => {
+      const pageId = await seedPage('');
+      const client = await connect(harness, pageId);
+      await client.synced();
+      await harness.call('fault', { point: 'authorization.readCollabAdmissionFacts', hold: true });
+      client.text.insert(0, 'F');
+      await until(async () => (await harness.call<number>('entered', { point: 'authorization.readCollabAdmissionFacts' })) > 0, 5000, 'admission held');
+      client.text.insert(1, 'G');
+      await harness.call('decide', { userId: user._id.toHexString(), read: 'deny-forbidden', edit: 'deny-forbidden' });
+      await harness.call('recheck', { target: { pageId } });
+      await until(() => client.closes.length > 0, 10000, 'closed');
+      await harness.call('fault', { point: 'authorization.readCollabAdmissionFacts', hold: false });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(await rows(pageId)).toHaveLength(0);
+    });
+  });
+
+  describe('D-2/3: 実engineでFのprimary admission readをbarrier停止し後続Gをqueue→peer close→barrier解放。F/Gを適用・固定epoch journal・last-close checkpointへ保存し再load全文一致、onDisconnect後にcap解放1回。タブ終了/SPA遷移/token交換のprovider.destroy相当を再現し、強制失効closeではF/G拒否を対照検証', () => {
+    it('frames held at the admission when the tab closes are applied, journalled at the document epoch, checkpointed and reloaded; the slot is released once', async () => {
+      const pageId = await seedPage('');
+      const before = (await harness.call<Array<{ method: string }>>('capCalls')).length;
+      const client = await connect(harness, pageId);
+      await client.synced();
+      await harness.call('fault', { point: 'authorization.readCollabAdmissionFacts', hold: true, reset: true });
+      // Keep the journal rows visible: the last-close checkpoint prunes what it folded.
+      await harness.call('fault', { point: 'persistence.pruneJournal', hold: true, reset: true });
+      client.text.insert(0, 'F');
+      await until(async () => (await harness.call<number>('entered', { point: 'authorization.readCollabAdmissionFacts' })) > 0, 5000, 'F held');
+      client.text.insert(1, 'G');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // The tab goes away: an SPA navigation, a token swap or a closed tab all look like this.
+      client.destroy();
+      clients.splice(clients.indexOf(client), 1);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await harness.call('fault', { point: 'authorization.readCollabAdmissionFacts', hold: false });
+      await until(async () => (await rows(pageId)).length >= 2, 10000, 'journalled');
+      expect((await rows(pageId)).every((row) => row.collabLifecycleVersion === 0)).toBe(true);
+      await until(async () => decodeCheckpoint(await page(pageId)) === 'FG', 10000, 'last-close checkpoint');
+      await harness.call('fault', { point: 'persistence.pruneJournal', hold: false });
+      const calls = (await harness.call<Array<{ method: string }>>('capCalls')).slice(before);
+      await until(
+        async () => (await harness.call<Array<{ method: string }>>('capCalls')).slice(before).filter((call) => call.method === 'release').length === 1,
+        5000,
+        'released',
+      );
+      expect(calls.filter((call) => call.method === 'tryAcquire')).toHaveLength(1);
+      const reader = await connect(harness, pageId, { readonly: true });
+      await reader.synced();
+      expect(reader.text.toString()).toBe('FG');
+    });
+
+    it('contrast: a forced revocation while F is held refuses F and G', async () => {
+      const pageId = await seedPage('');
+      const client = await connect(harness, pageId);
+      await client.synced();
+      await harness.call('fault', { point: 'authorization.readCollabAdmissionFacts', hold: true, reset: true });
+      client.text.insert(0, 'F');
+      await until(async () => (await harness.call<number>('entered', { point: 'authorization.readCollabAdmissionFacts' })) > 0, 5000, 'F held');
+      client.text.insert(1, 'G');
+      await harness.call('decide', { userId: user._id.toHexString(), denied: true });
+      await harness.call('recheck', { target: { userId: user._id.toHexString() } });
+      await until(() => client.closes.length > 0, 10000, 'revoked');
+      await harness.call('fault', { point: 'authorization.readCollabAdmissionFacts', hold: false });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(await rows(pageId)).toHaveLength(0);
+      expect(decodeCheckpoint(await page(pageId))).toBe('');
+    });
+  });
+
+  describe('D-6/7: A checkpoint→B明示save→後続checkpointを止めjournalをTTL相当削除→engine再起動でB。保存中のC入力はRevision Bへ混ざらず、先行checkpoint Cも巻き戻さない。checkpoint障害/応答喪失ではpointer不変・save-ok無し、空本文saveはDB_ERRORでpointer不変', () => {
+    const save = (client: TestClient) => client.provider.sendStateless(JSON.stringify({ kind: 'crowi:save' }));
+    const saveResult = async (client: TestClient, from: number) => {
+      await until(() => client.stateless.slice(from).some((payload) => payload.includes('crowi:save')), 10000, 'save answer');
+      return JSON.parse(client.stateless.slice(from).find((payload) => payload.includes('crowi:save')) as string) as {
+        kind: string;
+        revisionId?: string;
+        code?: string;
+      };
+    };
+
+    it('input typed during the save stays out of the Revision; an earlier checkpoint is merged, not rolled back; the body survives the journal TTL and a restart', async () => {
+      const pageId = await seedPage('');
+      const client = await connect(harness, pageId);
+      await client.synced();
+      client.text.insert(0, 'A');
+      await until(async () => (await serverText(harness, pageId)) === 'A', 5000, 'A applied');
+      await harness.call('flushStores');
+      await until(async () => decodeCheckpoint(await page(pageId)) === 'A', 5000, 'A checkpointed');
+      client.text.insert(1, 'B');
+      await until(async () => (await serverText(harness, pageId)) === 'AB', 5000, 'B applied');
+      await harness.call('fault', { point: 'persistence.prepareRevision', hold: true, reset: true });
+      const from = client.stateless.length;
+      save(client);
+      await until(async () => (await harness.call<number>('entered', { point: 'persistence.prepareRevision' })) > 0, 5000, 'save held');
+      client.text.insert(2, 'C');
+      await until(async () => (await serverText(harness, pageId)) === 'ABC', 5000, 'C applied');
+      await harness.call('flushStores');
+      await until(async () => decodeCheckpoint(await page(pageId)) === 'ABC', 5000, 'C checkpointed before the pointer');
+      await harness.call('fault', { point: 'persistence.prepareRevision', hold: false });
+      const result = await saveResult(client, from);
+      expect(result.kind).toBe('crowi:save-ok');
+      expect((await revisions().findOne({ _id: new Types.ObjectId(result.revisionId) }))?.body).toBe('AB');
+      expect(String((await page(pageId))?.currentRevision)).toBe(result.revisionId);
+      expect(decodeCheckpoint(await page(pageId))).toBe('ABC');
+
+      // Later checkpoints stop, the journal expires, the engine restarts: the saved body is still the lineage.
+      client.destroy();
+      clients.splice(clients.indexOf(client), 1);
+      await harness.call('fault', { point: 'persistence.beginCheckpoint', fail: 1000 });
+      await journal().deleteMany({ pageId: new Types.ObjectId(pageId) });
+      await harness.stop();
+      harness = await spawnRealtimeHarness({ label: 'admission-restarted', retryMs: 200 });
+      const reader = await connect(harness, pageId, { readonly: true });
+      await reader.synced();
+      expect(reader.text.toString()).toContain('AB');
+    }, 120000);
+
+    it('a checkpoint that fails or loses its answer leaves the pointer where it was and sends no save-ok', async () => {
+      const pageId = await seedPage('base');
+      const before = (await page(pageId))?.currentRevision;
+      const client = await connect(harness, pageId);
+      await client.synced();
+      client.text.insert(4, ' edit');
+      await until(async () => (await serverText(harness, pageId)) === 'base edit', 5000, 'applied');
+      await harness.call('fault', { point: 'persistence.commitCheckpoint', fail: 3 });
+      const from = client.stateless.length;
+      save(client);
+      const result = await saveResult(client, from);
+      expect(result).toMatchObject({ kind: 'crowi:save-error', code: 'DB_ERROR' });
+      expect(String((await page(pageId))?.currentRevision)).toBe(String(before));
+    });
+
+    it('an empty body save fails with DB_ERROR, leaves the pointer and the checkpoint where they were and sends no save-ok', async () => {
+      const pageId = await seedPage('to be cleared');
+      const before = (await page(pageId))?.currentRevision;
+      const revisionCount = await revisions().countDocuments({ page: new Types.ObjectId(pageId) });
+      const client = await connect(harness, pageId);
+      await client.synced();
+      client.text.insert(client.text.length, '!');
+      await until(async () => (await serverText(harness, pageId)) === 'to be cleared!', 5000, 'edit applied');
+      await harness.call('flushStores');
+      await until(async () => decodeCheckpoint(await page(pageId)) === 'to be cleared!', 5000, 'edit checkpointed');
+      client.text.delete(0, client.text.length);
+      await until(async () => (await serverText(harness, pageId)) === '', 5000, 'cleared');
+      const from = client.stateless.length;
+      save(client);
+      const result = await saveResult(client, from);
+      expect(result).toMatchObject({ kind: 'crowi:save-error', code: 'DB_ERROR' });
+      expect(client.stateless.slice(from).some((payload) => payload.includes('crowi:save-ok'))).toBe(false);
+      expect(String((await page(pageId))?.currentRevision)).toBe(String(before));
+      expect(await revisions().countDocuments({ page: new Types.ObjectId(pageId) })).toBe(revisionCount);
+      expect(decodeCheckpoint(await page(pageId))).toBe('to be cleared!');
+    });
+  });
+
+  describe('two replicas over a real Redis', () => {
+    const redisUrl = REDIS_SMOKE_URLS.config;
+    let a: RealtimeHarness;
+    let b: RealtimeHarness;
+
+    beforeAll(async () => {
+      if (!redisSmokeReachable.config) throw new Error(`the test Redis at ${redisUrl} is not reachable: start it with docker compose up -d`);
+      [a, b] = await Promise.all([
+        spawnRealtimeHarness({ label: 'replica-a', redisUrl, retryMs: 1000, debounce: 600_000, maxDebounce: 600_000 }),
+        spawnRealtimeHarness({ label: 'replica-b', redisUrl, retryMs: 1000, debounce: 600_000, maxDebounce: 600_000 }),
+      ]);
+    }, 120000);
+
+    afterAll(async () => {
+      await Promise.all([a?.stop(), b?.stop()]);
+    }, 30000);
+
+    afterEach(async () => {
+      await Promise.all([resetFaults(a), resetFaults(b)]);
+    });
+
+    describe('D-3: admission後にdecision/共有pageId epochを変更しても旧document epochでappendし欠落/新epoch retagなし、Redis/local updateのstamp、readonly初期sync、ACKとDB保存を分離', () => {
+      it('a decision change and an epoch move after admission neither retract the change nor retag its row; the ACK is not durability', async () => {
+        const pageId = await seedPage('');
+        const client = await connect(harness, pageId);
+        await client.synced();
+        const admissions = () => harness.call<number>('entered', { point: 'authorization.readCollabAdmissionFacts' });
+        const viewer = await connect(harness, pageId, { readonly: true });
+        await viewer.synced();
+        const admittedBefore = await admissions();
+        await harness.call('fault', { point: 'persistence.appendJournal', hold: true, reset: true });
+        client.text.insert(0, 'admitted');
+        await until(async () => (await harness.call<number>('entered', { point: 'persistence.appendJournal' })) > 0, 5000, 'append held');
+        // The client has its acknowledgement, the journal row is not durable yet.
+        await until(() => !client.provider.hasUnsyncedChanges, 5000, 'acked');
+        expect(await rows(pageId)).toHaveLength(0);
+        // The readonly viewer's initial sync read nothing at the admission; it receives the admitted change all the same.
+        await until(() => viewer.text.toString() === 'admitted', 5000, 'relayed to the readonly viewer');
+        expect(await admissions()).toBe(admittedBefore + 1);
+        // The decision changes and the shared epoch moves while the append is in flight.
+        await harness.call('decide', { userId: user._id.toHexString(), read: 'deny-forbidden', edit: 'deny-forbidden' });
+        await pages().updateOne({ _id: new Types.ObjectId(pageId) }, { $inc: { collabLifecycleVersion: 1 } });
+        await harness.call('fault', { point: 'persistence.appendJournal', hold: false });
+        await until(async () => (await rows(pageId)).length === 1, 5000, 'row written');
+        expect((await rows(pageId))[0].collabLifecycleVersion).toBe(0);
+      });
+
+      it('an update relayed over Redis is journalled on the receiving replica under its own document epoch, like a local one', async () => {
+        const pageId = await seedPage('');
+        const onA = await connect(a, pageId);
+        const onB = await connect(b, pageId);
+        await Promise.all([onA.synced(), onB.synced()]);
+        await b.call('fault', { point: 'persistence.appendJournal', hold: true, reset: true });
+        onA.text.insert(0, 'from A');
+        await until(() => onB.text.toString() === 'from A', 10000, 'relayed to B');
+        await until(async () => (await b.call<number>('entered', { point: 'persistence.appendJournal' })) > 0, 5000, 'B append held');
+        await until(async () => (await rows(pageId)).length === 1, 5000, 'A journalled');
+        // The shared epoch moves while B's append of the relayed update is in flight.
+        await pages().updateOne({ _id: new Types.ObjectId(pageId) }, { $inc: { collabLifecycleVersion: 1 } });
+        await b.call('fault', { point: 'persistence.appendJournal', hold: false });
+        await until(async () => (await rows(pageId)).length === 2, 5000, 'B journalled');
+        expect((await rows(pageId)).map((row) => row.collabLifecycleVersion)).toEqual([0, 0]);
+      }, 60000);
+    });
+
+    // The extension-redis smoke project has no MongoDB, and this case seeds Pages and reads journal rows.
+    describe('D-3: 実Redis二engineのSyncStep2がconnection無しで届く、journal durable-before-broadcastを仮定しない', () => {
+      it('a SyncStep2 relayed from the other replica reaches a document with no connection, and the relay does not wait for the journal', async () => {
+        const pageId = await seedPage('');
+        const onA = await connect(a, pageId);
+        await onA.synced();
+        await a.call('fault', { point: 'persistence.appendJournal', hold: true, reset: true });
+        onA.text.insert(0, 'relayed before durable');
+        await until(async () => (await a.call<number>('entered', { point: 'persistence.appendJournal' })) > 0, 5000, 'append held on A');
+        expect(await rows(pageId)).toHaveLength(0);
+        // B loads the document from the database (empty) and receives A's state over Redis: that reply has no connection.
+        const onB = await connect(b, pageId);
+        await onB.synced();
+        await until(() => onB.text.toString() === 'relayed before durable', 10000, 'state relayed to B');
+        expect(onB.closes).toEqual([]);
+        // B journals the relayed update under its own document's epoch; A's own row is still held.
+        expect((await rows(pageId)).every((row) => row.collabLifecycleVersion === 0)).toBe(true);
+        const beforeRelease = (await rows(pageId)).length;
+        await a.call('fault', { point: 'persistence.appendJournal', hold: false });
+        await until(async () => (await rows(pageId)).length > beforeRelease, 5000, 'journalled after release');
+        expect((await rows(pageId)).every((row) => (row.collabLifecycleVersion ?? 0) === 0)).toBe(true);
+        onB.text.insert(0, '>');
+        await until(() => onA.text.toString() === '>relayed before durable', 10000, 'B edit relayed to A');
+        await until(async () => (await rows(pageId)).length > beforeRelease + 1, 5000, 'B edit journalled');
+        expect((await rows(pageId)).every((row) => row.collabLifecycleVersion === 0)).toBe(true);
+      }, 60000);
+    });
+
+    describe('D-6: 二engine+実Redis、Aのcheckpoint/prune後もBへの同期をbarrierで遅延、Bのstore-only/count checkpointでAの挿入・削除を保持。BがAより前にbeginしたCAS missと後にbeginしたmergeの両順序', () => {
+      it.each([
+        ['AC-16: B begins before A commits (B misses, then merges)', true],
+        ['AC-16: B begins after A committed (B merges at once)', false],
+      ])(
+        '%s',
+        async (_label, bFirst) => {
+          const pageId = await seedPage('');
+          const onA = await connect(a, pageId);
+          const onB = await connect(b, pageId);
+          await Promise.all([onA.synced(), onB.synced()]);
+          onA.text.insert(0, 'hello world');
+          await until(() => onB.text.toString() === 'hello world', 10000, 'relayed to B');
+          onA.text.delete(5, 6);
+          await until(async () => (await serverText(a, pageId)) === 'hello', 5000, 'deletion on A');
+          // B has a store of its own pending: its client edits too.
+          onB.text.insert(0, '>');
+          await until(async () => (await serverText(b, pageId))?.startsWith('>') === true, 5000, 'edit on B');
+          if (bFirst) {
+            // A store holds the extension's per-document Redis lock for its whole run, so B's begun-but-unfinished
+            // checkpoint is taken on the retry job, which runs outside that lock: B's store fails once, the job begins,
+            // and is held before its write while A's checkpoint lands.
+            await b.call('fault', { point: 'persistence.commitCheckpoint', fail: 1, reset: true });
+            await b.call('flushStores');
+            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 1, 5000, 'B store failed');
+            await b.call('fault', { point: 'persistence.commitCheckpoint', hold: true });
+            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) === 2, 5000, 'B retry begun and held');
+          } else {
+            await b.call('flushStores');
+          }
+          await a.call('flushStores');
+          await until(async () => decodeCheckpoint(await page(pageId)).includes('hello'), 5000, 'A checkpointed');
+          if (bFirst) {
+            await b.call('fault', { point: 'persistence.commitCheckpoint', hold: false });
+            // B's write was pinned to the bytes it began from, which A has since replaced: it misses and begins again.
+            await until(async () => (await b.call<number>('entered', { point: 'persistence.commitCheckpoint' })) >= 3, 10000, 'B missed and re-began');
+          }
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          onB.text.insert(onB.text.length, '!');
+          await until(async () => (await serverText(b, pageId))?.endsWith('!') === true, 5000, 'B edit');
+          await b.call('flushStores');
+          await a.call('flushStores');
+          await until(async () => decodeCheckpoint(await page(pageId)) === '>hello!', 10000, 'merged checkpoint keeps both replicas’ inserts and the deletion');
+        },
+        60000,
+      );
+
+      it('B syncs only after A checkpointed and pruned, and B’s store-only checkpoint keeps A’s insertion and deletion', async () => {
+        const pageId = await seedPage('');
+        const onA = await connect(a, pageId);
+        await onA.synced();
+        onA.text.insert(0, 'hello world');
+        onA.text.delete(5, 6);
+        await until(async () => (await serverText(a, pageId)) === 'hello', 5000, 'edits on A');
+        // B's document cannot load until the barrier is released: nothing reaches B before A's checkpoint and prune.
+        await b.call('fault', { point: 'persistence.readPage', hold: true, reset: true });
+        const onB = await connect(b, pageId);
+        await until(async () => (await b.call<number>('entered', { point: 'persistence.readPage' })) > 0, 5000, 'B load held');
+        await a.call('flushStores');
+        await until(async () => decodeCheckpoint(await page(pageId)) === 'hello', 10000, 'A checkpointed');
+        await until(async () => (await rows(pageId)).length === 0, 10000, 'A pruned its journal');
+        expect(onB.text.toString()).toBe('');
+        await b.call('fault', { point: 'persistence.readPage', hold: false });
+        await onB.synced();
+        await until(() => onB.text.toString() === 'hello', 10000, 'B synced after the prune');
+        onB.text.insert(0, '>');
+        await until(async () => (await serverText(b, pageId)) === '>hello', 5000, 'edit on B');
+        await b.call('flushStores');
+        await until(async () => decodeCheckpoint(await page(pageId)) === '>hello', 10000, 'B store-only checkpoint keeps A’s insertion and deletion');
+      }, 60000);
+    });
+  });
+});

@@ -19,6 +19,7 @@ import PageHistoryEvent from './page-history-event';
 import PageHistoryOperation from './page-history-operation';
 import PageYjsUpdate from './page-yjs-update';
 import PendingAuthRegistration from './pending-auth-registration';
+import { RoleExternalKey } from './role-external-key';
 import PersonalAccessToken from './personal-access-token';
 import PluginRenderCache from './plugin-render-cache';
 import Revision from './revision';
@@ -60,6 +61,7 @@ export default {
   PluginRenderCache,
   PageYjsUpdate,
   PersonalAccessToken,
+  RoleExternalKey,
   OAuthClient,
   OAuthAuthorizationCode,
   OAuthDeviceCode,

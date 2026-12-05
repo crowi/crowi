@@ -270,3 +270,118 @@ describe('migration/user-unique-prepare', () => {
     expect(await d.collection('users').countDocuments({ migtest: true })).toBe(2);
   });
 });
+
+describe('scalar/array同値集合・重複除去・再実行、dry-run、RBAC参照あり/model/frozenでUser削除・conflict cleanupゼロ', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const activation = require('src/models/authorization-activation-state') as typeof import('src/models/authorization-activation-state');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+
+  beforeEach(async () => {
+    await clean();
+    await dropUniqueIndexes();
+  });
+
+  afterEach(async () => {
+    await clean();
+    await cutover.resetCutover(crowi);
+    await fixtures.clearCollections('userauthorizationstates');
+    await fixtures.resetNonRootPolicies();
+  });
+
+  /** One username collision and a Page naming both users in every user-valued field, with a shared bookmark. */
+  async function collision(tag: string) {
+    const d = db();
+    const keepId = oid();
+    const dropId = oid();
+    const pageId = oid();
+    await d.collection('users').insertMany([
+      {
+        _id: keepId,
+        migtest: true,
+        name: 'Keep',
+        username: `Merge-${tag}`,
+        email: `keep-${tag}@example.com`,
+        status: STATUS_ACTIVE,
+        createdAt: new Date('2020-01-01'),
+      },
+      {
+        _id: dropId,
+        migtest: true,
+        name: 'Drop',
+        username: `merge-${tag}`,
+        email: `drop-${tag}@example.com`,
+        status: STATUS_ACTIVE,
+        createdAt: new Date('2022-01-01'),
+      },
+    ]);
+    await d.collection('pages').insertOne({
+      _id: pageId,
+      migtest: true,
+      path: `/migtest/${pageId}`,
+      creator: keepId,
+      lastUpdateUser: dropId,
+      grantedUsers: [dropId, keepId, dropId],
+      liker: [keepId, dropId],
+      seenUsers: [dropId],
+      accessPolicyTransition: null,
+      historyTransition: null,
+    });
+    const shared = oid();
+    await d.collection('bookmarks').insertMany([
+      { migtest: true, page: shared, user: keepId },
+      { migtest: true, page: shared, user: dropId },
+    ]);
+    return { keepId, dropId, pageId };
+  }
+
+  it('replaces every scalar and array reference with the same set without duplicates, and a second run changes nothing', async () => {
+    const { keepId, dropId, pageId } = await collision('set');
+    const dry = await new MigrationRunner(crowi, { dryRun: true, logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} } }).apply(
+      userUniquePrepare,
+    );
+    expect(dry).toBeDefined();
+    expect(await db().collection('users').countDocuments({ _id: dropId })).toBe(1);
+    expect((await db().collection('pages').findOne({ _id: pageId }))?.lastUpdateUser).toEqual(dropId);
+
+    await runner().apply(userUniquePrepare);
+    const page = await db().collection('pages').findOne({ _id: pageId });
+    expect(page).toMatchObject({ creator: keepId, lastUpdateUser: keepId, grantedUsers: [keepId], liker: [keepId], seenUsers: [keepId] });
+    expect(await db().collection('users').countDocuments({ _id: dropId })).toBe(0);
+    expect(await db().collection('bookmarks').countDocuments({ user: dropId })).toBe(0);
+
+    const before = await db().collection('pages').findOne({ _id: pageId });
+    await runner().apply(userUniquePrepare);
+    expect(await db().collection('pages').findOne({ _id: pageId })).toEqual(before);
+  });
+
+  it('refuses the merge before deleting a user or cleaning a conflict when the user is named by the model, or the cutover is frozen or model', async () => {
+    const tagged = await collision('rbac');
+    await fixtures.collectionOf('userauthorizationstates').insertOne({
+      userId: tagged.dropId,
+      generation: 1,
+      roleIds: [oid()],
+      claims: [],
+      claimReservations: [],
+    });
+    await expect(runner().apply(userUniquePrepare)).rejects.toMatchObject({ code: 'rbac-user-merge-unsupported' });
+    expect(await db().collection('users').countDocuments({ _id: tagged.dropId })).toBe(1);
+    expect(await db().collection('bookmarks').countDocuments({ user: tagged.dropId })).toBe(1);
+    await fixtures.clearCollections('userauthorizationstates');
+    await clean();
+
+    for (const mode of ['frozen', 'model'] as const) {
+      const { dropId } = await collision(mode);
+      await activation.ensureActivationRow(crowi);
+      await fixtures
+        .collectionOf('authorizationactivationstates')
+        .updateOne({ _id: 'global' } as never, { $set: { cutover: { mode, version: 3, changedAt: new Date(), evidence: null } } });
+      await expect(runner().apply(userUniquePrepare)).rejects.toMatchObject({ code: 'authorization-frozen' });
+      expect(await db().collection('users').countDocuments({ _id: dropId })).toBe(1);
+      expect(await db().collection('bookmarks').countDocuments({ user: dropId })).toBe(1);
+      await cutover.resetCutover(crowi);
+      await clean();
+    }
+  });
+});

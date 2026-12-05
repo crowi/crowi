@@ -26,7 +26,7 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | --- | --- | --- | --- |
 | `login [url]` | Sign in to a server and store the credentials in a profile | `--device` / `--token <pat>` / `--scope <scopes>` | — |
 | `logout` | Revoke and delete the stored tokens | — | — |
-| `whoami` | Show the signed-in user and the granted scopes | — | — |
+| `whoami` | Show the signed-in user and the kind and scopes of the credential the server authenticated for this request (shown apart from the stored scope) | — | — |
 | `profiles` | List the stored profiles (no network) | — | — |
 | `profiles use <alias>` | Switch which profile is used by default (no network) | — | — |
 | `completion <shell>` | Print a shell completion script | — | — |
@@ -39,8 +39,8 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `create <path>` | Create a page | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--editor <bin>` / `--grant <n>` / `--type <kind>` | `pages:write` |
 | `edit <path>` | Edit interactively in your editor (works on artifact pages too — opens an `.html` temp file) | `--editor <bin>` / `--force` | `pages:write` |
 | `update <path>` | Replace the body non-interactively | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--force` / `--type <kind>` | `pages:write` |
-| `mv <old> <new>` | Move or rename a page | `--no-redirect` / `--recursive` | `pages:write` |
-| `rm <path>` | Delete a page | `--completely` / `--force` | `pages:write` |
+| `mv <old> <new>` | Move or rename a page | `--no-redirect` / `--recursive` / `--preview` / `--preview-token <token>` / `--strategy <strategy>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
+| `rm <path>` | Delete a page | `--completely` / `--force` / `--preview` / `--preview-token <token>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
 | `watch status <path-or-id>` | Show whether you watch a page | — | `pages:read` |
 | `watch subscribe <path-or-id>` | Start watching a page | — | `pages:write` |
 | `watch unsubscribe <path-or-id>` | Stop watching a page | — | `pages:write` |
@@ -52,8 +52,58 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `bookmark list` | List your bookmarks | `--limit <n>` / `--offset <n>` | `bookmarks:read` |
 | `bookmark add <path-or-id>` | Add a bookmark | — | `bookmarks:write` |
 | `bookmark remove <path-or-id>` | Remove a bookmark | — | `bookmarks:write` |
+| `access show <path-or-id>` | Show a page's access summary (your account's level, the level and operations this token can use, whether you can manage it, where its policy comes from) | — | `pages:read` |
+| `access check <path-or-id>` | Show a user's access level (for yourself, the level and operations this token can use; for another user, that account's level, which needs an admin token) | `--user <userId>` | `pages:read` (`roles:read` for another user) |
+| `access me` | Show your Roles, your permission at the wiki default, and the readable pages whose policy names you or one of your Roles, one page at a time | `--after <id>` / `--limit <n>` (1-200) | `pages:read` |
+| `access plan <path-or-id>` | Store a proposal to change a page's permissions (approval is on the Web) | `--file <json>` (`-` for stdin) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `page-access:propose` |
+| `access apply <planId>` | Request execution of a proposal (does not approve) | — | `pages:read` / `page-access:propose` |
+| `access status <planId>` | Read the state of a proposal | — | `pages:read` / `page-access:propose` |
+| `access restore-plan <operationId>` | Store a proposal that undoes a completed page permission change (approved on the Web). The operation ID is `execution.operationId` from `access status` | `--dry-run` / `--idempotency-key <key>` | `pages:read` / `page-access:propose` |
+| `roles list` / `roles show <roleId>` / `roles usage <roleId>` / `roles members <roleId>` / `roles user <userId>` | Read Roles, where they are used, their members and a user's memberships (admin token) | `--after <id>` / `--limit <n>` (`list` / `usage` / `members`) | `roles:read` |
+| `roles plan create\|update\|delete\|member-add\|member-remove` | Store a proposal to change Roles and membership (approval is on the Web) | `--file <json>` (`-` for stdin) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `roles:read` / `roles:propose` |
+| `me roles` | Show the Roles you belong to (explicit and implicit) | — | None (a valid token only) |
 
-`mv` and `rm` (other than with `--completely`) each generate a key automatically and attach it to the request, so that if the same request reaches the server twice over an unreliable connection it is only applied once — you never see or supply the key yourself. Running the command again yourself, however, is a separate operation and is not deduplicated: running `rm /some/page` twice attempts two deletes. `rm --completely` also sends a key, but the hard-delete path does not read it, so it is outside this protection.
+`mv` and `rm` generate a key (an Idempotency-Key) for each run, attach it to the request, and print it to stderr as `Idempotency-Key: <key>` before the request is sent. If the same request reaches the server twice over an unreliable connection it is only applied once. Running the command again without a key is a separate operation: running `rm /some/page` twice attempts two deletes. To continue an operation, run it again with the same arguments and `--idempotency-key <key>` (see "An operation that was accepted but not finished" below).
+
+### Moving and deleting under page-level permissions
+
+On a server where page-level permissions are in effect, a move or a move to the trash is reviewed first. `--preview` changes nothing: it shows what the operation would do (how many of the pages you can see it changes, how many it leaves at the original location or brings under new permissions at the destination) and the values an execute needs.
+
+```bash
+crowi mv /team/a /team/b --preview
+crowi mv /team/a /team/b --preview-token <token> --confirm-scope-change <digest>
+```
+
+- Execute with the `--preview-token` the preview printed and, for a move that changes permissions, `--confirm-scope-change`. Pass the preview and the execute the same `--no-redirect` (a redirect is left by default) and `--recursive`. A changed value is a different request and starts again from the preview.
+- A move into another permission scope needs a choice: `--strategy adopt-destination` (follow the destination's permissions) or `--strategy keep-original` (keep the current permissions). Preview again with that strategy, then execute. `keep-original` is not available for a folder that has no page of its own.
+- When the preview asks for a destructive confirmation, add the `--confirm-destructive <digest> --confirmation-reason <reason>` it printed.
+- `--force` on `rm` only re-reads the latest revision after an edit conflict; it never stands in for a confirmation.
+- `rm --completely` (a permanent delete) has no preview, and its key is optional.
+
+When the server refuses with `PREVIEW_STALE` or `HIERARCHY_CONFIRMATION_REQUIRED`, start again from the preview. On a server without page-level permissions, run the commands as before, with no preview or confirmation.
+
+### An operation that was accepted but not finished
+
+When the server accepts an operation but it does not finish within the request, `mv` / `rm` do not report it as done: they print the operation id and the key and exit with code `1`. Running the same command with the same arguments and `--idempotency-key <key>` continues the same operation. If it still does not finish, ask an administrator to run the repair.
+
+## Page access in JSON
+
+The `--json` output of the commands that read pages states what **the credential of this run (its token)** may do on each page. Its content and the meaning of `null` are the same as in [the caller's access in the HTTP API](./api#the-callers-access-access).
+
+| Command | Where |
+| --- | --- |
+| `get --json` (`cat --json`) | `access` (beside `path` and `revisionId`) |
+| `ls --json` | `children[].pageAccess` / `children[].portalAccess` |
+| `search --json` | `data[].page.access` |
+| `recent --json` | `pages[].access` |
+
+`accountLevel` is the account's own level, `effectiveLevel` the level this token's scopes reach, and `operations` what this token may try. `null` means it could not be evaluated, neither permission nor denial. Older servers send no `access`; treat a missing field as unknown too. The human output (the body from `get`, the paths from `ls`, the lines from `search`) gains nothing.
+
+`access show` and `access check` print the server response as it is. For yourself, `effectiveLevel` is the level this token can use, and the account's own level is `accountLevel`. `canManage` says whether the account manages the page and is not narrowed by the token's scopes, so `access show` still fetches the affected pages (`affected`) with a `pages:read` token. Whether the policy can be changed is `operations.changePolicy`, always `false` for a token (change it on the Web, or store a proposal with `access plan`). When `access check --user` checks another user, `evaluation` is `target-account`: it returns that account's own evaluation, with `operations: null`.
+
+`access me` shows, for each policy, the level stored in the policy (`binding level`), your account's level (`account level`) and the level this token can use (`effective level`) apart. Their meaning is the same as in "Page access in JSON" above. Only readable pages that hold a policy of their own (the anchors) are listed, not every page that inherits one, and pages you cannot read leave no trace, not even a count. When there is more, the last line reads `Continue: crowi access me --after <next>`; pass that value to `--after`. `--json` prints the server response as it is. `root` is the wiki default, not the page `/`, and `createPage` is a necessary condition for creating a page under it, not a guarantee that a create succeeds.
+
+The `--json` of `whoami` keeps its existing keys (`profile` / `endpoint` / `scope` / `user`) and adds `credential` (the `kind` and `scopes` the server authenticated). `scope` is the value saved in the profile, which may differ from the server's. An older server sends no `credential`, and the human output then reads `unknown (older server)`. Only the human output ends with a pointer to `crowi access me`.
 
 ## recent
 
@@ -88,18 +138,33 @@ crowi recent --template '{{path}}\t{{updatedAt}}\t{{lastUpdateUser.username}}\t{
 
 `{{field}}` walks nesting with dots (`{{page.path}}`) and renders a missing field as an empty string. A `\t` / `\n` in the template expands to a tab and a newline. Progress and warnings all go to stderr, so the stdout of `--json` stays clean for scripts.
 
+## When a write is refused
+
+When saving (`update`, `edit`, and so on) or restoring a past revision is refused because you can read the page but lack edit permission (`edit`), the next line after the message shows the required level and the command exits with `3`.
+
+```
+crowi: Page is not granted for the user
+requiredLevel: edit
+```
+
+When the token lacks a scope, the `INSUFFICIENT_SCOPE` guidance appears (add `--scope` and log in again). That is a separate problem from permission on the page: adding a scope does not change the page's permission. A page you cannot read or that does not exist still reports "not found" (exit code `4`) with no required level. `--json` and successful output do not change.
+
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | `0` | Success |
-| `1` | General error / transport failure (also `diff`: page and file differ) |
+| `1` | General error / transport failure (also `access apply` when the proposal is pending or approval-required, and `diff` when the page and file differ) |
 | `2` | Not signed in (`crowi login` needed) |
 | `3` | Insufficient scope (re-login adding `--scope`) |
 | `4` | Target does not exist |
 | `5` | Edit conflict (`--force` overwrites) |
 | `6` | Invalid argument (also a rejected artifact write — `400` / `413` / `422` all map here) |
-| `7` | Server unavailable / feature disabled (also `recent --prefix` when the server could not confirm it applied the prefix) |
+| `7` | Server unavailable / feature disabled (also a failed `access apply` whose applied state could not be proven; also `recent --prefix` when the server could not confirm it applied the prefix) |
+
+`access apply` is `0` only when the execution has completed (applied); pending and approval-required are `1`. A failed execution is decided by its reason code: a stale evaluation is `5`, a lost permission is `3`, a rejection you can fix by changing the proposal (including the approver losing MANAGE, or a rejection at execution time) is `6`, and a case where the applied state could not be proven (recovery-closed) is `7`. `access status` is `0` whenever it can read the proposal, even a failed or expired one.
+
+`access restore-plan` is `4` when no restorable change is found (`OPERATION_NOT_FOUND`), `5` when the page or the pages below it have changed since the original change (`RESTORE_CONFLICT`) or the same key was used with a different operation ID, and `6` when the record needed to restore the change cannot be used (`RESTORE_UNAVAILABLE`).
 
 ## Artifact pages
 

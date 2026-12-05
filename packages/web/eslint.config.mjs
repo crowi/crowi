@@ -7,6 +7,31 @@ import tseslint from "typescript-eslint";
 
 const SOURCE_FILES = ["**/*.{js,jsx,mjs,ts,tsx,mts,cts}"];
 
+const RADIX_IMPORT_PATTERN = {
+  group: ["@radix-ui/react-*"],
+  message: "Import Radix primitives from the `radix-ui` meta package instead of a direct `@radix-ui/react-*` package.",
+};
+
+// RFC-0026: whether the viewer may take a page action is decided in one place. A component that shows, hides or greys
+// out an action asks `usePageLevelGate` (src/lib/use-page-level-gate.ts) or renders `PageLevelGatedMenuItem`
+// (src/components/page-access-gate/); it does not read the access summary and compare levels itself.
+const PAGE_ACCESS_SUMMARY_PATTERN = {
+  group: ["@/lib/use-page-access", "**/use-page-access"],
+  importNames: ["usePageAccessSummary", "fetchPageAccessSummary", "usePageAccessCycle"],
+  message:
+    "Decide page actions through `usePageLevelGate` or `PageLevelGatedMenuItem`, not by reading the access summary directly.",
+};
+
+// The gate itself, and the screens whose job is to show or change the access (the level tooltip, the permission
+// panel, the link-holder banner), read the summary as data. Tests mock it.
+const PAGE_ACCESS_SUMMARY_READERS = [
+  "src/lib/use-page-level-gate.ts",
+  "src/components/editor/page-access-tooltip.tsx",
+  "src/components/editor/page-permission-panel.tsx",
+  "src/components/page-view/page-view.tsx",
+  "**/*.test.{ts,tsx}",
+];
+
 const eslintConfig = defineConfig([
   {
     files: SOURCE_FILES,
@@ -55,18 +80,14 @@ const eslintConfig = defineConfig([
     // import-guard.test.ts` drives this real rule through the ESLint Node
     // API so a future edit that narrows or removes it fails a test.
     rules: {
-      "no-restricted-imports": [
-        "error",
-        {
-          patterns: [
-            {
-              group: ["@radix-ui/react-*"],
-              message:
-                "Import Radix primitives from the `radix-ui` meta package instead of a direct `@radix-ui/react-*` package.",
-            },
-          ],
-        },
-      ],
+      "no-restricted-imports": ["error", { patterns: [RADIX_IMPORT_PATTERN, PAGE_ACCESS_SUMMARY_PATTERN] }],
+    },
+  },
+  {
+    // A later entry replaces the rule's options for these files, so the Radix pattern is repeated here.
+    files: PAGE_ACCESS_SUMMARY_READERS,
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [RADIX_IMPORT_PATTERN] }],
     },
   },
   globalIgnores([

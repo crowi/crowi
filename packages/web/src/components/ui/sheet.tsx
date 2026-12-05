@@ -5,6 +5,7 @@ import { XIcon } from 'lucide-react';
 import { Dialog as SheetPrimitive } from 'radix-ui';
 
 import { cn } from '@/lib/utils';
+import { useClosePageContentOverlays } from '@/components/page-view/page-content-boundary';
 
 /**
  * Slide-in panel built on the Radix Dialog primitive. Used by the
@@ -48,7 +49,21 @@ const sideClasses: Record<SheetSide, string> = {
   right: 'inset-y-0 right-0 h-full w-3/4 max-w-sm border-l data-[state=open]:slide-in-from-right data-[state=closed]:slide-out-to-right',
 };
 
-function SheetContent({ className, children, side = 'right', ...props }: React.ComponentProps<typeof SheetPrimitive.Content> & { side?: SheetSide }) {
+function SheetContent({
+  className,
+  children,
+  side = 'right',
+  onOpenAutoFocus,
+  ...props
+}: React.ComponentProps<typeof SheetPrimitive.Content> & { side?: SheetSide }) {
+  const closeContentOverlays = useClosePageContentOverlays();
+  const handleOpenAutoFocus = React.useCallback(
+    (event: Event) => {
+      closeContentOverlays('application-open');
+      onOpenAutoFocus?.(event);
+    },
+    [closeContentOverlays, onOpenAutoFocus],
+  );
   return (
     <SheetPrimitive.Portal>
       <SheetOverlay />
@@ -59,6 +74,7 @@ function SheetContent({ className, children, side = 'right', ...props }: React.C
           sideClasses[side],
           className,
         )}
+        onOpenAutoFocus={handleOpenAutoFocus}
         {...props}
       >
         {children}

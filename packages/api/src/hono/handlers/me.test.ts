@@ -450,6 +450,68 @@ describe('Routes /api/me (Hono)', () => {
         await Page.deleteMany({ path: { $regex: `^${PATH_PREFIX}` } });
       }
     });
+
+    describe('B-4 の失権・LRU・root・最大5・例外空200', () => {
+      describe('drops Pages the caller can no longer read, keeps the list order, skips the root and caps at five', () => {
+        it('B-4 の失権・LRU・root・最大5・例外空200', async () => {
+          const authHeader = { Authorization: `Bearer ${accessToken}` };
+          const PATH_PREFIX = '/hono-me-rvp-read/';
+          const Page = crowi.model('Page');
+          const raw = async (slug: string, fields: Record<string, unknown> = {}) => {
+            const _id = new Types.ObjectId();
+            await Page.collection.insertOne({ _id, path: `${PATH_PREFIX}${slug}`, status: 'published', grant: 1, redirectTo: null, ...fields });
+            return _id.toString();
+          };
+          const root = new Types.ObjectId();
+          await Page.collection.insertOne({ _id: root, path: '/', status: 'published', grant: 1, redirectTo: null });
+          const revoked = await raw('revoked', { grant: 4, creator: new Types.ObjectId() });
+          const marked = await raw('marked', { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } });
+          const readable = [await raw('a'), await raw('b'), await raw('c', { status: 'deleted' }), await raw('d'), await raw('e'), await raw('f')];
+          const lru = [readable[0], revoked, root.toString(), readable[1], marked, readable[2], readable[3], readable[4], readable[5]];
+
+          const lruGetSpy = jest.spyOn(crowi.lru, 'get').mockImplementationOnce(async (_key: string, count: number) => lru.slice(0, count));
+          try {
+            const res = await request(app).get('/api/me/recently-viewed-pages').set(authHeader);
+            expect(res.status).toBe(200);
+            // The list keeps six ids; of those only the readable non-root ones remain, in order.
+            expect(res.body.pages.map((p: { _id: string }) => p._id)).toEqual([readable[0], readable[1], readable[2]]);
+          } finally {
+            lruGetSpy.mockRestore();
+          }
+
+          const cappedSpy = jest.spyOn(crowi.lru, 'get').mockResolvedValueOnce(readable);
+          try {
+            const res = await request(app).get('/api/me/recently-viewed-pages').set(authHeader);
+            expect(res.body.pages.map((p: { _id: string }) => p._id)).toEqual(readable.slice(0, 5));
+          } finally {
+            cappedSpy.mockRestore();
+            await Page.deleteMany({ $or: [{ path: { $regex: `^${PATH_PREFIX}` } }, { _id: root }] });
+          }
+        });
+      });
+
+      describe('answers an empty list when authorizing the list fails', () => {
+        it('B-4 の失権・LRU・root・最大5・例外空200', async () => {
+          const authHeader = { Authorization: `Bearer ${accessToken}` };
+          const readAdapter = await import('src/service/page-authorization-read');
+          const Page = crowi.model('Page');
+          const _id = new Types.ObjectId();
+          await Page.collection.insertOne({ _id, path: '/hono-me-rvp-throw/a', status: 'published', grant: 1, redirectTo: null });
+          const lruGetSpy = jest.spyOn(crowi.lru, 'get').mockResolvedValueOnce([_id.toString()]);
+          const failing = jest.spyOn(readAdapter, 'authorizePagesRead').mockRejectedValueOnce(new Error('authorization down'));
+          try {
+            const res = await request(app).get('/api/me/recently-viewed-pages').set(authHeader);
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({ pages: [] });
+            expect(failing).toHaveBeenCalledTimes(1);
+          } finally {
+            lruGetSpy.mockRestore();
+            failing.mockRestore();
+            await Page.deleteMany({ _id });
+          }
+        });
+      });
+    });
   });
 
   describe('POST + DELETE /me/picture', () => {
@@ -573,6 +635,95 @@ describe('Routes /api/me (Hono)', () => {
       const res = await request(app).put('/api/me/password').send({ newPassword: 'NewPwd!2', newPasswordConfirm: 'NewPwd!2' });
       expect(res.status).toBe(401);
       expect(res.body.error.code).toBe('AUTHENTICATION_REQUIRED');
+    });
+  });
+
+  describe('R-3: a PAT / OAuth token cannot set the password or change the email', () => {
+    const EMAIL = 'me-webonly@example.com';
+    const TAKEN = 'me-webonly-taken@example.com';
+    const NEW = 'me-webonly-new@example.com';
+    let user: UserDocument;
+    let webToken: string;
+    let pat: string;
+    const oauth = (scopes: string[]) =>
+      createJwtUtil(crowi).signOauthAccessToken({ user: { _id: user._id } as never, scopes: scopes as never, clientId: 'crowi-cli' });
+    const rowOf = () => User().findById(user._id).lean<{ password?: string; authVersion?: number; email: string; name: string; lang: string }>();
+
+    beforeAll(async () => {
+      const seeded = await seedActiveUser({ name: 'Me WebOnly', username: 'me-webonly', email: EMAIL, password: 'Password!1' });
+      user = seeded.user;
+      webToken = seeded.accessToken;
+      await seedActiveUser({ name: 'Taken', username: 'me-webonly-taken', email: TAKEN, password: 'Password!1' });
+      const PersonalAccessToken = crowi.model('PersonalAccessToken');
+      const generated = PersonalAccessToken.generateToken();
+      await PersonalAccessToken.create({ tokenHash: generated.tokenHash, userId: user._id, name: 'webonly', scopes: ['profile:write'], expiresAt: null });
+      pat = generated.token;
+    });
+    afterAll(async () => {
+      await User().deleteMany({ email: { $in: [EMAIL, TAKEN, NEW] } });
+      await crowi.model('PersonalAccessToken').deleteMany({ userId: user._id });
+    });
+
+    const put = (path: string, token: string, body: unknown) =>
+      request(app)
+        .put(path)
+        .set('Authorization', `Bearer ${token}`)
+        .send(body as object);
+    const passwordBody = { oldPassword: 'Password!1', newPassword: 'NewPwd!2', newPasswordConfirm: 'NewPwd!2' };
+
+    it('refuses PUT /me/password to every token kind with 403, leaving the password and authVersion unchanged and issuing no pair', async () => {
+      const before = await rowOf();
+      for (const token of [pat, oauth(['profile:write']), oauth(['write'])]) {
+        const res = await put('/api/me/password', token, passwordBody);
+        expect(res.status).toBe(403);
+        expect(res.body.error.code).toBe('FORBIDDEN');
+        expect(res.body.accessToken).toBeUndefined();
+        expect(res.body.refreshToken).toBeUndefined();
+      }
+      const after = await rowOf();
+      expect({ password: after?.password, authVersion: after?.authVersion }).toEqual({ password: before?.password, authVersion: before?.authVersion });
+    });
+
+    it('lets a password-less (federated) user set a password from a Web session but not from a token', async () => {
+      await User().collection.updateOne({ _id: user._id }, { $unset: { password: '' } });
+      const refused = await put('/api/me/password', oauth(['profile:write']), { newPassword: 'NewPwd!2', newPasswordConfirm: 'NewPwd!2' });
+      expect(refused.status).toBe(403);
+      expect((await rowOf())?.password).toBeUndefined();
+      const allowed = await put('/api/me/password', webToken, { newPassword: 'NewPwd!2', newPasswordConfirm: 'NewPwd!2' });
+      expect(allowed.status).toBe(200);
+      expect(allowed.body.accessToken).toBeTruthy();
+      // The change revoked the earlier session; carry on with the pair it handed back.
+      webToken = allowed.body.accessToken;
+    });
+
+    it('refuses an email change from a token before the allowlist and duplicate checks, sending no mail, while name / lang still update', async () => {
+      const sendSpy = jest.spyOn(crowi.getMailer(), 'send').mockResolvedValue(undefined);
+      const exists = jest.spyOn(User(), 'findOne');
+      try {
+        for (const token of [pat, oauth(['profile:write']), oauth(['write'])]) {
+          for (const email of [NEW, TAKEN]) {
+            const res = await put('/api/me', token, { userForm: { name: 'Hijack', email, lang: 'en' } });
+            expect(res.status).toBe(403);
+            expect(res.body.error.code).toBe('FORBIDDEN');
+          }
+        }
+        expect(exists.mock.calls.filter(([filter]) => filter && 'email' in (filter as object))).toEqual([]);
+        expect(sendSpy).not.toHaveBeenCalled();
+        expect((await rowOf())?.name).not.toBe('Hijack');
+
+        const current = (await rowOf())?.email as string;
+        const renamed = await put('/api/me', pat, { userForm: { name: 'Token Rename', email: current, lang: 'ja' } });
+        expect(renamed.status).toBe(200);
+        expect(await rowOf()).toMatchObject({ name: 'Token Rename', lang: 'ja' });
+
+        const web = await put('/api/me', webToken, { userForm: { name: 'Web Rename', email: NEW, lang: 'en' } });
+        expect(web.status).toBe(200);
+        expect(web.body).toMatchObject({ emailChangePending: true });
+        expect(sendSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        sendSpy.mockRestore();
+        exists.mockRestore();
+      }
     });
   });
 });

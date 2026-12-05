@@ -33,6 +33,8 @@ import {
   ListAdminUsersResponseSchema,
   PendingUsersCountResponseSchema,
   ResetPasswordResponseSchema,
+  RetryUserHomeBlockedErrorSchema,
+  RetryUserHomeResponseSchema,
   SearchAdminUsersByEmailRequestSchema,
   SearchAdminUsersByEmailResponseSchema,
   UnlinkUserIdentityConflictErrorSchema,
@@ -560,8 +562,35 @@ export const deleteUserRoute = createRoute({
   },
 });
 
+export const retryUserHomeRoute = createRoute({
+  method: 'post',
+  path: '/admin/users/{id}/home/retry',
+  tags: ['admin.users'],
+  security: [{ bearerAuth: [] }],
+  summary: "Prepare the user's home Page again (RFC-0026 S-2)",
+  description:
+    "Runs the user's activation side effect once more: the home Page is created, or confirmed, under the user's own activation. The account's own status is not changed.",
+  request: {
+    params: AdminUserIdParamSchema,
+  },
+  responses: {
+    200: { description: 'The home Page is ready', content: { 'application/json': { schema: RetryUserHomeResponseSchema } } },
+    202: { description: 'Still pending; retry later', content: { 'application/json': { schema: RetryUserHomeResponseSchema } } },
+    400: { description: 'Invalid id', content: { 'application/json': { schema: ValidationErrorSchema } } },
+    401: { description: 'Authentication required', content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } } },
+    403: { description: 'Admin permission required', content: { 'application/json': { schema: AdminRequiredErrorSchema } } },
+    404: { description: 'User not found, or not an active user', content: { 'application/json': { schema: NotFoundErrorSchema } } },
+    409: {
+      description: 'Blocked: another Page holds the home path (HOME_PATH_OCCUPIED)',
+      content: { 'application/json': { schema: RetryUserHomeBlockedErrorSchema } },
+    },
+    500: { description: 'Internal server error', content: { 'application/json': { schema: InternalServerErrorSchema } } },
+  },
+});
+
 export const adminUsersRoutes = {
   listUsersRoute,
+  retryUserHomeRoute,
   searchUsersByEmailRoute,
   inviteUsersRoute,
   editUserRoute,

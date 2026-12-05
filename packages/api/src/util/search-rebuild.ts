@@ -1,4 +1,5 @@
 import type Crowi from 'src/crowi';
+import { isSearchMaintenanceContext } from 'src/service/page-search-work';
 
 /**
  * Plugin-agnostic dispatcher for `crowi-admin search rebuild`. Resolves
@@ -17,7 +18,11 @@ export interface SearchRebuildSummary {
   pluginName: string;
 }
 
-export async function runSearchRebuild(crowi: Crowi): Promise<SearchRebuildSummary> {
+export async function runSearchRebuild(crowi: Crowi, context: unknown): Promise<SearchRebuildSummary> {
+  // A rebuild writes the index around the per-Page search work, so it runs only inside a maintenance stop (I-4).
+  if (!isSearchMaintenanceContext(context)) {
+    throw new Error('Search rebuild runs only during a maintenance stop: stop every api replica first, then run `crowi-admin rebuild search`.');
+  }
   const plugins = crowi.getPlugins();
   const driver = plugins.active.search;
   if (!driver) {

@@ -42,7 +42,7 @@ function ApiEditChip() {
 }
 
 export function PageHistory({ pageId, pagePath }: PageHistoryProps) {
-  const { entries, tracking, isLoading, isError, error, hasNextPage, isFetchingNextPage, fetchNextPage, refetch } = usePageHistory(pageId);
+  const { entries, tracking, principalNames, isLoading, isError, error, hasNextPage, isFetchingNextPage, fetchNextPage, refetch } = usePageHistory(pageId);
   const contentRows = useMemo(() => entries.filter((entry): entry is PageHistoryContentRow => entry.type === 'content_revision'), [entries]);
   const contentIndexById = useMemo(() => new Map(contentRows.map((row, index) => [row.id, index])), [contentRows]);
   const trackingBoundaryIndex = useMemo(() => (tracking?.state === 'ready' ? entries.findIndex((entry) => entry.sequence === null) : -1), [entries, tracking]);
@@ -148,7 +148,7 @@ export function PageHistory({ pageId, pagePath }: PageHistoryProps) {
                     return (
                       <Fragment key={entry.id}>
                         {boundary}
-                        <PageEventRow event={entry} />
+                        <PageEventRow event={entry} principalNames={principalNames} />
                       </Fragment>
                     );
                   }

@@ -1,4 +1,6 @@
 import type { MigrationDefinition } from '../types';
+import { enableModelAuthority, enablePageMarkerProducers, enableRevisionStaging } from './authorization-activation';
+import { authorizationBackfill, authorizationCompare, authorizationCutover, authorizationFreeze, authorizationPrepareCutover } from './authorization-cutover';
 import { collabLifecycleVersion } from './collab-lifecycle-version';
 import { filesUrlToAttachments } from './files-url-to-attachments';
 import { oauthTokenFamilyId } from './oauth-token-family-id';
@@ -33,4 +35,12 @@ export const allMigrations: MigrationDefinition[] = [
   revisionPageRefBackfill, // feature-revision-page-ref (boot — see migration JSDoc for the layer-deviation rationale) — DC-5 Revision.page backfill
   oauthTokenFamilyId, // feature-oauth-token-family-id (boot) — revoke family-less refresh tokens
   pageLikerSeenUsersToRelations, // feature-page-relations-cutover (preflight, blocking) — pages.liker/seenUsers -> likes/seens
+  enableRevisionStaging, // feature-rbac activation gate (preflight, explicit --id only)
+  enablePageMarkerProducers, // feature-rbac activation gate (preflight, explicit --id only)
+  enableModelAuthority, // feature-rbac activation gate (preflight, explicit --id only)
+  authorizationBackfill, // feature-rbac cutover (preflight, explicit --id only)
+  authorizationCompare, // feature-rbac cutover (preflight, explicit --id only)
+  authorizationFreeze, // feature-rbac cutover (preflight, explicit --id only)
+  authorizationPrepareCutover, // feature-rbac cutover (preflight, explicit --id only)
+  authorizationCutover, // feature-rbac cutover (preflight, explicit --id only)
 ];

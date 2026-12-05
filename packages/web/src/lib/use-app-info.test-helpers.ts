@@ -29,6 +29,7 @@ export const makeAppInfo = (overrides: Partial<AppInfoResponse> = {}): AppInfoRe
   canSelfRegister: true,
   rendererStylesheets: [],
   artifactDelivery: { enabled: false, origin: null },
+  authorityMode: 'legacy',
   htmlSanitizationEnabled: true,
   ...overrides,
 });

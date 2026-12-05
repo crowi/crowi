@@ -10,6 +10,7 @@
  *   DELETE /me/picture               — clear picture
  *   PUT    /me/password              — change password
  *   GET    /me/recently-viewed-pages — recently-viewed pages (capped at 5)
+ *   GET    /me/roles                 — the caller's own active Role memberships
  *
  * Personal access token management (RFC-0010, replacing the legacy
  * `GET/POST /me/apiToken`) lives in `./access-token.ts`.
@@ -37,6 +38,7 @@ import path from 'node:path';
 
 import {
   getProfileRoute,
+  myRolesRoute,
   recentlyViewedPagesRoute,
   updatePasswordRoute,
   updateProfileRoute,
@@ -44,6 +46,7 @@ import {
   uploadPictureRoute,
   deletePictureRoute,
 } from '@crowi/api-contract';
+import type { ForbiddenError } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
@@ -52,6 +55,9 @@ import type Crowi from 'src/crowi';
 import { PROFILE_PICTURE_ALLOWED_MIME, PROFILE_PICTURE_MAX_BYTES, resolveEffectiveUploadMime } from 'src/hono/handlers/attachment';
 import type { PageDocument } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
+import { readEveryoneRole } from 'src/models/role';
+import { readOwnRoleNames } from 'src/service/page-access/active-roles';
+import { authorizePagesRead } from 'src/service/page-authorization-read';
 import FileUploader from 'src/util/file-uploader';
 import { createJwtUtil } from 'src/util/jwt';
 import { mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
@@ -62,8 +68,18 @@ import { pageToListRowResponse, populatePageRelationData } from 'src/util/page-r
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
+import { isWebSession } from './federated-auth';
 
 const debug = Debug('crowi:hono:handlers:me');
+
+// Setting a password or moving the email hands out (or recovers) a Web credential, so a PAT / OAuth token
+// must never reach either, whatever scopes it holds.
+const PASSWORD_WEB_ONLY_BODY: ForbiddenError = {
+  error: { code: 'FORBIDDEN', message: 'The password can only be set or changed from a web session.' },
+};
+const EMAIL_WEB_ONLY_BODY: ForbiddenError = {
+  error: { code: 'FORBIDDEN', message: 'The email address can only be changed from a web session.' },
+};
 
 // Profile schema declares `image: z.string().nullable()` (Mongoose
 // `null | string`), so we forward `user.image` verbatim — no
@@ -178,6 +194,10 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
       const user = c.get('user');
       const { name, email, lang } = c.req.valid('json').userForm;
 
+      // Before the allowlist check and the duplicate pre-check, so a token learns nothing about other addresses.
+      const emailChangeRequested = email !== user.email;
+      if (emailChangeRequested && !isWebSession(c)) return c.json(EMAIL_WEB_ONLY_BODY, 403);
+
       if (!User.isEmailValid(email)) {
         return c.json(
           {
@@ -189,8 +209,6 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
           400,
         );
       }
-
-      const emailChangeRequested = email !== user.email;
 
       // The duplicate pre-check only has a possible "yes" answer when the
       // request is actually trying to move the address: the unique index on
@@ -463,6 +481,7 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
       });
     })
     .openapi(updatePasswordRoute, async (c) => {
+      if (!isWebSession(c)) return c.json(PASSWORD_WEB_ONLY_BODY, 403);
       const user = c.get('user');
       const { oldPassword, newPassword } = c.req.valid('json');
 
@@ -566,9 +585,12 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
           return c.json({ pages: [] }, 200);
         }
 
+        // Only Pages the caller may still read: the list remembers every Page once viewed, including ones whose
+        // access has since been lost.
         const found = (await Page.findPagesByIds(ids, { select: PAGE_LIST_PAGE_SELECT })) as PageDocument[];
+        const decisions = found.length > 0 ? await authorizePagesRead(crowi, found, user._id, 'read', { lifecycle: 'any' }) : new Map();
         const byId = new Map<string, PageDocument>();
-        for (const p of found) byId.set(p._id.toString(), p);
+        for (const p of found) if (decisions.get(p._id.toString()) === 'allow') byId.set(p._id.toString(), p);
 
         const ordered: PageDocument[] = [];
         for (const id of ids) {
@@ -588,5 +610,10 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
         // rather than a 5xx so the dropdown UI degrades gracefully.
         return c.json({ pages: [] }, 200);
       }
+    })
+    .openapi(myRolesRoute, async (c) => {
+      const user = c.get('user');
+      const [roles, everyone] = await Promise.all([readOwnRoleNames(crowi, user._id), readEveryoneRole(crowi)]);
+      return c.json({ roles, implicitRoles: everyone ? [{ id: everyone._id.toHexString(), name: everyone.displayName }] : [] }, 200);
     });
 };

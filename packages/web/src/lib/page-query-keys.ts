@@ -54,6 +54,18 @@ export const pageHistoryKeys = {
 };
 
 /**
+ * A Page's access summary and policy (`use-page-access.ts`). `all` is part of
+ * `invalidatePageContentQueries`: an access change re-points descendants too,
+ * so no narrower family is invalidated on its own.
+ */
+export const pageAccessKeys = {
+  all: ['page-access'] as const,
+  summary: (pageId: string) => ['page-access', 'summary', pageId] as const,
+  policy: (pageId: string) => ['page-access', 'policy', pageId] as const,
+  affected: (pageId: string) => ['page-access', 'affected', pageId] as const,
+};
+
+/**
  * `use-user-page.ts`'s query families (profile / bookmarks / pages, each
  * with a shared `*All` root plus `*Detail`/`*Infinite` leaves).
  * `isBookmarksQuery`/`isPagesQuery` centralize the positional predicate used by

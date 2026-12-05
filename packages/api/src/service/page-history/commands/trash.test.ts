@@ -1,7 +1,9 @@
 import { Types } from 'mongoose';
 import { STATUS_DELETED, STATUS_PUBLISHED, STATUS_RENAMING } from 'src/models/page';
+import { deletePageRowAfterPrepareRevision } from 'src/test/authorization-fixtures';
 import { crowi, Fixture } from 'src/test/setup';
 import { resumeTrashCommand, trashPageCommand } from './trash';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0021 Phase 2c-2a — soft delete as a command (AC-1..AC-7).
@@ -43,7 +45,7 @@ describe('service/page-history/commands/trash (RFC-0021 Phase 2c-2a)', () => {
       grantedUsers: [user._id],
     });
     const revision = await Revision.prepareRevision(page, 'body', user, { format: 'markdown' });
-    await Page.pushRevision(page, revision, user);
+    await pushRevisionForTest(page, revision, user);
     return Page.findById(page._id);
   }
 
@@ -225,6 +227,195 @@ describe('service/page-history/commands/trash (RFC-0021 Phase 2c-2a)', () => {
       const raw = await Page.collection.findOne({ _id: page._id });
       expect(raw.status).toBe(STATUS_DELETED);
       expect(await PageHistoryEvent.countDocuments({ page: page._id, kind: 'page_trashed' })).toBe(1);
+    });
+  });
+
+  describe('a redirect stub that cannot be written (RFC-0026 phase 1)', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    test('swallows a redirect stub target missing error after soft delete', async () => {
+      const page = await createReadyPage('/trash-cmd/stub-target-missing');
+      deletePageRowAfterPrepareRevision(crowi, (stub) => stub.path === '/trash-cmd/stub-target-missing');
+
+      // The soft delete lands and is reported as landed; the missing stub does not reach the caller.
+      const outcome = await run(page);
+      expect(outcome.status).toBe('committed');
+      expect(outcome).toMatchObject({ redirectCreated: false });
+      const raw = await Page.collection.findOne({ _id: page._id });
+      expect(raw.path).toBe('/trash/trash-cmd/stub-target-missing');
+      expect(raw.status).toBe(STATUS_DELETED);
+      expect(await Page.countDocuments({ path: '/trash-cmd/stub-target-missing' })).toBe(0);
+      expect(await PageHistoryEvent.countDocuments({ page: page._id, kind: 'page_trashed' })).toBe(1);
+    });
+  });
+
+  describe('D-8: arm off trashのenter CASがreset、afterEnterのcleanupはenteredEpoch−1以下だけ、resume-ownでも同じepochを使う', () => {
+    const PageYjsUpdate = () => crowi.model('PageYjsUpdate');
+
+    test('the entering CAS drops the checkpoint with the epoch advance, and the cleanup is bounded by the entered epoch', async () => {
+      const page = await createReadyPage('/trash-cmd/d8-reset');
+      await Page.collection.updateOne({ _id: page._id }, { $set: { yjsState: Buffer.from([1]), yjsCheckpointAt: new Date(), collabLifecycleVersion: 6 } });
+      await PageYjsUpdate().collection.insertOne({ pageId: page._id, payload: Buffer.from([6]), createdAt: new Date(), collabLifecycleVersion: 6 });
+      const original = Page.purgeCollabLineage;
+      const seen: unknown[] = [];
+      const purge = jest.spyOn(Page, 'purgeCollabLineage').mockImplementation((async (id: Types.ObjectId, scope: unknown) => {
+        const raw = await Page.collection.findOne({ _id: page._id });
+        seen.push({ epoch: raw.collabLifecycleVersion, yjsState: raw.yjsState ?? null, scope });
+        // A new-epoch append lands right before the cleanup: it must survive.
+        await PageYjsUpdate().collection.insertOne({ pageId: page._id, payload: Buffer.from([7]), createdAt: new Date(), collabLifecycleVersion: 7 });
+        return original(id, scope);
+      }) as never);
+      try {
+        expect((await run(await Page.findById(page._id))).status).toBe('committed');
+      } finally {
+        purge.mockRestore();
+      }
+      expect(seen).toEqual([{ epoch: 7, yjsState: null, scope: { previousEpoch: 6 } }]);
+      expect((await PageYjsUpdate().collection.find({ pageId: page._id }).toArray()).map((row) => row.collabLifecycleVersion)).toEqual([7]);
+    });
+
+    test('a resumed trash re-reads the entered row and uses the same epoch', async () => {
+      const page = await createReadyPage('/trash-cmd/d8-resume');
+      await Page.collection.updateOne({ _id: page._id }, { $set: { collabLifecycleVersion: 2 } });
+      const operationId = nextOperationId();
+      const durable = durableFor(await Page.findById(page._id), operationId);
+      const scopes: unknown[] = [];
+      const original = Page.purgeCollabLineage;
+      const purge = jest.spyOn(Page, 'purgeCollabLineage').mockImplementation((async (id: Types.ObjectId, scope: unknown) => {
+        scopes.push(scope);
+        return original(id, scope);
+      }) as never);
+      const shareSpy = jest.spyOn(Share, 'deleteByPageId').mockImplementationOnce((() => {
+        throw new Error('interrupted');
+      }) as never);
+      await expect(trashPageCommand(crowi, { page, ...durable })).rejects.toThrow('interrupted');
+      shareSpy.mockRestore();
+      const resumed = await trashPageCommand(crowi, { page: await Page.findById(page._id), ...durable });
+      purge.mockRestore();
+      expect(resumed.status).toBe('committed');
+      expect(scopes).toEqual([{ previousEpoch: 2 }, { previousEpoch: 2 }]);
+      expect((await Page.collection.findOne({ _id: page._id })).collabLifecycleVersion).toBe(3);
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 L-1 / AC-5 / AC-7: the trash under the activation arm
+// ---------------------------------------------------------------------------------------------
+
+describe('trash under the activation arm (RFC-0026 L-1)', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const policyModel = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { binding, clearCollections, collectionOf, makeUser, newId, publishPolicy, resetNonRootPolicies } = fixtures;
+  const { armOff, armOn, confirmationOf, planFor, randomTag, rawStub, readyPage, runHierarchyCommand } = hierarchy;
+
+  let alice: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+  });
+
+  afterEach(async () => {
+    await armOff();
+    await clearCollections('pages', 'authorizationoperations', 'pagehistoryoperations', 'pageyjsupdates', 'pointeroperationgates' as never);
+    await resetNonRootPolicies();
+  });
+
+  it('AC-5: resets the Y.Doc and moves the epoch to base + 1 in one lifecycle-owner write, removing only the captured epoch rows', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/tj-${tag}/a`, alice);
+    await collectionOf('pages').updateOne(
+      { _id: page._id },
+      { $set: { yjsState: Buffer.from('state'), yjsCheckpointAt: new Date(), collabLifecycleVersion: 4 } },
+    );
+    // One row of the captured epoch and one already appended under the next: only the first goes.
+    await collectionOf('pageyjsupdates').insertMany([
+      { pageId: page._id, payload: Buffer.from('old'), createdAt: new Date(), collabLifecycleVersion: 4 },
+      { pageId: page._id, payload: Buffer.from('older'), createdAt: new Date() },
+      { pageId: page._id, payload: Buffer.from('new'), createdAt: new Date(), collabLifecycleVersion: 5 },
+    ]);
+    await armOn('legacy');
+    const outcome = await runHierarchyCommand({ command: 'trash', actor: alice, pageId: page._id });
+    expect(outcome.kind).toBe('completed');
+    const row = await collectionOf('pages').findOne({ _id: page._id });
+    expect(row).toMatchObject({ path: `/trash/tj-${tag}/a`, status: 'deleted', yjsState: null, yjsCheckpointAt: null, collabLifecycleVersion: 5 });
+    const left = await collectionOf('pageyjsupdates').find({ pageId: page._id }).toArray();
+    expect(left.map((update) => update.collabLifecycleVersion)).toEqual([5]);
+    // Legacy authority: the moved Page ends with no pointer, governed by the path it was trashed from.
+    expect(row).toMatchObject({ effectiveAccessPolicyId: null, authorizationPath: `/tj-${tag}/a` });
+  });
+
+  it('AC-7: keeps the pointer and authorization path of a trashed anchor, re-points what it governed at the source, and leaves an existing stub alone', async () => {
+    const tag = randomTag();
+    const root = await policyModel.readPolicyByScope(crowi, { kind: 'root' });
+    const anchorId = newId();
+    const own = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: anchorId });
+    await collectionOf('pages').insertOne({
+      _id: anchorId,
+      path: `/tj-${tag}/a`,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: own._id,
+      accessGeneration: 1,
+      creator: alice._id,
+      authorizationPath: `/tj-${tag}/a`,
+    });
+    const child = await readyPage(`/tj-${tag}/a/child`, alice, { head: own });
+    const keptStub = await rawStub(`/tj-${tag}/old-link`, `/tj-${tag}/a`, { head: own, creator: alice._id });
+    await armOn('model');
+    const plan = await planFor({
+      command: 'trash',
+      actor: alice,
+      pageId: anchorId,
+      oldPath: null,
+      newPath: null,
+      includeDescendants: false,
+      createRedirect: true,
+      strategy: null,
+    });
+    expect(plan.effects.find((effect) => effect.kind === 'source-remainder')?.visiblePageCount).toBe(1);
+    const outcome = await runHierarchyCommand({ command: 'trash', actor: alice, pageId: anchorId, ...confirmationOf(plan) });
+    expect(outcome.kind).toBe('completed');
+    expect(await collectionOf('pages').findOne({ _id: anchorId })).toMatchObject({
+      path: `/trash/tj-${tag}/a`,
+      status: 'deleted',
+      effectiveAccessPolicyId: own._id,
+      authorizationPath: `/tj-${tag}/a`,
+      accessPolicyTransition: null,
+    });
+    expect(await collectionOf('pages').findOne({ _id: child._id })).toMatchObject({ path: `/tj-${tag}/a/child`, effectiveAccessPolicyId: root?._id });
+    // The Page left behind now follows the root, and its history says the trashed anchor was why; the trashed anchor
+    // keeps its own pointer and records no policy entry.
+    const followed = await collectionOf('pagehistoryevents' as never)
+      .find({ page: child._id, kind: 'access_policy_changed' })
+      .toArray();
+    expect(followed.map((entry) => entry.payload)).toEqual([
+      {
+        action: 'follow',
+        operationId: expect.any(String),
+        cause: 'trash',
+        causePageId: String(anchorId),
+        before: {
+          source: 'ancestor',
+          ancestorPageId: String(anchorId),
+          bindings: [{ principalType: 'user', principalId: String(alice._id), level: 'manage' }],
+        },
+        after: { source: 'root', bindings: expect.any(Array) },
+      },
+    ]);
+    expect(await collectionOf('pagehistoryevents' as never).countDocuments({ page: anchorId, kind: 'access_policy_changed' })).toBe(0);
+    expect(await collectionOf('pages').findOne({ _id: keptStub })).toMatchObject({ effectiveAccessPolicyId: own._id, redirectTo: `/tj-${tag}/a` });
+    // The stub the trash leaves starts from the source's original pointer and authorization path.
+    expect(await collectionOf('pages').findOne({ path: `/tj-${tag}/a` })).toMatchObject({
+      redirectTo: `/trash/tj-${tag}/a`,
+      effectiveAccessPolicyId: own._id,
+      authorizationPath: `/tj-${tag}/a`,
     });
   });
 });

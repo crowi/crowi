@@ -7,7 +7,8 @@
  *   PUT  /attachment-uploads/:token         — raw file bytes to that URL
  *
  * Begin rides on the revision handler's broad `/pages/*` `createJwtAuth`
- * apply (this module registers after it) plus `attachments:write`.
+ * apply (this module registers after it) plus `attachments:write`, and both
+ * routes need `edit` on the page.
  *
  * PUT is deliberately outside both `/pages/*` and `/attachments/*`: each of
  * those prefixes has a broad auth middleware that answers 401 when no
@@ -20,7 +21,13 @@
  * The token appears in the request path: nothing here may log the path, the
  * token, or the upload URL. Only begin's success response returns the URL.
  */
-import { type AttachmentUploadUrlError, type AttachmentUploadUrlErrorCode, beginAttachmentUploadRoute, putAttachmentUploadRoute } from '@crowi/api-contract';
+import {
+  type AttachmentUploadUrlError,
+  type AttachmentUploadUrlErrorCode,
+  beginAttachmentUploadRoute,
+  PAGE_OPERATION_REQUIREMENTS,
+  putAttachmentUploadRoute,
+} from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { createMiddleware } from 'hono/factory';
@@ -141,7 +148,7 @@ export const registerAttachmentUploadUrlRoutes = <E extends OpenAPIHono<CrowiHon
     await next();
   });
 
-  applyScope(app, beginAttachmentUploadRoute, 'attachments:write');
+  applyScope(app, beginAttachmentUploadRoute, PAGE_OPERATION_REQUIREMENTS.writeAttachments.scope);
   // Installed before `.openapi()` so it runs ahead of the route's param
   // validation and handler (same `method + routingPath` pattern as `applyScope`).
   app.on(putAttachmentUploadRoute.method, putAttachmentUploadRoute.getRoutingPath(), uploadTokenGate, uploadRateLimit);
@@ -156,7 +163,7 @@ export const registerAttachmentUploadUrlRoutes = <E extends OpenAPIHono<CrowiHon
         const { pageId } = c.req.valid('param');
         const { filename, mime_type, size_bytes } = c.req.valid('json');
 
-        const grant = await loadAttachableGrantedPage(Page, pageId, user);
+        const grant = await loadAttachableGrantedPage(crowi, Page, pageId, user);
         if ('error' in grant) {
           if (grant.error.status === 400) return c.json(INVALID_PAGE_ID_BODY, 400);
           return c.json(PAGE_NOT_FOUND_BODY, 404);
@@ -211,7 +218,7 @@ export const registerAttachmentUploadUrlRoutes = <E extends OpenAPIHono<CrowiHon
           return c.json(UPLOAD_URL_INVALID_BODY, 401);
         }
 
-        const grant = await loadAttachableGrantedPage(Page, claims.pageId, user);
+        const grant = await loadAttachableGrantedPage(crowi, Page, claims.pageId, user);
         if ('error' in grant) {
           if (grant.error.status === 400) return c.json(INVALID_PAGE_ID_BODY, 400);
           return c.json(PAGE_NOT_FOUND_BODY, 404);

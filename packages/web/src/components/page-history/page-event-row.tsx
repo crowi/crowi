@@ -1,14 +1,97 @@
-import type { PageHistoryEventRow as PageHistoryEvent, PageHistoryPayloadByKind } from '@crowi/api-contract';
+import type {
+  PageAccessFollowCause,
+  PageAccessInheritedFrom,
+  PageHistoryAccessPolicyChange,
+  PageHistoryAccessPolicyTrigger,
+  PageHistoryEventRow as PageHistoryEvent,
+  PageHistoryPayloadByKind,
+  PrincipalNames,
+} from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 
 import { GrantChip } from '@/components/grant-chip';
 import { UserAvatar } from '@/components/user-avatar';
 import { formatDateTime, formatHistoryDate } from '@/lib/date-utils';
 import { grantLabel } from '@/lib/grant-label';
+import { levelLabel, NO_PRINCIPAL_NAMES, principalLabel } from '@/lib/page-access-labels';
 
 interface PageEventRowProps {
   event: PageHistoryEvent;
+  principalNames?: PrincipalNames;
 }
+
+type Binding = PageHistoryAccessPolicyChange['before']['bindings'][number];
+
+const keyOf = (binding: Binding) => `${binding.principalType}:${binding.principalId}`;
+
+/**
+ * A side's level in words. A user can be denied with an explicit none, so a user a side does not bind reads as not set;
+ * a Role or the link holder is never stored at none, so one a side does not bind holds none there, as in the access panel.
+ */
+const sideLabel = (binding: Binding | undefined, principalType: string): string =>
+  binding ? levelLabel(binding.level) : principalType === 'user' ? m['page_history.detail_access_absent']() : levelLabel('none');
+
+/** Each principal whose level or presence differs between the two sides, in words. */
+function accessChanges(change: PageHistoryAccessPolicyChange, names: PrincipalNames): string[] {
+  const before = new Map(change.before.bindings.map((binding) => [keyOf(binding), binding]));
+  const after = new Map(change.after.bindings.map((binding) => [keyOf(binding), binding]));
+  const keys = [...new Set([...before.keys(), ...after.keys()])];
+  return keys.flatMap((key) => {
+    const from = before.get(key);
+    const to = after.get(key);
+    if (from && to && from.level === to.level) return [];
+    const binding = (from ?? to) as Binding;
+    return [
+      m['page_history.detail_access_change']({
+        principal: principalLabel(binding, names),
+        from: sideLabel(from, binding.principalType),
+        to: sideLabel(to, binding.principalType),
+      }),
+    ];
+  });
+}
+
+/** What a re-pointed Page follows now, in words: an anchor by a path the reader may read, or the wiki's default. */
+function followTarget(change: PageHistoryAccessPolicyChange | undefined): string {
+  const source: PageAccessInheritedFrom | null | undefined = change?.after.inheritedFrom;
+  if (!source) return m['page_history.detail_access_follow_target_unknown']();
+  if (source.kind === 'root') return m['page_history.detail_access_follow_target_root']();
+  return source.path === null
+    ? m['page_history.detail_access_follow_target_hidden']()
+    : m['page_history.detail_access_follow_target_page']({ path: source.path });
+}
+
+/** Why a Page came to follow another policy, and what it follows now, in one sentence. */
+function followText(cause: PageAccessFollowCause, trigger: PageHistoryAccessPolicyTrigger | undefined, target: string): string | null {
+  if (cause === 'recovery') return m['page_history.detail_access_follow_recovery']({ target });
+  if (trigger?.kind === 'self') {
+    if (cause === 'move') return m['page_history.detail_access_follow_move_self']({ target });
+    if (cause === 'trash') return m['page_history.detail_access_follow_trash_self']({ target });
+    if (cause === 'restore') return m['page_history.detail_access_follow_restore_self']({ target });
+  }
+  if (!trigger || trigger.kind === 'self') {
+    return cause === 'move' || cause === 'trash' || cause === 'restore' ? m['page_history.detail_access_follow_moved_unnamed']({ target }) : null;
+  }
+  const name =
+    trigger.path === null
+      ? m['page_history.detail_access_follow_trigger_hidden']()
+      : m['page_history.detail_access_follow_trigger_page']({ path: trigger.path });
+  switch (cause) {
+    case 'install':
+      return m['page_history.detail_access_follow_install']({ trigger: name, target });
+    case 'remove':
+      return m['page_history.detail_access_follow_remove']({ trigger: name, target });
+    case 'move':
+      return m['page_history.detail_access_follow_move']({ trigger: name, target });
+    case 'trash':
+      return m['page_history.detail_access_follow_trash']({ trigger: name, target });
+    case 'restore':
+      return m['page_history.detail_access_follow_restore']({ trigger: name, target });
+  }
+}
+
+const isFollow = (event: PageHistoryEvent): boolean =>
+  event.kind === 'access_policy_changed' && (event.payload as { action?: unknown } | null)?.action === 'follow';
 
 function eventMessage(event: PageHistoryEvent) {
   switch (event.kind) {
@@ -24,6 +107,8 @@ function eventMessage(event: PageHistoryEvent) {
       return m['page_history.event_page_restored']();
     case 'draft_published':
       return m['page_history.event_draft_published']();
+    case 'access_policy_changed':
+      return isFollow(event) ? m['page_history.event_access_policy_followed']() : m['page_history.event_access_policy_changed']();
   }
 }
 
@@ -80,13 +165,33 @@ function eventDetail(event: PageHistoryEvent): EventDetail | null {
       const text = m['page_history.detail_restored']({ path: payload.toPath });
       return { kind: 'text', text, title: text };
     }
+    case 'access_policy_changed': {
+      const payload = event.payload as Partial<PageHistoryPayloadByKind['access_policy_changed']> & { cause?: unknown };
+      if (payload.action === 'follow') {
+        const cause = payload.cause as PageAccessFollowCause;
+        // A cause this client does not know yet shows only the row's heading.
+        // A path label carries its own spacing in Japanese, so a sentence that opens with one is trimmed.
+        const text = followText(cause, event.accessPolicyTrigger, followTarget(event.accessPolicyChange))?.trim() ?? null;
+        return text === null ? null : { kind: 'text', text, title: text };
+      }
+      const text =
+        payload.action === 'install'
+          ? m['page_history.detail_access_policy_install']()
+          : payload.action === 'replace'
+            ? m['page_history.detail_access_policy_replace']()
+            : payload.action === 'remove'
+              ? m['page_history.detail_access_policy_remove']()
+              : null;
+      return text === null ? null : { kind: 'text', text, title: text };
+    }
   }
 }
 
-export function PageEventRow({ event }: PageEventRowProps) {
+export function PageEventRow({ event, principalNames = NO_PRINCIPAL_NAMES }: PageEventRowProps) {
   const actorName = event.actor?.name ?? m['page_history.unknown_user']();
   const actor = event.actor ?? { name: actorName, username: 'unknown-user', image: null };
   const detail = eventDetail(event);
+  const changes = event.kind === 'access_policy_changed' && event.accessPolicyChange ? accessChanges(event.accessPolicyChange, principalNames) : [];
 
   return (
     <tr className="border-t text-xs text-muted-foreground">
@@ -122,6 +227,15 @@ export function PageEventRow({ event }: PageEventRowProps) {
             </span>
           )}
         </div>
+        {changes.length > 0 && (
+          <ul data-testid="access-policy-changes" className="mt-1 space-y-0.5 pl-8">
+            {changes.map((line) => (
+              <li key={line} className="break-words">
+                {line}
+              </li>
+            ))}
+          </ul>
+        )}
       </td>
       <td className="px-3 py-2">
         <span title={formatDateTime(event.occurredAt)}>{formatHistoryDate(event.occurredAt)}</span>

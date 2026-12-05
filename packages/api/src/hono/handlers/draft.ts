@@ -35,13 +35,18 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
-import { GRANT_PUBLIC, type PageDocument, STATUS_DRAFT } from 'src/models/page';
+import { type PageDocument, STATUS_DRAFT } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
+import { isAuthorizationFrozenError } from 'src/service/page-access/cutover-state';
+import { readViewer } from 'src/service/page-authorization-read';
+import { authorizeCreateScope } from 'src/service/page-authorization-write';
 import { isArtifactBody } from 'src/service/page-body-write';
-import { isValidObjectId, toISOStringOrNull } from 'src/util/ts-rest-helpers';
+import { deletePageWithMode } from 'src/service/page-history/deletion';
+import { isDraftHiddenFrom, isValidObjectId, toISOStringOrNull } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { applyScope } from '../middleware/require-scope';
+import { creationConflictBody, creationPendingBody } from './page-creation-responses';
 
 const debug = Debug('crowi:hono:handlers:draft');
 
@@ -57,7 +62,6 @@ const DRAFT_NOT_FOUND_BODY = {
 
 export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
   const Page = crowi.model('Page');
-  const Revision = crowi.model('Revision');
   const User = crowi.model('User');
 
   // RFC-0010 — drafts are page content (jwtAuth rides on the
@@ -119,7 +123,10 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           if (existing.status !== STATUS_DRAFT) {
             return c.json({ error: 'path_taken' as const, message: `A page already exists at ${path}.` }, 400);
           }
-          if (existing.isCreator(user)) {
+          // A creator-less draft is hidden from every caller, so it lands in the
+          // "occupied by another user" answer below instead of throwing from
+          // `isCreator`; it resolves to no owner and yields the opaque body.
+          if (!isDraftHiddenFrom(existing, user)) {
             // An own draft that already holds an artifact body is never
             // reused as a Markdown draft: the caller (the Markdown editor)
             // would otherwise be handed an artifact page to edit.
@@ -128,7 +135,12 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             }
             return c.json({ pageId: existing._id.toString() }, 201);
           }
-          const owner = (await User.findById(existing.creator)) as UserDocument | null;
+          // Another user's draft is hidden: name its owner only to a caller who may create at this path, and answer
+          // anyone else exactly as a refused creation at a free path would.
+          if ((await authorizeCreateScope(crowi, path, user._id)) !== 'allow') {
+            return c.json({ error: 'invalid_path' as const, message: 'Page is not granted for the user' }, 400);
+          }
+          const owner = existing.creator ? ((await User.findById(existing.creator)) as UserDocument | null) : null;
           return c.json(
             {
               error: 'path_taken_by_draft' as const,
@@ -144,73 +156,55 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         const occupied = await resolveOccupied();
         if (occupied) return occupied;
 
-        // Tracked outside the `try` so the `catch` block can tell "Page.create
-        // itself failed" (newPage stays undefined) apart from "Page.create
-        // succeeded but the seed revision failed" (newPage is set) — only the
-        // latter needs the compensating delete below.
-        let newPage: PageDocument | undefined;
+        let created: Awaited<ReturnType<typeof Page.createDraftPage>>;
         try {
-          newPage = await Page.create({
-            path,
-            creator: user._id,
-            lastUpdateUser: user._id,
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-            redirectTo: null,
-            grant: GRANT_PUBLIC,
-            status: STATUS_DRAFT,
-            grantedUsers: [user._id],
-          });
-
-          // Seed the first revision so the page is loadable / editable
-          // immediately. `pushRevision` wires `revision` + fires the
-          // `Page.create` event so backlinks / search run — both already
-          // exclude other users' drafts (RFC-0004 Phase 2).
-          const newRevision = await Revision.prepareRevision(newPage, initialBody, user, { format: 'markdown', contentType: 'markdown' });
-          await Page.pushRevision(newPage, newRevision, user);
-
-          debug('createDraft created draft page', { pageId: newPage._id.toString(), path });
-          return c.json({ pageId: newPage._id.toString() }, 201);
+          created = await Page.createDraftPage(path, initialBody, user);
         } catch (err) {
-          // A concurrent POST can win the unique-`path`-index race
-          // between the pre-check and `create`. Re-resolve so the loser
-          // still gets the proper 400 / 409 instead of `invalid_path`.
+          // A frozen cutover refuses the creation before anything was staged or inserted.
+          if (isAuthorizationFrozenError(err)) {
+            return c.json({ error: { code: 'AUTHORIZATION_FROZEN' as const, message: 'Authorization changes are frozen' as const } }, 409);
+          }
+          // A concurrent POST can win the unique-`path`-index race between the pre-check and the insert. Re-resolve
+          // so the loser still gets the proper 400 / 409 instead of `invalid_path`.
           if (isDuplicateKeyError(err)) {
             const raced = await resolveOccupied();
             if (raced) return raced;
           }
-
-          // The Page document was already created but the seed revision
-          // failed to save (`Revision.prepareRevision` / `Page.pushRevision`
-          // threw) — without this, a `status: 'draft'` Page with no revision
-          // is left behind forever: it's invisible in the editor (no body to
-          // load) but visible to its "creator" in any path-rooted listing
-          // that includes drafts (e.g. the Subpages tab), as a permanently
-          // broken row. Best-effort: a delete failure must not replace the
-          // original 400 with a different error, so it's only logged.
-          //
-          // RFC-0021 §5.1/§5.6, DC-5 — routed through `Page.removePage`
-          // (invalidation defaults to `skip`, matching every other
-          // internal-cleanup caller): this Page's seed revision may have
-          // partially landed before `pushRevision` threw, and `removePage`
-          // is the one chokepoint that also purges any orphaned Revision /
-          // history-event rows for it.
-          if (newPage) {
-            try {
-              await Page.removePage(newPage, { deletion: { mode: 'internal_cleanup', actor: null } });
-            } catch (cleanupErr) {
-              debug(
-                'createDraft: failed to compensate-delete orphaned draft page %s (%s): %s',
-                newPage._id.toString(),
-                path,
-                (cleanupErr as Error)?.message ?? cleanupErr,
-              );
-            }
-          }
-
-          debug('createDraft failed:', (err as Error).message);
+          debug('createDraft failed: %s', (err as Error).name);
           return c.json({ error: 'invalid_path' as const, message: (err as Error).message || 'Failed to create draft.' }, 400);
         }
+
+        if (created.kind === 'created') {
+          debug('createDraft created draft page', { pageId: created.page._id.toString(), path });
+          return c.json({ pageId: created.page._id.toString() }, 201);
+        }
+
+        // Under page-marker-producers the draft was accepted at its internal path and did not publish now. It is
+        // never removed to compensate: its author resumes or cancels it by id.
+        if (created.kind === 'not-published') {
+          if (created.reason === 'pending') return c.json(creationPendingBody(created.pageId), 202);
+          return c.json(creationConflictBody(created.reason, created.pageId), 409);
+        }
+
+        // The draft was inserted but its seed failed. Only a seed that definitely did not land leaves a Page with
+        // no body behind, invisible in the editor but listed to its creator; that one is removed (RFC-0021 §5.1 —
+        // through the hard delete, which also purges any orphaned Revision / history rows). A seed whose outcome could
+        // not be judged may have landed, and its Page is never deleted to compensate. A cleanup failure must not
+        // replace the 400, so it is only logged.
+        if (created.seed === 'not-applied') {
+          try {
+            const orphan = (await Page.findOne({ _id: created.pageId, status: STATUS_DRAFT, creator: user._id })) as PageDocument | null;
+            if (orphan) await deletePageWithMode(crowi, { pageId: orphan._id, path: orphan.path, actor: null, mode: 'internal_cleanup' });
+          } catch (cleanupErr) {
+            debug(
+              'createDraft: failed to compensate-delete orphaned draft page %s: %s',
+              created.pageId.toString(),
+              (cleanupErr as Error)?.message ?? cleanupErr,
+            );
+          }
+        }
+        debug('createDraft seed failed:', { pageId: created.pageId.toString(), seed: created.seed });
+        return c.json({ error: 'invalid_path' as const, message: 'Failed to create draft.' }, 400);
       })
       // --------------------------------------------------------------
       // GET /pages/drafts
@@ -219,7 +213,9 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         const user = c.get('user');
         debug('listDrafts called', { userId: user._id.toString() });
 
-        const drafts = (await Page.find({ status: STATUS_DRAFT, creator: user._id })
+        // The caller's own drafts, under the same live read filter as every listing (a draft mid-transition is not listed).
+        const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'live' });
+        const drafts = (await Page.find({ status: STATUS_DRAFT, creator: user._id, $and: [viewer.readFilter] })
           .sort({ createdAt: -1 })
           .select('_id path createdAt updatedAt contentType')
           .lean()
@@ -258,19 +254,12 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           return c.json(DRAFT_NOT_FOUND_BODY, 404);
         }
 
-        // `removePage` physically deletes the Page and its revisions —
-        // the right semantics for "cancel": the path is freed and no
-        // /trash redirect stub is left behind (unlike soft delete).
-        //
-        // RFC-0017 Phase 1 §D9 — this IS the one user-facing `removePage`
-        // caller (every other call site is internal cleanup, which defaults
-        // to `skip`): opt into `emit` explicitly so a live editor on this
-        // draft gets a reload prompt instead of silently saving into a
-        // deleted row.
-        await Page.removePage(page, {
-          invalidation: { mode: 'emit', reason: 'page-deleted', target: 'live-page' },
-          deletion: { mode: 'creation_cancel', actor: user._id },
-        });
+        // A physical delete of the Page and its revisions — the right semantics for "cancel": the path is freed and no
+        // /trash redirect stub is left behind (unlike soft delete). This is the one user-facing removal, so a live
+        // editor on this draft gets a reload prompt instead of silently saving into a deleted row.
+        await deletePageWithMode(crowi, { pageId: page._id, path: page.path, actor: user._id, mode: 'creation_cancel' }, () =>
+          Page.invalidateLiveCollabDoc(page._id, 'page-deleted'),
+        );
 
         debug('cancelDraft removed draft', { id, path: page.path });
         return c.json({ pageId: id }, 200);

@@ -54,6 +54,40 @@ describe('useClaimPageLinkAccess', () => {
     expect(keys).toContainEqual(['pages', 'children']);
   });
 
+  describe('D-6 の初回claim/掲載済み補完の200でPage表示とrestricted invalidation、notFound=false、既存404のnotFound契約も維持', () => {
+    describe('D-6 applied claim responses', () => {
+      it.each([
+        ['a first claim that added the caller', true],
+        ['a completion of a caller already listed on the Page', false],
+      ])('shows the Page and invalidates the restricted families for %s', async (_label, granted) => {
+        claimLinkAccess.mockResolvedValue({ status: 200, json: async () => ({ page: RESTRICTED_PAGE, granted }) });
+
+        const client = makeClient();
+        const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+        const { result } = renderHook(() => useClaimPageLinkAccess('p1'), { wrapper: wrapperFor(client) });
+
+        await waitFor(() => expect(result.current.page).toEqual(RESTRICTED_PAGE));
+        expect(result.current.notFound).toBe(false);
+        expect(result.current.notGranted).toBe(false);
+        const keys = invalidateSpy.mock.calls.map((c) => c[0]?.queryKey);
+        expect(keys).toContainEqual(['page', { path: '/shared/example' }]);
+        expect(keys).toContainEqual(['pages', 'list']);
+      });
+
+      it('keeps a 404 (pending, unconfirmed or refused claim) as notFound with no Page', async () => {
+        claimLinkAccess.mockResolvedValue({ status: 404, json: async () => ({}) });
+
+        const client = makeClient();
+        const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+        const { result } = renderHook(() => useClaimPageLinkAccess('p1'), { wrapper: wrapperFor(client) });
+
+        await waitFor(() => expect(result.current.notFound).toBe(true));
+        expect(result.current.page).toBeNull();
+        expect(invalidateSpy).not.toHaveBeenCalled();
+      });
+    });
+  });
+
   it('does not invalidate any query family on a public pass-through resolution', async () => {
     claimLinkAccess.mockResolvedValue({
       status: 200,

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { LogOut } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -26,7 +26,7 @@ import { m } from '@paraglide/messages.js';
 import { UserMenuItems } from '@/components/user-menu-items';
 import { Toaster } from '@/components/ui/sonner';
 import { MAX_VISIBLE_TOASTS } from '@/lib/notify';
-import { MAIN_CONTENT_ID, MAIN_FOCUS_FRAME_CLASSNAME, useRouteFocus } from '@/lib/use-route-focus';
+import { MAIN_FOCUS_FRAME_CLASSNAME, useRouteFocus } from '@/lib/use-route-focus';
 import { SkipLink } from '@/components/skip-link';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -34,9 +34,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const { user, isLoading, isAuthenticated, logout } = useAuth();
   const { state: connectionState } = useConnection();
 
-  // Moves focus to `#main-content` on every client-side route change
+  // The `<main>` landmark is addressed by this layout's own ref and a
+  // generated id, never a fixed document id.
+  const mainRef = useRef<HTMLElement>(null);
+  const mainId = useId();
+
+  // Moves focus to the `<main>` landmark on every client-side route change
   // (skips the first mount) — see use-route-focus.ts.
-  useRouteFocus();
+  useRouteFocus(mainRef);
 
   useEffect(() => {
     // 接続エラー中はリダイレクトしない
@@ -107,7 +112,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       <ServerErrorModal />
       <Toaster visibleToasts={MAX_VISIBLE_TOASTS} />
 
-      <SkipLink />
+      <SkipLink targetId={mainId} targetRef={mainRef} />
 
       <header className="crowi-top-border bg-background text-foreground shadow-header dark:shadow-none dark:border-b dark:border-border relative z-40">
         <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
@@ -153,7 +158,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         <aside className="lg:sticky lg:top-8 lg:self-start">
           <AdminSidebar />
         </aside>
-        <main id={MAIN_CONTENT_ID} tabIndex={-1} className={MAIN_FOCUS_FRAME_CLASSNAME}>
+        <main ref={mainRef} id={mainId} tabIndex={-1} className={MAIN_FOCUS_FRAME_CLASSNAME}>
           <AdminBreadcrumb />
           {children}
         </main>

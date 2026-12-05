@@ -1,3 +1,5 @@
+import { PAGE_OPERATION_REQUIREMENTS, type PageWriteNotGrantedError } from '@crowi/api-contract';
+
 /**
  * Literal-typed error bodies reused across Hono handlers.
  *
@@ -38,6 +40,18 @@ export const INVALID_PAGE_ID_BODY = {
  */
 export const PAGE_NOT_FOUND_BODY = {
   error: { code: 'PAGE_NOT_FOUND' as const, message: 'Page not found' as const },
+};
+
+/**
+ * `PageWriteNotGrantedErrorSchema` envelope: a caller who can read a Page was refused an edit. Fixed text only — no
+ * page, actor or policy detail — so it reveals nothing the caller could not already observe.
+ */
+export const PAGE_WRITE_NOT_GRANTED_BODY: PageWriteNotGrantedError = {
+  error: {
+    code: 'PAGE_NOT_GRANTED',
+    message: 'Page is not granted for the user',
+    details: { requiredLevel: PAGE_OPERATION_REQUIREMENTS.editContent.level },
+  },
 };
 
 /**

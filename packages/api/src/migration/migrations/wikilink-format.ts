@@ -158,20 +158,20 @@ export function rewriteWikilinks(body: string): string {
  * because trash / deprecated pages are read-only fixtures — touching them would
  * generate noisy update events, matching the legacy command's scope.
  */
-async function collectRewritablePages(ctx: MigrationContext): Promise<{ pageId: string; newBody: string; occurrences: number }[]> {
-  const out: { pageId: string; newBody: string; occurrences: number }[] = [];
+async function collectRewritablePages(ctx: MigrationContext): Promise<{ pageId: string; sourceRevisionId: string; newBody: string; occurrences: number }[]> {
+  const out: { pageId: string; sourceRevisionId: string; newBody: string; occurrences: number }[] = [];
   // `currentRevision ?? revision` is the body the editor seeds from
   // (on-load-document.ts), but the legacy command read `page.revision`; both
   // point at the latest body for a published page, so we read `revision` to
   // keep parity. `forEachPublishedCurrentRevision` streams the published-page
   // walk and batch-fetches revisions (`$in`, default batch size) so memory
   // stays constant on large installs and there is no per-page `findById`.
-  await forEachPublishedCurrentRevision(ctx, { projection: 'body' }, ({ revision, pageId }) => {
+  await forEachPublishedCurrentRevision(ctx, { projection: 'body' }, ({ revision, pageId, revisionId }) => {
     const body = (revision as { body?: unknown }).body;
     if (typeof body !== 'string') return;
     if (!bodyHasRewritableWikilink(body)) return;
     const result = rewriteAndDetect(body);
-    out.push({ pageId, newBody: result.body, occurrences: result.occurrences.length });
+    out.push({ pageId, sourceRevisionId: revisionId, newBody: result.body, occurrences: result.occurrences.length });
   });
   return out;
 }
@@ -270,7 +270,7 @@ export const wikilinkFormat = defineMigration({
         // page doc, prepares a revision, and pushes it — routing through the
         // `updatePage`-equivalent path so yjsState / yjsCheckpointAt are nulled).
         for (const page of pages) {
-          await ctx.rewritePageBody(page.pageId, page.newBody, { userId: actingUserId });
+          await ctx.rewritePageBody(page.pageId, page.newBody, { userId: actingUserId, sourceRevisionId: page.sourceRevisionId });
           rewritten += 1;
           ctx.progress.increment();
         }

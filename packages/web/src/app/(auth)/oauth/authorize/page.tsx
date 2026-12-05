@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { isExplicitPermissionScope } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { apiClient } from '@/lib/api-client';
@@ -49,7 +50,8 @@ function ConsentScreen() {
   const requestValid = clientId !== '' && redirectUri !== '' && scopes.length > 0 && codeChallenge !== '' && codeChallengeMethod === 'S256';
 
   const clientInfoQuery = useOAuthClientInfo(requestValid ? clientId : '');
-  const isTrusted = clientInfoQuery.data?.trusted === true;
+  // Explicit permission scopes always need a human click, even for trusted clients.
+  const isTrusted = clientInfoQuery.data?.trusted === true && !scopes.some(isExplicitPermissionScope);
 
   const [isApproving, setIsApproving] = useState(false);
   const [error, setError] = useState<string | null>(requestValid ? null : m['oauth.consent.error_invalid_request']());

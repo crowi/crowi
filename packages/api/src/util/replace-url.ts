@@ -1,13 +1,11 @@
-import Debug from 'debug';
-import type { Types } from 'mongoose';
+import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { MigrationRunnerCore } from 'src/migration/runner';
 import type { ProgressReporter } from 'src/migration/types';
 import { STATUS_DELETED, STATUS_DEPRECATED, STATUS_PUBLISHED } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
-import { allocateContentSequence } from 'src/service/page-history/content-sequence';
-
-const debug = Debug('crowi:util:replace-url');
+import { commitMaintenancePageRevision } from 'src/service/page-access/maintenance-page-write';
+import { isCanonicalPointerRow } from 'src/service/page-access/revision-reachability';
 
 /**
  * feature-url-replace-admin-cli — bulk in-body URL/host replacement.
@@ -201,7 +199,7 @@ async function scan(
 
   // Stream-walk so a large install doesn't have to fit in memory. Read each
   // page's CURRENT revision body (the body editors / viewers seed from).
-  const cursor = Page.find(statusFilter(includeTrash)).select('_id path revision contentType').lean().cursor();
+  const cursor = Page.find(statusFilter(includeTrash)).select('_id path revision contentType').read('primary').lean().cursor();
   for (let page = await cursor.next(); page != null; page = await cursor.next()) {
     pagesScanned++;
     const pageDoc = page as unknown as { _id: Types.ObjectId; path: string; revision?: Types.ObjectId | null; contentType?: string };
@@ -210,10 +208,16 @@ async function scan(
     // bodies are excluded before the Revision body is even fetched, so
     // they never enter `pagesMatched` / `occurrences` / samples.
     if (pageDoc.contentType === 'artifact') continue;
-    const rev = (await Revision.findById(pageDoc.revision).select('body contentType').lean()) as { body?: unknown; contentType?: string } | null;
+    // R-B: the Page's own pointer, read from the primary; a row naming another Page never counts, a staged one only when its stage names this Page.
+    const rev = (await Revision.findById(pageDoc.revision).select('body page authorizationStage contentType').read('primary').lean()) as {
+      _id: unknown;
+      body?: unknown;
+      contentType?: string;
+    } | null;
+    if (!rev || !isCanonicalPointerRow(rev, pageDoc._id)) continue;
     // The Revision, not the Page hint, is the authority for the body's kind.
-    if (rev?.contentType === 'artifact') continue;
-    const body = rev?.body;
+    if (rev.contentType === 'artifact') continue;
+    const body = rev.body;
     if (typeof body !== 'string' || !body.includes(from)) continue;
     const occ = body.split(from).length - 1;
     if (occ === 0) continue;
@@ -226,77 +230,37 @@ async function scan(
 }
 
 /**
- * Quietly rewrite one page's current body: re-read the latest revision (so a
- * concurrent edit isn't clobbered with stale content), re-apply the literal
- * replace, push a new revision, repoint `revision` / `currentRevision`, and
- * null the Yjs snapshot — WITHOUT touching `updatedAt` / `lastUpdateUser` /
- * `grant` and WITHOUT emitting `pageEvent`. Returns true when a rewrite was
- * written, false when the page vanished or no longer matches.
+ * Rewrite one Page's current body quietly: the maintenance rewrite's quiet variant derives the new body from the
+ * Page's own current body at write time and moves both pointers in one base-pinned write. Timestamps, visibility
+ * and `lastUpdateUser` are left as they were; the change is auditable only through the new Revision's author.
+ * No page event, auto-watch or notification; the content sequence, the live-document invalidation and this
+ * Page's embed render cache eviction follow the accepted write. Returns false when there was nothing to change
+ * (the body changed since the scan, or it is an artifact page); throws when the rewrite did not land.
  */
 async function quietRewrite(crowi: Crowi, pageId: string, from: string, to: string, actingUser: UserDocument): Promise<boolean> {
-  const Page = crowi.model('Page');
-  const Revision = crowi.model('Revision');
+  const result = await commitMaintenancePageRevision(crowi, {
+    effects: 'quiet',
+    pageId: new Types.ObjectId(pageId),
+    deriveCurrentBody: (body) => {
+      const replaced = replaceUrlInBody(body, from, to);
+      return replaced.occurrences === 0 ? null : replaced.body;
+    },
+    actorId: actingUser._id,
+  });
+  if (result.kind === 'committed') return true;
+  if (result.kind === 'skipped') return false;
+  throw new QuietRewriteNotAppliedError(result.kind === 'conflict' ? result.reason : result.code);
+}
 
-  const page = await Page.findById(pageId).exec();
-  if (!page?.revision) return false;
-  // RFC-0020 §1 — re-confirm the Page hint on this quiet re-read: the scan
-  // ran earlier and a concurrent save could have turned this page into an
-  // artifact page since. A no-op here (not a throw) mirrors the "changed
-  // since the scan — nothing to do" outcome just below.
-  if (page.contentType === 'artifact') return false;
-  const currentRev = await Revision.findById(page.revision).exec();
-  if (!currentRev || typeof currentRev.body !== 'string') return false;
-  if (currentRev.contentType === 'artifact') return false;
+/** A quiet rewrite that did not land. Carries a fixed reason only — never a path, a body or a driver message. */
+class QuietRewriteNotAppliedError extends Error {
+  readonly reason: string;
 
-  const { body: newBody, occurrences } = replaceUrlInBody(currentRev.body, from, to);
-  if (occurrences === 0) return false; // changed since the scan — nothing to do
-
-  const newRevision = await Revision.prepareRevision(page, newBody, actingUser, { contentType: 'markdown' });
-  await newRevision.save();
-
-  // Repoint both pointers (display + collab seed) and drop the Y.Doc snapshot
-  // so the next onLoadDocument rebuilds from the new body. Leave updatedAt /
-  // lastUpdateUser / grant exactly as they were — the change is invisible in
-  // listings and visibility, auditable only via the new revision's author.
-  page.revision = newRevision._id;
-  page.currentRevision = newRevision._id;
-  // RFC-0020 §1 — the list-view hint is co-written in the SAME save as
-  // the pointer, mirroring `Page.pushRevision`. This path never touches
-  // an artifact Page (guarded above), so the resolved kind is always
-  // 'markdown'.
-  page.contentType = newRevision.contentType ?? 'markdown';
-  page.yjsState = null;
-  page.yjsCheckpointAt = null;
-  await page.save();
-
-  // RFC-0021 §D-1/§D-8 (Phase 2a) — the only one of the 5 content-writer
-  // routes that reaches neither `Page.pushRevision` nor `Page.updatePage`,
-  // so it calls the allocator explicitly. Runs strictly after the pointer
-  // write above commits (§D-1). `updatedAt` / `lastUpdateUser` stay
-  // untouched (this function's own contract, unaffected — the allocator
-  // never writes pointer-adjacent fields, §D-4). Never allowed to turn a
-  // successful rewrite into a failed one (§D-6): the outcome is logged at
-  // `debug` (pageId/revisionId/reason only, per the spec's operator-output
-  // contract) and otherwise discarded either way. No try/catch here on
-  // purpose: `allocateContentSequence` never rejects.
-  const outcome = await allocateContentSequence(crowi, page._id, newRevision._id);
-  if (!outcome.allocated) {
-    debug('quietRewrite: allocateContentSequence did not allocate for page %s revision %s: %s', pageId, newRevision._id, outcome.reason);
+  constructor(reason: string) {
+    super(`quiet rewrite not applied (${reason})`);
+    this.name = 'QuietRewriteNotAppliedError';
+    this.reason = reason;
   }
-
-  // Evict only this page's embed render cache, directly (not via pageEvent, so
-  // no notification fan-out). Served markdown is already fresh via the new
-  // revision's renderedAst; this covers `@[tag](old-url)` plugin embeds.
-  const renderer = crowi.renderer;
-  if (renderer && crowi.isMongoConnected()) {
-    try {
-      await renderer.cache.invalidatePage(String(page._id));
-    } catch {
-      // best-effort — a stale embed cache entry is not worth failing the run
-    }
-  }
-
-  return true;
 }
 
 /**
@@ -347,7 +311,9 @@ export async function runReplaceUrl(crowi: Crowi, opts: ReplaceUrlOptions): Prom
         if (await quietRewrite(crowi, m.pageId, from, to, actingUser as UserDocument)) pagesRewritten++;
       } catch (err) {
         failed++;
-        core.context.logger.warn(`replace url: failed on ${m.path}: ${err instanceof Error ? err.message : String(err)}`);
+        // Ids and a fixed reason only: no path, body, filter or driver message reaches the operator log.
+        const reason = err instanceof QuietRewriteNotAppliedError ? err.reason : 'write-failed';
+        core.context.logger.warn(`replace url: page ${m.pageId} not rewritten (${reason})`);
       }
       opts.progress?.increment(1);
     });

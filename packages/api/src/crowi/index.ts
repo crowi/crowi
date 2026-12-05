@@ -18,8 +18,12 @@ import models from 'src/models';
 import { type AttachedNotifications, attachNotificationsServer } from 'src/notifications/attach';
 import { PluginManager, type PluginRegistries } from 'src/plugin';
 import { type AttachedPresence, attachPresenceServer } from 'src/presence/attach';
+import { type AuthorizationInvalidationRuntime, createAuthorizationInvalidationRuntime } from 'src/service/page-access/realtime-invalidation';
 import { createRenderer, type Renderer } from 'src/renderer';
 import { MailService } from 'src/service/mail';
+import { installPageWriteBoundary } from 'src/models/page-write-boundary';
+import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
+import { deriveLiveCommandStatics } from 'src/service/page-access/page-write-registry';
 import { type BootLayer, type BootReporter, createBootReporter, formatFailMarker } from 'src/util/boot-reporter';
 import { resetKeyProvider } from 'src/util/crypto';
 import { type ArtifactDeliveryEnv, validateEnv } from 'src/util/env-schema';
@@ -189,6 +193,14 @@ class Crowi {
    * `start()` hasn't run yet, or after `shutdown()`).
    */
   collabAttachment: AttachedCollab | null = null;
+
+  /**
+   * RFC-0026 — the production delivery of authorization invalidations to live collab and presence connections. Built
+   * in `start()`: both attachments are registered with it and it is started before the server listens. A process that
+   * never starts the server (the CLI, most tests) has none, and the default invalidation port answers that the port
+   * is not registered.
+   */
+  authorizationInvalidation: AuthorizationInvalidationRuntime | null = null;
 
   /**
    * Presence WebSocket attach handle (RFC-0005). Built in `start()`
@@ -766,6 +778,9 @@ class Crowi {
     const keys = Object.keys(models) as (keyof typeof models)[];
     keys.forEach((key) => {
       this.model(key, models[key](this));
+      // Before any other factory or plugin can take the Page model: every holder gets the one stable view, which
+      // starts in compatibility mode and is closed only by the cutover boot step.
+      if (key === 'Page') installPageWriteBoundary(this, { liveCommandStatics: deriveLiveCommandStatics() });
     });
   }
 
@@ -783,6 +798,16 @@ class Crowi {
   async ensureRelationUniqueIndexes(): Promise<void> {
     await this.model('Like').ensureUniqueIndex();
     await this.model('Seen').ensureUniqueIndex();
+  }
+
+  /**
+   * Create every authorization collection and index and converge on the
+   * protected `everyone` Role and the fully-headed root policy. Delegates to the
+   * fixed-effect coordinator only, so the `accessPolicyBootstrap` boot step can be
+   * observed on a fake `Crowi` the same way `relationUniqueIndexes` is.
+   */
+  async ensureAccessPolicyBootstrap(): Promise<void> {
+    await ensureAccessPolicyBootstrap(this);
   }
 
   /**
@@ -940,6 +965,13 @@ class Crowi {
     // inside; when `crowi.redis === null` the handler still attaches
     // and accepts connections but no pub/sub fan-out runs.
     this.notificationsAttachment = await attachNotificationsServer(server as http.Server, this);
+
+    // RFC-0026 — authorization invalidations reach both realtime attachments through one runtime, ready (or
+    // reported unavailable) before the first connection can arrive.
+    const invalidation = createAuthorizationInvalidationRuntime(this);
+    invalidation.register({ collab: this.collabAttachment, presence: this.presenceAttachment });
+    await invalidation.start();
+    this.authorizationInvalidation = invalidation;
 
     // Promisify `server.listen` so `start()` resolves only after the
     // socket is actually bound. Callers (the bin entry, smoke tests)

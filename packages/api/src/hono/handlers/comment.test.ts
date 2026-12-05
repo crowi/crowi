@@ -2,6 +2,9 @@ import { Types } from 'mongoose';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import request from 'supertest';
+import * as pageAuthorizationRead from 'src/service/page-authorization-read';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import { binding, pageUnder, publishPolicy } from 'src/test/authorization-fixtures';
 
 /**
  * RFC-0006 Phase 4 Batch 3 — integration tests for the migrated
@@ -113,6 +116,112 @@ describe('Routes /api/comments (Hono)', () => {
       const mine = await request(app).delete('/api/comments').set(authHeaders(accessToken)).send({ comment_id: commentId, page_id: pageId });
       expect(mine.status).toBe(200);
       expect(await Comment.countDocuments({ _id: new Types.ObjectId(commentId) })).toBe(0);
+    });
+  });
+
+  describe('creator-less drafts (RFC-0026 draft helper)', () => {
+    it('hides a creator-less restricted draft before invoking legacy grant or creator evaluation', async () => {
+      // A restricted draft with no `creator`: `isGrantedFor` reaches `isCreator`, which throws on the missing ref.
+      const pageId = new Types.ObjectId();
+      await Page.collection.insertOne({ _id: pageId, path: `${PATH_PREFIX}creatorless`, status: 'draft', grant: 2, grantedUsers: [] });
+      const commentId = new Types.ObjectId();
+      await Comment.collection.insertOne({
+        _id: commentId,
+        page: pageId,
+        creator: otherUserId,
+        comment: 'orphan note',
+        revision: new Types.ObjectId(),
+        commentPosition: -1,
+        createdAt: new Date(),
+      });
+
+      const grantSpy = jest.spyOn(Page.prototype, 'isGrantedFor');
+      const creatorSpy = jest.spyOn(Page.prototype, 'isCreator');
+      try {
+        const listed = await request(app).get('/api/comments').query({ page_id: pageId.toString() }).set(authHeaders(accessToken));
+        expect(listed.status).toBe(404);
+        expect(listed.body.error.code).toBe('PAGE_NOT_FOUND');
+
+        const deleted = await request(app)
+          .delete('/api/comments')
+          .set(authHeaders(accessToken))
+          .send({ comment_id: commentId.toString(), page_id: pageId.toString() });
+        expect(deleted.status).toBe(404);
+        expect(await Comment.countDocuments({ _id: commentId })).toBe(1);
+
+        // The hidden answer came from the draft rule alone: neither legacy evaluator ran.
+        expect(grantSpy).not.toHaveBeenCalled();
+        expect(creatorSpy).not.toHaveBeenCalled();
+      } finally {
+        grantSpy.mockRestore();
+        creatorSpy.mockRestore();
+      }
+
+      // A normal restricted page keeps its existing answers: the owner lists, another user is 404 and delete is 403.
+      const normal = await createTestPage(`${PATH_PREFIX}normal-restricted`, '# restricted', 2);
+      expect((await request(app).get('/api/comments').query({ page_id: normal.pageId }).set(authHeaders(accessToken))).status).toBe(200);
+      expect((await request(app).get('/api/comments').query({ page_id: normal.pageId }).set(authHeaders(otherAccessToken))).status).toBe(404);
+    });
+  });
+
+  describe('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在throw400維持', () => {
+    const mark = () => ({ operationId: new Types.ObjectId(), kind: 'move', fence: 'f', sourceDigestInputs: {} });
+
+    /** A public page with one comment by the tester, then reshaped in place with `fields`. */
+    const commentedPage = async (slug: string, fields: Record<string, unknown>, unset: Record<string, ''> = {}) => {
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}${slug}`);
+      const added = await request(app).post('/api/comments').set(authHeaders(accessToken)).send({ page_id: pageId, revision_id: revisionId, comment: 'note' });
+      expect(added.status).toBe(200);
+      await Page.collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $set: fields, ...(Object.keys(unset).length > 0 ? { $unset: unset } : {}) });
+      return { pageId, revisionId, commentId: added.body.comment._id as string };
+    };
+
+    describe('answers 404 for a page mid-move, mid-transition, with an unknown status or a private page naming no creator, on every route', () => {
+      it('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在throw400維持', async () => {
+        const hidden: [string, Record<string, unknown>, Record<string, ''>][] = [
+          ['renaming', { status: 'renaming' }, {}],
+          ['marked', { accessPolicyTransition: mark() }, {}],
+          ['unknown-status', { status: 'archived' }, {}],
+          ['creatorless', { grant: 2, grantedUsers: [] }, { creator: '' }],
+        ];
+        for (const [slug, fields, unset] of hidden) {
+          const { pageId, revisionId, commentId } = await commentedPage(slug, fields, unset);
+          const byPage = await request(app).get('/api/comments').query({ page_id: pageId }).set(authHeaders(accessToken));
+          expect({ slug, status: byPage.status, code: byPage.body.error?.code }).toEqual({ slug, status: 404, code: 'PAGE_NOT_FOUND' });
+          const byRevision = await request(app).get('/api/comments').query({ revision_id: revisionId }).set(authHeaders(accessToken));
+          expect({ slug, status: byRevision.status }).toEqual({ slug, status: 404 });
+          const removed = await request(app).delete('/api/comments').set(authHeaders(accessToken)).send({ comment_id: commentId, page_id: pageId });
+          expect({ slug, status: removed.status, code: removed.body.error?.code }).toEqual({ slug, status: 404, code: 'COMMENT_NOT_FOUND' });
+          expect(await Comment.countDocuments({ _id: new Types.ObjectId(commentId) })).toBe(1);
+        }
+      });
+    });
+
+    describe('keeps a trashed page readable and a forbidden marked page a 403 on delete', () => {
+      it('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在throw400維持', async () => {
+        const trashed = await commentedPage('trashed', { status: 'deleted' });
+        expect((await request(app).get('/api/comments').query({ page_id: trashed.pageId }).set(authHeaders(accessToken))).status).toBe(200);
+
+        const forbidden = await commentedPage('forbidden-marked', { grant: 4, grantedUsers: [], accessPolicyTransition: mark() });
+        const removed = await request(app)
+          .delete('/api/comments')
+          .set(authHeaders(otherAccessToken))
+          .send({ comment_id: forbidden.commentId, page_id: forbidden.pageId });
+        expect(removed.status).toBe(403);
+        expect(removed.body.error.code).toBe('PAGE_NOT_GRANTED');
+      });
+    });
+
+    describe('keeps the 400 of a page_id that names no page on the list route and the 404 on delete', () => {
+      it('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在throw400維持', async () => {
+        const missing = new Types.ObjectId().toString();
+        expect((await request(app).get('/api/comments').query({ page_id: missing }).set(authHeaders(accessToken))).status).toBe(400);
+        const removed = await request(app)
+          .delete('/api/comments')
+          .set(authHeaders(accessToken))
+          .send({ comment_id: new Types.ObjectId().toString(), page_id: missing });
+        expect(removed.status).toBe(404);
+      });
     });
   });
 
@@ -273,26 +382,19 @@ describe('Routes /api/comments (Hono)', () => {
     // drift. Injects the race directly at the real Hono handler (not just
     // the model layer) by renaming the Page from inside a spy on the exact
     // call `addComment` uses to authorize — the moment the handler holds
-    // the authorized Page but has not yet inserted the Comment.
+    // the authorized snapshot but has not yet inserted the Comment.
     it('AC-10: a Page renamed in the window between authorization and insert is compensated end-to-end (real handler + real hook)', async () => {
       const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}race-rename`);
       const user = await crowi.model('User').findOne({ username: 'honoCommentTester' }).exec();
 
-      const original = Page.findPageByIdAndGrantedUser.bind(Page);
-      const spy = jest.spyOn(Page, 'findPageByIdAndGrantedUser').mockImplementation(async (...args: unknown[]) => {
-        const page = await original(...(args as [string, unknown]));
-        // Simulate a concurrent rename landing in the gap between
-        // `addComment`'s authorization read and its Comment insert. Renames
-        // a SEPARATE document instance for the SAME `_id` — a real
-        // concurrent request would never share the handler's in-memory
-        // `page` object — so the handler's own `page` (and the snapshot it
-        // takes from it) still reflects the PRE-rename path/status, exactly
-        // what a real race would hand it. (`Page.rename` mutates its
-        // argument's `.path` in place — reusing `page` here would rename
-        // the handler's own reference too and hide the race.)
-        const concurrentPageRef = await Page.findById(page._id);
+      const original = pageAuthorizationRead.authorizeRevisionPage;
+      const spy = jest.spyOn(pageAuthorizationRead, 'authorizeRevisionPage').mockImplementation(async (...args: Parameters<typeof original>) => {
+        const authorized = await original(...args);
+        // A concurrent rename lands after the authorization read and before the Comment insert; the handler keeps
+        // the pre-rename snapshot it was given, exactly what a real race would hand it.
+        const concurrentPageRef = await Page.findById(pageId);
         await Page.rename(concurrentPageRef, `${PATH_PREFIX}race-rename-moved`, user, {});
-        return page;
+        return authorized;
       });
 
       try {
@@ -434,6 +536,116 @@ describe('Routes /api/comments (Hono)', () => {
       expect(delRes.body.error.code).toBe('COMMENT_NOT_FOUND');
       // The comment still exists.
       expect(await Comment.countDocuments({ _id: new Types.ObjectId(commentId) })).toBe(1);
+    });
+  });
+});
+
+describe('Routes /api/comments — levels and reachable references (RFC-0026 mutation leaf)', () => {
+  const PATH_PREFIX = '/hono-comment-levels/';
+  let owner: { _id: Types.ObjectId };
+  let ownerToken: string;
+  let reader: { _id: Types.ObjectId };
+  let readerToken: string;
+
+  beforeAll(async () => {
+    const [a, b] = await Promise.all([
+      createTestUser({ name: 'Comment Levels Owner', username: 'commentLevelsOwner', email: 'comment-levels-owner@example.com' }),
+      createTestUser({ name: 'Comment Levels Reader', username: 'commentLevelsReader', email: 'comment-levels-reader@example.com' }),
+    ]);
+    owner = a.user;
+    ownerToken = a.accessToken;
+    reader = b.user;
+    readerToken = b.accessToken;
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await cleanupPathPrefix(PATH_PREFIX);
+  });
+
+  const createPage = async (slug: string, grant?: number) => {
+    const res = await request(app)
+      .post('/api/pages')
+      .set(authHeaders(ownerToken))
+      .send({ path: `${PATH_PREFIX}${slug}`, body: '# c', ...(grant ? { grant } : {}) });
+    expect(res.status).toBe(200);
+    return { pageId: res.body.page._id as string, revisionId: res.body.page.revision._id as string };
+  };
+  const post = (token: string, pageId: string, revisionId: string, comment = 'hello') =>
+    request(app).post('/api/comments').set(authHeaders(token)).send({ page_id: pageId, revision_id: revisionId, comment });
+
+  describe('M-5 の自他比較・lifecycle、R-A1 の GET/POST foreign/orphan404・Comment/count非変更、認可とref queryの同じevidence参照', () => {
+    it("deletes one's own comment at comment level and another's only at manage, and refuses a foreign or orphan revision reference with 404 and no write", async () => {
+      const Comment = crowi.model('Comment');
+      const Page = crowi.model('Page');
+      // Under model authority the levels differ: the reader may comment, the owner manages.
+      const head = await publishPolicy(crowi, [binding('user', reader._id, 'comment'), binding('user', owner._id, 'manage')]);
+      const modelRevision = new Types.ObjectId();
+      const modelPage = await pageUnder(head, { path: `${PATH_PREFIX}model`, creator: owner._id, revision: modelRevision });
+      await crowi.model('Revision').collection.insertOne({ _id: modelRevision, page: modelPage, path: `${PATH_PREFIX}model`, body: '# m' });
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      try {
+        const mine = await post(readerToken, String(modelPage), String(modelRevision), 'by reader');
+        expect(mine.status).toBe(200);
+        const theirs = await post(ownerToken, String(modelPage), String(modelRevision), 'by owner');
+        expect(theirs.status).toBe(200);
+        const remove = (token: string, commentId: string) =>
+          request(app)
+            .delete('/api/comments')
+            .set(authHeaders(token))
+            .send({ comment_id: commentId, page_id: String(modelPage) });
+        expect((await remove(readerToken, theirs.body.comment._id)).status).not.toBe(200);
+        expect(await Comment.countDocuments({ _id: theirs.body.comment._id })).toBe(1);
+        expect((await remove(readerToken, mine.body.comment._id)).status).toBe(200);
+        const again = await post(readerToken, String(modelPage), String(modelRevision), 'by reader again');
+        expect((await remove(ownerToken, again.body.comment._id)).status).toBe(200);
+      } finally {
+        setRequestAuthorityForTests(crowi, null);
+        await Comment.deleteMany({ page: modelPage });
+        await crowi.model('Page').collection.deleteOne({ _id: modelPage });
+      }
+      const { pageId, revisionId } = await createPage('levels');
+
+      // A revision of another Page, or a staged row no snapshot made canonical: 404, no Comment, no count change.
+      const other = await createPage('other');
+      const orphanId = new Types.ObjectId();
+      await crowi.model('Revision').collection.insertOne({
+        _id: orphanId,
+        page: new Types.ObjectId(pageId),
+        path: `${PATH_PREFIX}levels`,
+        body: 'staged',
+        authorizationStage: { id: new Types.ObjectId(), pageId: new Types.ObjectId(pageId), accessVectorDigest: 'd' },
+      });
+      const before = {
+        comments: await Comment.countDocuments({ page: new Types.ObjectId(pageId) }),
+        count: (await Page.findById(pageId).lean())?.commentCount,
+      };
+      for (const [label, ref] of [
+        ['foreign', other.revisionId],
+        ['orphan', String(orphanId)],
+      ] as const) {
+        const res = await post(readerToken, pageId, ref);
+        expect({ label, status: res.status, code: res.body.error?.code }).toEqual({ label, status: 404, code: 'PAGE_NOT_FOUND' });
+        const list = await request(app).get('/api/comments').set(authHeaders(readerToken)).query({ revision_id: ref });
+        expect({ label, list: list.status === 404 || (list.body.comments ?? []).length === 0 }).toEqual({ label, list: true });
+      }
+      expect({
+        comments: await Comment.countDocuments({ page: new Types.ObjectId(pageId) }),
+        count: (await Page.findById(pageId).lean())?.commentCount,
+      }).toEqual(before);
+
+      // The reference query is bound to the very evidence the authorization returned.
+      const reachability = await import('src/service/page-access/revision-reachability');
+      const authorize = jest.spyOn(pageAuthorizationRead, 'authorizeRevisionPage');
+      const reference = jest.spyOn(reachability, 'findReachableRevisionRef');
+      expect((await post(readerToken, pageId, revisionId)).status).toBe(200);
+      const authorized = (await authorize.mock.results[0].value) as { evidence: unknown };
+      expect(reference.mock.calls[0][3]).toBe(authorized.evidence);
+      // A trashed Page still takes comments from someone allowed on any lifecycle; a stranger to a private Page never.
+      const privatePage = await createPage('private', 4);
+      expect((await post(readerToken, privatePage.pageId, privatePage.revisionId)).status).toBe(404);
+      void reader;
+      void owner;
     });
   });
 });

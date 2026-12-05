@@ -6,15 +6,18 @@ import { m } from '@paraglide/messages.js';
 import { ArrowUp, Edit2, LayoutFreeform } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Breadcrumb } from '@/components/breadcrumb';
+import { PageAccessEntry, usePageAccessEntry } from '@/components/editor/page-access-entry';
 import { GrantChip } from '@/components/grant-chip';
 import { KindTag } from '@/components/kind-tag';
+import { PageGrantControl } from '@/components/page-grant-control';
+import { SidebarFlyoutTrigger } from '@/components/page-sidebar/sidebar-flyout';
 import { Button } from '@/components/ui/button';
 import { isLinkOnlyGrant, isPrivateGrant } from '@/lib/page-grant';
 import { pageDisplayName } from '@/lib/page-path';
 import { useAuth } from '@/lib/use-auth';
+import { usePageGrantControl } from '@/lib/use-page-grant-control';
 import type { UsePresenceResult } from '@/lib/use-presence';
 import { useMeasuredHeight, useStickyHeader } from '@/lib/use-sticky-header';
-import { SidebarFlyoutTrigger } from '@/components/page-sidebar/sidebar-flyout';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { useWideViewport } from '@/lib/use-wide-viewport';
 import { cn } from '@/lib/utils';
@@ -86,6 +89,16 @@ interface PageHeaderProps {
   toc?: TocEntryResponse[];
   activeTocId?: string | null;
   /**
+   * The page is shown as a read-only view (an old revision, a live-sync snapshot of an earlier version), so the
+   * visibility chip stays a plain label.
+   */
+  grantReadOnly?: boolean;
+  /**
+   * `isFetching` / `isError` of the `usePage` query the host renders this page from. Without it the header cannot
+   * tell a settled page from a refreshing one, so the visibility chip stays a plain label.
+   */
+  pageQueryStatus?: { isFetching: boolean; isError: boolean };
+  /**
    * The page sits in a `PageTocColumns` that opted in to the full-width
    * reading mode: the width toggle is drawn and the TOC / copy affordances
    * follow the applied width. Off for every other host.
@@ -110,9 +123,11 @@ export function PageHeader({
   toc = [],
   activeTocId = null,
   presence,
+  grantReadOnly = false,
+  pageQueryStatus,
   readingWidthEnabled = false,
 }: PageHeaderProps) {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const { preference } = useReadingWidth();
 
   // feature-mobile-presence-card — the header's mobile and desktop
@@ -221,14 +236,47 @@ export function PageHeader({
   // from "private" (SPECIFIED / OWNER — listed users only) so the
   // header reflects the actual sharing posture instead of collapsing
   // both into one Lock icon.
-  const isLinkOnly = isLinkOnlyGrant(page.grant);
-  const isPrivate = isPrivateGrant(page.grant);
+  const { showLegacyGrant } = usePageAccessEntry();
+  const isLinkOnly = showLegacyGrant && isLinkOnlyGrant(page.grant);
+  const isPrivate = showLegacyGrant && isPrivateGrant(page.grant);
   // Drafts (creator-only, unpublished) hide the social interactions
   // — like / watch / bookmark / link-share have no audience yet. The
   // dotmenu and edit button stay so the creator can still operate on
   // the draft.
   const isDraft = page.status === PageStatusEnum.DRAFT;
   const isArtifact = page.revision?.contentType === 'artifact';
+
+  // Whether the visibility chip may open a menu. The top page is fixed to public under legacy authority and a
+  // deleted / redirect / old-revision view is read-only; everything else is the controller's call.
+  const grantOperable =
+    isAuthenticated && pageQueryStatus != null && !grantReadOnly && page.status !== PageStatusEnum.DELETED && !page.redirectTo && page.path !== '/';
+  const grantControl = usePageGrantControl({
+    page,
+    actorId: user?.id ?? null,
+    authorityMode: showLegacyGrant ? 'legacy' : null,
+    enabled: grantOperable,
+    isPageRefreshing: pageQueryStatus?.isFetching ?? false,
+    isPageError: pageQueryStatus?.isError ?? false,
+  });
+  // The chip stays mounted (disabled, not swapped for a span) while the page refreshes so a successful save does
+  // not unmount the trigger the user just used.
+  const renderLegacyGrant = (slot: 'expanded' | 'compact') => {
+    if (!showLegacyGrant) return null;
+    if (grantOperable) {
+      return (
+        <PageGrantControl
+          controller={grantControl}
+          appearance="chip"
+          active={slot === 'compact' || !compact}
+          forceClose={slot === 'expanded' && compact}
+          focusFallbackRef={scrollTopButtonRef}
+        />
+      );
+    }
+    return page.grant != null && (isLinkOnly || isPrivate) ? <GrantChip grant={page.grant} /> : null;
+  };
+  const expandedGrant = renderLegacyGrant('expanded');
+  const compactGrant = compact ? renderLegacyGrant('compact') : null;
   const pageTitle = getPageTitle(page.path);
 
   const editButton = onEdit && (
@@ -299,11 +347,7 @@ export function PageHeader({
             the icon-button toolbar (chip + edit live next to the title
             on md+, watch / bookmark / link surface as own buttons). */}
         <div className="flex items-center gap-2 md:gap-1 shrink-0 self-end md:self-auto">
-          {page.grant != null && (
-            <span className="md:hidden">
-              <GrantChip grant={page.grant} />
-            </span>
-          )}
+          {!isWide && expandedGrant}
           {!isDraft && isAuthenticated && <LikeButton pageId={page._id} isLiked={isLiked} />}
           {!isDraft && isAuthenticated && (
             <span className="hidden md:inline-flex">
@@ -320,6 +364,7 @@ export function PageHeader({
               <LinkSharePopover page={page} forceClose={compact} />
             </span>
           )}
+          <PageAccessEntry kind="page" pageId={page._id} pagePath={page.path} deleted={page.status === PageStatusEnum.DELETED} forceClose={compact} />
           {showHeaderCopy && (
             <span className="hidden md:inline-flex">
               <CopyPageMarkdownButton key={page._id} page={page} />
@@ -388,15 +433,15 @@ export function PageHeader({
             {/* md+ only — mobile keeps the title row bare (chip + edit
                 live next to the breadcrumb on mobile). */}
             <div className="hidden md:flex shrink-0 items-center justify-end gap-3 empty:hidden">
-              {page.grant != null && <GrantChip grant={page.grant} />}
+              {isWide && expandedGrant}
               {editButton}
             </div>
           </div>
         </div>
       ) : (
-        (isLinkOnly || isPrivate || onEdit) && (
+        ((isWide && expandedGrant) || onEdit) && (
           <div className="flex items-center justify-end gap-3">
-            {page.grant != null && <GrantChip grant={page.grant} />}
+            {isWide && expandedGrant}
             {editButton}
           </div>
         )
@@ -422,9 +467,15 @@ export function PageHeader({
 
   // Non-sticky hosts (deleted page / user cover): just the inline
   // expanded header, no compaction, no measurement consumers.
+  //
+  // The inline header sits in its own layer (`relative z-10`) above the
+  // page body, which forms a `z-0` isolated stacking context: nothing the
+  // body draws can paint over the header's controls. In the sticky form
+  // the layer goes on the measured inline header only — on the `<header>`
+  // root it would trap the fixed compact bar's `z-30` inside it.
   if (!sticky) {
     return (
-      <header data-compact="false">
+      <header data-compact="false" className="relative z-10">
         <div ref={measureRef} data-reading-expanded-header="">
           {expandedHeader}
         </div>
@@ -465,7 +516,7 @@ export function PageHeader({
         data-reading-expanded-header=""
         aria-hidden={compact}
         inert={compact}
-        className={cn(compact && 'invisible')}
+        className={cn('relative z-10', compact && 'invisible')}
       >
         {expandedHeader}
       </div>
@@ -537,6 +588,7 @@ export function PageHeader({
                 </button>
               </div>
               <h1 className="text-base md:text-lg font-semibold tracking-tight text-foreground flex-1 min-w-0 truncate">{pageTitle}</h1>
+              {compactGrant}
               <div className="flex items-center gap-1 shrink-0">
                 {!isDraft && isAuthenticated && <LikeButton pageId={page._id} isLiked={isLiked} iconOnly />}
                 {editIconButton}

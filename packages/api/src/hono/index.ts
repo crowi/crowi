@@ -23,15 +23,22 @@ import { makePluginRouterScope } from '../plugin/registries';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
 import { createAuthRegistrationTerminal } from '../services/auth-registration';
 import { resolveRedisKeyspaceIfEnabled } from '../util/redis-keyspace';
-import { createHonoApp } from './app';
+import { createHonoApp, createJwtAuth } from './app';
 import { registerAccessTokenRoutes } from './handlers/access-token';
 import { registerActivationRoutes } from './handlers/activation';
+import { createAdminAuthorizationDispatcher } from '../service/page-access/admin-operations';
+import { registerAdminAccessRoutes } from './handlers/admin/access';
 import { registerAdminAppRoutes } from './handlers/admin/app';
 import { registerAdminArtifactRoutes } from './handlers/admin/artifact';
 import { registerAdminAuthRoutes } from './handlers/admin/auth';
 import { registerAdminMailRoutes } from './handlers/admin/mail';
 import { registerPageDeletionRoutes } from './handlers/admin/page-deletion';
 import { registerAdminPluginsRoutes } from './handlers/admin/plugins';
+import { registerAccessChangeApprovalRoutes } from './handlers/access-change-approval';
+import { registerAccessChangePlanRoutes } from './handlers/access-change-plans';
+import { registerAccessChangeRestoreRoutes } from './handlers/access-change-restore';
+import { registerAccessRoleRoutes } from './handlers/access-roles';
+import { registerAdminRolesRoutes } from './handlers/admin/roles';
 import { registerAdminSearchRoutes } from './handlers/admin/search';
 import { registerAdminSecurityRoutes } from './handlers/admin/security';
 import { registerAdminStorageRoutes } from './handlers/admin/storage';
@@ -59,6 +66,7 @@ import { registerNotificationRoutes } from './handlers/notification';
 import { registerOAuthRoutes } from './handlers/oauth';
 import { registerOAuthSessionRoutes } from './handlers/oauth-session';
 import { registerPageRoutes } from './handlers/page';
+import { registerPageAccessRoutes } from './handlers/page-access';
 import { registerPageCollabRoutes } from './handlers/page-collab';
 import { registerPageHistoryRoutes } from './handlers/page-history';
 import { registerPagePreviewRoutes } from './handlers/page-preview';
@@ -66,6 +74,7 @@ import { registerPasswordResetRoutes } from './handlers/password-reset';
 import { registerPresenceRoutes } from './handlers/presence';
 import { registerRevisionRoutes } from './handlers/revision';
 import { registerSearchRoutes } from './handlers/search';
+import { registerSelfAccessRoutes } from './handlers/self-access';
 import { registerTokenAuthRoutes } from './handlers/token-auth';
 import { registerUserRoutes } from './handlers/user';
 import { createAstNegotiation } from './middleware/ast-negotiation';
@@ -254,7 +263,9 @@ export const buildHonoApp = (crowi: Crowi) => {
   // is matched before the bare `/pages` CRUD routes.
   const withPageHistory = registerPageHistoryRoutes(withRevision, crowi);
   const withPage = registerPageRoutes(withPageHistory, crowi);
-  const withPagePreview = registerPagePreviewRoutes(withPage, crowi);
+  // A Page's access policy rides on the same `/pages/*` JWT apply.
+  const withPageAccess = registerPageAccessRoutes(withPage, crowi);
+  const withPagePreview = registerPagePreviewRoutes(withPageAccess, crowi);
   // pageCollab (RFC-0003 wsToken) + presence (RFC-0005 token + likers)
   // both attach `/pages/{id}/<suffix>` endpoints under the shared
   // jwtAuth apply. presence depends on the same prefix as pageCollab
@@ -322,7 +333,24 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withAdminUsers = registerAdminUsersRoutes(withAdminSearch, crowi);
   const withAdminPlugins = registerAdminPluginsRoutes(withAdminUsers, crowi);
   const withAdminArtifact = registerAdminArtifactRoutes(withAdminPlugins, crowi);
-  const withNotification = registerNotificationRoutes(withAdminArtifact, crowi);
+  // RFC-0026 — Role and access administration. One dispatcher serves both, so a mutation begun on one
+  // and the sweep run from the other resume operations with the same resumers and ports.
+  const adminAuthorizationDispatcher = createAdminAuthorizationDispatcher(crowi);
+  const withAdminRoles = registerAdminRolesRoutes(withAdminArtifact, crowi, adminAuthorizationDispatcher);
+  const withAdminAccess = registerAdminAccessRoutes(withAdminRoles, crowi, adminAuthorizationDispatcher);
+  // Read-only Role routes for an admin's token (`roles:read`); the raw admin routes above stay Web-session-only.
+  const withAccessRolesOnly = registerAccessRoleRoutes(withAdminAccess, crowi);
+  // The caller's own access overview (`pages:read`); the Role routes above are for an admin.
+  const withAccessRoles = registerSelfAccessRoutes(withAccessRolesOnly, crowi);
+  // Permission-change plans. Auth is installed on both the bare path and `/*` (a `/*` apply alone does not match
+  // `POST /access-change-plans`), once, ahead of the routes' own body limit.
+  withAccessRoles.use('/access-change-plans', createJwtAuth(crowi));
+  withAccessRoles.use('/access-change-plans/*', createJwtAuth(crowi));
+  const withAccessChangePlans = registerAccessChangePlanRoutes(withAccessRoles, crowi);
+  // The Web approval of those plans shares their auth and body limit and runs on the same dispatcher as the admin routes.
+  const withAccessChangeApproval = registerAccessChangeApprovalRoutes(withAccessChangePlans, crowi, adminAuthorizationDispatcher);
+  const withAccessChangeRestore = registerAccessChangeRestoreRoutes(withAccessChangeApproval, crowi);
+  const withNotification = registerNotificationRoutes(withAccessChangeRestore, crowi);
 
   // RFC-0011 — built-in MCP server. `/mcp` is a normal Hono route (not a
   // WS upgrade), so it is attached here alongside the other handler

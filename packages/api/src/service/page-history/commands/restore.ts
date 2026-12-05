@@ -5,8 +5,13 @@ import { type PageDocument, STATUS_PUBLISHED } from 'src/models/page';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
 
+import type { JointPageWriteContext } from 'src/models/page-write-site';
+import type { UserDocument } from 'src/models/user';
+
+import { deletePageWithMode } from '../deletion';
 import { type StrandedTransitionAction, hasOperationCompletionEvidence } from '../operation';
 import { type PageTransitionOutcome, runPageTransition } from '../transition';
+import { resetJointLineage } from './trash';
 
 /**
  * RFC-0021 Phase 2c-2a — restore from the trash as a history-producing command.
@@ -36,6 +41,8 @@ export async function restorePageCommand(crowi: Crowi, input: RestorePageCommand
   const Page = crowi.model('Page');
   const { fromPath, toPath, fromStatus, fromStatusPresent } = input;
 
+  // The epoch the entering write left the Page at: the commit's cleanup is bounded by it and never reads it again.
+  let enteredEpoch: number | null = null;
   const outcome = await runPageTransition(crowi, {
     pageId: input.page._id,
     operationId: input.operationId,
@@ -48,24 +55,21 @@ export async function restorePageCommand(crowi: Crowi, input: RestorePageCommand
     actor: input.actor,
     source: input.source,
     buildEvent: () => ({ kind: 'page_restored' as const, payload: { fromPath, toPath } }),
-    // Nothing to do on entry, and nothing to settle on the vacated `/trash/`
-    // path — the legacy restore asks for no redirect stub there.
+    // Nothing to settle on the vacated `/trash/` path — the legacy restore asks for no redirect stub there.
+    afterEnter: async (entered) => {
+      enteredEpoch = entered.enteredEpoch;
+    },
   });
 
-  if (outcome.status === 'committed') {
-    // Storage reclamation only. The entering CAS already advanced the epoch,
-    // which is what makes the pre-delete lineage unreplayable; this just clears
-    // rows the delete-time purge could not, including any appended while it was
-    // draining.
-    //
-    // Swallowed on purpose: the page is already back by now, so reporting a
-    // failed restore because some disk space could not be reclaimed would tell
-    // the user their page did not come back when it did. Re-running the repair
-    // sweep, or the next delete, picks the rows up.
+  if (outcome.status === 'committed' && enteredEpoch !== null) {
+    // Storage reclamation only: the entering write already dropped the checkpoint and advanced the epoch, which is
+    // what makes the pre-restore lineage unreplayable. Bounded to the epochs it superseded, so a checkpoint or an
+    // append of the new epoch that landed meanwhile is never touched. A failure leaves the rows to the TTL and never
+    // reports the restore as failed.
     try {
-      await Page.purgeCollabLineage(input.page._id);
+      await Page.purgeCollabLineage(input.page._id, { previousEpoch: enteredEpoch - 1 });
     } catch {
-      // Intentionally ignored — see above.
+      // Storage only; the TTL sweeps what is left.
     }
   }
 
@@ -90,4 +94,27 @@ export async function resumeRestoreCommand(crowi: Crowi, operation: PageHistoryO
   });
   if (outcome.status !== 'committed' && outcome.status !== 'already-settled') return 'blocked';
   return (await hasOperationCompletionEvidence(crowi, operation)) ? 'resumed' : 'blocked';
+}
+
+/**
+ * RFC-0026 L-2: the stub a restore replaces is removed alone. The stub at the original path is the one this Page's
+ * own trash left (it redirects to the trash path); removing it must not also remove the other redirects that point at
+ * the original path — a Page returning to that path is exactly what they lead to. So the removal is the single-row
+ * removal, never the hard delete that walks the inbound chain.
+ */
+export async function removeRestoreOccupantStub(crowi: Crowi, occupant: PageDocument, user: UserDocument): Promise<void> {
+  await deletePageWithMode(crowi, { pageId: occupant._id, path: occupant.path, actor: user._id, mode: 'redirect_stub_cleanup' });
+}
+
+/**
+ * RFC-0026 L-1: what a restore does to the Page once a joint path operation moved it back under its own marker: the
+ * lifecycle-owner Y.Doc reset with the epoch's base + 1, then the display-only revision path.
+ */
+export async function runJointRestoreEffects(
+  crowi: Crowi,
+  input: { context: JointPageWriteContext; fromPath: string; toPath: string; lineageAlreadyReset: boolean },
+): Promise<'done' | 'conflict'> {
+  if (!input.lineageAlreadyReset && !(await resetJointLineage(crowi, input.context))) return 'conflict';
+  await crowi.model('Revision').updateRevisionListByPath(input.fromPath, { path: input.toPath });
+  return 'done';
 }

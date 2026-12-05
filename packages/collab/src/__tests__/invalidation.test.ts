@@ -1,15 +1,10 @@
 import { Types } from 'mongoose';
 import * as Y from 'yjs';
-import { createContributorsTracker } from '../contributors';
-import { createDocBaseRevisionStore, type DocBaseRevisionStore } from '../doc-base-revision';
-import { createOnLoadDocument } from '../hooks/on-load-document';
-import { createInvalidatedPagesStore, createPageInvalidator, INVALIDATED_DOC_BASE, type InvalidatedPagesStore } from '../invalidation';
-import type { CollabModels } from '../models';
-import { createSaveFlow } from '../save-flow';
-import type { CollabPageEventPublisher } from '../types';
+import { createDocBaseRevisionStore } from '../doc-base-revision';
+import { createInvalidatedPagesStore, createPageInvalidator, INVALIDATED_DOC_BASE } from '../invalidation';
 import { CONTENT_FIELD } from '../yjs-doc';
-import { type CollabFixtures, makeFixtures } from './fixtures';
-import { registerTestModels, type SmokeMongo, startInMemoryMongo } from './setup';
+import { type CollabFixtures, createSaveHarness, makeFixtures } from './fixtures';
+import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
 
 /**
  * feature-editor-preview-reliability G1 — external-edit invalidation of a
@@ -23,19 +18,6 @@ import { registerTestModels, type SmokeMongo, startInMemoryMongo } from './setup
  *   - the doc base is tombstoned so an old-base save after an external edit
  *     CONFLICTs.
  */
-
-const makeMockPublisher = (): CollabPageEventPublisher => ({ async publish() {} });
-
-const seedUser = async (models: CollabModels) => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const User = models.User as any;
-  return User.create({
-    email: `inval-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.com`,
-    username: `iu${Date.now()}${Math.random().toString(36).slice(2, 6)}`,
-    name: 'Invalidation User',
-    status: 2,
-  });
-};
 
 /**
  * A fake connection — models `@hocuspocus/server`'s `Connection`, which the
@@ -104,7 +86,7 @@ const makeFakeInstance = (): FakeInstance => {
 
 describe('external-edit invalidation (G1)', () => {
   let memMongo: SmokeMongo;
-  let models: CollabModels;
+  let models: TestModels;
   let fixtures: CollabFixtures;
   let warnSpy: jest.SpyInstance;
 
@@ -132,46 +114,29 @@ describe('external-edit invalidation (G1)', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const Revision = () => models.Revision as any;
 
-  /** Materialise a server doc via onLoadDocument so its base is recorded. */
-  const materialise = async (docBaseRevisions: DocBaseRevisionStore, invalidatedPages: InvalidatedPagesStore, pageId: string): Promise<Y.Doc> => {
-    const onLoadDocument = createOnLoadDocument({
-      models: { Page: models.Page, Revision: models.Revision, PageYjsUpdate: models.PageYjsUpdate },
-      docBaseRevisions,
-      invalidatedPages,
-    });
-    const doc = new Y.Doc();
-    await onLoadDocument({
-      documentName: pageId,
-      document: doc,
-      instance: { documents: new Map() },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
-    return doc;
-  };
-
   /** Simulate an external `Page.updatePage`: new revision, bump pointer, null yjsState. */
   const externalEdit = async (pageId: string, body: string, authorId: Types.ObjectId): Promise<string> => {
-    const page = await Page().findById(pageId).exec();
-    const rev = await Revision().create({ path: page.path, body, author: authorId, format: 'markdown' });
-    await Page()
-      .updateOne({ _id: pageId }, { $set: { revision: rev._id, currentRevision: rev._id, yjsState: null, yjsCheckpointAt: null } })
-      .exec();
-    return rev._id.toString();
+    const page = await Page().collection.findOne({ _id: new Types.ObjectId(pageId) });
+    const rev = await Revision().collection.insertOne({ path: page.path, page: page._id, body, author: authorId, format: 'markdown', createdAt: new Date() });
+    await Page().collection.updateOne(
+      { _id: page._id },
+      { $set: { revision: rev.insertedId, currentRevision: rev.insertedId, yjsState: null, yjsCheckpointAt: null } },
+    );
+    return rev.insertedId.toString();
   };
 
   test('broadcasts crowi:force-reload AND a reconnect re-materialises the NEW revision body', async () => {
-    const docBaseRevisions = createDocBaseRevisionStore();
-    const invalidatedPages = createInvalidatedPagesStore();
-    const flow = createSaveFlow({ models, contributorsTracker: createContributorsTracker(), pageEventPublisher: makeMockPublisher(), docBaseRevisions });
+    const h = createSaveHarness(models);
+    const { docBases: docBaseRevisions, invalidatedPages, flow } = h;
     const { pageId } = await fixtures.seedPage();
-    const user = await seedUser(models);
+    const user = await fixtures.seedUser();
 
     // A live collab session: materialise + save so the page has a yjsState
     // and the doc base is r1.
-    const doc = await materialise(docBaseRevisions, invalidatedPages, pageId);
+    const { document: doc, access } = await h.open(pageId, user._id.toHexString());
     doc.getText(CONTENT_FIELD).insert(0, 'collab content');
-    await flow.executeSave({ pageId, userId: user._id.toString(), document: doc });
-    expect((await Page().findById(pageId).exec()).yjsState).toBeTruthy();
+    await flow.executeSave({ pageId, userId: user._id.toHexString(), access, document: doc });
+    expect((await Page().collection.findOne({ _id: new Types.ObjectId(pageId) })).yjsState).toBeTruthy();
 
     // The live doc is registered with the engine. Capture the reference now:
     // the invalidator detaches the doc from `instance.documents` synchronously
@@ -218,22 +183,21 @@ describe('external-edit invalidation (G1)', () => {
 
     // (c) the reconnect re-materialises from the NEW revision body, not the
     // stale (now-null) yjsState.
-    const reconnect = await materialise(docBaseRevisions, invalidatedPages, pageId);
+    const { document: reconnect } = await h.open(pageId, user._id.toHexString());
     expect(reconnect.getText(CONTENT_FIELD).toString()).toBe('EXTERNAL EDIT BODY — the canonical new content');
     // and the doc base now tracks the external revision.
     expect(docBaseRevisions.get(pageId)).toBe(newRevId);
   });
 
   test('while one connection delays its reload, a NEW connection during the drain does NOT re-record the stale doc base (tombstone holds)', async () => {
-    const docBaseRevisions = createDocBaseRevisionStore();
-    const invalidatedPages = createInvalidatedPagesStore();
-    const flow = createSaveFlow({ models, contributorsTracker: createContributorsTracker(), pageEventPublisher: makeMockPublisher(), docBaseRevisions });
+    const h = createSaveHarness(models);
+    const { docBases: docBaseRevisions, invalidatedPages, flow } = h;
     const { pageId } = await fixtures.seedPage();
-    const user = await seedUser(models);
+    const user = await fixtures.seedUser();
 
-    const doc = await materialise(docBaseRevisions, invalidatedPages, pageId);
+    const { document: doc, access } = await h.open(pageId, user._id.toHexString());
     doc.getText(CONTENT_FIELD).insert(0, 'two editors are here');
-    await flow.executeSave({ pageId, userId: user._id.toString(), document: doc });
+    await flow.executeSave({ pageId, userId: user._id.toHexString(), access, document: doc });
 
     const instance = makeFakeInstance();
     instance.documents.set(pageId, makeFakeDoc(pageId));
@@ -257,7 +221,7 @@ describe('external-edit invalidation (G1)', () => {
     // A NEW connection arrives DURING the drain. Its onLoadDocument must NOT
     // overwrite the sentinel base (which would let a racing save match the
     // advanced pointer and clobber the external edit).
-    const newConn = await materialise(docBaseRevisions, invalidatedPages, pageId);
+    const { document: newConn } = await h.open(pageId, user._id.toHexString());
     // The base is STILL the tombstone (not the external revision).
     expect(docBaseRevisions.get(pageId)).toBe(INVALIDATED_DOC_BASE);
     // The new connection still sees the correct (external) body, because the
@@ -267,19 +231,18 @@ describe('external-edit invalidation (G1)', () => {
     // An in-flight stale save during the drain CONFLICTs (base is the
     // tombstone, can never match the live pointer).
     doc.getText(CONTENT_FIELD).insert(doc.getText(CONTENT_FIELD).length, ' stale append');
-    await expect(flow.executeSave({ pageId, userId: user._id.toString(), document: doc })).rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(flow.executeSave({ pageId, userId: user._id.toHexString(), access, document: doc })).rejects.toMatchObject({ code: 'CONFLICT' });
   });
 
   test('the tombstoned doc base makes an old-base save after an external edit CONFLICT', async () => {
-    const docBaseRevisions = createDocBaseRevisionStore();
-    const invalidatedPages = createInvalidatedPagesStore();
-    const flow = createSaveFlow({ models, contributorsTracker: createContributorsTracker(), pageEventPublisher: makeMockPublisher(), docBaseRevisions });
+    const h = createSaveHarness(models);
+    const { docBases: docBaseRevisions, invalidatedPages, flow } = h;
     const { pageId } = await fixtures.seedPage();
-    const user = await seedUser(models);
+    const user = await fixtures.seedUser();
 
-    const doc = await materialise(docBaseRevisions, invalidatedPages, pageId);
+    const { document: doc, access } = await h.open(pageId, user._id.toHexString());
     doc.getText(CONTENT_FIELD).insert(0, 'original content');
-    await flow.executeSave({ pageId, userId: user._id.toString(), document: doc });
+    await flow.executeSave({ pageId, userId: user._id.toHexString(), access, document: doc });
 
     const instance = makeFakeInstance();
     instance.documents.set(pageId, makeFakeDoc(pageId));
@@ -299,10 +262,10 @@ describe('external-edit invalidation (G1)', () => {
     // The stale doc tries to save its old content — must CONFLICT (the
     // tombstone base can never match the external currentRevision).
     doc.getText(CONTENT_FIELD).insert(doc.getText(CONTENT_FIELD).length, ' + stale local edit');
-    await expect(flow.executeSave({ pageId, userId: user._id.toString(), document: doc })).rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(flow.executeSave({ pageId, userId: user._id.toHexString(), access, document: doc })).rejects.toMatchObject({ code: 'CONFLICT' });
 
     // The external edit is untouched (the page still points at it).
-    const page = await Page().findById(pageId).exec();
+    const page = await Page().collection.findOne({ _id: new Types.ObjectId(pageId) });
     expect(page.currentRevision.toString()).toBe(externalRevId);
   });
 

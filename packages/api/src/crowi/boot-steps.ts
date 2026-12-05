@@ -1,5 +1,9 @@
 import type Crowi from 'src/crowi';
 import { runBootMigrations } from 'src/migration/run-boot-migrations';
+import { setPageWriteBoundaryMode } from 'src/models/page-write-boundary';
+import { getActivationSnapshot, loadActivationSnapshot } from 'src/service/page-access/activation-arm';
+import { assertBornModelHoldsNoLegacyData, assertCutoverBootConsistency, loadCutoverSnapshot } from 'src/service/page-access/cutover-state';
+import { establishFreshInstallAuthority } from 'src/service/page-access/fresh-install-authority';
 import type { BootLayer } from 'src/util/boot-reporter';
 import { runOAuthClientSeed } from 'src/util/oauth-client-seed';
 
@@ -64,6 +68,39 @@ export const ALL_BOOT_STEPS: BootStep[] = [
     run: (crowi) => crowi.setupModels(),
   },
   {
+    name: 'activationState',
+    layer: 'core',
+    // Every process that can write Pages — the server and the admin CLI alike — runs under the arms it reads
+    // here. The CLI keeps this step: its own Page rewrites must obey the same arms. A failed read stops boot
+    // rather than reading as "disabled". Before reading, a server on an empty database creates the row of a
+    // fresh install (born under the model authority when its build is ready); the CLI never writes here, so on
+    // any other database this is a read only.
+    after: ['models'],
+    debugLabel: 'loadActivationSnapshot',
+    run: async (crowi, ctx) => {
+      if (ctx.mode === 'server') await establishFreshInstallAuthority(crowi);
+      await loadActivationSnapshot(crowi);
+    },
+  },
+  {
+    name: 'cutoverState',
+    layer: 'core',
+    // Right after the arms and before any migration or plugin: the authority and the Page write mode of this
+    // process are fixed here for its lifetime. A server needs the cutover and the model-authority arm to agree;
+    // the CLI may also resume a frozen cutover whose arm is already on. A deployment born under the model authority
+    // that has since been loaded with legacy Pages is refused in both, so nothing reads them as migrated. With the arm on, the stable Page view is
+    // closed before any plugin can take it. A failed or corrupt read stops boot rather than reading as legacy.
+    after: ['models', 'activationState'],
+    debugLabel: 'loadCutoverSnapshot',
+    run: async (crowi, ctx) => {
+      const { cutover } = await loadCutoverSnapshot(crowi);
+      const { arms } = getActivationSnapshot(crowi);
+      assertCutoverBootConsistency(cutover, arms, ctx.mode);
+      await assertBornModelHoldsNoLegacyData(crowi, cutover);
+      if (arms['model-authority']) setPageWriteBoundaryMode(crowi, 'closed');
+    },
+  },
+  {
     name: 'redis',
     layer: 'core',
     debugLabel: 'setupRedisClient',
@@ -110,6 +147,20 @@ export const ALL_BOOT_STEPS: BootStep[] = [
     debugLabel: 'ensureRelationUniqueIndexes',
     run: async (crowi) => {
       await crowi.ensureRelationUniqueIndexes();
+    },
+  },
+  {
+    name: 'accessPolicyBootstrap',
+    layer: 'config',
+    // Owns every RBAC collection and the Page collection's index build (their
+    // schemas set `autoIndex`/`autoCreate` off), so it must run after the boot
+    // migrations have cleaned the data an index could be built against. It only
+    // ever starts on a server boot: the CLI must not change collections as a
+    // side effect of starting up.
+    after: ['models', 'bootMigrations', 'relationUniqueIndexes'],
+    debugLabel: 'ensureAccessPolicyBootstrap',
+    run: async (crowi) => {
+      await crowi.ensureAccessPolicyBootstrap();
     },
   },
   {
@@ -177,6 +228,7 @@ export const CLI_SKIP_STEPS: ReadonlySet<string> = new Set([
   'artifactPolicy',
   'bootMigrations',
   'relationUniqueIndexes',
+  'accessPolicyBootstrap',
   'seedOAuthClients',
   'mailer',
   'lru',

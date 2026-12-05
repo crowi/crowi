@@ -1,4 +1,4 @@
-import { ISSUABLE_SCOPES } from '@crowi/api-contract';
+import { isExplicitPermissionScope, ISSUABLE_SCOPES } from '@crowi/api-contract';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -28,21 +28,55 @@ const debug = Debug('crowi:util:oauth-client-seed');
  * only accepts for a client that is both trusted and first-party, and its
  * `trusted` flag lets the web authorize page skip the consent screen
  * (`hono/handlers/oauth.ts` / the `/oauth/authorize` web page). It shares
- * the same issuable-scope catalog as `crowi-cli`.
+ * the same issuable-scope catalog as `crowi-cli`, minus the explicit
+ * permission scopes: a trusted client skips consent for ordinary scopes,
+ * and an explicit scope must never be granted without one.
+ *
+ * An existing `crowi-cli` row whose `allowedScopes` is exactly the 14
+ * scopes that predate the explicit permission scopes gets the three new
+ * ones added once. A row an operator narrowed or extended no longer
+ * matches that filter and is left alone, and after the addition the
+ * `$size` no longer matches, so a restart is a no-op.
  */
 const CROWI_CLI_CLIENT_ID = 'crowi-cli';
 const CROWI_IOS_CLIENT_ID = 'crowi-ios';
+
+const PRE_EXPLICIT_SCOPES = [
+  'read',
+  'write',
+  'pages:read',
+  'pages:write',
+  'comments:read',
+  'comments:write',
+  'bookmarks:read',
+  'bookmarks:write',
+  'attachments:read',
+  'attachments:write',
+  'notifications:read',
+  'notifications:write',
+  'profile:read',
+  'profile:write',
+] as const;
+
+const EXPLICIT_ISSUABLE_SCOPES = ISSUABLE_SCOPES.filter(isExplicitPermissionScope);
 
 interface OAuthClientSeedSpec {
   clientId: string;
   name: string;
   redirectUris: string[];
   trusted: boolean;
+  allowedScopes: readonly string[];
 }
 
 const SEED_SPECS: readonly OAuthClientSeedSpec[] = [
-  { clientId: CROWI_CLI_CLIENT_ID, name: 'Crowi CLI', redirectUris: ['http://127.0.0.1', 'http://localhost'], trusted: false },
-  { clientId: CROWI_IOS_CLIENT_ID, name: 'Crowi for iOS', redirectUris: ['crowi-ios://callback'], trusted: true },
+  { clientId: CROWI_CLI_CLIENT_ID, name: 'Crowi CLI', redirectUris: ['http://127.0.0.1', 'http://localhost'], trusted: false, allowedScopes: ISSUABLE_SCOPES },
+  {
+    clientId: CROWI_IOS_CLIENT_ID,
+    name: 'Crowi for iOS',
+    redirectUris: ['crowi-ios://callback'],
+    trusted: true,
+    allowedScopes: ISSUABLE_SCOPES.filter((scope) => !isExplicitPermissionScope(scope)),
+  },
 ];
 
 export async function runOAuthClientSeed(crowi: Crowi): Promise<void> {
@@ -58,7 +92,7 @@ export async function runOAuthClientSeed(crowi: Crowi): Promise<void> {
           type: 'public',
           secretHash: null,
           redirectUris: spec.redirectUris,
-          allowedScopes: [...ISSUABLE_SCOPES],
+          allowedScopes: [...spec.allowedScopes],
           firstParty: true,
           trusted: spec.trusted,
           createdAt: new Date(),
@@ -72,5 +106,13 @@ export async function runOAuthClientSeed(crowi: Crowi): Promise<void> {
     } else {
       debug(`${spec.clientId} client already present — nothing to seed`);
     }
+  }
+
+  const extended = await OAuthClient.updateOne(
+    { clientId: CROWI_CLI_CLIENT_ID, firstParty: true, trusted: false, allowedScopes: { $all: [...PRE_EXPLICIT_SCOPES], $size: PRE_EXPLICIT_SCOPES.length } },
+    { $addToSet: { allowedScopes: { $each: [...EXPLICIT_ISSUABLE_SCOPES] } } },
+  );
+  if (extended.modifiedCount) {
+    console.log(`[crowi] Added the explicit permission scopes to OAuth client '${CROWI_CLI_CLIENT_ID}'.`);
   }
 }

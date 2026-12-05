@@ -1,4 +1,5 @@
 import { Types, type mongo } from 'mongoose';
+import { acquirePageWriteSite } from 'src/models/page-write-site';
 
 import { defineMigration } from '../types';
 import type { MigrationContext, MigrationStage, StageResult } from '../types';
@@ -30,8 +31,8 @@ import type { MigrationContext, MigrationStage, StageResult } from '../types';
  * leaves `pages.liker` / `pages.seenUsers` on disk, so `isPending` is still
  * `true` and the next `apply` resumes: stage 1 is idempotent against an
  * already-built index, stage 2's upsert-only writes are idempotent against
- * rows a prior partial run already copied, and stage 4's `$unset` is a
- * single flat write with no partial-application concept of its own.
+ * rows a prior partial run already copied, and stage 4 unsets each Page by
+ * itself, pinned to the arrays it read, so a rerun picks up whatever is left.
  *
  * ── Upsert-only asymmetry (stage 2) ──────────────────────────────────────
  * Copy never deletes a target row that has no matching source — only the
@@ -468,6 +469,19 @@ const verifyRelations: MigrationStage = {
 
 // ── Stage 4: unset-legacy-fields ───────────────────────────────────────
 
+const unsetWriter = acquirePageWriteSite('migration/migrations/page-liker-seenusers-to-relations.ts#pageLikerSeenUsersToRelations');
+
+const UNSET_BATCH = 100;
+
+/** A field pinned to how it was read: the captured value, or absent. */
+const capturedField = (row: Record<string, unknown>, field: 'liker' | 'seenUsers'): unknown =>
+  Object.hasOwn(row, field) ? { $eq: row[field] } : { $exists: false };
+
+/**
+ * Each Page by itself, through this migration's own Page write site: the two arrays are removed only while they still
+ * hold exactly what was read, after `verify-relations` proved every relation they name has its row. A Page whose arrays
+ * changed since is left for the next run.
+ */
 const unsetLegacyFields: MigrationStage = {
   name: 'unset-legacy-fields',
   fn: async (ctx): Promise<StageResult> => {
@@ -478,8 +492,27 @@ const unsetLegacyFields: MigrationStage = {
       return { name: 'unset-legacy-fields', transformed: 0, stats: { pagesToUnset } };
     }
 
-    const result = await pages.updateMany(LEGACY_FIELD_FILTER, { $unset: { liker: '', seenUsers: '' } });
-    return { name: 'unset-legacy-fields', transformed: result.modifiedCount, stats: { pagesUnset: result.modifiedCount } };
+    let pagesUnset = 0;
+    let after: ObjectId | null = null;
+    for (;;) {
+      const filter = after ? { $and: [LEGACY_FIELD_FILTER, { _id: { $gt: after } }] } : LEGACY_FIELD_FILTER;
+      const rows = (await pages
+        .find(filter, { projection: { _id: 1, liker: 1, seenUsers: 1 }, readPreference: 'primary' })
+        .sort({ _id: 1 })
+        .limit(UNSET_BATCH)
+        .toArray()) as Record<string, unknown>[];
+      if (rows.length === 0) break;
+      for (const row of rows) {
+        const written = await unsetWriter.updateOne(
+          ctx.crowi,
+          { _id: row._id, liker: capturedField(row, 'liker'), seenUsers: capturedField(row, 'seenUsers') },
+          { $unset: { liker: '', seenUsers: '' } },
+        );
+        if (written.modifiedCount === 1) pagesUnset += 1;
+      }
+      after = rows[rows.length - 1]._id as ObjectId;
+    }
+    return { name: 'unset-legacy-fields', transformed: pagesUnset, stats: { pagesUnset } };
   },
 };
 

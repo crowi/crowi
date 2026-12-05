@@ -607,7 +607,13 @@ describe('process boundary', () => {
             throw new Error('notifications failed');
           }),
         };
+        const authorizationInvalidation = {
+          shutdown: jest.fn(async () => {
+            order.push('invalidation:attempted');
+          }),
+        };
         const crowi = {
+          authorizationInvalidation,
           collabAttachment: collab,
           presenceAttachment: presence,
           notificationsAttachment: notifications,
@@ -616,7 +622,8 @@ describe('process boundary', () => {
 
         await h.boundary.createShutdownHandler(crowi, exit)('SIGTERM');
 
-        expect(order).toEqual(['collab:attempted', 'presence:attempted', 'notifications:attempted']);
+        // The invalidation runtime stops first: no re-check is queued against an attachment being shut down.
+        expect(order).toEqual(['invalidation:attempted', 'collab:attempted', 'presence:attempted', 'notifications:attempted']);
         expect(exit).toHaveBeenCalledTimes(1);
         expect(exit).toHaveBeenCalledWith(0);
         const [shutdownLoggerDouble] = h.loggerDoubles;

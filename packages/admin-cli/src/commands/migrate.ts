@@ -24,6 +24,8 @@ interface MigrationSummary {
   layer: 'boot' | 'preflight';
   /** Present only for `preflight` migrations; `boot` rows have no severity. */
   severity?: 'blocking' | 'cosmetic';
+  /** Present on a migration that only `apply --id` runs; a bare `apply` and `status` leave it out. */
+  explicitOnly?: true;
   description: string;
 }
 interface DetectReport {
@@ -52,7 +54,7 @@ interface ApplyOutcome {
   result: string;
   durationMs: number;
 }
-interface MigrationCliApi {
+export interface MigrationCliApi {
   list(): MigrationSummary[];
   latestTarget(): string | null;
   plan(options: { allLayers?: boolean }): Promise<MigrationPlanEntry[]>;
@@ -133,6 +135,68 @@ function severityTag(severity?: 'blocking' | 'cosmetic'): string {
   return severity ? `[${severity}]` : '—';
 }
 
+/** Marker shown by `list` next to a migration that only `apply --id` runs. */
+const EXPLICIT_ONLY_TAG = '[explicit --id only]';
+
+/** `migrate list` output, against any facade (tests pass a stub). */
+export function printMigrationList(api: Pick<MigrationCliApi, 'list'>, opts: { json: boolean }, write: (line: string) => void): void {
+  const rows = api.list();
+  if (opts.json) {
+    write(JSON.stringify(rows, null, 2));
+    return;
+  }
+  if (rows.length === 0) {
+    write('No migrations are registered.');
+    return;
+  }
+  write('ID                        from → to    layer       severity    description');
+  for (const r of rows) {
+    const description = r.explicitOnly ? `${EXPLICIT_ONLY_TAG} ${r.description}` : r.description;
+    write(`${r.id.padEnd(25)} ${formatRange(r).padEnd(12)} ${r.layer.padEnd(11)} ${severityTag(r.severity).padEnd(11)} ${description}`);
+  }
+}
+
+/**
+ * `migrate plan` output, against any facade (tests pass a stub). Explicit-only migrations are kept out of the
+ * pending list and its "apply each one" advice: they get their own section, applied or not, with the detect
+ * verdict, because they are applied by id during a maintenance stop and never as part of a routine upgrade.
+ */
+export async function printMigrationPlan(
+  api: Pick<MigrationCliApi, 'plan' | 'latestTarget'>,
+  opts: { allLayers: boolean; json: boolean },
+  write: (line: string) => void,
+): Promise<void> {
+  const entries = await api.plan({ allLayers: opts.allLayers });
+  if (opts.json) {
+    write(JSON.stringify({ latestTarget: api.latestTarget(), entries }, null, 2));
+    return;
+  }
+  write(`Latest target: ${api.latestTarget() ?? '(none)'}`);
+  write('');
+  const pending = entries.filter((e) => e.pending && !e.explicitOnly);
+  if (pending.length === 0) {
+    write('No pending migrations.');
+  } else {
+    pending.forEach((e, i) => {
+      write(`  [${i + 1}/${pending.length}] ${e.id.padEnd(25)} ${severityTag(e.severity)} (${formatRange(e)})`);
+      write(`        ${e.description}`);
+      write(`        ${e.detail ? `Detected: ${e.detail.summary}` : 'Detected: details unavailable (no detect stage; isPending = true)'}`);
+    });
+    write('');
+    write('Apply each pending migration listed above individually: `crowi-admin migrate apply --id <id>`.');
+  }
+
+  const explicit = entries.filter((e) => e.explicitOnly);
+  if (explicit.length === 0) return;
+  write('');
+  write('Maintenance-only migrations (apply only by id, with every API replica stopped):');
+  for (const e of explicit) {
+    write(`  ${e.id.padEnd(25)} ${e.pending ? 'not applied' : 'applied'} (${formatRange(e)})`);
+    write(`        ${e.description}`);
+    write(`        ${e.detail ? `Detected: ${e.detail.summary}` : 'Detected: details unavailable'}`);
+  }
+}
+
 export function registerMigrate(program: Command): void {
   const migrate = program.command('migrate').description('Forward-only data migrations (plan / apply / status / list).');
 
@@ -142,19 +206,7 @@ export function registerMigrate(program: Command): void {
     .option('--json', 'Emit machine-readable JSON.', false)
     .action(async (opts: { json: boolean }) => {
       await withMigrationApi(async (api) => {
-        const rows = api.list();
-        if (opts.json) {
-          console.log(JSON.stringify(rows, null, 2));
-          return;
-        }
-        if (rows.length === 0) {
-          console.log('No migrations are registered.');
-          return;
-        }
-        console.log('ID                        from → to    layer       severity    description');
-        for (const r of rows) {
-          console.log(`${r.id.padEnd(25)} ${formatRange(r).padEnd(12)} ${r.layer.padEnd(11)} ${severityTag(r.severity).padEnd(11)} ${r.description}`);
-        }
+        printMigrationList(api, opts, console.log);
       });
     });
 
@@ -165,25 +217,7 @@ export function registerMigrate(program: Command): void {
     .option('--json', 'Emit machine-readable JSON.', false)
     .action(async (opts: { allLayers: boolean; json: boolean }) => {
       await withMigrationApi(async (api) => {
-        const entries = await api.plan({ allLayers: opts.allLayers });
-        if (opts.json) {
-          console.log(JSON.stringify({ latestTarget: api.latestTarget(), entries }, null, 2));
-          return;
-        }
-        console.log(`Latest target: ${api.latestTarget() ?? '(none)'}`);
-        console.log('');
-        const pending = entries.filter((e) => e.pending);
-        if (pending.length === 0) {
-          console.log('No pending migrations.');
-          return;
-        }
-        pending.forEach((e, i) => {
-          console.log(`  [${i + 1}/${pending.length}] ${e.id.padEnd(25)} ${severityTag(e.severity)} (${formatRange(e)})`);
-          console.log(`        ${e.description}`);
-          console.log(`        ${e.detail ? `Detected: ${e.detail.summary}` : 'Detected: details unavailable (no detect stage; isPending = true)'}`);
-        });
-        console.log('');
-        console.log('Apply each pending migration listed above individually: `crowi-admin migrate apply --id <id>`.');
+        await printMigrationPlan(api, opts, console.log);
       });
     });
 
@@ -192,7 +226,7 @@ export function registerMigrate(program: Command): void {
     .description('Apply pending migrations (preflight by default), in version-range + order sequence.')
     .option('--all-layers', 'Include boot-layer migrations as well as preflight.', false)
     .option('--dry-run', 'Run detect only; stages no-op and nothing is recorded.', false)
-    .option('--id <id>', 'Apply only the migration with this id.')
+    .option('--id <id>', 'Apply only the migration with this id (the only way to apply an explicit-only migration).')
     .option('--continue-on-error', 'Continue with later migrations after a failure (default: abort).', false)
     .action(async (opts: { allLayers: boolean; dryRun: boolean; id?: string; continueOnError: boolean }) => {
       await withMigrationApi(async (api) => {

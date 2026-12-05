@@ -29,13 +29,6 @@ export {
   DEFAULT_INVALIDATE_GRACE_MS,
 } from './invalidation';
 export {
-  createPageAccessRevoker,
-  type PageAccessRevoker,
-  type AccessRevokerInstance,
-  type CreatePageAccessRevokerOptions,
-  DEFAULT_ACCESS_SWEEP_INTERVAL_MS,
-} from './access-revocation';
-export {
   createSaveFlow,
   CollabSaveError,
   type SaveFlow,
@@ -44,7 +37,7 @@ export {
   type ExecuteSaveInput,
   type ExecuteSaveResult,
 } from './save-flow';
-export { createCompactor, type Compactor, type CompactPageDeps, type CompactPageResult } from './compaction';
+export { createCompactor, type Compactor, type CreateCompactorDeps, type CompactPageResult, type SaveCheckpointOutcome } from './compaction';
 export { createContributorsTracker, type ContributorsTracker } from './contributors';
 export { createDocBaseRevisionStore, type DocBaseRevisionStore } from './doc-base-revision';
 export { type PresenceHooks, noopPresenceHooks } from './presence';
@@ -54,7 +47,8 @@ export { payloadToUint8Array } from './yjs-payload';
 // Hook factories — exported so the host can compose alternate
 // pipelines (Phase 9 attach uses `createCollabServer`, but tests and
 // future variants may want to wire hooks individually).
-export { createOnAuthenticate, type OnAuthenticateDeps } from './hooks/on-authenticate';
+export { createOnAuthenticate, createOnTokenSync, type OnAuthenticateDeps, type OnTokenSyncDeps } from './hooks/on-authenticate';
+export { createBeforeSync, type BeforeSyncDeps } from './hooks/before-sync';
 export { createOnLoadDocument, type OnLoadDocumentDeps, type ForceReloadReason } from './hooks/on-load-document';
 export { createOnStoreDocument, type OnStoreDocumentDeps } from './hooks/on-store-document';
 export { createOnChange, type OnChangeDeps } from './hooks/on-change';
@@ -62,14 +56,46 @@ export { createOnStateless, type OnStatelessDeps } from './hooks/on-stateless';
 export { createOnAwarenessUpdate, type OnAwarenessUpdateDeps } from './hooks/on-awareness-update';
 export { createOnDisconnect, type OnDisconnectDeps } from './hooks/on-disconnect';
 
-// Shared types — model bag, renderer interface, hook context, and
-// the auxiliary surfaces (ws token verify, editor cap counter, page
-// event publisher).
-export type { CollabModels, CollabRenderer, CollabContentSequenceAllocator, CollabDraftPublisher } from './models';
+// Shared types — the persistence / authorization ports, the hook context and the auxiliary surfaces.
+export type {
+  CollabRenderer,
+  CollabContentSequenceAllocator,
+  CollabDraftPublisher,
+  CollabAuthorizationPort,
+  CollabDecision,
+  CollabProbeFacts,
+  CollabProbeResult,
+  CollabAdmissionFacts,
+  CollabPersistencePort,
+  CollabPageSnapshot,
+  CollabJournalRow,
+  CollabJournalAppend,
+  CollabCheckpointAttempt,
+  CollabCheckpointBegin,
+  CollabCheckpointCommit,
+  CollabSaveAttempt,
+  CollabSaveSnapshot,
+  CollabSaveBegin,
+  CollabPrepareResult,
+  PreparedCollabRevision,
+  CollabCommittedSnapshot,
+  CollabCommitOutcome,
+} from './models';
+export { CollabSnapshotConflictError } from './models';
+export {
+  createCollabAuthorizationRechecker,
+  CollabNotAuthorizedError,
+  type CollabAuthorizationRechecker,
+  type CollabConnectionAccess,
+  type CollabAccessSnapshot,
+  type CollabCloseReason,
+  type CollabTransport,
+  type RecheckTarget,
+} from './authorization';
+export { createDocEpochStore, type DocEpochStore } from './doc-epoch';
 export {
   type CollabContext,
   type CollabWsTokenUtil,
-  type CollabPageAccessCheck,
   type EditorCapCounter,
   type CollabPageEventPublisher,
   type PageEventName,

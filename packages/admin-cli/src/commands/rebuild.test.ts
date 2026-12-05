@@ -1,4 +1,4 @@
-import { attachmentDisplayDerivativesExitCode, parseOptionalIsoDate, parsePositiveIntOption, rebuildExitCode } from './rebuild';
+import { attachmentDisplayDerivativesExitCode, parseOptionalIsoDate, parsePositiveIntOption, parseSearchWorkOptions, rebuildExitCode } from './rebuild';
 
 /**
  * Regression coverage for the storage-copy exit-code convention (RFC-0008
@@ -105,5 +105,31 @@ describe('parseOptionalIsoDate', () => {
 
   it('throws on an unparseable value', () => {
     expect(() => parseOptionalIsoDate('not-a-date', '--until')).toThrow(/--until must be a valid ISO 8601 timestamp/);
+  });
+});
+
+describe('parseSearchWorkOptions', () => {
+  const base = { retry: false, repair: false, drained: false, isolatedIndex: false };
+
+  it('inspects by default, retries with --retry and repairs with the isolation the operator asserted', () => {
+    expect(parseSearchWorkOptions(base)).toEqual({ mode: 'inspect' });
+    expect(parseSearchWorkOptions({ ...base, retry: true })).toEqual({ mode: 'retry' });
+    expect(parseSearchWorkOptions({ ...base, repair: true, drained: true })).toEqual({ mode: 'repair', isolation: 'drained' });
+    expect(parseSearchWorkOptions({ ...base, repair: true, isolatedIndex: true, pageId: ['0123456789abcdef01234567'] })).toEqual({
+      mode: 'repair',
+      isolation: 'isolated-index',
+      pageIds: ['0123456789abcdef01234567'],
+    });
+  });
+
+  it('passes a repair without an isolation flag on, for the api side to refuse', () => {
+    expect(parseSearchWorkOptions({ ...base, repair: true })).toEqual({ mode: 'repair' });
+  });
+
+  it('rejects contradictory or misplaced flags and malformed page ids', () => {
+    expect(parseSearchWorkOptions({ ...base, retry: true, repair: true })).toHaveProperty('error');
+    expect(parseSearchWorkOptions({ ...base, repair: true, drained: true, isolatedIndex: true })).toHaveProperty('error');
+    expect(parseSearchWorkOptions({ ...base, drained: true })).toHaveProperty('error');
+    expect(parseSearchWorkOptions({ ...base, repair: true, drained: true, pageId: ['nope'] })).toHaveProperty('error');
   });
 });

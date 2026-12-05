@@ -1,4 +1,5 @@
 import { Types } from 'mongoose';
+import { deletePageRowAfterPrepareRevision } from 'src/test/authorization-fixtures';
 import type { MigrationApplicationModel } from 'src/models/migration-application';
 import { seedStoredArtifactPage } from 'src/test/artifact-fixtures';
 import { crowi, Fixture } from 'src/test/setup';
@@ -7,8 +8,9 @@ import { relocateReservedApiPaths } from './migrations/relocate-reserved-api-pat
 import { userUniquePrepare } from './migrations/user-unique-prepare';
 import { createRegistry, MigrationRegistry } from './registry';
 import { PreflightBlockedError, runBootMigrations } from './run-boot-migrations';
-import { MigrationRunner } from './runner';
+import { MigrationRunner, PageRewriteNotAppliedError } from './runner';
 import { defineMigration, type MigrationContext, type MigrationDefinition } from './types';
+import { creationFor } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0008 — runner reconciliation (§6.2), the boot two-layer split
@@ -273,6 +275,66 @@ describe('runBootMigrations — two layers (§4.2.1/§4.2.7)', () => {
   });
 });
 
+// Case: D-2 の `explicitOnly` は probe / stage / 起動制約なし、付いていない定義の blocking / cosmetic と boot 自動適用を維持
+describe('runBootMigrations — explicitOnly preflight migrations', () => {
+  it('neither probes nor stages an explicitOnly migration and never gates boot on it', async () => {
+    const state = { probes: 0, stageRuns: 0 };
+    const explicit = defineMigration({
+      id: 'frt-explicit-only',
+      fromVersion: '1.x',
+      toVersion: '2.0',
+      layer: 'preflight',
+      severity: 'blocking',
+      explicitOnly: true,
+      description: 'explicit only',
+      isPending: async () => {
+        state.probes += 1;
+        return true;
+      },
+      stages: [
+        {
+          name: 'transform',
+          fn: async () => {
+            state.stageRuns += 1;
+            return { name: 'transform' };
+          },
+        },
+      ],
+    });
+    const result = await runBootMigrations(crowi, { registry: new MigrationRegistry([explicit]), policy: 'block' });
+    expect(result).toEqual({ appliedBootIds: [], pendingBlockingIds: [], pendingCosmeticIds: [], policy: 'block' });
+    expect(state).toEqual({ probes: 0, stageRuns: 0 });
+    expect(await MigrationApplication().countDocuments({ migrationId: 'frt-explicit-only' })).toBe(0);
+  });
+
+  it('keeps blocking, cosmetic and boot auto-apply unchanged next to an explicitOnly migration', async () => {
+    const explicit = defineMigration({
+      id: 'frt-explicit-sibling',
+      fromVersion: '1.x',
+      toVersion: '2.0',
+      layer: 'preflight',
+      severity: 'blocking',
+      explicitOnly: true,
+      description: 'explicit only',
+      isPending: async () => true,
+      stages: [],
+    });
+    const { def: boot, state: bootState } = pendingOnce('frt-x-boot', 'boot');
+    const { def: blocking } = pendingOnce('frt-x-blk', 'preflight', 'blocking');
+    const { def: cosmetic } = pendingOnce('frt-x-cos', 'preflight', 'cosmetic');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const registry = new MigrationRegistry([explicit, boot, blocking, cosmetic]);
+    await expect(runBootMigrations(crowi, { registry, policy: 'block' })).rejects.toMatchObject({ pendingIds: ['frt-x-blk'] });
+    expect(bootState.stageRuns).toBe(1);
+
+    const warned = await runBootMigrations(crowi, { registry, policy: 'warn' });
+    expect(warned.pendingBlockingIds).toEqual(['frt-x-blk']);
+    expect(warned.pendingCosmeticIds).toEqual(['frt-x-cos']);
+    warn.mockRestore();
+  });
+});
+
 describe('AC-17: PreflightBlockedError recovery guidance uses --id, never a bare apply', () => {
   it('lists every pending id and never recommends a bare `crowi-admin migrate apply`', async () => {
     const { def: a } = pendingOnce('frt-id-a', 'preflight');
@@ -307,6 +369,148 @@ describe('registered migration severities (regression guard)', () => {
   });
 });
 
+describe('MigrationRunner.apply — a rewrite target that vanished (RFC-0026 phase 1)', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('aborts the migration and records failed when the rewrite target is missing', async () => {
+    const Page = crowi.model('Page');
+    const Revision = crowi.model('Revision');
+    const [user] = await Fixture.generate('User', [{ name: 'Rewrite Tester', username: 'rewrite-tester', email: 'rewrite-tester@example.com' }]);
+    const page = await Page.createPage('/migration-target-missing/page', 'before', user, { creation: creationFor(user) });
+    // The Page row is removed after the rewrite loaded it and prepared the new revision, before the explicit update.
+    deletePageRowAfterPrepareRevision(crowi);
+
+    let laterStage = 0;
+    const def = defineMigration({
+      id: 'frt-rewrite-target-missing',
+      fromVersion: '1.x',
+      toVersion: '2.0',
+      layer: 'preflight',
+      severity: 'blocking',
+      description: 'rewrites a page body that disappears',
+      isPending: async () => true,
+      stages: [
+        {
+          name: 'rewrite',
+          fn: async (ctx: MigrationContext) => {
+            await ctx.rewritePageBody(String(page._id), 'after', { sourceRevisionId: String(page.revision._id ?? page.revision) });
+            return { name: 'rewrite', transformed: 1 };
+          },
+        },
+        {
+          name: 'never-reached',
+          fn: async () => {
+            laterStage += 1;
+            return { name: 'never-reached' };
+          },
+        },
+      ],
+    });
+
+    // The same sanitized error reaches the CLI / boot caller, and the migration stops there.
+    const failure = await new MigrationRunner(crowi).apply(def).catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(PageRewriteNotAppliedError);
+    expect(failure).toMatchObject({ reason: 'page-version-changed', pageId: String(page._id) });
+    expect(laterStage).toBe(0);
+
+    // The application is recorded as failed, with only the fixed message: no id, path, filter or command.
+    const latest = await MigrationApplication().latestFor('frt-rewrite-target-missing');
+    expect(latest?.result).toBe('failed');
+    expect(latest?.error).toBe('page body rewrite not applied (page-version-changed)');
+    const recorded = JSON.stringify(latest);
+    for (const secret of [String(page._id), '/migration-target-missing', '$set', 'filter'])
+      expect({ secret, leaked: recorded.includes(secret) }).toEqual({ secret, leaked: false });
+    await Revision.deleteMany({ path: /^\/migration-target-missing/ });
+  });
+});
+
+describe('MigrationRunner — maintenance rewrites carry their source revision (RFC-0026 mutation leaf)', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  describe('W-4 の3 migrationからsourceRevisionId伝播、dry-run writeゼロ、conflict時failed、削除memberのmock追随', () => {
+    it('hands each of the three body migrations the revision its body came from, writes nothing on a dry run, and fails a migration whose Page moved', async () => {
+      const maintenance = await import('src/service/page-access/maintenance-page-write');
+      const { wikilinkFormat } = await import('./migrations/wikilink-format');
+      const { filesUrlToAttachments } = await import('./migrations/files-url-to-attachments');
+      const { wikilinkHtmlRecover } = await import('./migrations/wikilink-html-recover');
+      const Page = crowi.model('Page');
+      const [admin] = await Fixture.generate('User', [{ name: 'W4 Runner', username: 'w4-runner', email: 'w4-runner@example.com', admin: true }]);
+      const prefix = `/w4-runner-${Date.now()}`;
+      const fixtures = [
+        { migration: wikilinkFormat, path: `${prefix}/format`, body: 'see </docs/api> here' },
+        { migration: filesUrlToAttachments, path: `${prefix}/files`, body: '![pic](/files/0123456789abcdef01234567)' },
+        { migration: wikilinkHtmlRecover, path: `${prefix}/html`, body: 'see [[/font]] here' },
+      ];
+      for (const fixture of fixtures) await Page.createPage(fixture.path, fixture.body, admin, { creation: creationFor(admin) });
+
+      // A dry run calls no maintenance write at all.
+      const writes = jest.spyOn(maintenance, 'commitMaintenancePageRevision');
+      for (const fixture of fixtures) await new MigrationRunner(crowi, { dryRun: true }).apply(fixture.migration);
+      expect(writes).not.toHaveBeenCalled();
+      writes.mockRestore();
+
+      // Each migration names, as the source, the revision the Page pointed at when its body was read.
+      for (const fixture of fixtures) {
+        const page = await Page.findOne({ path: fixture.path }).lean();
+        const seen: unknown[] = [];
+        const real = maintenance.commitMaintenancePageRevision;
+        jest.spyOn(maintenance, 'commitMaintenancePageRevision').mockImplementation(async (c, input) => {
+          if (input.effects === 'event-emitting' && String(input.pageId) === String(page?._id)) seen.push(input.sourceRevisionId);
+          return real(c, input);
+        });
+        const outcome = await new MigrationRunner(crowi).apply(fixture.migration);
+        jest.restoreAllMocks();
+        expect({ id: fixture.migration.id, result: outcome.result }).toEqual({ id: fixture.migration.id, result: 'applied' });
+        expect({ id: fixture.migration.id, sources: seen.map(String) }).toEqual({ id: fixture.migration.id, sources: [String(page?.revision)] });
+      }
+
+      // The Page moves between the read and the rewrite: the stage fails and the application is recorded failed.
+      const moved = `${prefix}/moved`;
+      await Page.createPage(moved, 'see </docs/moved> here', admin, { creation: creationFor(admin) });
+      const real = maintenance.commitMaintenancePageRevision;
+      jest.spyOn(maintenance, 'commitMaintenancePageRevision').mockImplementation(async (c, input) => {
+        const target = await Page.findOne({ path: moved }).lean();
+        if (input.effects === 'event-emitting' && String(input.pageId) === String(target?._id)) {
+          await crowi.model('Page').collection.updateOne({ _id: target?._id }, { $set: { revision: new (await import('mongoose')).Types.ObjectId() } });
+        }
+        return real(c, input);
+      });
+      const failure = await new MigrationRunner(crowi).apply(wikilinkFormat).catch((err: unknown) => err);
+      jest.restoreAllMocks();
+      expect(failure).toBeInstanceOf(PageRewriteNotAppliedError);
+      expect((await MigrationApplication().latestFor('wikilink-format'))?.result).toBe('failed');
+
+      // The removed context member is gone: a stage sees no separate Yjs invalidation to call.
+      let members: string[] = [];
+      const probe = defineMigration({
+        id: 'w4-context-probe',
+        fromVersion: '1.x',
+        toVersion: '2.0',
+        layer: 'preflight',
+        severity: 'blocking',
+        description: 'reads the context it is given',
+        isPending: async () => true,
+        stages: [
+          {
+            name: 'probe',
+            fn: async (ctx: MigrationContext) => {
+              members = Object.keys(ctx);
+              return { name: 'probe' };
+            },
+          },
+        ],
+      });
+      await new MigrationRunner(crowi).apply(probe);
+      expect(members).toContain('rewritePageBody');
+      expect(members).not.toContain('invalidateYjsPersistence');
+    });
+  });
+});
+
 describe('rewritePageBody — artifact pages are never rewritten (RFC-0020 §1)', () => {
   const PATH_PREFIX = '/runner-rewrite-body';
   let admin: Awaited<ReturnType<typeof Fixture.generate>>[number];
@@ -323,7 +527,7 @@ describe('rewritePageBody — artifact pages are never rewritten (RFC-0020 §1)'
   });
 
   /** Runs one stage that calls `ctx.rewritePageBody` for `pageId`. */
-  const rewriteViaRunner = async (id: string, pageId: string, body: string, userId?: string) => {
+  const rewriteViaRunner = async (id: string, pageId: string, body: string, sourceRevisionId: string, userId?: string) => {
     const def = defineMigration({
       id,
       fromVersion: '1.x',
@@ -336,7 +540,7 @@ describe('rewritePageBody — artifact pages are never rewritten (RFC-0020 §1)'
         {
           name: 'rewrite',
           fn: async (ctx: MigrationContext) => {
-            await ctx.rewritePageBody(pageId, body, userId ? { userId } : undefined);
+            await ctx.rewritePageBody(pageId, body, { sourceRevisionId, ...(userId ? { userId } : {}) });
             return { name: 'rewrite', transformed: 1 };
           },
         },
@@ -360,7 +564,7 @@ describe('rewritePageBody — artifact pages are never rewritten (RFC-0020 §1)'
     const Revision = crowi.model('Revision');
     const before = await Page.collection.findOne({ _id: new Types.ObjectId(pageId) });
 
-    await rewriteViaRunner(`frt-rewrite-artifact-${hint ?? 'none'}`, pageId, '# markdown over an artifact');
+    await rewriteViaRunner(`frt-rewrite-artifact-${hint ?? 'none'}`, pageId, '# markdown over an artifact', revisionId);
 
     expect(await Page.collection.findOne({ _id: before?._id })).toEqual(before);
     expect(await Revision.countDocuments({ page: before?._id })).toBe(1);
@@ -369,10 +573,10 @@ describe('rewritePageBody — artifact pages are never rewritten (RFC-0020 §1)'
 
   it('AC-07: rewrites a Markdown page declaring markdown, keeping timestamps and grant', async () => {
     const Page = crowi.model('Page');
-    const created = await Page.createPage(`${PATH_PREFIX}/markdown`, '# before', admin, { grant: Page.GRANT_RESTRICTED });
+    const created = await Page.createPage(`${PATH_PREFIX}/markdown`, '# before', admin, { creation: creationFor(admin), grant: Page.GRANT_RESTRICTED });
     const before = await Page.findById(created._id).lean();
 
-    await rewriteViaRunner('frt-rewrite-markdown', String(created._id), '# after', String(admin._id));
+    await rewriteViaRunner('frt-rewrite-markdown', String(created._id), '# after', String(before?.revision), String(admin._id));
 
     const after = await Page.findById(created._id).populate('revision');
     expect(after?.revision.body).toBe('# after');

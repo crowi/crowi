@@ -332,3 +332,67 @@ export async function loginViaApi(credentials: E2eUserCredentials): Promise<{ ac
   }
   return (await response.json()) as { accessToken: string; refreshToken: string; expiresIn: number };
 }
+
+/** The authority the e2e api runs under (`/api/app/info`): `legacy` by default, `model` for the `e2e:model` run. */
+export async function readAuthorityMode(): Promise<'legacy' | 'model'> {
+  const response = await fetch(`${E2E_API_URL}/api/app/info`);
+  const body = (await response.json()) as { authorityMode?: unknown };
+  return body.authorityMode === 'model' ? 'model' : 'legacy';
+}
+
+/** The user id behind `context`, from `GET /api/me`. */
+export async function currentUserIdFromContext(context: BrowserContext): Promise<string> {
+  const accessToken = await accessTokenFromContext(context);
+  const response = await fetch(`${E2E_API_URL}/api/me`, { headers: { authorization: `Bearer ${accessToken}` } });
+  const body = (await response.json()) as { id?: string };
+  const id = body.id;
+  if (!id) throw new Error('GET /api/me did not include a user id');
+  return id;
+}
+
+/**
+ * Give a Page its own policy under the model authority (`PUT /api/pages/{pageId}/access/policy`), over the inherited
+ * source it reads first. A 202 is the same operation still running: the same key is sent again until it answers 200.
+ */
+export async function installOwnPolicyViaApi(
+  context: BrowserContext,
+  pageId: string,
+  bindings: Array<{ principalType: 'role' | 'user' | 'linkClaimant'; principalId: string; level: string }>,
+): Promise<void> {
+  const accessToken = await accessTokenFromContext(context);
+  const headers = { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' };
+  const current = await fetch(`${E2E_API_URL}/api/pages/${pageId}/access/policy`, { headers });
+  if (!current.ok) throw new Error(`Failed to read the access policy of ${pageId}: HTTP ${current.status}`);
+  const policy = (await current.json()) as { policyId: string; headRevision: string };
+  const key = `e2e-policy-${pageId}-${Date.now()}`;
+  const body = JSON.stringify({ expectedRevision: null, expectedInheritedSource: { policyId: policy.policyId, headRevision: policy.headRevision }, bindings });
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const response = await fetch(`${E2E_API_URL}/api/pages/${pageId}/access/policy`, { method: 'PUT', headers: { ...headers, 'idempotency-key': key }, body });
+    if (response.status === 200) return;
+    if (response.status !== 202) throw new Error(`Failed to install the access policy of ${pageId}: HTTP ${response.status} ${await response.text()}`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`The access policy of ${pageId} stayed pending`);
+}
+
+const SECURITY_SETTINGS_URL = `${E2E_API_URL}/api/admin/security`;
+
+export type SecuritySettings = { registrationMode: string; registrationWhiteList: string[]; linkCardEnabled: boolean; htmlSanitizationEnabled: boolean };
+
+export async function readSecuritySettingsViaApi(context: BrowserContext): Promise<SecuritySettings> {
+  const token = await accessTokenFromContext(context);
+  const response = await fetch(SECURITY_SETTINGS_URL, { headers: { authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new Error(`GET security failed: HTTP ${response.status}`);
+  return (await response.json()) as SecuritySettings;
+}
+
+/** Flips the instance-wide HTML sanitization switch as the admin backing `context`; callers restore it themselves. */
+export async function setHtmlSanitizationViaApi(context: BrowserContext, enabled: boolean): Promise<void> {
+  const token = await accessTokenFromContext(context);
+  const response = await fetch(SECURITY_SETTINGS_URL, {
+    method: 'PUT',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ htmlSanitizationEnabled: enabled }),
+  });
+  if (!response.ok) throw new Error(`PUT security failed: HTTP ${response.status} ${await response.text()}`);
+}

@@ -53,8 +53,8 @@ Issue a personal access token under **Settings → Password / API tokens /
 Linked accounts**, choosing its scopes and expiry ([Account and
 security](./account-security)).
 
-Check your session with `crowi whoami` (shows the signed-in user and active
-scopes). `crowi logout` revokes and removes the tokens.
+Check your session with `crowi whoami` (shows the signed-in user and the kind
+and scopes of the credential the server authenticated). `crowi logout` revokes and removes the tokens.
 
 ## Scopes
 
@@ -63,14 +63,37 @@ renaming, deleting, and watching pages plus `whoami`. Commands that work with
 comments, attachments or bookmarks need their own scope granted at login; the
 command table in [crowi CLI](../reference/cli) lists which needs what.
 
-`--scope` **replaces** the default set, so include `pages:read pages:write` if
-you still want the page commands — or request the umbrella `read write`, which
-the server expands to every issuable `*:read` / `*:write`:
+`--scope` **replaces** the default set (it does not add to it), so include `pages:read pages:write` if you still want the page commands, or request the umbrella `read write`. `read write` covers every `*:read` / `*:write`, but not the scopes that must be named explicitly: `page-access:propose`, `roles:read` and `roles:propose`.
 
 ```bash
+crowi login https://wiki.example.com --scope "pages:read"                                   # read only
+crowi login https://wiki.example.com --scope "pages:read comments:write"                    # read and comment
 crowi login https://wiki.example.com --scope "pages:read pages:write comments:read comments:write"
-crowi login https://wiki.example.com --scope "read write"   # everything issuable
+crowi login https://wiki.example.com --scope "read write"   # read and write every area (not the explicit-only scopes)
 ```
+
+### Checking what you can do on a page
+
+What you can do on a page depends on both your account's level and your token's scopes. The `access` in `crowi get --json` shows the operations this token may try:
+
+```bash
+crowi get /team/guide --json | jq .access
+```
+
+`accountLevel` is your account's own level, `effectiveLevel` the level this token's scopes reach, and `operations` what you may try. An account that can edit the page, logged in with only `pages:read`, gets `effectiveLevel: read` and `editContent: false`. Without `comments:write`, `addComment` is `false`, and changing the policy (`changePolicy`) is always `false` for a token. `access: null` means the access could not be evaluated, neither permission nor denial. See [Page access in JSON in crowi CLI](../reference/cli#page-access-in-json).
+
+### Checking your own Roles and access
+
+`crowi whoami` shows the kind and scopes of the credential the server authenticated for this request. They are on separate rows from the scope saved at login (`stored scope`): what the server actually sees is `server scopes`. `crowi access me` then shows your Roles, your permission at the wiki default, and the readable pages whose policy names you or one of your Roles.
+
+```bash
+crowi whoami
+crowi access me --limit 20
+# When there is more: pass the value on the Continue line to --after
+crowi access me --after <next>
+```
+
+`access me` needs only the `pages:read` scope (part of the default login). The three levels (`binding level` / `account level` / `effective level`) mean what they mean in "Checking what you can do on a page" above. Only the anchor pages of policies are listed, not every page that inherits one. `crowi me roles` needs no special scope.
 
 `--scope` is validated against the server's issuable catalog before any request
 leaves your machine, so a typo — or an admin scope, which is never issuable to a
@@ -238,6 +261,100 @@ upload rejected: video.mkv has type application/octet-stream, which this server 
 ```
 
 The policy is cached on the profile for ten minutes, so this is not a round trip on every invocation. **A server old enough not to have the endpoint** answers `404`, and the CLI falls back to its bundled extension table — you lose the pre-flight check, nothing else.
+
+## Proposing permission changes
+
+`crowi` cannot finalize a change to page permissions or Roles on its own. The CLI creates and stores a change proposal (plan), and a person approves it on the Web. A change needs approval on the Web only for page policy changes and the proposals described here. Renaming, moving, trashing, restoring and permanently deleting pages with a token, and their previews, still follow their existing strategy and confirmation rules. They can widen who can read a page or leave it without an administrator, and they are the remainder this mechanism does not cover.
+
+The scopes are `page-access:propose` (page proposals) and `roles:read` / `roles:propose` (Role and membership proposals). Existing tokens and the `read` / `write` umbrellas do not include them. `--scope` replaces the defaults, so list everything at once when you log in again.
+
+```bash
+crowi login https://wiki.example.com --scope "pages:read pages:write profile:read page-access:propose roles:read roles:propose"
+```
+
+If an operator has narrowed or widened the CLI's OAuth client scopes, the three new scopes are not added automatically. When this login fails for lack of scope, explicitly issue a personal access token and store it with `crowi login --token`, or ask the operator to add the scopes.
+
+```bash
+# Check the impact without saving a proposal (nothing is stored)
+crowi access plan /team/handbook --file policy.json --dry-run
+
+# Save a proposal
+crowi access plan /team/handbook --file policy.json
+
+# Read the state / request execution
+crowi access status <planId>
+crowi access apply <planId>
+
+# Role proposals (create / update / delete / member-add / member-remove)
+crowi roles plan create --file role.json
+```
+
+A proposal file must have exactly one of these shapes. A page proposal is exactly `bindings` or exactly `inherit: true`, and a Role proposal holds only the fields of its kind. An extra field stops the command with exit code `6` before anything is sent.
+
+```json
+{ "bindings": [] }
+{ "inherit": true }
+{ "values": {} }
+{ "roleId": "<roleId>", "values": {} }
+{ "roleId": "<roleId>" }
+{ "roleId": "<roleId>", "userId": "<userId>" }
+```
+
+From the top: replacing a page's permissions, following the parent's permissions, a Role `create`, `update` and `delete`, and a membership `member-add` / `member-remove`. Roles and users are given by ID; an ambiguous name is never picked for you. A file is UTF-8 up to 128KiB, and `--file -` reads standard input.
+
+- `--dry-run` does not store a proposal; it returns only the change and its impact. No key is created.
+- `--preview-digest <digest>` stores the proposal only if the evaluation is still the one you reviewed. If it changed, nothing is stored and the command stops with exit code `5`.
+- inherit follows the parent's permissions at the time of execution.
+- Turning link sharing on or raising it asks for confirmation as an expansion, whatever the number of affected people. Non-administrators are not shown the number of affected people.
+
+The output shows who (by name) gains or loses which permission on which page (by path), the impact, the risks and the preview digest. With `--json`, the proposal is written to standard output as a single JSON object.
+
+A command that stores a proposal writes a key to stderr before sending, and for a page proposal the target page ID as well:
+
+```console
+Idempotency-Key: <key>
+Target-Page: <pageId>
+```
+
+These lines stay with `--quiet` and `--json`. If you lose the response, run the command again with the same connection (the same profile or URL, and the same token setup), the same page ID, the same file, the same preview digest and the same key, and the original stored proposal is returned. A returned proposal is the one to track whatever its state; do not recreate it with a new key. The command line printed on failure includes the connection and never the token. For content passed with `--file -`, pipe the same content into standard input again. You can also choose the key yourself with `--idempotency-key <key>`.
+
+`access apply` returns the result of requesting execution as an exit code. It is `0` only when the execution has completed (applied); pending and approval-required are `1`. A failed execution is `5` / `3` / `6` / `7` depending on the reason code. A proposal can also be rejected by the checks at execution time after approval; that too is reported as a failure with the reason code. `access status` is `0` whenever it can read the proposal, even a failed or expired one; the result is in the JSON state and execution. There is no command that approves, and no `--yes` that stands in for approval.
+
+### Restoring a completed permission change
+
+A page permission change that a proposal's execution completed can be undone with `access restore-plan`. The restore is stored as a new proposal too, and like any other proposal it takes effect only after a person approves it on the Web. It needs the `page-access:propose` and `pages:read` scopes, and only someone who can manage (MANAGE) the page whose permissions changed can use it.
+
+```bash
+# Find the operation ID of the change to undo
+crowi access status <planId>
+
+# Check what the restore changes and its impact without storing anything
+crowi access restore-plan <operationId> --dry-run
+
+# Store the restore proposal
+crowi access restore-plan <operationId>
+```
+
+The operation ID is on the `operationId:` line when you read a completed proposal with `access status <planId>`, and in `execution.operationId` with `--json`. The `restoreOfOperationId` of a stored proposal shows which change it undoes.
+
+- `--dry-run` stores nothing and returns the change, its impact and its risk. No key is generated and `--idempotency-key` is not used.
+- The key works as with `access plan`. The command writes `Idempotency-Key: <key>` to stderr before sending; if you lose the response, run it again with the same connection, the same operation ID and the same key, and the original stored proposal is returned. Using the same key with a different operation ID is refused with exit code `5`.
+- Only a page policy change completed by a proposal's execution can be restored. A Role or membership proposal, a permission change made without a proposal, an ID that does not exist, and a change to a page you cannot manage all answer the same `OPERATION_NOT_FOUND` (exit code `4`).
+- When the pages involved have received another change since the original one, nothing is partly restored: the request is refused with `RESTORE_CONFLICT` (exit code `5`). If such a change arrives after the proposal is stored but before approval, the proposal goes stale and cannot be approved; if it arrives after approval, the execution fails.
+- A change whose restore record cannot be used is refused with `RESTORE_UNAVAILABLE` (exit code `6`).
+- Pages that joined the area below the page after the original change also follow the restored permissions, and they appear in the proposal's diff and impact.
+
+The reasons for a refusal are on the `blockers:` line of stderr (a count in parentheses).
+
+| Reason | Meaning |
+| --- | --- |
+| `anchor-changed` | The page whose permissions changed has since been trashed or moved, or its policy has been replaced by another one |
+| `head-changed` | That page's policy has been changed again since |
+| `source-changed` | The parent permissions this page follows now come from a different page's policy |
+| `pages-repointed` / `pages-trashed` / `pages-moved` | Pages below whose permissions the original change switched have since been given other permissions, trashed, or moved out of the area |
+| `pages-hidden` | Changes like these exist on pages you cannot read (no count is shown) |
+| `retained-policy-reused` | The change set permissions by reusing an earlier policy, so it cannot be restored. Restoring a "follow the parent's permissions" change is one of these. A replacement of permissions and a change that set new permissions can be restored again, including their own restores |
+| `receipt-unavailable` / `receipt-unusable` / `snapshot-missing` | The record needed to restore the change is not available, for example because the original change switched too many pages |
 
 ## Output formats & scripting
 

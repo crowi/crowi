@@ -318,6 +318,25 @@ describe('duplicateWithErrorHandler', () => {
     expect(duplicate.disconnectCallCount).toBe(0);
   });
 
+  it('redactErrors keeps the outage and recovery lines but never the error text', () => {
+    const client = new RecordingRedisClient();
+    const duplicate = duplicateWithErrorHandler(client, 'test subscriber', { redactErrors: true });
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const stderrSpy = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      duplicate.emitError('connect ECONNREFUSED redis://user:secret@10.0.0.9:6379');
+      duplicate.emitError('retry redis://user:secret@10.0.0.9:6379');
+      duplicate.emitReady();
+      const logged = JSON.stringify([...warnSpy.mock.calls, ...stderrSpy.mock.calls]);
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+      expect(logged).toContain('test subscriber lost connection');
+      expect(logged).not.toMatch(/secret|10\.0\.0\.9|redis:\/\/|ECONNREFUSED/);
+    } finally {
+      warnSpy.mockRestore();
+      stderrSpy.mockRestore();
+    }
+  });
+
   it('does not log anything on the initial connection ready (no prior error observed)', () => {
     const client = new RecordingRedisClient();
     const duplicate = duplicateWithErrorHandler(client, 'test subscriber');

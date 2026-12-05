@@ -472,6 +472,16 @@ async function main() {
   let tailscaleServeOn = false
   let portalChild = null // shared dev portal (:4300) — main worktree only
 
+  const startTailscaleServe = () => {
+    if (!tailscaleHost) return // already warned above
+    try {
+      execFileSync('tailscale', ['serve', '--bg', `--https=${ports.proxy}`, `localhost:${ports.proxy}`], { stdio: 'ignore' })
+      tailscaleServeOn = true
+    } catch (err) {
+      process.stdout.write(`[dev] warning: \`tailscale serve\` failed to start (${err.message}) — localhost proxy still works.\n`)
+    }
+  }
+
   const startProxy = () => {
     if (isCaddyAvailable()) {
       const configPath = writeCaddyConfig(key, generateCaddyfile({ apiPort: ports.api, webPort: ports.web, proxyPort: ports.proxy }))
@@ -487,6 +497,7 @@ async function main() {
         }
         proxyChild = null
       })
+      startTailscaleServe()
     } else {
       process.stdout.write('[dev] caddy not found on PATH — falling back to the zero-dep node proxy.\n')
       try {
@@ -497,23 +508,16 @@ async function main() {
           else process.stdout.write(`[dev] warning: fallback proxy error (${err.message}).\n`)
           proxyServer = null
         })
+        // The macOS Tailscale app binds the serve port on the tailnet address,
+        // so a wildcard listen issued after `tailscale serve` fails with
+        // EADDRINUSE. Serve only once the proxy holds the port.
+        proxyServer.once('listening', startTailscaleServe)
       } catch (err) {
         process.stdout.write(`[dev] warning: failed to start the fallback proxy (${err.message}) — proxy (anchor+3) unavailable this run.\n`)
       }
     }
   }
   startProxy()
-
-  const startTailscaleServe = () => {
-    if (!tailscaleHost) return // already warned above
-    try {
-      execFileSync('tailscale', ['serve', '--bg', `--https=${ports.proxy}`, `localhost:${ports.proxy}`], { stdio: 'ignore' })
-      tailscaleServeOn = true
-    } catch (err) {
-      process.stdout.write(`[dev] warning: \`tailscale serve\` failed to start (${err.message}) — localhost proxy still works.\n`)
-    }
-  }
-  startTailscaleServe()
 
   // Shared dev portal (:4300): only the MAIN worktree's `pnpm dev` starts it —
   // it's the always-around home base, so feature worktrees just register into

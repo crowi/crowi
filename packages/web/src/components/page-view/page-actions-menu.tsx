@@ -5,6 +5,7 @@ import { PageStatusEnum } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { Bell, BellOff, Bookmark, ClipboardCopy, Compass, FileDown, History, Link2, MoreHorizontal, MoveRight, ThumbsUp, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { PageLevelGatedMenuItem } from '@/components/page-access-gate/page-level-gate';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { apiFetch } from '@/lib/api-client';
@@ -213,23 +214,34 @@ export function PageActionsMenu({
             <History className="h-4 w-4 mr-2" />
             {m['page.action_history']()}
           </DropdownMenuItem>
+          {/* Moving and trashing a page need manage on it (the server's hierarchy checks). */}
           {canRename && (
-            <DropdownMenuItem onSelect={() => setIsRenameOpen(true)}>
-              <MoveRight className="h-4 w-4 mr-2" />
-              {m['page.action_rename']()}
-            </DropdownMenuItem>
+            <PageLevelGatedMenuItem
+              pageId={page._id}
+              required="manage"
+              icon={<MoveRight className="h-4 w-4 mr-2" />}
+              label={m['page.action_rename']()}
+              onSelect={() => setIsRenameOpen(true)}
+            />
           )}
           {canPortalize && (
-            <DropdownMenuItem onSelect={() => setIsPortalizeOpen(true)}>
-              <Compass className="h-4 w-4 mr-2" />
-              {m['page.action_portalize']()}
-            </DropdownMenuItem>
+            <PageLevelGatedMenuItem
+              pageId={page._id}
+              required="manage"
+              icon={<Compass className="h-4 w-4 mr-2" />}
+              label={m['page.action_portalize']()}
+              onSelect={() => setIsPortalizeOpen(true)}
+            />
           )}
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setIsDeleteOpen(true)} className="text-red-600 focus:text-red-600">
-            <Trash2 className="h-4 w-4 mr-2" />
-            {m['page.action_delete']()}
-          </DropdownMenuItem>
+          <PageLevelGatedMenuItem
+            pageId={page._id}
+            required="manage"
+            icon={<Trash2 className="h-4 w-4 mr-2" />}
+            label={m['page.action_delete']()}
+            onSelect={() => setIsDeleteOpen(true)}
+            className="text-red-600 focus:text-red-600"
+          />
         </DropdownMenuContent>
       </DropdownMenu>
 

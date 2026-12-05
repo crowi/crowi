@@ -2,12 +2,26 @@ process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secr
 
 import { faker } from '@faker-js/faker';
 import { Types } from 'mongoose';
-import request from 'supertest';
-import type { UserDocument } from 'src/models/user';
 import { unlinkFederatedIdentity } from 'src/auth/auth-provider-linking';
-import { createAuthRegistrationTerminal, drainUserActivation, provisionPendingRegistration } from 'src/services/auth-registration';
+import type { UserDocument } from 'src/models/user';
+import { ProtectedPageWriteConflictError } from 'src/service/page-access/protected-page-write';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import { createAuthRegistrationTerminal, drainUserActivation, ensureUserPage, provisionPendingRegistration } from 'src/services/auth-registration';
+import {
+  binding,
+  collectionOf,
+  deletePageRowAfterPrepareRevision,
+  makeUser,
+  newId,
+  pageUnder,
+  publishPolicy,
+  resetNonRootPolicies,
+  withPointerGateHeld,
+} from 'src/test/authorization-fixtures';
+import { creationFor, enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { app, crowi, Fixture, randomUsername } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
+import request from 'supertest';
 
 /**
  * RFC-0014 phase 2 — model-integration tests for the JIT-registration
@@ -495,7 +509,7 @@ describe('provisionPendingRegistration / drainUserActivation (RFC-0014 phase 2)'
       await user.save();
 
       const manualPath = Page().getUserPagePath(user);
-      const manualPage = await Page().createPage(manualPath, '# manually created', user, {});
+      const manualPage = await Page().createPage(manualPath, '# manually created', user, { creation: creationFor(user) });
 
       await UserActivation().ensurePendingMarker(user._id);
       await drainUserActivation(crowi, user._id);
@@ -541,21 +555,19 @@ describe('provisionPendingRegistration / drainUserActivation (RFC-0014 phase 2)'
         throw new Error('injected crash: page side effect');
       });
       try {
-        await expect(drainUserActivation(crowi, user._id)).rejects.toThrow('injected crash: page side effect');
+        // A failed side effect is the home's state, not the activation's: the drain reports it pending.
+        await expect(drainUserActivation(crowi, user._id)).resolves.toMatchObject({ state: 'pending', code: 'home-create-failed' });
       } finally {
         createPageSpy.mockRestore();
       }
 
-      // The lease was claimed (status flipped to `running`) before the
-      // injected throw — `markActivationDone` never ran, and no page was
+      // The marker went back to `pending` with the outcome recorded — `markActivationDone` never ran, and no page was
       // created.
       const stuck = await UserActivation().findOne({ userId: user._id });
-      expect(stuck?.status).toBe('running');
+      expect({ status: stuck?.status, home: stuck?.homeState }).toEqual({ status: 'pending', home: 'pending' });
       expect(await Page().findPage(Page().getUserPagePath(user), user, {}, true)).toBeNull();
 
-      // Simulate the lease lapsing and retry (the recovery path AC-6
-      // requires) — completes exactly once, no duplicate/rename.
-      await UserActivation().updateOne({ userId: user._id }, { $set: { leaseExpiresAt: new Date(Date.now() - 1000) } });
+      // The next drain (sign-in, event or an administrator retry) completes it exactly once, no duplicate/rename.
       await drainUserActivation(crowi, user._id);
 
       const page = await Page().findPage(Page().getUserPagePath(user), user, {}, true);
@@ -589,24 +601,20 @@ describe('provisionPendingRegistration / drainUserActivation (RFC-0014 phase 2)'
       const held = await UserActivation().claimActivationLease(preCreated._id);
       expect(held?.status).toBe('running');
 
-      await expect(provisionPendingRegistration(crowi, token, username)).rejects.toThrow(/could not be confirmed complete/);
+      // S-2: the account's activation does not wait for the home Page — the submit succeeds and the held marker stays
+      // for the drain that holds it (or the next one once its lease lapses).
+      expect((await provisionPendingRegistration(crowi, token, username)).kind).toBe('active');
+      expect((await UserActivation().findOne({ userId: preCreated._id }))?.status).toBe('running');
 
-      // Nothing durable was rolled back by the rejected attempt: the
-      // account genuinely is ACTIVE and the journal genuinely is ACTIVE —
-      // only the page side effect stayed unconfirmed.
       const reloaded = await User().findById(preCreated._id);
       expect(reloaded?.status).toBe(User().STATUS_ACTIVE);
       expect(await User().countDocuments({ email })).toBe(1);
       const row = await PendingAuthRegistration().findOne({ provider, providerUserId });
       expect(row?.state).toBe('ACTIVE');
 
-      // Once the OTHER caller's lease genuinely lapses, a plain resubmit of
-      // the SAME grant converges normally (never a second User) — proving
-      // the failure above was retryable, not a dead end.
+      // Once the OTHER caller's lease genuinely lapses, the next drain converges (never a second User).
       await UserActivation().updateOne({ userId: preCreated._id }, { $set: { leaseExpiresAt: new Date(Date.now() - 1000) } });
-      const outcome = await provisionPendingRegistration(crowi, token, username);
-      expect(outcome.kind).toBe('active');
-      if (outcome.kind === 'active') expect(String(outcome.user._id)).toBe(String(preCreated._id));
+      expect(await drainUserActivation(crowi, preCreated._id)).toEqual({ state: 'done' });
       expect(await User().countDocuments({ email })).toBe(1);
       const marker = await UserActivation().findOne({ userId: preCreated._id });
       expect(marker?.status).toBe('done');
@@ -655,10 +663,8 @@ describe('provisionPendingRegistration / drainUserActivation (RFC-0014 phase 2)'
       const held = await UserActivation().claimActivationLease(user._id);
       expect(held?.status).toBe('running');
 
-      await expect(resolveProfile(provider, providerUserId, user.email)).rejects.toThrow(/could not be confirmed complete/);
-
-      // Nothing durable was rolled back: the account genuinely is ACTIVE,
-      // only the page side effect stayed unconfirmed.
+      // S-2: a sign-in never waits on the home Page — it resolves, and the held marker stays for its holder.
+      expect((await resolveProfile(provider, providerUserId, user.email)).kind).toBe('resolved');
       expect((await User().findById(user._id))?.status).toBe(User().STATUS_ACTIVE);
       expect(await Page().findPage(Page().getUserPagePath(user), user, {}, true)).toBeNull();
 
@@ -1286,7 +1292,8 @@ describe('provisionPendingRegistration / drainUserActivation (RFC-0014 phase 2)'
         throw new Error('injected crash: page side effect');
       });
       try {
-        await expect(provisionPendingRegistration(crowi, token, username)).rejects.toThrow('injected crash: page side effect');
+        // The home Page failed, the activation did not (S-2): the first call is active with its marker still owed.
+        expect((await provisionPendingRegistration(crowi, token, username)).kind).toBe('active');
       } finally {
         pageSpy.mockRestore();
       }
@@ -2056,5 +2063,176 @@ describe('provisionPendingRegistration / drainUserActivation (RFC-0014 phase 2)'
         expect(resumed.handoffJkt).toBe('fresh-reset-handoff-jkt');
       }
     });
+  });
+});
+
+describe('ensureUserPage — the user Page vanishes during creation (RFC-0026 phase 1)', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('deletes the user Page in the real database after the insert and before the seed, rechecks absence, rethrows the sanitized conflict and leaves only the orphan Revision', async () => {
+    const Page = crowi.model('Page');
+    const Revision = crowi.model('Revision');
+    const username = randomUsername();
+    const [user] = (await Fixture.generate('User', [{ name: faker.person.fullName(), username, email: faker.internet.email() }])) as UserDocument[];
+    const userPagePath = Page.getUserPagePath(user);
+    // The Page row is removed after it was created and its revision prepared, before the explicit update.
+    deletePageRowAfterPrepareRevision(crowi);
+
+    // The re-check finds no Page, so this is not the idempotent-race case: the same sanitized error is rethrown.
+    const failure = await ensureUserPage(crowi, user).catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(ProtectedPageWriteConflictError);
+    expect(failure).toMatchObject({ code: 'page-write-conflict', message: 'page write conflict' });
+    expect(`${(failure as Error).message} ${JSON.stringify(failure)}`).not.toContain(userPagePath);
+    // Only the orphan Revision is left behind.
+    expect(await Page.countDocuments({ path: userPagePath })).toBe(0);
+    expect(await Revision.countDocuments({ path: userPagePath })).toBe(1);
+    await Revision.deleteMany({ path: userPagePath });
+  });
+});
+
+describe('drainUserActivation — the home apart from the activation under page-marker-producers (S-1 / S-2, AC-17)', () => {
+  const UserActivation = () => crowi.model('UserActivation');
+  const Page = () => crowi.model('Page');
+
+  beforeEach(async () => {
+    await enableArmsForTest('page-marker-producers');
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await crowi.drainSideEffects();
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await collectionOf('pointeroperationgates' as never).deleteMany({});
+    await resetNonRootPolicies();
+  });
+
+  async function activeUser(): Promise<UserDocument> {
+    const { _id } = await makeUser(crowi);
+    await UserActivation().ensurePendingMarker(_id);
+    return (await crowi.model('User').findById(_id)) as UserDocument;
+  }
+
+  it('keeps a manual anchor at the home path: done, with its own policy untouched', async () => {
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    const user = await activeUser();
+    const path = Page().getUserPagePath(user);
+    const anchorId = newId();
+    const head = await publishPolicy(crowi, [binding('user', user._id, 'manage')], { kind: 'page', anchorPageId: anchorId });
+    await pageUnder(head, { _id: anchorId, path, creator: user._id, revision: newId() });
+
+    expect(await drainUserActivation(crowi, user._id)).toEqual({ state: 'done' });
+    const row = await Page().collection.findOne({ _id: anchorId });
+    expect({ path: row?.path, pointer: String(row?.effectiveAccessPolicyId) }).toEqual({ path, pointer: String(head._id) });
+    expect(await Page().collection.countDocuments({ path: { $regex: `^${path}` } })).toBe(1);
+  });
+
+  it('publishes the home while the search backend is down: the home needs no strict index', async () => {
+    const user = await activeUser();
+    if (!crowi.pluginRegistries) throw new Error('pluginRegistries not initialized');
+    const original = crowi.pluginRegistries.active.search;
+    crowi.pluginRegistries.active.search = {
+      async index() {
+        throw Object.assign(new Error('down'), { code: 'SEARCH_INDEX_WRITE_FAILED' });
+      },
+      async remove() {
+        throw Object.assign(new Error('down'), { code: 'SEARCH_INDEX_REMOVE_FAILED' });
+      },
+      async query() {
+        return { total: 0, hits: [] };
+      },
+    };
+    try {
+      expect(await drainUserActivation(crowi, user._id)).toEqual({ state: 'done' });
+      await crowi.drainSideEffects();
+    } finally {
+      crowi.pluginRegistries.active.search = original;
+    }
+    expect(await Page().collection.countDocuments({ path: Page().getUserPagePath(user), revision: { $ne: null } })).toBe(1);
+  });
+
+  it('records a home that has to wait on the marker, and the next drain resumes that same creation by its id', async () => {
+    const user = await activeUser();
+    const pending = await withPointerGateHeld(crowi, () => drainUserActivation(crowi, user._id));
+    expect(pending).toMatchObject({ state: 'pending', code: 'gate-busy' });
+    const creationPageId = (pending as { creationPageId: Types.ObjectId }).creationPageId;
+    expect(await UserActivation().findOne({ userId: user._id })).toMatchObject({ status: 'pending', homeState: 'pending', homeCode: 'gate-busy' });
+    expect(String((await UserActivation().findOne({ userId: user._id }))?.homeCreationPageId)).toBe(String(creationPageId));
+
+    expect(await drainUserActivation(crowi, user._id)).toEqual({ state: 'done' });
+    const home = await Page().collection.findOne({ path: Page().getUserPagePath(user) });
+    expect(String(home?._id)).toBe(String(creationPageId));
+    expect(await Page().collection.countDocuments({ 'creationReceipt.requestedPath': Page().getUserPagePath(user) })).toBe(1);
+  });
+
+  it('creates nothing for an account that is not active', async () => {
+    const user = await activeUser();
+    await collectionOf('users').updateOne({ _id: user._id }, { $set: { status: crowi.model('User').STATUS_SUSPENDED } });
+    expect(await drainUserActivation(crowi, user._id)).toMatchObject({ state: 'pending', code: 'user-not-active' });
+    const path = Page().getUserPagePath(user);
+    expect(await Page().collection.countDocuments({ $or: [{ path }, { 'creationReceipt.requestedPath': path }] })).toBe(0);
+  });
+});
+
+describe('model user-homeの既定PUBLIC継承、shared system入口の非PUBLIC拒否、activation/homeの再試行は成功と誤表示しない', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const policies = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  const writeService = require('src/service/page-authorization-write') as typeof import('src/service/page-authorization-write');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const UserActivation = () => crowi.model('UserActivation');
+  const Page = () => crowi.model('Page');
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await crowi.drainSideEffects();
+    setRequestAuthorityForTests(crowi, null);
+    await cutover.resetCutover(crowi);
+    await resetArmsForTest();
+    await resetNonRootPolicies();
+  });
+
+  async function activeUser(): Promise<UserDocument> {
+    const { _id } = await makeUser(crowi);
+    await UserActivation().ensurePendingMarker(_id);
+    return (await crowi.model('User').findById(_id)) as UserDocument;
+  }
+
+  const asModel = async <T>(fn: () => Promise<T>) => {
+    await enableArmsForTest('model-authority');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    return cutover.withCutoverSnapshot(crowi, { mode: 'model' }, fn);
+  };
+
+  it('publishes the home with the default visibility under the parent policy, and refuses a private one through the same system entry', async () => {
+    const user = await activeUser();
+    const root = await policies.readPolicyByScope(crowi, { kind: 'root' });
+    await asModel(async () => {
+      expect(await drainUserActivation(crowi, user._id)).toEqual({ state: 'done' });
+      const home = await Page().collection.findOne({ path: Page().getUserPagePath(user) });
+      expect({ grant: home?.grant, pointer: String(home?.effectiveAccessPolicyId) }).toEqual({ grant: 1, pointer: String(root?._id) });
+
+      const other = await activeUser();
+      await expect(
+        Page().createPage(`${Page().getUserPagePath(other)}/private`, 'x', other, {
+          creation: writeService.systemPageCreation('user-home-page', { activationId: newId(), userId: other._id }),
+          grant: 4,
+        }),
+      ).rejects.toMatchObject({ code: 'authorization-frozen' });
+    });
+  });
+
+  it('never reports a refused home as done: the activation stays pending and the home is created by a later drain', async () => {
+    const user = await activeUser();
+    await enableArmsForTest('page-marker-producers');
+    const frozen = await cutover.withCutoverSnapshot(crowi, { mode: 'frozen' }, () => drainUserActivation(crowi, user._id)).catch((err: unknown) => err);
+    expect(frozen).not.toEqual({ state: 'done' });
+    expect(await Page().collection.countDocuments({ path: Page().getUserPagePath(user) })).toBe(0);
+    expect(await UserActivation().countDocuments({ userId: user._id })).toBe(1);
+
+    expect(await drainUserActivation(crowi, user._id)).toEqual({ state: 'done' });
+    expect(await Page().collection.countDocuments({ path: Page().getUserPagePath(user), revision: { $ne: null } })).toBe(1);
   });
 });

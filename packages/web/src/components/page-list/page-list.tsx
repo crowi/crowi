@@ -7,7 +7,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { CreatePageCtaButton, CreatePageListButton } from '@/components/create-page/create-page-dialog';
+import { PageAccessEntry } from '@/components/editor/page-access-entry';
 import { CopyPageMarkdownButton } from '@/components/page-view/copy-page-markdown-button';
+import { PageReadForbidden } from '@/components/page-view/page-read-forbidden';
 import { PageContent } from '@/components/page-view/page-content';
 import { useTocScrollSpy } from '@/components/page-view/page-toc';
 import { PageTocColumns } from '@/components/page-view/page-toc-columns';
@@ -19,13 +21,13 @@ import { Card } from '@/components/ui/card';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ErrorAlert } from '@/components/ui/error-alert';
-import { canEditPageBodyInWeb } from '@/lib/page-editability';
 import { pageDisplayName, pagePathToHref } from '@/lib/page-path';
 import { isStalePageRevision } from '@/lib/page-revision';
 import { useAuth } from '@/lib/use-auth';
 import { draftEditHref } from '@/lib/use-drafts';
 import { usePage } from '@/lib/use-page';
 import { usePageList } from '@/lib/use-page-list';
+import { useCanEditPageBodyInWeb } from '@/lib/use-page-level-gate';
 import type { PageListVariant } from './page-list-item';
 import { PageListEmptyCard, PageListSectionHeader, PageRowsCard, PageRowsSkeleton } from './page-list-shared';
 import { PageSortMenu } from './page-sort-menu';
@@ -124,6 +126,22 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
   const listedPortalPage = isTrash ? undefined : (data?.portalPage as PageWithRevision | undefined);
   const isViewingPastPortalRevision = isStalePageRevision(listedPortalPage);
   const currentPortalQuery = usePage({ page_id: isViewingPastPortalRevision && listedPortalPage ? listedPortalPage._id : undefined });
+  // Whether the portal body may be edited, or the viewer's own draft portal continued. A draft is never the rendered
+  // portal; an own draft portal carries its current revision, so its kind is known without another fetch.
+  const listedPortalIsDraft = listedPortalPage?.status === PageStatusEnum.DRAFT;
+  const canEditPortalBody = useCanEditPageBodyInWeb(
+    listedPortalIsDraft ? null : (listedPortalPage?._id ?? null),
+    listedPortalIsDraft ? undefined : isViewingPastPortalRevision ? currentPortalQuery.page : listedPortalPage,
+  );
+  const canContinueDraftPortal = useCanEditPageBodyInWeb(
+    listedPortalIsDraft ? (listedPortalPage?._id ?? null) : null,
+    listedPortalIsDraft ? listedPortalPage : undefined,
+  );
+
+  // The listing hides a portal the caller may not read, the same as an absent one; only the page read tells the
+  // two apart (403 vs 404). Asked only once the listing shows no Page of its own at the path.
+  const probesPortalRead = !isTrash && !disableCreatePortal && !!portalPath && portalPath !== '/' && !!data && !data.portalPage && !data.contentPage;
+  const portalRead = usePage({ path: probesPortalRead ? portalPath : undefined });
 
   // Scroll-spy for the portal body's TOC rail. Computed before the early
   // returns so the hook order stays stable; the source is the raw portal
@@ -144,7 +162,7 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
     setParams((prev) => ({ ...prev, ...next, offset: 0 }));
   };
 
-  if (isLoading) {
+  if (isLoading || portalRead.isLoading) {
     return (
       <div role="status" aria-live="polite" aria-label={m['page_list.loading']()} className="space-y-6">
         <Card className="gap-0 overflow-hidden py-0" aria-hidden>
@@ -162,6 +180,16 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
   if (error) {
     return <ErrorAlert message={m['page_list.failed_to_load']()} />;
   }
+
+  // A Page stands at this path but the caller may not read it: no folder view, no child rows, nothing to create.
+  if (portalRead.notGranted) {
+    return <PageReadForbidden />;
+  }
+
+  // Whether the listed path is free to create a portal at (or portalize into). A redirect stub the caller may
+  // follow is never handed back as `portalPage`, so only the listing's own answer can say the path is taken;
+  // until a listing answer says it is free, nothing offers to create there.
+  const portalPathFree = data?.portalPathOccupied === false;
 
   // Resolve the portal document to actually render. A draft portal is
   // never rendered as the portal card (it has no committed revision —
@@ -192,9 +220,6 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
   // (page-view.tsx) so the portal gets the same "this version" warning banner
   // + one-click "revert to this version" button.
   const isStalePortalRevision = isStalePageRevision(portalPage);
-  const canEditPortalBody = canEditPageBodyInWeb(isStalePortalRevision ? currentPortalQuery.page : portalPage);
-  // An own draft portal carries its current revision, so its kind is known without another fetch.
-  const canContinueDraftPortal = canEditPageBodyInWeb(isDraftPortal ? rawPortalPage : undefined);
 
   // The content page at the stripped path (`/foo`) is not under `/foo/`, but
   // it is the page the folder is named after: left out, it is missing from
@@ -212,7 +237,7 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
       {/* --- Header block --- */}
       {portalPage ? (
         // Portal document — its own body + page-level actions (rename /
-        // delete / like / bookmark / watch) come from the shared PageHeader,
+        // delete / like / bookmark / watch / access) come from PortalHeader,
         // so the portal can be operated exactly like a normal page.
         <div>
           {isStalePortalRevision && portalPage.revision?._id && (
@@ -241,7 +266,7 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
         // as the menu's own Portalize item.
         <div>
           <PortalFallbackHeader path={portalPath} showCreatePortal={false} />
-          {contentPage.contentType !== 'artifact' && (
+          {contentPage.contentType !== 'artifact' && portalPathFree && (
             <div className="mt-6">
               <PortalizeBanner
                 page={contentPage}
@@ -255,13 +280,15 @@ export function PageList({ initialParams = {}, variant = 'default', disableCreat
         portalPath && (
           <PortalFallbackHeader
             path={portalPath}
-            showCreatePortal={!isTrash && !ownDraftPortalId && !disableCreatePortal}
+            showCreatePortal={portalPathFree && !isTrash && !ownDraftPortalId && !disableCreatePortal}
             draftPortalId={disableCreatePortal ? undefined : ownDraftPortalId}
             canContinueDraft={canContinueDraftPortal}
             // A portal-less folder can still be renamed (moving its whole
             // subtree). Same gating as the create-page button: own, non-root,
             // non-trash, non-reserved namespace.
             renamable={showCreateButton}
+            // A policy anchors on a Page, so a folder with no page of its own has nothing to set access on.
+            explainAccess={!isTrash && portalPath !== '/'}
           />
         )
       )}
@@ -352,6 +379,7 @@ function PortalFallbackHeader({
   draftPortalId,
   canContinueDraft = true,
   renamable = false,
+  explainAccess = false,
 }: {
   path: string;
   showCreatePortal?: boolean;
@@ -359,6 +387,7 @@ function PortalFallbackHeader({
   /** False when the draft's body is an artifact: the notice stays, the editor entry point goes. */
   canContinueDraft?: boolean;
   renamable?: boolean;
+  explainAccess?: boolean;
 }) {
   const router = useRouter();
   const title = getPortalTitle(path);
@@ -398,6 +427,7 @@ function PortalFallbackHeader({
           <div className="flex shrink-0 items-center gap-1">
             {showCreatePortal && <PortalHelpButton />}
             {showCreatePortal && <CreatePortalButton path={path} />}
+            {explainAccess && <PageAccessEntry kind="folder" createPortal={showCreatePortal && <CreatePortalButton path={path} />} />}
             {renamable && <FolderActionsMenu path={path} />}
           </div>
         )}

@@ -50,7 +50,8 @@ export interface PageHistoryOperationDocument extends Document {
    * `'subtree_rename_member'` (one per page it moves). The member's name is
    * deliberately not `'rename'`: its idempotency key is derived from the root's,
    * so sharing the scope would let a caller's own single-page rename collide
-   * with a derived key.
+   * with a derived key. The children of a joint path operation use their own
+   * `hierarchy_*` commands for the same reason.
    */
   command: string;
   /** Client-generated `Idempotency-Key` — 16-128 URL-safe characters (RFC §5.3). */
@@ -91,6 +92,18 @@ export interface PageHistoryOperationDocument extends Document {
   subtreeTargets?: PageHistoryOperationSubtreeTarget[];
   /** Per-Page progress for a multi-Page (subtree) operation, keyed by Page id string. */
   pageStates: Map<string, string>;
+  /**
+   * RFC-0026 joint path operations: the authorization operation that owns this record. A record with a parent is an
+   * internal child (its command is one of the `hierarchy_*` commands): it is never a public replay owner, it is never
+   * terminated on its own, and its retention starts only after its parent is terminal.
+   */
+  parentAuthorizationOperationId?: Types.ObjectId;
+  /** For a subtree member or a stub cleanup: the history child it belongs to (the subtree root, or the move it clears for). */
+  parentHistoryOperationId?: Types.ObjectId;
+  /** The Page's source as it was sealed once, before any domain write: identity, generation, pointer and content base. */
+  sealedSource?: unknown;
+  /** What this child has durably done so far (a stub created or removed, the related rows already cleaned, ...). Only moves forward. */
+  jointProgress?: unknown;
   /** Crash-recovery lease — null once the operation reaches a terminal result or before any worker has claimed it. */
   lease: PageHistoryOperationLease | null;
   /** Terminal outcome — null while the operation is still in flight. */
@@ -163,6 +176,10 @@ const pageHistoryOperationSchema = new Schema<PageHistoryOperationDocument, Page
   groupOperationId: { type: String },
   subtreeTargets: { type: [subtreeTargetSchema], default: undefined },
   pageStates: { type: Map, of: String, default: () => new Map() },
+  parentAuthorizationOperationId: { type: Schema.Types.ObjectId },
+  parentHistoryOperationId: { type: Schema.Types.ObjectId },
+  sealedSource: { type: Schema.Types.Mixed },
+  jointProgress: { type: Schema.Types.Mixed },
   lease: { type: leaseSchema, default: null },
   result: { type: resultSchema, default: null },
   retryTokenNonce: { type: String },
@@ -190,6 +207,11 @@ pageHistoryOperationSchema.index({ retryTokenNonce: 1 }, { unique: true, sparse:
 // to be part of the index — an equality-only index would leave the sort to an
 // in-memory pass over every unfinished operation.
 pageHistoryOperationSchema.index({ result: 1, _id: 1 }, { name: 'pageHistoryOperation_result_id' });
+// A parent's finalizer and the repair delegation find the children of one authorization operation.
+pageHistoryOperationSchema.index(
+  { parentAuthorizationOperationId: 1, _id: 1 },
+  { name: 'pageHistoryOperation_parentAuthorizationOperationId', partialFilterExpression: { parentAuthorizationOperationId: { $exists: true } } },
+);
 // TTL — MongoDB removes a row once `expiresAt` is in the past
 // (`expireAfterSeconds: 0`). `expiresAt` stays `null` until `completeOperation`
 // sets it alongside the terminal `result`, so an in-flight row (still `null`)

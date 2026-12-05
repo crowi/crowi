@@ -9,7 +9,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
 import { m } from '@paraglide/messages.js';
+import { useState } from 'react';
 
 interface CollabForceReloadDialogProps {
   open: boolean;
@@ -27,6 +29,37 @@ interface CollabForceReloadDialogProps {
    * server's authoritative `Page.body`.
    */
   onReload?: () => void;
+  /**
+   * The text the session held when it was given up (`useCollabRecoveryBuffer#pending`). Offered for copy, download
+   * and explicit discard; it is never restored into the new document from here.
+   */
+  recovery?: { text: string; persisted?: boolean } | null;
+  /** Another kept copy waits behind this one; it is shown once this one is discarded. */
+  morePending?: boolean;
+  /**
+   * The editor still holds text that could not be kept because both copies were pending. Reload stays disabled until
+   * a copy is discarded and that text is kept.
+   */
+  textNotKept?: boolean;
+  /**
+   * A copy waiting behind this one lives only in this tab's memory (the browser refused to store it). Reload stays
+   * disabled until it is shown (this one discarded) and handled.
+   */
+  otherCopyUnpersisted?: boolean;
+  /** The user discarded the recovered text, or finished with it after copying / downloading. */
+  onResolveRecovery?: () => void;
+  /** Override the download for tests. */
+  onDownload?: (text: string) => void;
+}
+
+function downloadText(text: string): void {
+  if (typeof window === 'undefined') return;
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'crowi-recovered.md';
+  anchor.click();
+  URL.revokeObjectURL(url);
 }
 
 /**
@@ -46,12 +79,32 @@ interface CollabForceReloadDialogProps {
  * inoperable once the server-side Y.Doc has been replaced, so
  * "Cancel + keep editing the stale doc" is not a valid mode.
  *
+ * When the session's text was kept for recovery, it is offered here for copy, download or discard. A copy the
+ * browser refused to store lives only in this tab, so reload stays disabled until the user has downloaded or
+ * discarded it.
+ *
  * Controlled component: parent owns `open` so the dialog can be
  * driven by the `subscribeStateless` listener that hears
  * `crowi:force-reload` arrive.
  */
-export function CollabForceReloadDialog({ open, reason, onReload }: CollabForceReloadDialogProps) {
+export function CollabForceReloadDialog({
+  open,
+  reason,
+  onReload,
+  recovery,
+  morePending = false,
+  textNotKept = false,
+  otherCopyUnpersisted = false,
+  onResolveRecovery,
+  onDownload,
+}: CollabForceReloadDialogProps) {
+  const [handled, setHandled] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const memoryOnly = recovery != null && recovery.persisted === false;
+  const reloadBlocked = (memoryOnly && !handled) || otherCopyUnpersisted || textNotKept;
+
   const handleReload = () => {
+    if (reloadBlocked) return;
     if (onReload) {
       onReload();
       return;
@@ -63,6 +116,25 @@ export function CollabForceReloadDialog({ open, reason, onReload }: CollabForceR
     }
   };
 
+  const handleCopy = () => {
+    if (!recovery) return;
+    void navigator.clipboard?.writeText(recovery.text).then(
+      () => setCopied(true),
+      () => setCopied(false),
+    );
+  };
+
+  const handleDownload = () => {
+    if (!recovery) return;
+    (onDownload ?? downloadText)(recovery.text);
+    setHandled(true);
+  };
+
+  const handleDiscard = () => {
+    setHandled(true);
+    onResolveRecovery?.();
+  };
+
   return (
     <AlertDialog open={open}>
       <AlertDialogContent>
@@ -70,8 +142,44 @@ export function CollabForceReloadDialog({ open, reason, onReload }: CollabForceR
           <AlertDialogTitle>{m['collab.force_reload_title']()}</AlertDialogTitle>
           <AlertDialogDescription>{m['collab.force_reload_description']({ reason: reason ?? '' })}</AlertDialogDescription>
         </AlertDialogHeader>
+        {/* Every reason Reload is disabled is said here, with or without a copy on show. */}
+        {memoryOnly || otherCopyUnpersisted ? (
+          <p role="alert" className="text-destructive text-sm">
+            {m['collab.recovery_storage_failed']()}
+          </p>
+        ) : null}
+        {textNotKept ? (
+          <p role="alert" className="text-destructive text-sm">
+            {m['collab.recovery_text_not_kept']()}
+          </p>
+        ) : null}
+        {recovery ? (
+          <div className="space-y-2 text-sm" data-testid="collab-recovery-copy">
+            <p>{m['collab.recovery_copy_description']()}</p>
+            {morePending ? <p role="status">{m['collab.recovery_more_pending']()}</p> : null}
+            <textarea
+              readOnly
+              aria-label={m['collab.recovery_copy_label']()}
+              className="h-32 w-full rounded border p-2 font-mono text-xs"
+              value={recovery.text}
+            />
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={handleCopy}>
+                {copied ? m['collab.recovery_copied']() : m['collab.recovery_copy']()}
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={handleDownload}>
+                {m['collab.recovery_download']()}
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={handleDiscard}>
+                {m['collab.recovery_discard_copy']()}
+              </Button>
+            </div>
+          </div>
+        ) : null}
         <AlertDialogFooter>
-          <AlertDialogAction onClick={handleReload}>{m['collab.force_reload_action']()}</AlertDialogAction>
+          <AlertDialogAction onClick={handleReload} disabled={reloadBlocked}>
+            {m['collab.force_reload_action']()}
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

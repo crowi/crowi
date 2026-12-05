@@ -1,106 +1,88 @@
 import type { onDisconnectPayload } from '@hocuspocus/server';
-import type { CollabContext } from '../types';
 import type { PresenceHooks } from '../presence';
-import { wrapOnAuthenticateWithPresence, wrapOnDisconnectWithPresence } from '../presence-wiring';
+import { markEditingOnConnected, wrapOnAuthenticateWithPresence, wrapOnDisconnectWithPresence } from '../presence-wiring';
+import type { CollabContext } from '../types';
+import { testVector } from './fixtures';
 
 /**
- * RFC-0005 Phase 1 — collab → presence wiring.
- *
- * `createCollabServer` wraps its `onAuthenticate` / `onDisconnect`
- * hooks so a collab connect fires `presence.markEditing` and a
- * disconnect fires `presence.unmarkEditing` (the page-presence `✏️`
- * editing badge). The wrapping logic is unit-tested here directly —
- * `server.ts` itself can't be imported under Jest (`@hocuspocus/server`
- * pulls in `crossws`'s ESM-only bundle), which is exactly why the
- * wrappers were extracted into the import-light `presence-wiring.ts`.
+ * RFC-0005 — collab → presence wiring. A connection is marked editing once it is connected (its document loaded),
+ * never during authentication, and unmarked after its disconnect hook ran. The signal is keyed by the connection's
+ * server id, so two sessions of one user stay distinct.
  */
 
 interface PresenceCall {
   method: 'markEditing' | 'unmarkEditing';
   pageId: string;
   userId: string;
-  socketId: string;
+  key: string;
 }
 
-/** Recording presence adapter — logs every call for assertion. */
 function makeRecordingPresence(): PresenceHooks & { calls: PresenceCall[] } {
   const calls: PresenceCall[] = [];
   return {
     calls,
-    async markEditing(pageId, userId, socketId) {
-      calls.push({ method: 'markEditing', pageId, userId, socketId });
+    async markEditing(pageId, userId, key) {
+      calls.push({ method: 'markEditing', pageId, userId, key });
     },
-    async unmarkEditing(pageId, userId, socketId) {
-      calls.push({ method: 'unmarkEditing', pageId, userId, socketId });
+    async unmarkEditing(pageId, userId, key) {
+      calls.push({ method: 'unmarkEditing', pageId, userId, key });
     },
   };
 }
 
-const PAGE = 'pageabc';
-const USER = 'useracb';
-const SOCKET = 'socket-1';
+const PAGE = '64b000000000000000000001';
+const USER = '64b000000000000000000002';
 
-/**
- * Minimal onDisconnect payload — `context` + `socketId` are read by
- * the wrapper.
- */
-const disconnectPayload = (context: Partial<CollabContext> | undefined, socketId = SOCKET) =>
-  ({ context, socketId }) as unknown as onDisconnectPayload<CollabContext>;
+const contextOf = (connectionId: string): CollabContext => ({
+  pageId: PAGE,
+  userId: USER,
+  readonly: false,
+  epoch: 0,
+  av: testVector(PAGE, USER),
+  connectionId,
+});
 
-describe('collab → presence wiring (RFC-0005 Phase 1)', () => {
-  test('onAuthenticate wrapper fires presence.markEditing with the resolved context + socketId', async () => {
+const disconnectPayload = (context: CollabContext | undefined) => ({ context, socketId: 'socket-1' }) as unknown as onDisconnectPayload<CollabContext>;
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+describe('collab → presence wiring', () => {
+  test('authentication marks nothing: the compatibility wrapper only forwards the context', async () => {
     const presence = makeRecordingPresence();
-    const base = async (): Promise<CollabContext> => ({ pageId: PAGE, userId: USER, readonly: false });
-
-    const wrapped = wrapOnAuthenticateWithPresence(base, presence);
-    const ctx = await wrapped({ socketId: SOCKET });
-    // Fire-and-forget — let the swallowed promise settle.
-    await new Promise((r) => setImmediate(r));
-
-    expect(ctx).toEqual({ pageId: PAGE, userId: USER, readonly: false });
-    // socketId is threaded from the auth payload, not the context.
-    expect(presence.calls).toEqual([{ method: 'markEditing', pageId: PAGE, userId: USER, socketId: SOCKET }]);
+    const wrapped = wrapOnAuthenticateWithPresence(async () => contextOf('c-1'), presence);
+    await expect(wrapped({})).resolves.toMatchObject({ connectionId: 'c-1' });
+    await settle();
+    expect(presence.calls).toEqual([]);
   });
 
-  test('onDisconnect wrapper fires presence.unmarkEditing with the context page/user + payload socketId', async () => {
+  test('connected marks editing under the connection id; two sessions of one user are distinct keys', async () => {
     const presence = makeRecordingPresence();
-    const base = async (): Promise<void> => undefined;
-
-    const wrapped = wrapOnDisconnectWithPresence(base, presence);
-    await wrapped(disconnectPayload({ pageId: PAGE, userId: USER, readonly: false }, 'socket-9'));
-    await new Promise((r) => setImmediate(r));
-
-    expect(presence.calls).toEqual([{ method: 'unmarkEditing', pageId: PAGE, userId: USER, socketId: 'socket-9' }]);
+    const connected = markEditingOnConnected(presence);
+    await connected({ context: contextOf('c-1') });
+    await connected({ context: contextOf('c-2') });
+    await settle();
+    expect(presence.calls).toEqual([
+      { method: 'markEditing', pageId: PAGE, userId: USER, key: 'c-1' },
+      { method: 'markEditing', pageId: PAGE, userId: USER, key: 'c-2' },
+    ]);
   });
 
-  test('onDisconnect wrapper skips unmarkEditing when the connection never authenticated', async () => {
-    const presence = makeRecordingPresence();
-    const base = async (): Promise<void> => undefined;
-
-    const wrapped = wrapOnDisconnectWithPresence(base, presence);
-    // No context (auth never completed) — nothing to unmark.
-    await wrapped(disconnectPayload(undefined));
-    await new Promise((r) => setImmediate(r));
-
-    expect(presence.calls).toHaveLength(0);
-  });
-
-  test('the base onDisconnect still runs even though presence is wrapped around it', async () => {
+  test('disconnect unmarks the same key after the base hook ran; an unauthenticated close unmarks nothing', async () => {
     const presence = makeRecordingPresence();
     let baseRan = false;
-    const base = async (): Promise<void> => {
+    const wrapped = wrapOnDisconnectWithPresence(async () => {
       baseRan = true;
-    };
-
-    const wrapped = wrapOnDisconnectWithPresence(base, presence);
-    await wrapped(disconnectPayload({ pageId: PAGE, userId: USER, readonly: false }));
-
+    }, presence);
+    await wrapped(disconnectPayload(contextOf('c-9')));
+    await wrapped(disconnectPayload(undefined));
+    await settle();
     expect(baseRan).toBe(true);
+    expect(presence.calls).toEqual([{ method: 'unmarkEditing', pageId: PAGE, userId: USER, key: 'c-9' }]);
   });
 
-  test('a presence adapter that throws does not break the collab connection', async () => {
+  test('a throwing presence adapter never breaks the connection', async () => {
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const throwingPresence: PresenceHooks = {
+    const throwing: PresenceHooks = {
       async markEditing() {
         throw new Error('redis down');
       },
@@ -108,22 +90,10 @@ describe('collab → presence wiring (RFC-0005 Phase 1)', () => {
         throw new Error('redis down');
       },
     };
-    const base = async (): Promise<CollabContext> => ({ pageId: PAGE, userId: USER, readonly: false });
-
-    const wrapped = wrapOnAuthenticateWithPresence(base, throwingPresence);
-    // The wrapper must still resolve the context despite the presence
-    // failure (fire-and-forget, error swallowed + warn-logged).
-    const ctx = await wrapped({ socketId: SOCKET });
-    await new Promise((r) => setImmediate(r));
-
-    expect(ctx).toMatchObject({ pageId: PAGE });
+    await expect(markEditingOnConnected(throwing)({ context: contextOf('c-1') })).resolves.toBeUndefined();
+    await expect(wrapOnDisconnectWithPresence(async () => undefined, throwing)(disconnectPayload(contextOf('c-1')))).resolves.toBeUndefined();
+    await settle();
+    expect(warnSpy).toHaveBeenCalled();
     warnSpy.mockRestore();
-  });
-
-  test('wrappers fall back to a no-op presence when none is injected', async () => {
-    const base = async (): Promise<CollabContext> => ({ pageId: PAGE, userId: USER, readonly: false });
-    // No presence arg — must not throw.
-    const wrapped = wrapOnAuthenticateWithPresence(base);
-    await expect(wrapped({ socketId: SOCKET })).resolves.toMatchObject({ pageId: PAGE });
   });
 });

@@ -154,6 +154,8 @@ export function rewriteBody(body: string, skip: ReadonlySet<string>): string {
 
 interface PageWork {
   pageId: string;
+  /** The revision the new body was derived from. */
+  sourceRevisionId: string;
   newBody: string;
 }
 
@@ -227,7 +229,7 @@ async function scan(ctx: MigrationContext): Promise<ScanResult> {
   const collisions: CollisionRecord[] = [];
   let revertibleOccurrences = 0;
 
-  await forEachPublishedCurrentRevision(ctx, { projection: 'body path' }, async ({ revision, pageId }) => {
+  await forEachPublishedCurrentRevision(ctx, { projection: 'body path' }, async ({ revision, pageId, revisionId }) => {
     const body = (revision as { body?: unknown }).body;
     if (typeof body !== 'string' || !body.includes('[[/')) return;
     const pagePath = typeof (revision as { path?: unknown }).path === 'string' ? (revision as { path: string }).path : undefined;
@@ -253,7 +255,7 @@ async function scan(ctx: MigrationContext): Promise<ScanResult> {
     if (pageReverted === 0) return;
 
     const newBody = rewriteBody(body, skip);
-    work.push({ pageId, newBody });
+    work.push({ pageId, sourceRevisionId: revisionId, newBody });
     revertibleOccurrences += pageReverted;
   });
 
@@ -369,7 +371,7 @@ export const wikilinkHtmlRecover = defineMigration({
 
         let reverted = 0;
         for (const page of work) {
-          await ctx.rewritePageBody(page.pageId, page.newBody, { userId: actingUserId });
+          await ctx.rewritePageBody(page.pageId, page.newBody, { userId: actingUserId, sourceRevisionId: page.sourceRevisionId });
           reverted += 1;
           ctx.progress.increment();
         }

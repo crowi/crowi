@@ -322,13 +322,15 @@ Once all of this is done, start the compose from §4 with
 ES). Open `https://wiki.example.com` in a browser, create the first admin in
 the installer screen, and Crowi is ready.
 
+**If you migrate from v1 (§7), restore the v1 data before this first `docker compose up -d`.** The api server that starts on an empty database installs a new wiki under the new page permissions, and it then refuses to start once legacy pages appear in the database (§7).
+
 ## 7. Migrating data from v1 (optional)
 
 When migrating from an existing v1 wiki, [Migrating from v1](./upgrading-from-v1)
 is the authoritative source. The key points:
 
 - Move the v1 MongoDB to this Lightsail MongoDB with `mongodump` /
-  `mongorestore` ([Backup](./backup)).
+  `mongorestore` ([Backup](./backup)). Do this before the api starts for the first time: start only MongoDB with `docker compose up -d mongodb`, restore, then start the rest. If the api already started on the empty database, it refuses to start after the restore with `cutover-unmigrated-data`; stop it, delete the single document of the `authorizationactivationstates` collection (`docker compose exec mongodb mongosh crowi --eval 'db.authorizationactivationstates.deleteMany({})'`), then apply the upgrade migrations as [Upgrading](./upgrade) describes.
 - Set `PASSWORD_SEED` in `.env` to the **same value as v1** (password
   verification).
 - If you changed the public domain, bulk-replace absolute URLs in page

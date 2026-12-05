@@ -2,7 +2,7 @@ import type { PageWithRevision, TocEntryResponse } from '@crowi/api-contract';
 import { PageGrantEnum, PageStatusEnum } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { PropsWithChildren, ReactNode } from 'react';
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +21,7 @@ const { usePageChildren } = vi.hoisted(() => ({ usePageChildren: vi.fn() }));
 const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
 const { usePresence } = vi.hoisted(() => ({ usePresence: vi.fn() }));
 const { useMarkSeenOnView } = vi.hoisted(() => ({ useMarkSeenOnView: vi.fn() }));
-const { useRevertDeletedPage } = vi.hoisted(() => ({ useRevertDeletedPage: vi.fn() }));
+const { useRevertDeletedPage, useRestorePreview } = vi.hoisted(() => ({ useRevertDeletedPage: vi.fn(), useRestorePreview: vi.fn() }));
 const { usePageGrantAccent } = vi.hoisted(() => ({ usePageGrantAccent: vi.fn() }));
 const { routerReplace } = vi.hoisted(() => ({ routerReplace: vi.fn() }));
 const { skipRouteFocusFor } = vi.hoisted(() => ({ skipRouteFocusFor: vi.fn() }));
@@ -31,16 +31,50 @@ vi.mock('@/lib/use-page-children', () => ({ usePageChildren }));
 vi.mock('@/lib/use-auth', () => ({ useAuth }));
 vi.mock('@/lib/use-presence', () => ({ usePresence }));
 vi.mock('@/lib/use-seen', () => ({ useMarkSeenOnView }));
-vi.mock('@/lib/use-page-mutations', () => ({ useRevertDeletedPage }));
+vi.mock('@/lib/use-page-mutations', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
+  return { ...actual, useRevertDeletedPage, useRestorePreview };
+});
 vi.mock('@/lib/use-page-grant-accent', () => ({ usePageGrantAccent }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: routerReplace, back: vi.fn() }) }));
 vi.mock('@/lib/use-route-focus', () => ({ skipRouteFocusFor }));
+const { useAppInfo, usePageAccessSummary, accessApi } = vi.hoisted(() => ({
+  useAppInfo: vi.fn(),
+  usePageAccessSummary: vi.fn(),
+  accessApi: { put: vi.fn(), del: vi.fn() },
+}));
+vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
+// The gate has its own tests (use-page-level-gate.test.ts); here it allows everything unless a case says otherwise.
+const { gateDenies } = vi.hoisted(() => ({ gateDenies: vi.fn((_required: string) => false) }));
+vi.mock('@/lib/use-page-level-gate', async () => {
+  const { canEditPageBodyInWeb } = await vi.importActual<typeof import('@/lib/page-editability')>('@/lib/page-editability');
+  return {
+    usePageLevelGate: () => ({ denies: gateDenies }),
+    useCanEditPageBodyInWeb: (_pageId: string | null, current: Parameters<typeof canEditPageBodyInWeb>[0]) =>
+      canEditPageBodyInWeb(current) && !gateDenies('edit'),
+  };
+});
+vi.mock('@/lib/use-page-access', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/use-page-access')>('@/lib/use-page-access');
+  return { ...actual, usePageAccessSummary };
+});
+// The policy write a status check resends goes to these; every other route keeps the real client.
+vi.mock('@/lib/api-client', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/api-client')>('@/lib/api-client');
+  const pages = new Proxy(actual.apiClient.pages, {
+    get: (target, prop) => (prop === ':pageId' ? { access: { policy: { $put: accessApi.put, $delete: accessApi.del } } } : Reflect.get(target, prop)),
+  });
+  return { ...actual, apiClient: new Proxy(actual.apiClient, { get: (target, prop) => (prop === 'pages' ? pages : Reflect.get(target, prop)) }) };
+});
 
 // Content leaves are irrelevant to render ORDER of the two banners — stub
 // each with an identifiable marker (their own behaviour has its own tests).
-const { pageHeaderProps } = vi.hoisted(() => ({ pageHeaderProps: [] as Array<{ wide?: boolean; onEdit?: () => void }> }));
+type HeaderProps = { wide?: boolean; onEdit?: () => void; grantReadOnly?: boolean; pageQueryStatus?: { isFetching: boolean; isError: boolean } };
+const { pageHeaderProps } = vi.hoisted(() => ({
+  pageHeaderProps: [] as Array<{ wide?: boolean; onEdit?: () => void; grantReadOnly?: boolean; pageQueryStatus?: { isFetching: boolean; isError: boolean } }>,
+}));
 vi.mock('./page-header', () => ({
-  PageHeader: (props: { wide?: boolean; onEdit?: () => void }) => {
+  PageHeader: (props: HeaderProps) => {
     pageHeaderProps.push(props);
     return createElement('div', { 'data-testid': 'page-header-stub' });
   },
@@ -85,6 +119,8 @@ vi.mock('./page-toc-columns', () => ({
     ),
 }));
 
+import { getPageAccessOperationStore } from '@/lib/page-access-operation-store';
+import { pageKeys } from '@/lib/page-query-keys';
 import { PageView } from './page-view';
 
 function makePage(overrides: Partial<PageWithRevision> = {}): PageWithRevision {
@@ -136,9 +172,12 @@ beforeEach(() => {
   useAuth.mockReturnValue({ isAuthenticated: true });
   usePresence.mockReturnValue({ viewers: [], selfUserId: 'u1', status: 'connected' });
   useMarkSeenOnView.mockReturnValue(undefined);
-  useRevertDeletedPage.mockReturnValue({ mutate: vi.fn(), isPending: false, isError: false, error: null });
+  useRevertDeletedPage.mockReturnValue({ mutate: vi.fn(), mutateAsync: vi.fn(), reset: vi.fn(), isPending: false, isError: false, error: null });
+  useRestorePreview.mockReturnValue({ mutateAsync: vi.fn(), reset: vi.fn(), isPending: false });
   usePageGrantAccent.mockReturnValue(undefined);
   usePageChildren.mockReturnValue({ data: { children: [] } });
+  useAppInfo.mockReturnValue({ data: { authorityMode: 'legacy' } });
+  usePageAccessSummary.mockReturnValue({ isSuccess: false, data: undefined });
 });
 
 afterEach(() => {
@@ -228,26 +267,28 @@ describe('PageView — a path a rename left a redirect behind on', () => {
   const ASKED_PATH = '/notes/old name';
   const MOVED_TO = '/notes/2026/09/11/report';
 
-  it('sends the viewer on, without the arrival ringing the page', () => {
-    usePage.mockReturnValue({
-      page: null,
-      isLoading: false,
-      isError: false,
-      error: null,
-      notFound: false,
-      notGranted: false,
-      redirectTo: MOVED_TO,
-      isDeleted: false,
-      refetch: vi.fn(),
+  describe('sends the viewer on, without the arrival ringing the page', () => {
+    it('P-5 の旧URLのredirectTo遷移を既存テストで維持', () => {
+      usePage.mockReturnValue({
+        page: null,
+        isLoading: false,
+        isError: false,
+        error: null,
+        notFound: false,
+        notGranted: false,
+        redirectTo: MOVED_TO,
+        isDeleted: false,
+        refetch: vi.fn(),
+      });
+
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+      const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+      render(createElement(PageView, { path: ASKED_PATH }), { wrapper });
+
+      expect(routerReplace).toHaveBeenCalledWith(`${MOVED_TO}?redirectFrom=${encodeURIComponent(ASKED_PATH)}`);
+      expect(skipRouteFocusFor).toHaveBeenCalledWith(MOVED_TO);
+      expect(skipRouteFocusFor.mock.invocationCallOrder[0]).toBeLessThan(routerReplace.mock.invocationCallOrder[0]);
     });
-
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
-    render(createElement(PageView, { path: ASKED_PATH }), { wrapper });
-
-    expect(routerReplace).toHaveBeenCalledWith(`${MOVED_TO}?redirectFrom=${encodeURIComponent(ASKED_PATH)}`);
-    expect(skipRouteFocusFor).toHaveBeenCalledWith(MOVED_TO);
-    expect(skipRouteFocusFor.mock.invocationCallOrder[0]).toBeLessThan(routerReplace.mock.invocationCallOrder[0]);
   });
 });
 
@@ -398,6 +439,167 @@ describe('PageView — artifact chrome: layout + menu + portalize banner (RFC-00
   });
 });
 
+describe('PageView — restoring a trashed page under page-level permissions (RFC-0026 M) — AC-12', () => {
+  const modelReview = {
+    mode: 'model' as const,
+    sameScope: false,
+    visiblePageCount: 1,
+    visibleAnchorCount: 0,
+    canExecute: true,
+    allowedStrategies: [],
+    previewToken: 'v1.restore',
+    effects: [{ kind: 'restore-self' as const, visiblePageCount: 1 }],
+    confirmation: { scopeEffect: { digest: 'restore-digest' } },
+  };
+
+  it('shows the review first, restores with its token and confirmation, and navigates only after the restore succeeded', async () => {
+    const previewAsync = vi.fn().mockResolvedValue(modelReview);
+    const revertAsync = vi.fn().mockResolvedValue(makePage({ path: '/docs/guide/example' }));
+    useRestorePreview.mockReturnValue({ mutateAsync: previewAsync, reset: vi.fn(), isPending: false });
+    useRevertDeletedPage.mockReturnValue({ mutateAsync: revertAsync, reset: vi.fn(), isPending: false, isError: false, error: null });
+    renderPageView(makePage({ path: '/trash/docs/guide/example' }), { isDeleted: true });
+
+    fireEvent.click(screen.getByRole('button', { name: m['page.restore']() }));
+    await waitFor(() => expect(screen.getByTestId('hierarchy-review')).toBeTruthy());
+    expect(revertAsync).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: m['page.hierarchy.confirm']() }));
+    await waitFor(() => expect(revertAsync).toHaveBeenCalledTimes(1));
+    expect(revertAsync.mock.calls[0][0]).toEqual({ page_id: 'page-1', previewToken: 'v1.restore', scopeConfirmationDigest: 'restore-digest' });
+    await waitFor(() => expect(routerReplace).toHaveBeenCalled());
+  });
+
+  it('a 202 keeps the trashed page and says the restore has not finished', async () => {
+    const { HierarchyPendingError } = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
+    const previewAsync = vi.fn().mockResolvedValue({ ...modelReview, mode: 'legacy', previewToken: null, effects: [], confirmation: {} });
+    const revertAsync = vi.fn().mockRejectedValue(new HierarchyPendingError('op-3'));
+    useRestorePreview.mockReturnValue({ mutateAsync: previewAsync, reset: vi.fn(), isPending: false });
+    useRevertDeletedPage.mockReturnValue({ mutateAsync: revertAsync, reset: vi.fn(), isPending: false, isError: false, error: null });
+    renderPageView(makePage({ path: '/trash/docs/guide/example' }), { isDeleted: true });
+
+    fireEvent.click(screen.getByRole('button', { name: m['page.restore']() }));
+    await waitFor(() => expect(screen.getByText(m['page.hierarchy.pending']())).toBeTruthy());
+    expect(routerReplace).not.toHaveBeenCalled();
+    expect(screen.getByText(m['page.deleted_alert_title']())).toBeTruthy();
+  });
+});
+
+const modelSummary = (linkClaimantEnabled: boolean) => ({
+  authorityMode: 'model',
+  effectiveLevel: 'read',
+  canManage: false,
+  policyState: 'inherited',
+  inheritedFrom: { kind: 'root', path: null },
+  linkClaimantEnabled,
+  ownPolicyAllowed: true,
+});
+const summaryEnabledCalls = () => usePageAccessSummary.mock.calls.map((call) => (call[1] as { enabled: boolean }).enabled);
+
+describe('U-5: model の最新 published 版の閲覧時だけ banner 用 summary を取得し、legacy・draft・過去 revision では取得しない', () => {
+  it('reads the banner summary only under model authority for the latest published version, and shows the model copy from it', () => {
+    useAppInfo.mockReturnValue({ data: { authorityMode: 'model' } });
+    usePageAccessSummary.mockReturnValue({ isSuccess: true, data: modelSummary(true) });
+    renderPageView(makePage({ grant: PageGrantEnum.PUBLIC, status: PageStatusEnum.PUBLISHED }));
+    expect(summaryEnabledCalls().every(Boolean)).toBe(true);
+    expect(screen.getByText(m['page.share.policy_banner_title']())).toBeTruthy();
+    expect(screen.queryByText(m['page.share.restricted_banner_title']())).toBeNull();
+    cleanup();
+
+    // The policy gives the link holder nothing: no banner, whatever the legacy grant says.
+    usePageAccessSummary.mockReturnValue({ isSuccess: true, data: modelSummary(false) });
+    renderPageView(makePage({ grant: PageGrantEnum.RESTRICTED, status: PageStatusEnum.PUBLISHED }));
+    expect(screen.queryByText(m['page.share.policy_banner_title']())).toBeNull();
+    expect(screen.queryByText(m['page.share.restricted_banner_title']())).toBeNull();
+  });
+
+  it.each([
+    ['legacy authority', 'legacy', {}],
+    ['a draft', 'model', { status: PageStatusEnum.DRAFT }],
+    ['an older revision', 'model', { latestRevision: 'rev-2' }],
+    ['an unknown authority', null, {}],
+  ] as const)('does not read the banner summary for %s', (_label, mode, overrides) => {
+    useAppInfo.mockReturnValue({ data: mode === null ? undefined : { authorityMode: mode } });
+    renderPageView(makePage({ grant: PageGrantEnum.RESTRICTED, status: PageStatusEnum.PUBLISHED, ...overrides }));
+    expect(usePageAccessSummary).toHaveBeenCalled();
+    expect(summaryEnabledCalls().some(Boolean)).toBe(false);
+    expect(screen.queryByText(m['page.share.policy_banner_title']())).toBeNull();
+  });
+});
+
+describe('Q-4: pending with marker または通信不明 → summary と Page が 404 → 同じ pageId の not-found view で再送可能。remount 時の path lookup、別 actor/pageId の非表示、payload 非表示、成功で再読', () => {
+  const PATH = '/docs/guide/example';
+  const BODY = {
+    expectedRevision: null,
+    expectedInheritedSource: { policyId: 'a'.repeat(24), headRevision: 'b'.repeat(24) },
+    bindings: [{ principalType: 'user', principalId: 'secret-binding-id', level: 'manage' }],
+  };
+  const missing = {
+    page: null,
+    isLoading: false,
+    isError: false,
+    error: null,
+    notFound: true,
+    notGranted: false,
+    redirectTo: null,
+    isDeleted: false,
+    refetch: vi.fn(),
+  };
+
+  const setup = (outcome: 'pending' | 'unknown', entry: { actorId?: string; pageId?: string; pagePath?: string } = {}) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const store = getPageAccessOperationStore(client);
+    store.register({ method: 'put', body: BODY, actorId: 'u1', pageId: 'page-1', pagePath: PATH, authorityMode: 'model', key: 'held-key', ...entry });
+    store.settle('held-key', outcome === 'pending' ? { kind: 'pending', operationId: 'op' } : { kind: 'unknown' });
+    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+    return { client, store, wrapper };
+  };
+
+  beforeEach(() => {
+    useAuth.mockReturnValue({ isAuthenticated: true, user: { id: 'u1' } });
+    usePage.mockImplementation(() => missing);
+  });
+
+  it.each([
+    'pending',
+    'unknown',
+  ] as const)('%s: offers the status check on the not-found view after a remount, without the payload, and re-reads on success', async (outcome) => {
+    const { client, store, wrapper } = setup(outcome);
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    render(createElement(PageView, { path: PATH }), { wrapper });
+    expect(screen.getByText(m['page.not_found_title']())).toBeTruthy();
+    expect(screen.getByTestId('page-access-held-operation')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('secret-binding-id');
+
+    accessApi.put.mockResolvedValueOnce({
+      status: 200,
+      json: async () => ({ operationId: 'op', outcome: 'applied', action: 'put', policyId: 'p', policyRevision: 'r' }),
+    });
+    fireEvent.click(screen.getByRole('button', { name: m['edit.page_access.held_recheck']() }));
+    await waitFor(() => expect(store.get('held-key')).toBeUndefined());
+    expect(accessApi.put.mock.calls[0][0]).toEqual({ param: { pageId: 'page-1' }, header: { 'idempotency-key': 'held-key' }, json: BODY });
+    expect(invalidate.mock.calls.some((call) => JSON.stringify(call[0]?.queryKey) === JSON.stringify(pageKeys.all))).toBe(true);
+    await waitFor(() => expect(screen.queryByTestId('page-access-held-operation')).toBeNull());
+  });
+
+  it('keeps the Page it knew at this route even when the request names another path', () => {
+    const { wrapper } = setup('pending', { pagePath: '/somewhere/else' });
+    usePage.mockImplementation(() => ({ ...missing, page: makePage({ _id: 'page-1', path: PATH }), notFound: false }));
+    const view = render(createElement(PageView, { path: PATH }), { wrapper });
+    usePage.mockImplementation(() => missing);
+    view.rerender(createElement(PageView, { path: PATH }));
+    expect(screen.getByTestId('page-access-held-operation')).toBeTruthy();
+  });
+
+  it('shows nothing of another actor or another Page', () => {
+    const other = setup('pending', { actorId: 'someone-else' });
+    render(createElement(PageView, { path: PATH }), { wrapper: other.wrapper });
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
+    cleanup();
+    const elsewhere = setup('pending', { pagePath: '/another/page', pageId: 'page-2' });
+    render(createElement(PageView, { path: PATH }), { wrapper: elsewhere.wrapper });
+    expect(screen.queryByTestId('page-access-held-operation')).toBeNull();
+  });
+});
+
 describe('PageView — body edit entry points (artifact-edit-guard, AC-01)', () => {
   const draftWith = (revision: PageWithRevision['revision']) =>
     makePage({ status: PageStatusEnum.DRAFT, grant: PageGrantEnum.PUBLIC, revision, latestRevision: revision._id });
@@ -411,6 +613,13 @@ describe('PageView — body edit entry points (artifact-edit-guard, AC-01)', () 
     pageHeaderProps.length = 0;
     renderPageView(makePage({ revision: makeArtifactRevision(), latestRevision: 'rev-artifact-1' }));
     expect(pageHeaderProps.at(-1)?.onEdit).toBeUndefined();
+  });
+
+  it('offers no edit entry to a viewer below edit on the page', () => {
+    gateDenies.mockImplementation((required) => required === 'edit');
+    renderPageView(makePage());
+    expect(pageHeaderProps.at(-1)?.onEdit).toBeUndefined();
+    gateDenies.mockImplementation(() => false);
   });
 
   it('treats a revision stored without contentType as Markdown', () => {
@@ -472,5 +681,46 @@ describe('PageView — body edit entry points (artifact-edit-guard, AC-01)', () 
       renderPageView(makePage());
       expect(usePage).not.toHaveBeenCalledWith({ page_id: 'page-1' });
     });
+  });
+});
+
+describe('PageView — visibility chip inputs on the header', () => {
+  const state = (page: PageWithRevision, overrides: Record<string, unknown> = {}) => ({
+    page,
+    isLoading: false,
+    isError: false,
+    isFetching: false,
+    error: null,
+    notFound: false,
+    notGranted: false,
+    redirectTo: null,
+    isDeleted: false,
+    refetch: vi.fn(),
+    ...overrides,
+  });
+  const renderWith = (result: ReturnType<typeof state>) => {
+    usePage.mockReturnValue(result);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+    return render(createElement(PageView, { path: result.page.path }), { wrapper });
+  };
+
+  it.each([
+    ['a Markdown page', () => makePage()],
+    ['an artifact page', () => makePage({ revision: makeArtifactRevision(), latestRevision: 'rev-artifact-1' })],
+  ])('%s: the chip is operable and the status is the path query status', (_label, build) => {
+    renderWith(state(build(), { isFetching: true, isError: false }));
+    expect(pageHeaderProps.at(-1)?.grantReadOnly).toBe(false);
+    expect(pageHeaderProps.at(-1)?.pageQueryStatus).toEqual({ isFetching: true, isError: false });
+  });
+
+  it('a past revision view is read-only', () => {
+    renderWith(state(makePage({ revision: { ...makePage().revision, _id: 'rev-old' }, latestRevision: 'rev-now' })));
+    expect(pageHeaderProps.at(-1)?.grantReadOnly).toBe(true);
+  });
+
+  it('a deleted page header gets no query status', () => {
+    renderWith(state(makePage({ path: '/trash/docs/guide/example' }), { isDeleted: true }));
+    expect(pageHeaderProps.at(-1)?.pageQueryStatus).toBeUndefined();
   });
 });

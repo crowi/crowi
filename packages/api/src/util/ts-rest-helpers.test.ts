@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
-import { actorFromUser } from './ts-rest-helpers';
+import { crowi } from 'src/test/setup';
+import { actorFromUser, isDraftHiddenFrom, resolveGrantedRevisionOwner } from './ts-rest-helpers';
 
 /**
  * feature-plugin-renderer-mermaid spec §6 — every authenticated renderer
@@ -26,5 +27,87 @@ describe('actorFromUser', () => {
   it('never returns the "anonymous" or "system" variant — every real call site is authenticated', () => {
     const actor = actorFromUser({ _id: new Types.ObjectId() });
     expect(actor.kind).toBe('user');
+  });
+});
+
+describe('P-6 のcrowi引数、実snapshot、deny/null、throw伝播、D-4(5)', () => {
+  const viewer = { _id: new Types.ObjectId() } as never;
+  const viewerId = (viewer as { _id: Types.ObjectId })._id;
+  const marker = { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} };
+
+  const snapshot = (fields: Record<string, unknown>) => ({ _id: new Types.ObjectId(), status: 'published', grant: 1, grantedUsers: [], ...fields });
+  const modelReturning = (page: unknown) => ({ findById: () => ({ exec: async () => page }) });
+  const resolve = (page: unknown) => resolveGrantedRevisionOwner(crowi, modelReturning(page), new Types.ObjectId(), viewer);
+
+  afterEach(() => jest.restoreAllMocks());
+
+  describe('returns the Page the caller may read, across every status a reader can reach', () => {
+    it('P-6 のcrowi引数、実snapshot、deny/null、throw伝播、D-4(5)', async () => {
+      const other = new Types.ObjectId();
+      for (const page of [
+        snapshot({}),
+        snapshot({ grant: 2, creator: other, grantedUsers: [viewerId] }),
+        snapshot({ grant: 4, creator: viewerId }),
+        snapshot({ status: 'draft', creator: viewerId }),
+        snapshot({ status: 'deleted' }),
+        snapshot({ status: 'wip' }),
+      ]) {
+        expect(await resolve(page)).toBe(page);
+      }
+    });
+  });
+
+  describe('returns null for every refusal: forbidden, a foreign or creator-less draft, a page mid-move or mid-transition', () => {
+    it('P-6 のcrowi引数、実snapshot、deny/null、throw伝播、D-4(5)', async () => {
+      const other = new Types.ObjectId();
+      for (const page of [
+        snapshot({ grant: 2, creator: other, grantedUsers: [] }),
+        snapshot({ status: 'draft', creator: other }),
+        snapshot({ status: 'draft', grant: 2 }),
+        snapshot({ status: 'renaming' }),
+        snapshot({ accessPolicyTransition: marker }),
+        snapshot({ status: 'no-such-status' }),
+      ]) {
+        expect(await resolve(page)).toBeNull();
+      }
+    });
+  });
+
+  describe('hides a non-public Page with no creator even when the caller is listed on it', () => {
+    it('P-6 のcrowi引数、実snapshot、deny/null、throw伝播、D-4(5)', async () => {
+      for (const creator of [null, undefined, 'not-an-id']) {
+        expect(await resolve(snapshot({ grant: 2, creator, grantedUsers: [viewerId] }))).toBeNull();
+      }
+    });
+  });
+
+  describe('answers null with nothing to decide: no page ref, or no such Page', () => {
+    it('P-6 のcrowi引数、実snapshot、deny/null、throw伝播、D-4(5)', async () => {
+      expect(await resolveGrantedRevisionOwner(crowi, modelReturning(snapshot({})), null, viewer)).toBeNull();
+      expect(await resolve(null)).toBeNull();
+    });
+  });
+
+  describe('lets a database or authorization failure reach the caller instead of answering null', () => {
+    it('P-6 のcrowi引数、実snapshot、deny/null、throw伝播、D-4(5)', async () => {
+      const failing = { findById: () => ({ exec: async () => Promise.reject(new Error('driver down')) }) };
+      await expect(resolveGrantedRevisionOwner(crowi, failing, new Types.ObjectId(), viewer)).rejects.toThrow('driver down');
+
+      const readAdapter = await import('src/service/page-authorization-read');
+      jest.spyOn(readAdapter, 'authorizePageRead').mockRejectedValue(new Error('authorization down'));
+      await expect(resolve(snapshot({}))).rejects.toThrow('authorization down');
+    });
+  });
+});
+
+describe('isDraftHiddenFrom (RFC-0026 draft helper)', () => {
+  const viewer = { _id: new Types.ObjectId() } as never;
+
+  it('answers the draft wrapper from ids alone', () => {
+    const own = { status: 'draft', creator: (viewer as { _id: Types.ObjectId })._id };
+    expect(isDraftHiddenFrom(own as never, viewer)).toBe(false);
+    expect(isDraftHiddenFrom({ status: 'draft', creator: new Types.ObjectId() } as never, viewer)).toBe(true);
+    expect(isDraftHiddenFrom({ status: 'draft' } as never, viewer)).toBe(true);
+    expect(isDraftHiddenFrom({ status: 'published' } as never, null)).toBe(false);
   });
 });

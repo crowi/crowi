@@ -31,6 +31,8 @@
  * other model) is deferred to a post-2.0 repository/HTTP layer
  * separation; until then, only grant `User` `modelAccess` to plugins you
  * trust with that document as a whole.
+ *
+ * `Page` is the exception to "full access": see `model()` below.
  */
 export interface PluginContext {
   /**
@@ -77,6 +79,13 @@ export interface PluginContext {
   pageMetadata: PageMetadataAccessor;
 
   /**
+   * Read-only facts about who may read a Page, decided by the server under
+   * the authority it runs under. It never names an actor and never hands
+   * out a binding.
+   */
+  pageAccess: PageAccessAccessor;
+
+  /**
    * Mongoose model accessor, gated by this plugin's declared
    * `CrowiPlugin.modelAccess` allow-list. Plugins touch core
    * collections (Page, User, Comment, ...) through this accessor
@@ -94,6 +103,18 @@ export interface PluginContext {
    * Caveat: `modelAccess: ['User']` hands back the raw document,
    * password hash included — there is no field projection today (see
    * the trust-boundary note on this interface).
+   *
+   * `Page` is different: `model('Page')` returns the server's one stable
+   * view of the Page model, never the raw Mongoose Model, and it is the same
+   * object for the whole process — a reference taken before the server's
+   * authority changed is that same view. Once the server runs under the page
+   * access policies the view is closed: reads (and the Page commands the
+   * server itself sanctions) still work, and every generic write
+   * (`updateOne`, `deleteMany`, a write built from a read query, ...) throws.
+   * Decide whether a Page may be shown with `pageAccess`, not from its
+   * legacy `grant`. This is misuse prevention for plugin code, not a
+   * sandbox: code that reaches the database driver directly is trusted
+   * code and is not isolated by it.
    *
    * Typed loosely (`unknown`) at this layer because the core model
    * types live in `@crowi/server`; plugins narrow the return type at
@@ -205,6 +226,17 @@ export interface PageMetadataAccessor {
   set<T>(pageId: string, value: T): Promise<void>;
   /** Remove this plugin's metadata for a specific page. */
   remove(pageId: string): Promise<void>;
+}
+
+/** Read-only access facts of one Page. */
+export interface PageAccessAccessor {
+  /**
+   * Whether every signed-in user may read the Page now: under the legacy
+   * authority a live PUBLIC Page, under the page access policies a live Page
+   * whose policy gives the `everyone` Role READ or more. A Page that does not
+   * exist, is mid-change or cannot be decided answers `false`.
+   */
+  isReadableByEveryone(pageId: string): Promise<boolean>;
 }
 
 export interface PluginLogger {

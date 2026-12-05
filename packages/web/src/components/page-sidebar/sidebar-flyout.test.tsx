@@ -1,7 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { matchMediaImpl } from '@/lib/test-utils/mocks';
-import { MAIN_CONTENT_ID } from '@/lib/use-route-focus';
 import { SidebarFlyoutProvider, SidebarFlyoutTrigger } from './sidebar-flyout';
 
 // The provider itself no longer reads the pathname; this keeps the modules in
@@ -148,18 +147,39 @@ describe('SidebarFlyout', () => {
   });
 
   it('stays open when a route change moves focus to the main landmark', () => {
-    // `useRouteFocus` focuses `#main-content` after every navigation. That is
-    // outside this non-modal panel, which would otherwise dismiss on it.
+    // `useRouteFocus` focuses the shell's `<main>` after every navigation.
+    // That is outside this non-modal panel, which would otherwise dismiss on
+    // it. The landmark is recognised by element identity through the ref.
+    const mainRef = { current: null as HTMLElement | null };
     render(
-      <>
-        {flyout()}
-        <main id={MAIN_CONTENT_ID} tabIndex={-1} />
-      </>,
+      <SidebarFlyoutProvider path="/some/page" enabled mainRef={mainRef}>
+        <SidebarFlyoutTrigger />
+        <main ref={(el) => void (mainRef.current = el)} tabIndex={-1} data-testid="main" />
+      </SidebarFlyoutProvider>,
     );
     fireEvent.click(openButton());
 
-    act(() => document.getElementById(MAIN_CONTENT_ID)?.focus());
+    act(() => screen.getByTestId('main').focus());
     expect(panel()).not.toBeNull();
+  });
+
+  // RFC-0026 §13 C-1: a body element that merely carries the landmark's old
+  // fixed id is not the landmark — focus moving there dismisses the panel.
+  it('closes when focus moves to a body element carrying a lookalike landmark id', () => {
+    const mainRef = { current: null as HTMLElement | null };
+    render(
+      <SidebarFlyoutProvider path="/some/page" enabled mainRef={mainRef}>
+        <SidebarFlyoutTrigger />
+        <h2 id="main-content" tabIndex={-1} data-testid="lookalike">
+          body heading
+        </h2>
+        <main ref={(el) => void (mainRef.current = el)} tabIndex={-1} />
+      </SidebarFlyoutProvider>,
+    );
+    fireEvent.click(openButton());
+
+    act(() => screen.getByTestId('lookalike').focus());
+    expect(panel()).toBeNull();
   });
 
   it('still closes when focus moves somewhere else outside it', () => {

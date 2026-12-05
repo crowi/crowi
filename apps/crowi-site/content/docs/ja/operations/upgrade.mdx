@@ -77,6 +77,341 @@ crowi-admin rebuild rendered-ast
 
 停止と起動の手順は上と同じですが、切り替え前に古いインスタンスのコーディネーション state をクリアする必要があります。手順は [Redis の運用](./redis) を参照してください。
 
+## ページ権限の保護を段階的に有効にする
+
+ページ権限の保護は 3 段階に分かれており、それぞれを保守停止中に適用する migration で 1 段ずつ有効にします。通常のバージョンアップでは有効になりません。引数なしの `crowi-admin migrate apply` は対象に含めず、起動時の検査も、`crowi-admin migrate status` の pending 数も対象外です。適用しないまま運用を続けることもできます。
+
+<Callout type="info">
+  **この節の手順は、既存の Wiki をバージョンアップするときだけのものです。** 新しくインストールした Wiki は、最初から新しいページ権限 (ページのアクセスポリシーによる判定) で動きます。ユーザーもページもなく、インストーラもまだ実行していない空のデータベースで api サーバーが起動すると、3 段階すべてを有効にし、判定を `model` にした状態で始めます。移す従来のデータがないので、下の migration を 1 つも適用する必要はありません。`crowi-admin migrate plan` では、どれも適用済みとして表示されます。
+
+  空のデータベースでも、ビルドや plugin 構成が前提を満たさないときは、従来の判定で起動し、`fresh install starts under the legacy authority: a prerequisite does not hold` という警告に満たさない前提の名前を添えてログに出します。この起動は何も記録しないので、前提が満たされたあと、データベースがまだ空のまま起動すれば `model` で始まります。それまでにインストーラを実行していた場合や、最初の起動より前に CLI で段階の migration を適用した場合は、この節の手順で切り替えます。
+
+  この方法でインストールした Wiki に、あとから従来のデータを読み込んではいけません。そうしたデータベース (最初の起動のあとに v1 や従来のダンプを戻したもの) でアクセスポリシーを持たない公開中のページを見つけると、サーバーも CLI も `cutover-unmigrated-data` で起動を拒否します。すべてのレプリカを止め、`authorizationactivationstates` コレクションのドキュメント (1 件) を削除してから、この節の migration を適用します。
+</Callout>
+
+| 順 | migration ID | 有効にする段階 |
+| --- | --- | --- |
+| 1 | `authorization-enable-revision-staging` | revision-staging |
+| 2 | `authorization-enable-page-marker-producers` | page-marker-producers |
+| 3 | `authorization-enable-model-authority` | model-authority |
+
+各 migration は、前の段階が有効であることと、その段階に必要な前提がそろっていることを検査し、そろっていなければ理由を示して失敗します。前提は CLI を実行したプロセス自身のビルドと、そこに読み込まれた plugin で判定します。稼働中の他のレプリカは見ないので、適用中に api レプリカが動いていてはいけません。レプリカが 1 台だけの構成でも停止が必要です。
+
+<Callout type="warn">
+  **api レプリカを動かしたまま適用しないでください。** 各レプリカは起動時に有効な段階を読み、停止するまでその値で動きます。動作中のレプリカは適用の結果を知りません。
+</Callout>
+
+### 手順
+
+1. [バックアップ](./backup)を取る。
+2. 全 api レプリカを停止し、オーケストレータやプロセスマネージャによる自動再起動も止める。
+3. 有効にする段階を扱えるビルドで、レプリカと同じ plugin 構成・同じ DB 設定の CLI を用意する。
+4. `crowi-admin migrate plan` を実行する。保守停止中に ID 指定でのみ適用する migration の欄に、各段階の適用状態と前提の判定が出る。
+5. 上の表の順に `crowi-admin migrate apply --id <id>` を実行する。一度に 1 段ずつ進めてよく、段階ごとに停止・適用・起動を繰り返しても構わない。
+6. `crowi-admin migrate status` と `crowi-admin migrate plan` で、適用した段階が有効になったことを確かめる。
+7. 全レプリカを起動し、自動再起動を戻す。
+8. ページの閲覧・編集が通常どおり動くことを確かめる。
+
+一度に動かす CLI は 1 つにしてください。`--dry-run` を付けると、何も書き込まずに検査の結果だけを確かめられます。
+
+### page-marker-producers を有効にする前の準備
+
+page-marker-producers を有効にすると、ページの作成とページ専用の権限の設定・解除が新しい手順で動きます。手順 2 で全レプリカを止めたあと、migration を適用する前に、同じビルド・同じ plugin 構成・同じ DB 設定の CLI で、取り残されたページ移動を片付けてください。
+
+```bash
+crowi-admin page-history repair --transitions
+```
+
+完了していないページ移動が残っている間は段階を切り替えないでください。片付けが終わったら、手順 4 以降 (`migrate plan` → `migrate apply` → `migrate status` → 起動) に進みます。手順を飛ばして新旧のビルドが混在した状態で動かした場合に生じる問題は、運用上の手順で避けるものとして残っています。
+
+この段階の判定のうち、作成の前提 (`creation-protocol`) は、ページの移動・ゴミ箱・復元・完全削除が新しい手順に移ったため満たされます。ページの権限に関わる書き込みも、すべて新しい手順に移った (`user-pinned-writers-interlocked`) ので、このビルドで page-marker-producers を有効にできます。前提がそろわないときは `crowi-admin migrate plan` が理由を表示します。
+
+### 作成待ちのページ
+
+page-marker-producers が有効なとき、ページと下書きの作成は「受け付け」と「公開」の 2 段で進みます。受け付けたページは内部の場所に置かれ、公開されるまで誰にも見えません。公開時には、受け付けた時点の親の権限と変わっていないことを確認します。
+
+- 作成の API は、公開まで済めば 200 (下書きは 201)、受け付けただけで公開できなかったときは 202 と `{ "outcome": "pending", "pageId": "..." }` を返します。202 は完了ではありません。
+- 作成した本人は `POST /api/pages/{pageId}/creation/resume` で公開を再開し、`DELETE /api/pages/{pageId}/creation` で取り消せます。どちらも本文を送り直しません。CLI では `crowi create --resume <pageId>` / `crowi create --cancel <pageId>` です。
+- 受け付けた後に親の権限が変わった場合は 409 `CREATION_SCOPE_CHANGED` になり、自動では公開されません。取り消して作り直してください。
+- 管理者は、受け付けたまま残っているページを回復一覧 (`GET /api/admin/access/recovery` の `pending-creation`) で確認し、`POST /api/admin/access/creations/{pageId}/resume` / `DELETE /api/admin/access/creations/{pageId}` で再開・取り消しができます。再開しても、判定は作成した本人の権限と受け付けた時点の場所で行われます。管理者権限で代わりに公開することはありません。
+
+### 権限の変更が保留になったとき
+
+ページ専用の権限の設定と解除は、対象のページと配下のページを一時的に非公開にしてから進め、配下のページを検索に反映し終えてから非公開を解きます。途中で止まった操作は、同じ要求の再送、次の権限変更の要求、または管理者のスイープ (`POST /api/admin/access/recovery/sweep`) から再開されます。起動時や定期的に自動で再開されることはありません。
+
+保留中の操作と範囲が重なるページ (その祖先または配下) の権限変更は、その操作が終わるまで 409 で受け付けられません。範囲が重ならないページの権限変更とページの作成は、そのまま進みます。終了した操作がゲートを持ったまま残っているときは、スイープがその操作の後始末が済んでいることを確かめてからゲートを解放します。
+
+権限変更が 409 で保留のまま続くときは、回復一覧の `pointer-gate` と `recovery-required-operation` を確認し、スイープを実行してください。検索への反映が失敗して保留になっている場合は、次の「検索の作業キュー」の手順で検索側を回復させてからスイープを実行します。
+
+### 検索の作業キュー
+
+ページを検索に反映する処理は、ページごとの作業キューを経由します。検索エンジンへの書き込みが失敗した、またはタイムアウトして結果が分からない場合、そのページの作業は保留のまま止まり、時間が経っても自動では解放されません。結果が分からない書き込みが後から届く可能性があるためです。保留中のページは回復一覧の `held-search-work` に出ます。
+
+保留を解くのは、保守停止中に限ります。
+
+1. 全 api レプリカと自動再起動を止める。
+2. 検索エンジン側で、処理中のリクエストがなくなったことを確かめる。確かめられない場合は、新しい index を作って切り替え、古いリクエストが新しい index に届かないことを確かめる。
+3. 保留中の作業を確認する。
+
+   ```bash
+   crowi-admin rebuild search-work
+   ```
+
+4. 対象のページを 1 件ずつ最新の内容で書き直し、成功したページだけ保留を解く。手順 2 で処理中のリクエストがなくなったことを確かめた場合は `--drained`、新しい index に切り替えた場合は `--isolated-index` を付けます。
+
+   ```bash
+   crowi-admin rebuild search-work --repair --drained
+   ```
+
+5. 全レプリカを起動し、自動再起動を戻す。
+
+`--drained` も `--isolated-index` も付けない `--repair` は何もしません。`crowi-admin rebuild search` で index 全体を作り直しても、保留中の作業は解かれません。保留の解除は必ず手順 4 で 1 件ずつ行います。保留していない作業が溜まっているだけのときは、`crowi-admin rebuild search-work --retry` で通常の処理を進められます。
+
+### ユーザーページの準備
+
+アカウントの有効化と、そのユーザーのページ (`/user/<username>`) の準備は別々に扱います。ユーザーページを準備できなくても、アカウントは有効になり、サインインできます。準備の状態は管理画面のユーザー一覧に表示され、保留中または失敗したユーザーは「ユーザーページを再試行」で再実行できます。
+
+ユーザーページのパスに既にページがあり、そのユーザーが読めない、またはリダイレクトのページになっている場合は `HOME_PATH_OCCUPIED` で止まります。既存のページの権限かパスを整えてから再試行してください。既にあるページの名前を自動で変えることはありません。
+
+### 回復一覧の状態を修復する
+
+回復一覧 (`GET /api/admin/access/recovery`、管理画面の「アクセス」) は、壊れた・取り残された認可の状態を識別子だけで示し、各行に行える対処 (`repairActions`) を添えます。対処は案内であって実行の許可ではありません。修復そのものは、すべての api レプリカを止めた保守停止中に、`crowi-admin access-repair` で行います。管理画面と HTTP でできるのは、修復の結果の確認と、結果が決まった修復がまだ済ませていない監査と通知の再試行だけです。
+
+修復はページの本文を管理者として読むことはありません。直すのはポリシー・ページの権限の参照・遷移中の印・操作とその後始末で、元の本文・リビジョン・権限の設定を勝手に置き換えることもありません。
+
+| コマンド (`kind`) | 対象 | すること |
+| --- | --- | --- |
+| `add-manager` | 管理者のいないポリシー、行のないポリシー | 有効なユーザーまたはロールを 1 つ `manage` で加える。既存の設定 (停止したユーザーや無効化したロールを含む) はそのまま残す |
+| `repoint-page` | 壊れた参照を持つ通常のページ | ページを、今の場所で正しい祖先のポリシーへ参照し直す。ゴミ箱のページとリダイレクトは対象外 |
+| `resume-operation` | 回復待ち・期限切れの操作 | 受け付けた内容のまま、その操作の本来の処理で再開する |
+| `repair-marker` | 終了した操作が残した印 | 操作の保存された結果が証明する状態に限り、印を外す |
+| `adopt-marker` | 操作がない・不明・内容が合わない印 | ページの今の値を保ったまま、正しい祖先のポリシーへ参照し直して印を外す |
+| `close-unproven-operation` | 結果を判定できない操作 | 「以前の適用は不明、今後は実行しない」として終える。成功も失敗もでっち上げない |
+| `reconcile-relations` | ユーザーの所属・リンク取得の関係行 | ユーザーの正本の状態から関係行を作り直す |
+
+#### 手順
+
+1. [バックアップ](./backup)を取る。
+2. 全 api レプリカ・ワーカー・他の CLI の書き込み・オーケストレータによる自動再起動を止める。
+3. データベースと検索エンジンへ処理中のリクエストがなくなったことを確かめる。
+4. レプリカと同じビルド・同じ設定・同じ plugin 構成の CLI を 1 プロセスだけ使い、対象を確認する。
+
+   ```bash
+   echo '{ "command": { "kind": "repoint-page", "pageId": "<pageId>", "targetPolicyId": "<policyId>" } }' > repair.json
+   crowi-admin access-repair preview --request-file repair.json --actor-user-id <adminUserId>
+   ```
+
+   `preview` は何も書き込みません。`executable: false` のときは `code` が理由です。`repoint-page` と `adopt-marker` で `REPAIR_PREVIEW_STALE` とともに `expected.canonicalTargetPolicyId` が返ったときは、指定したポリシーがそのページの今の正しい祖先ではありません。その id を `targetPolicyId` にして preview し直します。
+
+5. preview が返した `command`・`expected`・`confirmationDigest` に `"confirm": true` を加えた要求ファイルを作り、停止の確認を付けて適用する。`add-manager` で `bindingConfirmationDigest` と `confirmationReason` が返ったときは、それらと `"confirmDestructive": true` も加えます。
+
+   ```bash
+   crowi-admin access-repair apply --request-file apply.json --actor-user-id <adminUserId> \
+     --idempotency-key <key> --maintenance --confirm-quiesced
+   ```
+
+6. 結果を確かめる。印・ゲート・作成待ち・保留中の検索作業が残っていれば、それぞれの専用の手順で片付ける。
+7. 同じビルドで全レプリカを起動し、自動再起動を戻す。
+8. 結果が `AUTHORIZATION_INVALIDATION_PENDING` のまま残った修復は、管理画面の「通知を再試行」、または `POST /api/admin/access/recovery/operations/<operationId>/resume` (本文は `{}`) で通知を済ませる。
+
+`--maintenance` と `--confirm-quiesced` は `apply` と、修復の本体を再開する `resume` で毎回必要です。片方だけでは受け付けません。どちらも付けない `resume` は、通知の再試行だけを行います。同じ `--idempotency-key` で同じ要求を送ると同じ修復を続け、違う要求を送ると拒否されます。
+
+```bash
+crowi-admin access-repair resume --operation-id <operationId> --actor-user-id <adminUserId> --maintenance --confirm-quiesced
+```
+
+CLI の終了コードは、0 が修復済み (または実行できる preview)、1 が保留・拒否・復元が必要・停止、2 が入力の誤りです。出力は識別子と固定のコードだけで、要求ファイルの中身やエラーの本文は出しません。
+
+#### 結果の読み方
+
+| 結果 | 意味 |
+| --- | --- |
+| `repaired` / `applied` | 修復を適用した |
+| `repaired` / `applied-then-superseded` | 修復を適用し、その後に別の変更が重なった |
+| `repaired` / `never-applied` | 対象の操作は何も適用していなかったと確かめて片付けた |
+| `repaired` / `closed-unproven` | 対象の操作を、以前の結果が不明のまま終えた。以前の適用を成功とも失敗とも扱わない |
+| `repaired` / `relations-reconciled` | 関係行を作り直した |
+| `pending` / `AUTHORIZATION_INVALIDATION_PENDING` | 修復は決まり、通知が残っている。起動後に再試行する |
+| `pending` / `REPAIR_MAINTENANCE_REQUIRED` | 続きには保守停止中の CLI が必要 |
+| `pending` / `REPAIR_BUSY` | 別の処理が対象を使っている。期限が切れてから再実行する |
+| `failed` / `REPAIR_INCOMPLETE` | 修復は止まった。`partial: true` なら、すでに一部を変更している可能性がある |
+
+1 回の再起動ですべての修復が終わるとは限りません。対象の操作の通知が再起動後に必要なときは、通知を済ませた後にもう一度停止し、同じ修復を `resume` で終えます。
+
+#### 一覧の行ごとの対処
+
+- `dangling-pointer`: `repoint-page`。
+- `head-without-rows`・`manager-less`: `add-manager`。行のあるスナップショットが壊れている (`healthIssues` で `SNAPSHOT_REPAIR_REQUIRED`) ときは、バックアップから復元してから行う。
+- `stale-marker`: 操作がない・不明・内容が合わない印は `adopt-marker`、終了した操作の印は `repair-marker`、回復待ちの操作の印は `resume-operation`。修復自身の印は、その修復の `resume` で続ける。
+- `expired-operation`・`recovery-required-operation`: `resume-operation`、判定できなければ `close-unproven-operation`。一部の印を `adopt-marker` で引き取った操作は、再開できず、残りの印を片付けてから `close-unproven-operation` で終える。
+- `marker-value-diverged`: `resume-operation`。直せないときは `adopt-marker`。
+- `pending-creation`: 上の「作成待ちのページ」の再開・取り消し。
+- `held-search-work`: 上の「検索の作業キュー」の `crowi-admin rebuild search-work --repair`。時間が経っても解放されません。
+- `pointer-gate`: ゲートを持つ操作の `resume-operation`、終了した操作なら `repair-marker`。
+- `malformed-marker-evidence`: ページの権限に関わる値を読めません。バックアップから復元してから、改めて一覧を確認します。
+
+停止をアプリケーションの側で証明する仕組みはありません。止め忘れたレプリカや、同時に動かしたデータベースのツールが同じ対象へ書き込む余地は、運用の手順で避けるものとして残ります。
+
+### 既存の権限を移行して判定を切り替える
+
+3 段階目 (model-authority) を有効にすると、閲覧・一覧・件数・検索・通知・本文と添付とリビジョン・変更の操作・共同編集のすべてが、ページのアクセスポリシーで判定されるようになります。その前に、既存のページの公開範囲 (`grant` と `grantedUsers`) をポリシーへ移し、新旧の判定を比べる期間を置きます。判定の状態は次の 4 つで、前にしか進みません (後述のロールバックを除く)。
+
+| 状態 | 判定 | 従来の公開範囲の変更 |
+| --- | --- | --- |
+| `legacy` | 従来の公開範囲 | できる |
+| `compare` | 従来の公開範囲。新しい判定を並べて計算し、差をログに出すだけ | できる |
+| `frozen` | 従来の公開範囲 | できない (409 `AUTHORIZATION_FROZEN`)。新しいページも作れない |
+| `model` | ページのアクセスポリシー | できない。ページの権限はページの権限パネルで変える |
+
+使う migration は、どれも保守停止中に ID を指定して 1 つずつ適用します。引数なしの `crowi-admin migrate apply` と起動時の処理は、これらを実行しません。各 migration は自分の前提を検査し、順番を飛ばすと何も書き込まずに失敗します。
+
+| 順 | migration ID | すること |
+| --- | --- | --- |
+| 90 | `authorization-backfill` | 従来の公開範囲をポリシーとリンクの取得に移す |
+| 91 | `authorization-compare` | 移行の照合と検索の再構築の後、`legacy` から `compare` へ |
+| 92 | `authorization-freeze` | `compare` から `frozen` へ |
+| 93 | `authorization-prepare-cutover` | 移行・照合・検索の再構築・再照合を行い、切り替えの証跡を記録する |
+| 102 | `authorization-enable-model-authority` | 3 段階目を有効にする (前提に上の証跡を含む) |
+| 103 | `authorization-cutover` | `frozen` から `model` へ |
+
+従来の公開範囲は次のように移ります。
+
+| 従来の `grant` | ポリシー | リンクの取得 |
+| --- | --- | --- |
+| 未設定・`null`・`0`・公開 | `everyone` ロールに管理 | なし |
+| 自分のみ・指定したユーザー | 作成者と `grantedUsers` の全員に管理 | なし |
+| リンクを知っている人 | 作成者に管理、リンクの取得者に編集 | 作成者以外の `grantedUsers` の全員が、そのページを取得済み |
+
+リンクを知っている人のページで、作成者以外の既存メンバーは管理から編集に下がります。それ以外の公開範囲は保たれます。停止・削除・承認待ちのユーザーや、ユーザーの行が残っていない ID も、同じ ID と同じ段階のまま残します (そのユーザーは使えるようになるまで何もできず、同じ ID が正規の手順で有効に戻れば元の権限に戻ります)。ゴミ箱のページとリダイレクトも、それぞれの公開範囲のとおりに移ります。
+
+切り替えた後は、管理者であること・作成者であることだけではページを読めません。ポリシーが与えた権限だけが効きます。
+
+#### 初回の停止: 移行と比較の開始
+
+1. [バックアップ](./backup)を取る。
+2. 全 api レプリカ・ワーカーと、オーケストレータやプロセスマネージャによる自動再起動を止める。
+3. レプリカと同じビルド・同じ plugin 構成・同じ DB 設定の CLI を 1 プロセスずつ使う。
+4. 先行する 2 段階 (`authorization-enable-revision-staging`、`authorization-enable-page-marker-producers`) が、この順に有効になっていることを `crowi-admin migrate plan` で確かめる。まだなら、上の手順で 1 段ずつ有効にする。
+5. 残っている作業を片付ける。終了コードが 0 になるまで繰り返します (下の「残っている作業の片付け」)。
+
+   ```bash
+   crowi-admin access sweep --json
+   ```
+
+6. 管理者がいなくなるページを確認する (下の「管理者がいないページ」)。
+
+   ```bash
+   crowi-admin access backfill --dry-run --json
+   ```
+
+7. `crowi-admin migrate apply --id authorization-backfill` を実行する。差分が残るときは失敗し、件数と最大 20 件の ID を表示します。トップページ `/` の公開範囲が公開以外だと `top-page-not-public:<ページの ID>` を表示して止まるので、先に `/` を公開に戻してから再実行してください。
+8. `crowi-admin migrate apply --id authorization-compare` を実行する。移行を照合し、検索を再構築し、もう一度照合してから `compare` に進みます。
+9. 同じビルドで全レプリカを起動し、自動再起動を戻す。
+
+#### 比較の期間
+
+`compare` の間、レプリカは従来の公開範囲で応答し、同じ要求を新しい判定でも計算して、差があればログ (`crowi:authorization:cutover-compare`) に記録します。応答・通知の配送・書き込みには影響しません。記録するのは、対象の面・権限の段階・分類・ページとユーザーの ID・両方の判定・件数だけで、パス・本文・ロール名・ユーザー名は含みません。1 回の判定で記録する ID は 20 件までです。
+
+| 分類 | 意味 | 対処 |
+| --- | --- | --- |
+| `denial-shape` | どちらも拒否 (見せない / 権限がない の違いだけ) | 不要 |
+| `restricted-manage-downgrade` | リンクを知っている人のページで、作成者以外が管理から編集に下がる | 不要 (仕様) |
+| `redirect-target-denied` | リダイレクトの移動先を読めない | 不要 (仕様) |
+| `legacy-history-pending` | 履歴の移動中の印だけで従来の判定が保留になっている | 停止中に `crowi-admin page-history repair --transitions` |
+| `backfill-required` | ページの参照、ポリシー、リンクの取得が移行のとおりでない | 停止中に `authorization-backfill` (と再構築) をやり直す |
+| `search-recheck-required` | 検索結果の差が DB の状態から説明できない | 停止中に検索を再構築して、もう一度観測する |
+| `unexpected` | どの分類でも説明できない | 調べる |
+| `shadow-unavailable` | 新しい判定を計算できなかった | 調べる |
+
+比較を始めた後のページの追加や公開範囲の変更、検索への反映の遅れも差として現れます。最終の停止で、移行と照合と検索の再構築をもう一度行います。比較の記録は、照合の代わりにはなりません。
+
+#### 最終の停止: 切り替え
+
+1. [バックアップ](./backup)を取る。このバックアップが、切り替えを中断したときの戻り先になります。
+2. 全 api レプリカ・ワーカーと自動再起動を止める。
+3. `crowi-admin access sweep --json` を、終了コードが 0 になるまで繰り返す。
+4. `crowi-admin migrate apply --id authorization-freeze` を実行する。読めない公開範囲、上限を超えるデータ、残っている作業、公開でないトップページ、確認されていない管理者のいないページがあると、状態を変えずに失敗します。
+5. `crowi-admin migrate apply --id authorization-prepare-cutover` を実行する。移行・照合・検索の再構築・再照合を行い、前後の照合が一致したときだけ切り替えの証跡を記録します。
+6. `crowi-admin migrate apply --id authorization-enable-model-authority` を実行する。
+7. 別の CLI プロセスで `crowi-admin migrate apply --id authorization-cutover` を実行する。証跡と照合をもう一度確かめてから `model` に進みます。
+8. `crowi-admin migrate status` と `crowi-admin migrate plan` で、`model` になったことを確かめる。
+9. 同じビルドで全レプリカを起動し、自動再起動を戻す。
+10. 作成者・メンバー・第三者・管理者で、閲覧・一覧・検索・編集とリンクの取得を確かめる。
+
+レプリカは、判定の状態と 3 段階目の有効・無効が食い違うと起動しません (`model` なのに 3 段階目が無効、3 段階目が有効なのに `model` でない)。CLI は、切り替えを再開するために `frozen` で 3 段階目が有効な状態でも動きます。
+
+#### 残っている作業の片付け
+
+`crowi-admin access sweep` は、取り残された権限の操作・印・ページの作成・検索の作業キュー・ページ履歴の移動を、それぞれ本来の処理で 1 巡だけ進め、まだ残っているものを固定のコードで表示します。期限の切れていない処理を奪うことはありません。残っていれば終了コード 2 なので、時間を置いて再実行します。Redis を設定している場合は、この CLI が Redis に接続して通知を届けます。
+
+- 受け付けたまま公開されていないページの作成は、作成した本人が再開するか、管理者が `crowi-admin access cancel-creation <pageId>` で取り消します。公開済みのものは取り消せません。親の権限が変わった (`CREATION_SCOPE_CHANGED`) 作成は、自動では公開も取り消しもしません。
+- 保留中の検索の作業は、上の「検索の作業キュー」の手順で解きます。時間の経過では解かれません。検索エンジン側で処理中のリクエストを確かめられないときは、新しい index に切り替えて `--isolated-index` で解きます。それも確かめられないときは、保留のまま切り替えられません。
+
+#### 検索
+
+| 検索の構成 | 切り替え時の扱い |
+| --- | --- |
+| Elasticsearch / OpenSearch | 新しい index を作り、全ページの書き込みが受け付けられ、refresh が全シャードで終わってから alias を切り替える。途中で失敗すると alias は元のまま残り、切り替えは失敗する |
+| MongoDB | DB をそのまま検索するので、再構築しない |
+| 検索なし | 検索が使えないまま変わらない |
+
+設定した検索エンジンが動いていない・準備ができていない・権限での絞り込みに対応していないときは、切り替えを止めます。使う予定の検索エンジンは、切り替えの前に起動して設定を済ませてください。再構築に失敗して作られた index は使われずに残るので、停止中に参照されていないことを確かめてから削除し、再構築をやり直します。`authorization-prepare-cutover` の後で検索エンジン・alias・設定を変えたときは、`authorization-prepare-cutover` からやり直します。
+
+#### 上限を超えるデータ
+
+1 つのポリシーの割り当ては 256 件、1 人のリンクの取得は 512 件までです。超えるデータは切り詰めずに止まり、ページやユーザーの ID と件数を表示します。
+
+1. 3 段階目が無効なら、後述のロールバックで `legacy` に戻し、同じビルドで起動する。
+2. バックアップを取り、対象の ID の一覧を保存する。
+3. 残すメンバーとリンクの参加者を決めて、従来の公開範囲を整理する。画面から 1 人ずつ外せない古いデータは、全レプリカを止めた状態で、mongosh から対象のページの `_id` と、確認した `grant`・`grantedUsers` の両方に一致する条件で `$set: { grantedUsers: <残すユーザーの配列> }` だけを実行し、`matchedCount` が 1 であることと、読み直した値を確かめる。作成者・本文・リビジョンは変えない。512 件を超えるユーザーは、残すページを決め、それ以外のリンクを知っている人のページの `grantedUsers` からだけ外す。
+4. 作成者が欠けている、ID が壊れているページは、推測で ID を作らず、バックアップから正しい公開範囲を戻す。
+5. 初回の停止からやり直す。
+
+移行が公開に変えたり、有効なメンバーを外したり、リンクの参加を取り消したりすることはありません。
+
+#### 管理者がいないページ
+
+移行したポリシーで管理できる有効なユーザーがいなくなるページ (作成者が停止しているなど) は、確認なしには移行しません。
+
+1. `crowi-admin access backfill --dry-run --json` で、確認が必要なページの ID と digest を確認する。何も書き込みません。
+2. そのまま移行してよいページについて、`[{ "pageId": "...", "digest": "...", "reason": "no-actionable-manager" }]` の形の JSON ファイルを作る。
+3. 停止中に `crowi-admin access backfill --confirmations confirm.json --json` を実行する。ファイルの ID・digest が今のデータと一致しない、重複している、理由が違うときは、何も書き込まずに失敗します。
+
+切り替えた後で管理者を加えるときは、全レプリカを止めた状態で、`crowi-admin access-repair` の `add-manager` を使います (上の「回復一覧の状態を修復する」)。`access-repair preview --request-file <json> --actor-user-id <id>` でポリシーの ID・版・加える相手を確かめてから、確かめた要求ファイルを `access-repair apply --request-file <json> --actor-user-id <id> --idempotency-key <key> --maintenance --confirm-quiesced` に渡します。
+
+#### 中断したとき
+
+- 失敗した migration は、原因を解消して同じ ID で再実行します。済んだ部分は確かめたうえで飛ばします。
+- 3 段階目が無効の `compare`・`frozen` なら、`legacy` に戻せます。`crowi-admin migrate plan` で今の版を確かめて、次を実行します。記録した証跡は破棄されます。先に有効にした段階は戻りません。
+
+  ```bash
+  crowi-admin access rollback --expected-version <版> --json
+  ```
+
+  同じビルドを `legacy` で起動し、従来の公開範囲を整えてから、初回の停止からやり直します。
+- 3 段階目を有効にした後 (`frozen` で 3 段階目が有効) は、レプリカは起動しません。CLI だけを使います。証跡が有効なら `authorization-cutover` を再実行します。証跡が失効または不完全なら `authorization-prepare-cutover` を再実行します。このとき移行は行わず、最初の照合で差がないこと、検索の再構築が成功すること、最後の照合で差がなく前後が一致することがそろったときだけ、証跡を作り直します。照合に差がある、状態が壊れていて実行できない、再実行してもそろわないときは、停止したまま、最終の停止の手順 1 で取ったバックアップを戻してください。3 段階目を無効に戻すこと、移行を書き直すことはできません。
+- ユーザーの関係行が、ユーザーの状態と同じ世代以上で食い違っている、またはユーザーの状態がないのにリンクの取得の行がある場合は、照合が止まります。`authorization-backfill` を再実行しても直りません。停止したまま、整合したバックアップから戻してください (3 段階目が無効なら、ロールバックで `legacy` に戻して調べることもできます)。
+
+#### 切り替えた後
+
+- 従来の公開範囲を変える API (`PUT /api/pages/grant`) は 409 `AUTHORIZATION_FROZEN` を返します。ページの権限は、ページの権限パネルで変えます。
+- 新しいページは、公開範囲を指定しないか公開を指定したときは、親のポリシーを引き継いで作られます。自分のみ・指定したユーザー・リンクを知っている人を指定した作成は 409 になります。
+- リンクの取得はそのまま使えます。
+- 切り替えた後の不具合は、`crowi-admin access-repair` と検索の再構築で前に進めて直します。以前のビルドや以前の検索 index に戻すこと、3 段階目を無効にすること、`model` から戻すことはできません。
+- 止め忘れたプロセスや、証跡を記録した後の DB・検索エンジンの手作業での変更は、アプリケーションでは検出しません。運用の手順で避けてください。
+
+plugin の作者向け: plugin が受け取る Page モデルは読み取り用の固定のビューで、切り替えた後は汎用の書き込みを受け付けません。ページを誰でも読めるかどうかは、ページの公開範囲 (`grant`) ではなく、plugin の context が返すサーバーの判定で確かめてください。
+
+### 失敗したとき
+
+前提がそろっていない、または前の段階が無効のときは、何も書き込まずに失敗します。表示された理由を解消して、同じ ID で再実行してください。成功済みの段階はそのまま維持され、再実行で変わることはありません。
+
+### 有効にした後の構成変更とロールバック
+
+段階を有効にした後で plugin の構成を変える、またはビルドを更新するときは、レプリカを起動する前に新しい構成・ビルドの CLI で `crowi-admin migrate plan` を実行し、有効な段階の前提が今もそろっていることを確かめてください。
+
+有効にした段階を無効に戻す手順はありません (判定の状態のロールバックは、上の「中断したとき」の範囲に限ります)。ロールバックするときは、段階を有効にしたリリースより前のビルドには戻さないでください。そのビルドには、有効になった段階を扱う処理がありません。
+
 ## 次のステップ
 
 - [バックアップ](./backup) — 入れ替え前に取るもの

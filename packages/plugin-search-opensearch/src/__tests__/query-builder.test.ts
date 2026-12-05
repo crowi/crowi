@@ -1,10 +1,45 @@
-import { buildSearchBody, GRANT_PUBLIC, defaultKeywordQueryFields, defaultPhraseQueryFields } from '../query-builder';
+import type { SearchAuthorizationFilter } from '@crowi/plugin-api';
+import { docToEsSource } from '../driver';
+import { accessClaimKey, buildSearchBody, GRANT_PUBLIC, defaultKeywordQueryFields, defaultPhraseQueryFields } from '../query-builder';
 import { parseQuery } from '../parse-query';
 
 const baseArgs = {
   parsed: parseQuery(''),
   from: 0,
   size: 50,
+};
+
+const viewer = { id: 'user-id-123', username: 'alice' };
+
+const auth = (overrides: Partial<SearchAuthorizationFilter> = {}): SearchAuthorizationFilter => ({
+  level: 'read',
+  authority: 'model',
+  allowedPolicyIds: [],
+  allowedClaims: [],
+  modelState: 'ready',
+  ...overrides,
+});
+
+type Clause = Record<string, unknown>;
+
+/** The single authorization clause `buildSearchBody` appends to `bool.filter`. */
+const authorizationClause = (authorization?: SearchAuthorizationFilter, forViewer: typeof viewer | null = viewer): Clause => {
+  const body = buildSearchBody({ ...baseArgs, parsed: parseQuery('q'), viewer: forViewer ?? undefined, authorization });
+  const filter = (body.query as { bool: { filter: Clause[] } }).bool.filter;
+  expect(filter).toHaveLength(1);
+  return filter[0];
+};
+
+const LEGACY_CLAUSE = {
+  bool: {
+    should: [
+      { term: { grant: GRANT_PUBLIC } },
+      { bool: { must_not: [{ exists: { field: 'grant' } }] } },
+      { term: { username: 'alice' } },
+      { term: { granted_users: 'user-id-123' } },
+    ],
+    minimum_should_match: 1,
+  },
 };
 
 describe('buildSearchBody', () => {
@@ -44,16 +79,23 @@ describe('buildSearchBody', () => {
       expect(bool.filter).toEqual(expect.arrayContaining([{ match: { grant: GRANT_PUBLIC } }]));
     });
 
-    it('lets admins see everything (no grant filter clauses)', () => {
-      const body = buildSearchBody({
-        ...baseArgs,
-        parsed: parseQuery('q'),
-        viewer: { id: 'u1', username: 'admin', isAdmin: true },
-      });
-      const bool = (body.query as { bool: Record<string, unknown> }).bool;
-      const filter = (bool.filter as unknown[]) ?? [];
-      expect(filter.find((c) => JSON.stringify(c).includes('grant'))).toBeUndefined();
-      expect(filter.find((c) => JSON.stringify(c).includes('granted_users'))).toBeUndefined();
+    it('D-5、grant制約を省く枝がない', () => {
+      // Every authenticated input yields a constraining clause; there is no
+      // admin flag to switch it off.
+      const inputs: Array<SearchAuthorizationFilter | undefined> = [
+        undefined,
+        auth({ authority: 'legacy', modelState: 'unavailable' }),
+        auth({ authority: 'legacy' }),
+        auth(),
+        auth({ allowedPolicyIds: ['p1'] }),
+      ];
+      const asAdmin = { ...viewer, isAdmin: true } as typeof viewer;
+      for (const authorization of inputs) {
+        const clause = authorizationClause(authorization);
+        expect(clause).toBeDefined();
+        expect(authorizationClause(authorization, asAdmin)).toEqual(clause);
+      }
+      expect(authorizationClause(undefined, null)).toEqual({ match: { grant: GRANT_PUBLIC } });
     });
 
     it('non-admin sees public OR own-username OR shared-via-granted_users', () => {
@@ -64,12 +106,76 @@ describe('buildSearchBody', () => {
       });
       const bool = (body.query as { bool: Record<string, unknown> }).bool;
       const grantClause = (bool.filter as Array<{ bool?: { should: unknown[] } }>).find((c) => c.bool?.should);
-      expect(grantClause).toBeDefined();
-      expect(grantClause!.bool!.should).toEqual([
-        { term: { grant: GRANT_PUBLIC } },
-        { term: { username: 'alice' } },
-        { term: { granted_users: 'user-id-123' } },
+      expect(grantClause).toEqual(LEGACY_CLAUSE);
+    });
+
+    it('D-4の全行と単一枝選択をOSでも検証', () => {
+      const withSets = { allowedPolicyIds: ['p1'], allowedClaims: [{ pageId: 'a', policyId: 'p2' }] };
+      // no viewer: public only
+      expect(authorizationClause(auth(withSets), null)).toEqual({ match: { grant: GRANT_PUBLIC } });
+      // viewer, no authorization: legacy (a missing grant field is a legacy public page)
+      expect(authorizationClause(undefined)).toEqual(LEGACY_CLAUSE);
+      // legacy authority, ready or unavailable: legacy only, never widened by the model sets
+      for (const modelState of ['ready', 'unavailable'] as const) {
+        const clause = authorizationClause(auth({ ...withSets, authority: 'legacy', modelState }));
+        expect(clause).toEqual(LEGACY_CLAUSE);
+        expect(JSON.stringify(clause)).not.toContain('effective_policy_id');
+        expect(JSON.stringify(clause)).not.toContain('access_claim_key');
+      }
+      // model ready: model only; a source without the new fields cannot match
+      const model = authorizationClause(auth(withSets));
+      expect(model).toEqual({
+        bool: {
+          should: [{ terms: { effective_policy_id: ['p1'] } }, { terms: { access_claim_key: ['a:p2'] } }],
+          minimum_should_match: 1,
+        },
+      });
+      expect(JSON.stringify(model)).not.toContain('grant');
+      expect(JSON.stringify(model)).not.toContain('username');
+      // model ready, one empty branch omitted; both empty: match none
+      expect(authorizationClause(auth({ allowedPolicyIds: ['p1'] }))).toEqual({
+        bool: { should: [{ terms: { effective_policy_id: ['p1'] } }], minimum_should_match: 1 },
+      });
+      expect(authorizationClause(auth())).toEqual({ bool: { must_not: [{ match_all: {} }] } });
+      // model unavailable: refused
+      expect(() => buildSearchBody({ ...baseArgs, viewer, authorization: auth({ modelState: 'unavailable' }) })).toThrow(/unavailable/);
+    });
+
+    it('C-1 の ES と同じ1 / 2049 claim の terms・固定 clause 数・全キー保持・直積不許可を OS で検証', () => {
+      const one = [{ pageId: 'a', policyId: 'p1' }];
+      const many = Array.from({ length: 2049 }, (_, i) => ({ pageId: `page${i}`, policyId: `policy${i % 7}` }));
+      const shape = (claims: typeof one) =>
+        authorizationClause(auth({ allowedPolicyIds: ['direct'], allowedClaims: claims })) as { bool: { should: Clause[] } };
+
+      const oneClause = shape(one);
+      const manyClause = shape(many);
+      expect(manyClause.bool.should).toHaveLength(oneClause.bool.should.length);
+      expect(oneClause.bool.should).toHaveLength(2);
+
+      const keys = (manyClause.bool.should[1] as { terms: { access_claim_key: string[] } }).terms.access_claim_key;
+      expect(keys).toHaveLength(2049);
+      expect(keys).toEqual(many.map((c) => `${c.pageId}:${c.policyId}`));
+      // No per-claim bool / term clauses.
+      const wire = JSON.stringify(manyClause);
+      expect(wire.match(/"term"/g)).toBeNull();
+      expect(wire.match(/"bool"/g)).toHaveLength(1);
+
+      // Crossed pairs are not admitted: (a, p1) and (b, p2) do not yield (a, p2) or (b, p1).
+      const crossed = shape([
+        { pageId: 'a', policyId: 'p1' },
+        { pageId: 'b', policyId: 'p2' },
       ]);
+      const crossedKeys = (crossed.bool.should[1] as { terms: { access_claim_key: string[] } }).terms.access_claim_key;
+      expect(crossedKeys).toEqual(['a:p1', 'b:p2']);
+      expect(crossedKeys).not.toContain('a:p2');
+      expect(crossedKeys).not.toContain('b:p1');
+      // Page and policy ids never appear alone.
+      expect(crossedKeys).not.toContain('a');
+      expect(crossedKeys).not.toContain('p1');
+
+      // The query encoding matches the key the indexer writes.
+      const source = docToEsSource({ id: 'a', path: '/a', body: 'b', meta: { effective_policy_id: 'p1', access_claim_key: accessClaimKey('a', 'p1') } });
+      expect(crossedKeys).toContain(source.access_claim_key);
     });
   });
 
@@ -135,5 +241,38 @@ describe('buildSearchBody', () => {
   it('paging sets from / size verbatim', () => {
     const body = buildSearchBody({ parsed: parseQuery(''), from: 100, size: 25 });
     expect(body).toMatchObject({ from: 100, size: 25 });
+  });
+
+  it('asks for an exact total (track_total_hits)', () => {
+    expect(buildSearchBody({ ...baseArgs, viewer }).track_total_hits).toBe(true);
+  });
+
+  it('AC-9の同じ製品条件維持', () => {
+    const body = buildSearchBody({
+      parsed: parseQuery('hello "exact phrase" -nope'),
+      pathPrefix: '/team/eng/',
+      viewer,
+      authorization: auth({ authority: 'legacy', modelState: 'unavailable' }),
+      grants: { types: ['portal'] },
+      functionScore: { fieldValueFactor: { field: 'bookmark_count', modifier: 'log1p', factor: 2, missing: 0 }, boostMode: 'sum' },
+      from: 50,
+      size: 50,
+    });
+    const fs = (body.query as { function_score: { query: { bool: Record<string, Clause[]> }; boost_mode: string } }).function_score;
+    expect(fs.boost_mode).toBe('sum');
+    const bool = fs.query.bool;
+    expect(bool.must).toEqual([
+      { multi_match: { query: 'hello', fields: defaultKeywordQueryFields, operator: 'and' } },
+      { multi_match: { type: 'phrase', query: 'exact phrase', fields: defaultPhraseQueryFields, operator: 'and' } },
+    ]);
+    expect(bool.must_not).toEqual([
+      { multi_match: { query: 'nope', fields: defaultKeywordQueryFields, operator: 'or' } },
+      { prefix: { 'path.raw': '/user/' } },
+    ]);
+    expect(bool.filter).toEqual([{ wildcard: { 'path.raw': '/team/eng/*' } }, { regexp: { 'path.raw': '.*/' } }, LEGACY_CLAUSE]);
+    expect(body.sort).toEqual([{ _score: 'desc' }]);
+    expect(body.highlight).toEqual({ pre_tags: ['<mark>'], post_tags: ['</mark>'], fields: { 'path.ja': {}, 'body.ja': {}, body: {} } });
+    expect(body._source).toEqual(['path', 'bookmark_count', 'username', 'grant']);
+    expect(body).toMatchObject({ from: 50, size: 50 });
   });
 });

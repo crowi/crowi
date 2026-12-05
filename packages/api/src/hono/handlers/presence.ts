@@ -26,7 +26,7 @@
  * the viewer list. A non-author already gets the 404 from
  * `loadGrantedPage` when the page is private.
  */
-import { type Liker, getLikersRoute, getPresenceTokenRoute } from '@crowi/api-contract';
+import { type Liker, getLikersRoute, getPresenceTokenRoute, PAGE_OPERATION_REQUIREMENTS } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
@@ -38,6 +38,7 @@ import { createPresenceTokenUtil } from 'src/util/presence-token';
 import { isValidObjectId, loadGrantedPage } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
+import { applyScope } from '../middleware/require-scope';
 
 import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 
@@ -53,6 +54,8 @@ export const registerPresenceRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
   // Same construction-time-capture caveat as `pageCollab`: tests pin
   // `WS_TOKEN_SECRET` before importing `src/test/setup`.
   const presenceTokenUtil = createPresenceTokenUtil();
+  applyScope(app, getPresenceTokenRoute, PAGE_OPERATION_REQUIREMENTS.readContent.scope);
+  applyScope(app, getLikersRoute, PAGE_OPERATION_REQUIREMENTS.readContent.scope);
 
   return (
     app

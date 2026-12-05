@@ -1,4 +1,5 @@
 import Debug from 'debug';
+import type * as Y from 'yjs';
 
 const debug = Debug('crowi:collab:doc-epoch');
 
@@ -48,11 +49,25 @@ export interface DocEpochStore {
   get(documentName: string): number | undefined;
   /** Forget the epoch for a document (teardown / external invalidation). */
   delete(documentName: string): void;
+  /**
+   * Fix the epoch one materialised Y.Doc was loaded under. Kept per document object, never per name: a later load of
+   * the same Page records its own document, so an older document is never re-tagged with a newer epoch.
+   */
+  bindDocument(document: Y.Doc, epoch: number): void;
+  /** The epoch `document` was materialised under; `undefined` for a document no load recorded. */
+  documentEpoch(document: Y.Doc): number | undefined;
 }
 
 export function createDocEpochStore(): DocEpochStore {
   const epochs = new Map<string, number>();
+  const documents = new WeakMap<Y.Doc, number>();
   return {
+    bindDocument(document, epoch) {
+      if (!documents.has(document)) documents.set(document, epoch);
+    },
+    documentEpoch(document) {
+      return documents.get(document);
+    },
     set(documentName, epoch) {
       epochs.set(documentName, epoch);
       debug('doc epoch set: %s -> %d', documentName, epoch);

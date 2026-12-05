@@ -26,6 +26,7 @@ import { buildHonoApp } from 'src/hono';
 import { dispatchToHonoApp } from 'src/hono/path-rewrite';
 
 import { bootCrowiWithRetry } from './db-connect-retry';
+import { seedLegacyActivationRow } from './legacy-activation-row';
 import { recordDispatchEnd, recordDispatchStart } from './op-ring-buffer';
 import { TEST_SECRET_TOKEN } from './secret-token-env';
 
@@ -176,6 +177,10 @@ beforeAll(async () => {
   // runner before `setupFilesAfterEnv` modules load, so it's always
   // available here.
   const testFilePath = expect.getState().testPath ?? 'unknown-test-file';
+  // A per-file scratch database is empty, and a server booting on an empty database starts under the model
+  // authority. The suites are written against the legacy authority and switch to the model one per test, so the
+  // database is made to look like an upgraded wiki first.
+  await seedLegacyActivationRow(MONGO_URI);
   crowi = await bootCrowiWithRetry(
     () =>
       // Spread process.env FIRST and then layer the test-harness values on

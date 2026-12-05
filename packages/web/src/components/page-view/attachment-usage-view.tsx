@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import Link from 'next/link';
 import { Paperclip, History } from 'lucide-react';
 import { ErrorAlert } from '@/components/ui/error-alert';
@@ -37,6 +37,8 @@ const revisionHref = (pagePath: string, revisionId: string): string => {
  * detail modal (`AttachmentDetailModal`) are reused from Phase 5/6.
  */
 export function AttachmentUsageView({ pageId }: AttachmentUsageViewProps) {
+  const latestHeadingId = useId();
+  const pastHeadingId = useId();
   const { user: currentUser } = useAuth();
   const { data, isLoading, isError, error } = useAttachmentUsage(pageId);
   const removeMutation = useRemoveAttachment(pageId);
@@ -75,8 +77,8 @@ export function AttachmentUsageView({ pageId }: AttachmentUsageViewProps) {
       </Link>
 
       {/* Top section — referenced by the latest revision. */}
-      <section className="mt-6" aria-labelledby="attachments-latest-heading">
-        <h2 id="attachments-latest-heading" className="text-sm font-semibold text-muted-foreground mb-3">
+      <section className="mt-6" aria-labelledby={latestHeadingId}>
+        <h2 id={latestHeadingId} className="text-sm font-semibold text-muted-foreground mb-3">
           {m['page.attachments_section_latest']()}
         </h2>
         {data.latest.length === 0 ? (
@@ -93,8 +95,8 @@ export function AttachmentUsageView({ pageId }: AttachmentUsageViewProps) {
       </section>
 
       {/* Bottom section — referenced only by past revisions (+ orphans). */}
-      <section className="mt-8 pt-6 border-t" aria-labelledby="attachments-past-heading">
-        <h2 id="attachments-past-heading" className="text-sm font-semibold text-muted-foreground mb-3">
+      <section className="mt-8 pt-6 border-t" aria-labelledby={pastHeadingId}>
+        <h2 id={pastHeadingId} className="text-sm font-semibold text-muted-foreground mb-3">
           {m['page.attachments_section_past']()}
         </h2>
         {data.past.length === 0 ? (

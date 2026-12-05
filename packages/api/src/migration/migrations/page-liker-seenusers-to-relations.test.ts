@@ -4,6 +4,7 @@ import type { MigrationApplicationModel } from 'src/models/migration-application
 
 import { MigrationCliApi } from '../cli-api';
 import { allMigrations } from '../migrations';
+import { oauthTokenFamilyId } from './oauth-token-family-id';
 import { createRegistry, MigrationRegistry } from '../registry';
 import { PreflightBlockedError, runBootMigrations } from '../run-boot-migrations';
 import { MigrationRunner, noopProgress } from '../runner';
@@ -182,8 +183,8 @@ describe('AC-1: migration identity, barrel order, data-derived primary pending',
     expect(pageLikerSeenUsersToRelations.order).toBeUndefined();
   });
 
-  it('is registered in the migrations barrel, appended at the end', () => {
-    expect(allMigrations[allMigrations.length - 1]).toBe(pageLikerSeenUsersToRelations);
+  it('is registered in the migrations barrel, after the last migration that preceded it', () => {
+    expect(allMigrations.indexOf(pageLikerSeenUsersToRelations)).toBe(allMigrations.indexOf(oauthTokenFamilyId) + 1);
     expect(createRegistry().get('page-liker-seenusers-to-relations')).toBe(pageLikerSeenUsersToRelations);
   });
 
@@ -968,11 +969,12 @@ describe('AC-9: boot integration through registry fixtures (block/warn, --id sem
 });
 
 describe('AC-11: coexists as the second blocking migration', () => {
-  it('is blocking and the default registry now has exactly 2 blocking preflight migrations', () => {
+  it('is blocking and the default registry now has exactly 2 boot-gating blocking preflight migrations', () => {
     expect(pageLikerSeenUsersToRelations.severity).toBe('blocking');
+    // Explicit-only migrations are never probed at boot, so they do not gate it whatever their severity.
     const blockingIds = createRegistry()
       .byLayer('preflight')
-      .filter((m) => m.severity === 'blocking')
+      .filter((m) => m.severity === 'blocking' && !m.explicitOnly)
       .map((m) => m.id);
     expect(blockingIds.sort()).toEqual(['page-liker-seenusers-to-relations', 'user-unique-prepare']);
   });

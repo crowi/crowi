@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import Link from 'next/link';
 import { Paperclip, FolderOpen } from 'lucide-react';
 import { useAuth } from '@/lib/use-auth';
@@ -43,6 +43,7 @@ export const isImageFormat = (fileFormat: string) => fileFormat.startsWith('imag
  * revisions.
  */
 export function AttachmentList({ pageId }: AttachmentListProps) {
+  const headingId = useId();
   const { user: currentUser } = useAuth();
   const { data, isLoading } = useAttachmentList(pageId);
   const removeMutation = useRemoveAttachment(pageId);
@@ -72,8 +73,8 @@ export function AttachmentList({ pageId }: AttachmentListProps) {
   };
 
   return (
-    <section className="mt-6 pt-6 border-t" aria-labelledby="attachments-heading">
-      <h3 id="attachments-heading" className="flex items-center gap-2 text-sm font-semibold text-muted-foreground mb-3">
+    <section className="mt-6 pt-6 border-t" aria-labelledby={headingId}>
+      <h3 id={headingId} className="flex items-center gap-2 text-sm font-semibold text-muted-foreground mb-3">
         <Paperclip className="h-4 w-4" aria-hidden="true" />
         {m['page.attachments_heading']()}
       </h3>

@@ -7,6 +7,7 @@ process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secr
 
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
+import { createJwtUtil } from 'src/util/jwt';
 import { createPresenceTokenUtil } from 'src/util/presence-token';
 import request from 'supertest';
 
@@ -15,6 +16,7 @@ describe('Routes /api/pages/:id/presence-token (Hono getPresenceToken)', () => {
   let accessToken: string;
   let userId: string;
   let otherAccessToken: string;
+  let ownerUser: Awaited<ReturnType<typeof createTestUser>>['user'];
 
   beforeAll(async () => {
     const [owner, other] = await Promise.all([
@@ -24,6 +26,7 @@ describe('Routes /api/pages/:id/presence-token (Hono getPresenceToken)', () => {
     accessToken = owner.accessToken;
     userId = owner.user._id.toString();
     otherAccessToken = other.accessToken;
+    ownerUser = owner.user;
   });
 
   afterEach(async () => {
@@ -69,14 +72,30 @@ describe('Routes /api/pages/:id/presence-token (Hono getPresenceToken)', () => {
     expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
   });
 
-  it('returns 404 PAGE_NOT_FOUND when the caller lacks read permission (does not leak existence)', async () => {
-    // grant: 4 = OWNER-only, so otherAccessToken cannot reach it.
-    const pageId = await createPage('private', { grant: 4 });
+  describe('returns 404 PAGE_NOT_FOUND when the caller lacks read permission (does not leak existence)', () => {
+    it('P-1 のpresence token / likers認可', async () => {
+      // grant: 4 = OWNER-only, so otherAccessToken cannot reach it.
+      const pageId = await createPage('private', { grant: 4 });
 
-    const res = await request(app).get(`/api/pages/${pageId}/presence-token`).set(authHeaders(otherAccessToken));
+      const res = await request(app).get(`/api/pages/${pageId}/presence-token`).set(authHeaders(otherAccessToken));
 
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+    });
+  });
+
+  describe('answers the presence token and the liker list for a reader, and hides both from a caller without read permission', () => {
+    it('P-1 のpresence token / likers認可', async () => {
+      const pageId = await createPage('private-likers', { grant: 4 });
+
+      for (const route of ['presence-token', 'likers']) {
+        const hidden = await request(app).get(`/api/pages/${pageId}/${route}`).set(authHeaders(otherAccessToken));
+        expect({ route, status: hidden.status, code: hidden.body.error?.code }).toEqual({ route, status: 404, code: 'PAGE_NOT_FOUND' });
+
+        const granted = await request(app).get(`/api/pages/${pageId}/${route}`).set(authHeaders(accessToken));
+        expect({ route, status: granted.status }).toEqual({ route, status: 200 });
+      }
+    });
   });
 
   it('returns 200 with a presence token, mirroring pageId / selfUserId / ISO expiresAt', async () => {
@@ -137,5 +156,16 @@ describe('Routes /api/pages/:id/presence-token (Hono getPresenceToken)', () => {
     const wsToken = createWsTokenUtil().signWsToken({ userId: 'u', pageId: 'p', readonly: false, epoch: 0 }).token;
     const verified = createPresenceTokenUtil().verifyPresenceToken(wsToken);
     expect(verified).toBeNull();
+  });
+
+  it('refuses the presence token and the liker list to a credential without pages:read', async () => {
+    const pageId = await createPage('scope-none');
+    const token = createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes: ['profile:read'], clientId: 'crowi-cli' });
+    for (const route of ['presence-token', 'likers']) {
+      const res = await request(app).get(`/api/pages/${pageId}/${route}`).set(authHeaders(token));
+      expect({ route, status: res.status, code: res.body.error?.code }).toEqual({ route, status: 403, code: 'INSUFFICIENT_SCOPE' });
+    }
+    const reader = createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes: ['pages:read'], clientId: 'crowi-cli' });
+    expect((await request(app).get(`/api/pages/${pageId}/presence-token`).set(authHeaders(reader))).status).toBe(200);
   });
 });

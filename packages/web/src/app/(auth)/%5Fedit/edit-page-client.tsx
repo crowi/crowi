@@ -15,6 +15,7 @@ import { CollabSameBlockWarning } from '@/components/editor/collab-same-block-wa
 import { CollaborativeMarkdownEditor, type CollabSession, useCollabSession } from '@/components/editor/collaborative-markdown-editor';
 import { MarkdownEditor, type MarkdownEditorHandle } from '@/components/editor/markdown-editor';
 import { MarkdownPreview } from '@/components/editor/markdown-preview';
+import { usePageAccessEntry } from '@/components/editor/page-access-entry';
 import { PageSettingsDrawer } from '@/components/editor/page-settings-drawer';
 import { SessionReauthModal } from '@/components/editor/session-reauth-modal';
 import { UnsavedChangesDialog } from '@/components/editor/unsaved-changes-dialog';
@@ -27,17 +28,36 @@ import { ErrorAlert } from '@/components/ui/error-alert';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { type CollabToastState, reduceCollabStatusToast } from '@/lib/collab-status-toast';
+import { notify } from '@/lib/notify';
 import { observeYTextUntil } from '@/lib/observe-ytext-until';
+import { levelLabel } from '@/lib/page-access-labels';
 import { defaultDraftBody, pageDisplayName, pagePathToHref } from '@/lib/page-path';
 import { SessionReauthProvider } from '@/lib/session-reauth-context';
-import { useLinkCardEnabled } from '@/lib/use-app-info';
+import { useAppInfo, useLinkCardEnabled } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import type { CollabStatus } from '@/lib/use-collab-document';
-import { useCollabRecoveryBuffer } from '@/lib/use-collab-recovery-buffer';
+import {
+  captureRecoveryBeforeDispose,
+  isRecoveryFull,
+  MAX_PENDING_RECOVERY_COPIES,
+  type RecoveryCopyRef,
+  useCollabRecoveryBuffer,
+} from '@/lib/use-collab-recovery-buffer';
 import { useCollabSave } from '@/lib/use-collab-save';
-import { DraftPathConflictError, draftEditHref, useCreateDraft, useDrafts } from '@/lib/use-drafts';
+import {
+  DraftCreationPendingError,
+  DraftCreationRefusedError,
+  DraftPathConflictError,
+  draftEditHref,
+  useCancelDraftCreation,
+  useCreateDraft,
+  useDrafts,
+  useResumeDraftCreation,
+} from '@/lib/use-drafts';
 import { usePage } from '@/lib/use-page';
-import { invalidatePageContentQueries, PageRevisionConflictError, useSetPageGrant, useUpdatePage } from '@/lib/use-page-mutations';
+import { type PageGrantController, usePageGrantControl } from '@/lib/use-page-grant-control';
+import { invalidatePageContentQueries, PageRevisionConflictError, useUpdatePage } from '@/lib/use-page-mutations';
+import { usePageLevelGate } from '@/lib/use-page-level-gate';
 import { usePageTitle } from '@/lib/use-page-title';
 import { usePresence } from '@/lib/use-presence';
 import { useScrollSync } from '@/lib/use-scroll-sync';
@@ -54,6 +74,10 @@ type Feedback = { kind: 'conflict' | 'error'; message: string };
 const COLLAB_STATUS_TOAST_ID = 'collab-status';
 /** Stable id for the §3 recovery-buffer restore prompt so it never stacks. */
 const COLLAB_RECOVERY_TOAST_ID = 'collab-recovery';
+
+function isSameCopy(a: RecoveryCopyRef | null, b: RecoveryCopyRef): boolean {
+  return a !== null && a.text === b.text && a.savedAt === b.savedAt;
+}
 
 type EditMode = { kind: 'update'; pageId: string } | { kind: 'create'; path: string } | { kind: 'invalid' };
 
@@ -134,6 +158,8 @@ interface EditorShellProps {
    * that case, with a tooltip prompting the user to save first.
    */
   pageId: string | null;
+  /** The Page's path, carried with a sent access change so a not-found view can find it again. */
+  pagePath?: string;
   /** Called by the attach button to surface upload errors as Feedback. */
   onAttachError: (message: string) => void;
   /**
@@ -170,15 +196,11 @@ interface EditorShellProps {
    */
   useRealtimeSave?: boolean;
   /**
-   * RFC-0005 Phase 2 — page visibility (grant) controls. When `grant`
-   * is supplied the header renders the `GrantSelect`; `onChangeGrant`
-   * persists the new value. Omitted by the create flow before a draft
-   * page id exists (the draft is always GRANT_PUBLIC then).
+   * Shared visibility controller. The settings drawer draws the selector
+   * only while the server reports legacy authority for the drawer's
+   * current open; its error surfaces through the shell's feedback alert.
    */
-  grant?: number;
-  onChangeGrant?: (grant: number) => void;
-  /** `true` while a grant mutation is in flight (disables the selector). */
-  isGrantSaving?: boolean;
+  grantControl?: PageGrantController;
   /**
    * Called after a successful realtime save (the `crowi:save` ack). The
    * editor QoL flow uses this to leave the editor and return to the
@@ -196,6 +218,12 @@ interface EditorShellProps {
    * and reloads so we never steal focus / move the caret unexpectedly.
    */
   autoFocusOnReady?: boolean;
+  /**
+   * Called on each edit the viewer makes themselves: a local Y.Text transaction in realtime mode, an editor change
+   * otherwise. The realtime mirror (`onChangeBody`) also carries the initial sync and co-editors' text, so it cannot
+   * tell the viewer's own input apart.
+   */
+  onLocalEdit?: () => void;
 }
 
 function EditorShell({
@@ -208,16 +236,16 @@ function EditorShell({
   isSaving,
   feedback,
   pageId,
+  pagePath = '',
   onAttachError,
   realtimePageId,
   onReadonlyChange,
   readonly = false,
   useRealtimeSave = false,
-  grant,
-  onChangeGrant,
-  isGrantSaving = false,
+  grantControl,
   onAfterSave,
   autoFocusOnReady = false,
+  onLocalEdit,
 }: EditorShellProps) {
   // RFC-0003 Phase 7: a single Hocuspocus connection (= one Y.Doc +
   // one provider) is shared by the wide + narrow editor panes. Both
@@ -225,7 +253,31 @@ function EditorShell({
   // toggle); without sharing the session each pane would open its
   // own WebSocket. `useCollabSession(null)` is the no-op branch for
   // the create flow where `realtimePageId` is null.
-  const session = useCollabSession(realtimePageId);
+  // A forced exchange (token reissue, epoch change, force-reload, lost access) keeps the text of the document it drops,
+  // when this user had unsaved edits in it. Read through refs: the capture runs synchronously inside the provider
+  // teardown, before any React state from this render could be trusted.
+  const realtimeDirtyRef = useRef(false);
+  // A body-save problem wins over a visibility problem; the grant error is shown only while the body has nothing to say.
+  const shownFeedback: Feedback | null = feedback ?? (grantControl?.error != null ? { kind: 'error', message: grantControl.error } : null);
+  const captureRef = useRef<(pageId: string, text: string) => { kept: boolean }>(captureRecoveryBeforeDispose);
+  // Every exchange of a document this user typed into (with unsaved edits) keeps its full text, whatever the provider
+  // says about acknowledgements. A copy that turns out to equal the text the next session syncs to is dropped then
+  // (`settleAgainstSynced`), so an ordinary reconnect takes no slot. When both slots are taken the capture is refused,
+  // the document stays alive (`holdExchange`), and it is offered again once a slot frees.
+  const onBeforeDispose = useCallback((disposedPageId: string, text: string, _reason: string, info: { locallyEdited: boolean }) => {
+    if (!realtimeDirtyRef.current || !info.locallyEdited) return;
+    return captureRef.current(disposedPageId, text).kept;
+  }, []);
+  // Unsaved-changes tracking (realtime-save flavour). Declared here so
+  // the session, the recovery buffer and the save handlers below can read/reset it; the
+  // observer that sets it lives further down. HTTP dirty is recomputed
+  // from props each render.
+  const [realtimeDirty, setRealtimeDirty] = useState(false);
+  // An exchange waits only while this user has unsaved edits and both recovery slots are taken.
+  const holdExchange = useCallback((pageId: string) => realtimeDirty && isRecoveryFull(pageId), [realtimeDirty]);
+  const session = useCollabSession(realtimePageId, { onBeforeDispose, holdExchange });
+  // The live document holds text no capture could keep (both slots taken): reloading now would lose it.
+  const textNotKept = session.uncapturedText && holdExchange(realtimePageId ?? '');
   // Tail — keep the LIVE Y.Text in a ref so deferred callbacks (the restore
   // toast's onClick, which fires long after its effect ran) always target
   // the current doc, not a `yText` captured before a provider rebuild
@@ -257,11 +309,6 @@ function EditorShell({
   // session — the moment the user reloads, both vanish together.
   const [forceReload, setForceReload] = useState<{ open: boolean; reason?: string }>({ open: false });
 
-  // Unsaved-changes tracking (realtime-save flavour). Declared here so
-  // the recovery buffer + save handlers below can read/reset it; the
-  // observer that sets it lives further down. HTTP dirty is recomputed
-  // from props each render.
-  const [realtimeDirty, setRealtimeDirty] = useState(false);
   const [unsavedDialogOpen, setUnsavedDialogOpen] = useState(false);
 
   // §3 — local recovery buffer. Snapshots the current editor text to
@@ -280,11 +327,15 @@ function EditorShell({
   // Tail — memoise the `getText` closure so the hook's snapshot effects
   // don't re-subscribe (and reset their interval) on every parent render.
   const sessionYText = session.yText;
+  // The Y.Text that last saw a local edit. A document rebuilt after an exchange starts unedited (whatever was typed in
+  // the dropped one was captured), so its synced-in text is not snapshotted until this user types into it.
+  const [editedYText, setEditedYText] = useState<Y.Text | null>(null);
+  const liveDocEdited = sessionYText !== null && editedYText === sessionYText;
   const getRecoveryText = useCallback(() => sessionYText?.toString() ?? null, [sessionYText]);
   const recovery = useCollabRecoveryBuffer({
     pageId: realtimePageId ?? null,
     getText: getRecoveryText,
-    enabled: useRealtimeSave && session.hasEverSynced && !session.readonly && realtimeDirty,
+    enabled: useRealtimeSave && session.hasEverSynced && !session.readonly && realtimeDirty && liveDocEdited,
   });
 
   // Tail — only snapshot when THIS user has unsaved local edits. The
@@ -294,12 +345,23 @@ function EditorShell({
   // "restore" it. Held in a ref so the deferred callbacks read the live
   // dirty state. (B3's empty-doc guard in the hook is the second line of
   // defence.)
-  const realtimeDirtyRef = useRef(false);
+  const liveDocEditedRef = useRef(false);
   useEffect(() => {
     realtimeDirtyRef.current = realtimeDirty;
-  }, [realtimeDirty]);
+    liveDocEditedRef.current = liveDocEdited;
+  }, [realtimeDirty, liveDocEdited]);
+  useEffect(() => {
+    captureRef.current = recovery.captureBeforeDispose;
+  }, [recovery.captureBeforeDispose]);
+  // A copy restored from an unresolved capture is released only once a save of it succeeds.
+  const restoredPendingRef = useRef<RecoveryCopyRef | null>(null);
+  // The dialog resolves the copy it shows, never one that moved up after it rendered.
+  const pendingShown = recovery.pending;
+  const resolvePendingShown = useCallback(() => {
+    if (pendingShown) recovery.resolve(pendingShown);
+  }, [recovery, pendingShown]);
   const snapshotIfDirty = useCallback(() => {
-    if (realtimeDirtyRef.current) recovery.snapshotNow();
+    if (realtimeDirtyRef.current && liveDocEditedRef.current) recovery.snapshotNow();
   }, [recovery]);
 
   const handleForceReload = useCallback(
@@ -310,6 +372,16 @@ function EditorShell({
     },
     [snapshotIfDirty],
   );
+
+  // A 4409 / 4403 stop ends the old session's editing even without a force-reload message: say so, and offer the
+  // kept text, instead of letting the editor look as if it were still saving.
+  const sessionStopped = session.stopped;
+  useEffect(() => {
+    if (sessionStopped !== 'epoch-changed' && sessionStopped !== 'revoked') return;
+    // The stop is an external event (the server closed the socket); opening the dialog is its UI.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setForceReload({ open: true, reason: sessionStopped });
+  }, [sessionStopped]);
 
   // Shared realtime-save handler. On success: clear dirty, toast, navigate.
   // On a `CONFLICT` (server-doc-lock) rejection the page diverged elsewhere
@@ -330,7 +402,12 @@ function EditorShell({
           // M2 — the just-saved text is now durable on the server, so drop
           // the local recovery buffer; otherwise the next mount would see a
           // stale snapshot and spuriously prompt "restore unsaved changes?"
-          // (and could restore over newer content).
+          // (and could restore over newer content). An unresolved capture
+          // survives this unless it was the text just restored and saved.
+          if (restoredPendingRef.current) {
+            recovery.resolve(restoredPendingRef.current);
+            restoredPendingRef.current = null;
+          }
           recovery.clear();
           if (closeUnsavedDialog) setUnsavedDialogOpen(false);
           toast.success(m['collab.save_success']());
@@ -363,13 +440,23 @@ function EditorShell({
     const observer = (_event: Y.YTextEvent, transaction: Y.Transaction): void => {
       if (!transaction.local) return;
       setRealtimeDirty(true);
+      setEditedYText(yText);
+      onLocalEdit?.();
     };
     yText.observe(observer);
     return () => {
       yText.unobserve(observer);
     };
-  }, [useRealtimeSave, session.yText]);
+  }, [useRealtimeSave, session.yText, onLocalEdit]);
+  const onPaneChange = realtimePageId
+    ? onChangeBody
+    : (value: string) => {
+        onLocalEdit?.();
+        onChangeBody(value);
+      };
   const isDirty = useRealtimeSave ? realtimeDirty : body.length > 0;
+  // A kept copy the browser refused to store lives only in this tab: leaving loses it.
+  const recoveryOnlyInMemory = recovery.pendingCopies.some((copy) => copy.persisted === false);
 
   // Browser-level guard for tab close / refresh / external-link
   // navigation. Modern browsers ignore the custom message but still
@@ -378,7 +465,7 @@ function EditorShell({
   // there's nothing to protect so we don't add a no-op handler to
   // every keystroke-induced render.
   useEffect(() => {
-    if (!isDirty) return;
+    if (!isDirty && !recoveryOnlyInMemory) return;
     const handler = (e: BeforeUnloadEvent): void => {
       e.preventDefault();
       // Set a non-empty string for older browsers that still surface
@@ -388,7 +475,7 @@ function EditorShell({
     };
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
-  }, [isDirty]);
+  }, [isDirty, recoveryOnlyInMemory]);
 
   // Wraps the parent's `onCancel` with a dirty check. The dialog
   // arms a "save → exit", "discard → exit", or "stay" branch; only
@@ -511,7 +598,18 @@ function EditorShell({
   // offer to append the unsaved text. We only prompt when the recovered
   // text differs from what synced in (so an already-saved snapshot
   // doesn't nag), and only once per page session (the ref guard).
-  const recoveryPromptedRef = useRef(false);
+  // The copy last prompted for (its identity), so each newly pending copy is offered once, mid-session too.
+  const recoveryPromptedRef = useRef<RecoveryCopyRef | null>(null);
+  // Bumped to show the prompt again after a dismissal that answered nothing.
+  const [recoveryPromptRound, setRecoveryPromptRound] = useState(0);
+  // Every prompt gets its own toast id: sonner removes a closed toast by id a moment after it closes, so a prompt
+  // re-created under the same id in that window (the next copy, or the same copy again) would be removed with it.
+  const recoveryToastSeqRef = useRef(0);
+  const recoveryToastIdRef = useRef<string | null>(null);
+  const pendingCopiesRef = useRef(recovery.pendingCopies);
+  useEffect(() => {
+    pendingCopiesRef.current = recovery.pendingCopies;
+  }, [recovery.pendingCopies]);
   // M5 + tail — reset ALL mount-lifetime per-page editor state when the page
   // changes (an in-place `?page_id=` swap keeps this EditorShell mounted).
   // Without this the restore prompt would be permanently suppressed, the
@@ -521,7 +619,7 @@ function EditorShell({
   // page, so the new page would open already "dirty" (false unsaved-changes
   // guard + premature recovery snapshots of un-edited content).
   useEffect(() => {
-    recoveryPromptedRef.current = false;
+    recoveryPromptedRef.current = null;
     prevStatusRef.current = 'connecting';
     toastStateRef.current = { interrupted: false };
     prevReadonlyRef.current = false;
@@ -532,35 +630,68 @@ function EditorShell({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setRealtimeDirty(false);
   }, [realtimePageId]);
+  // Once per document, at its first sync: kept copies equal to what it synced to are dropped (nothing to recover).
+  const settledYTextRef = useRef<Y.Text | null>(null);
   useEffect(() => {
-    if (!useRealtimeSave || !session.synced || recoveryPromptedRef.current) return;
+    if (!useRealtimeSave || !session.synced || !session.yText) return;
+    if (settledYTextRef.current === session.yText) return;
+    settledYTextRef.current = session.yText;
+    recovery.settleAgainstSynced(session.yText.toString());
+  }, [useRealtimeSave, session.synced, session.yText, recovery]);
+  useEffect(() => {
+    if (!useRealtimeSave) return;
     const snapshot = recovery.recoverable;
-    if (!snapshot) return;
+    if (!snapshot || isSameCopy(recoveryPromptedRef.current, snapshot)) return;
+    const pendingCopy = snapshot.retention === 'until-resolved';
+    if (!pendingCopy && !session.synced) return;
+    // An unresolved copy is offered once a synced document showed it differs. With both slots taken it is offered at
+    // once: the exchange is held and the held document may never sync again, so this prompt is how a slot gets freed.
+    // Only its Restore needs a sync.
+    // A copy held only in memory is offered at once: nothing else shows it if the new document never syncs.
+    if (pendingCopy && snapshot.persisted !== false && !recovery.isSettled(snapshot) && recovery.pendingCopies.length < MAX_PENDING_RECOVERY_COPIES) return;
     const yText = session.yText;
     if (!yText) return;
-    if (yText.toString() === snapshot.text) {
+    if (!pendingCopy && yText.toString() === snapshot.text) {
       // Snapshot matches the synced doc — nothing unsaved was lost.
       recovery.clear();
-      recoveryPromptedRef.current = true;
+      recoveryPromptedRef.current = snapshot;
       return;
     }
-    recoveryPromptedRef.current = true;
+    recoveryPromptedRef.current = snapshot;
+    recoveryToastSeqRef.current += 1;
+    const toastId = `${COLLAB_RECOVERY_TOAST_ID}:${recoveryToastSeqRef.current}`;
+    const previousToastId = recoveryToastIdRef.current;
+    recoveryToastIdRef.current = toastId;
+    if (previousToastId) toast.dismiss(previousToastId);
     toast(m['collab.recovery_prompt'](), {
       duration: Infinity,
-      id: COLLAB_RECOVERY_TOAST_ID,
+      id: toastId,
+      // Swiping away or closing an unresolved copy's prompt answers nothing: show it again while the copy is pending
+      // (and not already restored, waiting for its save).
+      onDismiss: () => {
+        if (recoveryToastIdRef.current !== toastId) return;
+        // Closing an ordinary snapshot's prompt is a dismissal of it.
+        if (!pendingCopy) {
+          recovery.clear();
+          return;
+        }
+        if (isSameCopy(restoredPendingRef.current, snapshot)) return;
+        if (!pendingCopiesRef.current.some((copy) => isSameCopy(copy, snapshot))) return;
+        recoveryPromptedRef.current = null;
+        setRecoveryPromptRound((round) => round + 1);
+      },
       action: {
         label: m['collab.recovery_restore'](),
-        onClick: () => {
+        onClick: (event) => {
           // Restore gating (round 3) — only restore into a CURRENTLY-synced
           // doc. If the provider rebuilt (token refresh / reconnect) since the
           // prompt appeared, the live Y.Text may be a fresh, still-pre-sync
           // (empty) doc; inserting now would be clobbered / duplicated once
           // SyncStep2 lands. Defer: keep the buffer + leave the prompt for the
-          // next sync (the prompt effect re-fires once `synced` is true again
-          // because we DON'T clear() here). Re-open the toast so the user
-          // sees we didn't lose their work.
+          // next sync: the prompt stays open (`preventDefault` keeps sonner
+          // from closing it) so the user can restore once the doc has synced.
           if (!liveSyncedRef.current) {
-            recoveryPromptedRef.current = false;
+            event.preventDefault();
             return;
           }
           // B1 — NEVER blind-replace the live shared doc. By the time the
@@ -586,15 +717,16 @@ function EditorShell({
               }
             });
           }
-          recovery.clear();
+          if (snapshot.retention === 'until-resolved') restoredPendingRef.current = snapshot;
+          else recovery.clear();
         },
       },
       cancel: {
         label: m['collab.recovery_dismiss'](),
-        onClick: () => recovery.clear(),
+        onClick: () => (snapshot.retention === 'until-resolved' ? recovery.resolve(snapshot) : recovery.clear()),
       },
     });
-  }, [useRealtimeSave, session.synced, session.yText, recovery]);
+  }, [useRealtimeSave, session.synced, session.yText, recovery, recoveryPromptRound]);
 
   // Two editor refs because wide (md+ grid) and narrow (Tabs) each mount
   // their own `MarkdownEditor` — both panels live in the DOM at all
@@ -713,11 +845,11 @@ function EditorShell({
             </Button>
           </div>
         </div>
-        {feedback && (
+        {shownFeedback && (
           <Alert variant="destructive" className="mt-3">
             <AlertCircle className="h-4 w-4" />
-            <AlertTitle>{feedback.kind === 'conflict' ? m['edit.feedback_conflict_title']() : m['edit.feedback_error_title']()}</AlertTitle>
-            <AlertDescription>{feedback.message}</AlertDescription>
+            <AlertTitle>{shownFeedback.kind === 'conflict' ? m['edit.feedback_conflict_title']() : m['edit.feedback_error_title']()}</AlertTitle>
+            <AlertDescription>{shownFeedback.message}</AlertDescription>
           </Alert>
         )}
       </header>
@@ -741,7 +873,7 @@ function EditorShell({
           <EditorPane
             ref={wideEditorRef}
             value={body}
-            onChange={onChangeBody}
+            onChange={onPaneChange}
             readonly={isSaving || readonly}
             ariaLabel={m['edit.aria_body']()}
             realtimePageId={realtimePageId ?? null}
@@ -767,7 +899,7 @@ function EditorShell({
             <EditorPane
               ref={narrowEditorRef}
               value={body}
-              onChange={onChangeBody}
+              onChange={onPaneChange}
               readonly={isSaving || readonly}
               ariaLabel={m['edit.aria_body']()}
               realtimePageId={realtimePageId ?? null}
@@ -799,7 +931,7 @@ function EditorShell({
         <div className="flex items-center gap-2">
           {/* Page settings drawer (visibility + future per-page settings),
               sits immediately left of Save. */}
-          {grant !== undefined && onChangeGrant && <PageSettingsDrawer grant={grant} onChangeGrant={onChangeGrant} isGrantSaving={isGrantSaving || readonly} />}
+          <EditorSettingsDrawer pageId={pageId} pagePath={pagePath} grantControl={grantControl} />
           {useRealtimeSave ? (
             <Button
               variant="default"
@@ -834,8 +966,51 @@ function EditorShell({
           the server has broadcast `crowi:force-reload`, and the user
           must explicitly click "Reload" — we don't auto-reload to
           give them a chance to copy any local unsaved text out. */}
-      <CollabForceReloadDialog open={forceReload.open} reason={forceReload.reason} />
+      <CollabForceReloadDialog
+        key={recovery.pending ? `${recovery.pending.savedAt}` : 'none'}
+        open={forceReload.open}
+        reason={forceReload.reason}
+        recovery={recovery.pending}
+        morePending={recovery.pendingCopies.length > 1}
+        otherCopyUnpersisted={recovery.pendingCopies.slice(1).some((copy) => copy.persisted === false)}
+        textNotKept={textNotKept}
+        onResolveRecovery={resolvePendingShown}
+      />
     </div>
+  );
+}
+
+interface EditorSettingsDrawerProps {
+  pageId: string | null;
+  pagePath: string;
+  grantControl?: PageGrantController;
+}
+
+/**
+ * U-4: the editor's settings drawer. Every open reads the authority again and waits for that read; until it
+ * succeeds — and whenever it fails or says model — the drawer gets neither the legacy visibility selector nor
+ * its callback. Saving access never rides on the body save.
+ */
+export function EditorSettingsDrawer({ pageId, pagePath, grantControl }: EditorSettingsDrawerProps) {
+  const appInfo = useAppInfo();
+  const [open, setOpen] = useState(false);
+  const [authorityMode, setAuthorityMode] = useState<'legacy' | 'model' | null>(null);
+  const cycle = useRef(0);
+  const changeOpen = (next: boolean) => {
+    setOpen(next);
+    const current = ++cycle.current;
+    setAuthorityMode(null);
+    if (!next) {
+      grantControl?.cancelConfirmation();
+      return;
+    }
+    void appInfo.refetch().then((result) => {
+      if (current !== cycle.current) return;
+      setAuthorityMode(result.isSuccess && result.data ? result.data.authorityMode : null);
+    });
+  };
+  return (
+    <PageSettingsDrawer pageId={pageId} pagePath={pagePath} authorityMode={authorityMode} open={open} onOpenChange={changeOpen} grantControl={grantControl} />
   );
 }
 
@@ -980,11 +1155,31 @@ interface UpdatePageEditorProps {
  */
 function UpdatePageEditor({ pageId, autoFocusOnReady = false }: UpdatePageEditorProps) {
   const router = useRouter();
-  const { page, isLoading, isError, error } = usePage({ page_id: pageId });
+  const { page, isLoading, isError, isFetching, error } = usePage({ page_id: pageId });
+  const gate = usePageLevelGate(pageId);
+  // Decided once, on the first known level: a later answer (a refetch, a summary that arrives after the viewer
+  // started typing) never takes the editor away, since that would discard what they typed.
+  const [entry, setEntry] = useState<'undecided' | 'stay' | 'leave'>('undecided');
+  const [modified, setModified] = useState(false);
+  if (entry === 'undecided' && page && gate.known) {
+    // The artifact notice mounts no editor, so it is shown as before whatever the level.
+    setEntry(gate.denies('edit') && !modified && page.revision?.contentType !== 'artifact' ? 'leave' : 'stay');
+  }
+  const leavePath = entry === 'leave' && page ? page.path : null;
+  const onModified = useCallback(() => setModified(true), []);
+  const leftRef = useRef(false);
 
   usePageTitle(page ? m['doc_title.editing']({ path: pageDisplayName(page.path) }) : null);
 
-  if (isLoading) {
+  // The server refuses the save of a viewer below edit, so the editor would only collect text it then loses.
+  useEffect(() => {
+    if (leavePath === null || leftRef.current) return;
+    leftRef.current = true;
+    notify.info(m['edit.requires_level_redirect']({ level: levelLabel('edit') }));
+    router.replace(pagePathToHref(leavePath));
+  }, [leavePath, router]);
+
+  if (isLoading || leavePath !== null) {
     return (
       <div className="flex flex-1 items-center justify-center">
         <LoadingSpinner message={m['edit.loading_page']()} />
@@ -1015,18 +1210,22 @@ function UpdatePageEditor({ pageId, autoFocusOnReady = false }: UpdatePageEditor
     return <ArtifactEditBlocked path={page.path} />;
   }
 
-  return <MarkdownPageEditor page={page} autoFocusOnReady={autoFocusOnReady} />;
+  return <MarkdownPageEditor page={page} autoFocusOnReady={autoFocusOnReady} pageQueryStatus={{ isFetching, isError }} onModified={onModified} />;
 }
 
 interface MarkdownPageEditorProps {
   page: PageWithRevision;
   autoFocusOnReady: boolean;
+  /** `isFetching` / `isError` of the `usePage({page_id})` query this editor renders from. */
+  pageQueryStatus: { isFetching: boolean; isError: boolean };
+  /** Called on the viewer's own edit of the body (not a sync or a co-editor's change). */
+  onModified: () => void;
 }
 
-function MarkdownPageEditor({ page, autoFocusOnReady }: MarkdownPageEditorProps) {
+function MarkdownPageEditor({ page, autoFocusOnReady, pageQueryStatus, onModified }: MarkdownPageEditorProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
   const pageId = page._id;
 
   // RFC-0005 — register the editor on the page's presence channel. The
@@ -1052,7 +1251,15 @@ function MarkdownPageEditor({ page, autoFocusOnReady }: MarkdownPageEditorProps)
   const [readonly, setReadonly] = useState<boolean>(false);
 
   const updateMutation = useUpdatePage();
-  const setGrantMutation = useSetPageGrant();
+  const { showLegacyGrant } = usePageAccessEntry();
+  const grantControl = usePageGrantControl({
+    page,
+    actorId: user?.id ?? null,
+    authorityMode: showLegacyGrant ? 'legacy' : null,
+    enabled: isAuthenticated,
+    isPageRefreshing: pageQueryStatus.isFetching,
+    isPageError: pageQueryStatus.isError,
+  });
   const handleReadonlyChange = useCallback((next: boolean) => {
     setReadonly(next);
   }, []);
@@ -1080,21 +1287,6 @@ function MarkdownPageEditor({ page, autoFocusOnReady }: MarkdownPageEditorProps)
   const handleAfterSave = () => {
     invalidatePageContentQueries(queryClient);
     router.push(pagePathToHref(page.path));
-  };
-
-  // RFC-0005 Phase 2 — persist a visibility change immediately via the
-  // grant-only endpoint (no revision push). The page query is
-  // invalidated on success, so `page.grant` re-renders with the new
-  // value. A failure surfaces inline; the selector reverts because it
-  // is driven straight off the (unchanged) `page.grant`.
-  const handleChangeGrant = async (nextGrant: number) => {
-    if (nextGrant === page.grant) return;
-    setFeedback(null);
-    try {
-      await setGrantMutation.mutateAsync({ page_id: page._id, grant: nextGrant });
-    } catch (err) {
-      setFeedback({ kind: 'error', message: err instanceof Error ? err.message : m['edit.grant_update_failed']() });
-    }
   };
 
   const handleSave = async () => {
@@ -1131,6 +1323,7 @@ function MarkdownPageEditor({ page, autoFocusOnReady }: MarkdownPageEditorProps)
         subtitle={page.path}
         body={body ?? ''}
         onChangeBody={setBody}
+        onLocalEdit={onModified}
         // HTTP save path kept as a fallback signature; the realtime
         // shell ignores `onSave` when `useRealtimeSave` is true.
         onSave={handleSave}
@@ -1138,6 +1331,7 @@ function MarkdownPageEditor({ page, autoFocusOnReady }: MarkdownPageEditorProps)
         isSaving={updateMutation.isPending}
         feedback={feedback}
         pageId={page._id}
+        pagePath={page.path}
         onAttachError={(message) => setFeedback({ kind: 'error', message })}
         realtimePageId={page._id}
         onReadonlyChange={handleReadonlyChange}
@@ -1145,9 +1339,7 @@ function MarkdownPageEditor({ page, autoFocusOnReady }: MarkdownPageEditorProps)
         // Phase 8: in-flight edits land via `crowi:save` over Hocuspocus
         // — the HTTP path stays around for the create flow only.
         useRealtimeSave={true}
-        grant={page.grant ?? 1}
-        onChangeGrant={handleChangeGrant}
-        isGrantSaving={setGrantMutation.isPending}
+        grantControl={grantControl}
         onAfterSave={handleAfterSave}
         autoFocusOnReady={autoFocusOnReady}
       />
@@ -1239,6 +1431,8 @@ function CreatePageEditor({ path }: CreatePageEditorProps) {
   const { user } = useAuth();
   usePageTitle(m['doc_title.new_page']({ path: pageDisplayName(path) }));
   const createDraft = useCreateDraft();
+  const resumeCreation = useResumeDraftCreation();
+  const cancelCreation = useCancelDraftCreation();
   // `useDrafts` is only consulted in the own-409 branch — it is cheap
   // (30s staleTime, shared cache) and lets us recover the page id of a
   // draft this user already started at `path`.
@@ -1315,6 +1509,14 @@ function CreatePageEditor({ path }: CreatePageEditorProps) {
           setError({ kind: 'conflict', displayName: err.owner.displayName, username: err.owner.username });
           return;
         }
+        if (err instanceof DraftCreationPendingError) {
+          setError({ kind: 'pending', pageId: err.pageId });
+          return;
+        }
+        if (err instanceof DraftCreationRefusedError) {
+          setError({ kind: 'refused', pageId: err.pageId, text: err.message });
+          return;
+        }
         setError({ kind: 'message', text: err instanceof Error ? err.message : m['edit.failed_to_create']() });
       });
     return () => {
@@ -1347,10 +1549,45 @@ function CreatePageEditor({ path }: CreatePageEditorProps) {
             <CardDescription className="font-mono">{path}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
-            {error.kind === 'conflict' ? <DraftConflictAlert displayName={error.displayName} username={error.username} /> : <ErrorAlert message={error.text} />}
-            <Button variant="outline" onClick={() => router.back()}>
-              {m['common.go_back']()}
-            </Button>
+            {error.kind === 'conflict' ? (
+              <DraftConflictAlert displayName={error.displayName} username={error.username} />
+            ) : error.kind === 'pending' ? (
+              <ErrorAlert message={m['edit.creation_pending']()} />
+            ) : (
+              <ErrorAlert message={error.text} />
+            )}
+            <div className="flex gap-2">
+              {error.kind === 'pending' && (
+                <Button
+                  disabled={resumeCreation.isPending}
+                  onClick={() =>
+                    resumeCreation.mutate(error.pageId, {
+                      onSuccess: ({ pageId }) => enterDraftEditor(pageId),
+                      onError: (err) => {
+                        if (err instanceof DraftCreationPendingError) return;
+                        setError({ kind: 'refused', pageId: error.pageId, text: err.message });
+                      },
+                    })
+                  }
+                >
+                  {m['edit.creation_resume']()}
+                </Button>
+              )}
+              {(error.kind === 'pending' || (error.kind === 'refused' && error.pageId)) && (
+                <Button
+                  variant="outline"
+                  disabled={cancelCreation.isPending}
+                  onClick={() => {
+                    if (error.pageId) cancelCreation.mutate(error.pageId, { onSuccess: () => router.back() });
+                  }}
+                >
+                  {m['edit.creation_cancel']()}
+                </Button>
+              )}
+              <Button variant="outline" onClick={() => router.back()}>
+                {m['common.go_back']()}
+              </Button>
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -1368,4 +1605,8 @@ function CreatePageEditor({ path }: CreatePageEditorProps) {
 }
 
 /** Mutually exclusive failure states surfaced by the create flow. */
-type CreateDraftError = { kind: 'conflict'; displayName: string; username: string } | { kind: 'message'; text: string };
+type CreateDraftError =
+  | { kind: 'conflict'; displayName: string; username: string }
+  | { kind: 'message'; text: string }
+  | { kind: 'pending'; pageId: string }
+  | { kind: 'refused'; pageId: string | null; text: string };

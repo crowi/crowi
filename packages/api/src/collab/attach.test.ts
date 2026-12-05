@@ -28,7 +28,8 @@ let lastCreateCalls: number = 0;
 let lastCreateOpts: any = null;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-let lastAccessRevoker: any = null;
+let lastEngine: any = null;
+const transportClosers: jest.Mock[] = [];
 
 interface FakeHocuspocus {
   handleConnection: jest.Mock;
@@ -50,10 +51,18 @@ jest.mock('@crowi/collab', () => ({
       closeConnections: jest.fn(),
     };
     lastFakeHocuspocus = fake;
-    // G1 — `createCollabServer` now returns the engine PLUS the
-    // external-edit invalidator bound to it.
-    lastAccessRevoker = { revokeLostAccess: jest.fn(async () => undefined), start: jest.fn(), stop: jest.fn() };
-    return { hocuspocus: fake, invalidator: { invalidatePages: jest.fn(async () => undefined) }, accessRevoker: lastAccessRevoker };
+    lastEngine = {
+      hocuspocus: fake,
+      invalidator: { invalidatePages: jest.fn(async () => undefined) },
+      registerTransport: jest.fn(() => {
+        const closed = jest.fn();
+        transportClosers.push(closed);
+        return closed;
+      }),
+      recheckConnections: jest.fn(async () => undefined),
+      shutdown: jest.fn(async () => undefined),
+    };
+    return lastEngine;
   }),
 }));
 
@@ -180,20 +189,53 @@ describe('attachCollabServer (RFC-0003 Phase 9 same-process attach)', () => {
     expect(typeof lastCreateOpts.draftPublisher).toBe('function');
   });
 
-  it('AC-06: hands createCollabServer a models bag with Page AND Revision from the live models, with no optional guard injection', () => {
-    // The kind check lives inside `@crowi/collab` (authenticate / load / save /
-    // compaction / persist all read `models.Page` + `models.Revision`), so the
-    // only wiring the api has to get right is the real model bag — there is
-    // no `guard`/`skipKindCheck` style option a caller could leave out.
-    expect(lastCreateOpts.models.Page).toBe(crowi.model('Page'));
-    expect(lastCreateOpts.models.Revision).toBe(crowi.model('Revision'));
+  it('hands collab the typed ports and no model bag, and lets the invalidation runtime own the re-check tick', () => {
+    expect(lastCreateOpts.models).toBeUndefined();
+    for (const method of [
+      'readPage',
+      'readCanonicalRevision',
+      'readJournal',
+      'appendJournal',
+      'pruneJournal',
+      'beginCheckpoint',
+      'commitCheckpoint',
+      'beginSave',
+      'commitPointer',
+    ]) {
+      expect({ method, type: typeof lastCreateOpts.persistence[method] }).toEqual({ method, type: 'function' });
+    }
+    expect(typeof lastCreateOpts.authorization.probe).toBe('function');
+    expect(typeof lastCreateOpts.authorization.readCollabAdmissionFacts).toBe('function');
+    expect(lastCreateOpts.recheckTickMs).toBe(0);
+    // The artifact refusal lives behind the ports; there is no option a caller could leave out to skip it.
     expect(Object.keys(lastCreateOpts).filter((key) => /guard|skip|bypass|artifact/i.test(key))).toEqual([]);
   });
 
-  it('hands createCollabServer the live page-access check and starts the periodic access sweep', async () => {
-    expect(typeof lastCreateOpts.canAccessPage).toBe('function');
-    await expect(lastCreateOpts.canAccessPage('not-an-id', 'not-an-id')).resolves.toBe(false);
-    expect(lastAccessRevoker.start).toHaveBeenCalledTimes(1);
+  it('registers each real socket before Hocuspocus sees it and records its close before Hocuspocus handles the close', async () => {
+    const before = lastEngine.registerTransport.mock.calls.length;
+    const outcome = await probeWs(`ws://127.0.0.1:${testServer.port}/collab/transport-probe?token=ignored`, 10000);
+    expect(outcome.opened).toBe(true);
+    expect(lastEngine.registerTransport.mock.calls.length).toBe(before + 1);
+    const [request, socket] = lastEngine.registerTransport.mock.calls[before];
+    const handled = lastFakeHocuspocus?.handleConnection.mock.calls.at(-1);
+    expect(handled?.[0]).toBe(socket);
+    expect(handled?.[1]).toBe(request);
+    const clientConnection = lastFakeHocuspocus?.handleConnection.mock.results.at(-1)?.value;
+    const closer = transportClosers.at(-1);
+    const closeOrder = await new Promise<number[]>((resolve) => {
+      const check = () => {
+        if (closer?.mock.calls.length && clientConnection.handleClose.mock.calls.length) {
+          resolve([closer.mock.invocationCallOrder[0], clientConnection.handleClose.mock.invocationCallOrder[0]]);
+        } else setTimeout(check, 10);
+      };
+      check();
+    });
+    expect(closeOrder[0]).toBeLessThan(closeOrder[1]);
+  });
+
+  it('forwards a re-check to the engine', async () => {
+    await testServer.attachment.recheckConnections({ pageId: 'p' });
+    expect(lastEngine.recheckConnections).toHaveBeenCalledWith({ pageId: 'p' });
   });
 
   it('passes an empty extensions array to createCollabServer when crowi.redis is null', () => {
@@ -264,7 +306,9 @@ describe('attachCollabServer (RFC-0003 Phase 9 same-process attach)', () => {
     await testServer.attachment.shutdown();
     expect(fake?.flushPendingStores.mock.calls.length).toBeGreaterThan(flushBefore);
     expect(fake?.closeConnections.mock.calls.length).toBeGreaterThan(closeBefore);
-    expect(lastAccessRevoker.stop).toHaveBeenCalledTimes(1);
+    // After the drain flushed the live documents, the engine flushes its checkpoint jobs and stops its registry.
+    expect(lastEngine.shutdown).toHaveBeenCalledTimes(1);
+    expect(lastEngine.shutdown.mock.invocationCallOrder[0]).toBeGreaterThan(fake?.flushPendingStores.mock.invocationCallOrder.at(-1) ?? 0);
 
     client.terminate();
 

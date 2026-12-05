@@ -405,6 +405,30 @@ describe('Routes /api/pages/.../revisions (Hono)', () => {
     });
   });
 
+  describe('serves a revision of a trashed page and hides one whose page is mid-move, mid-transition or private with no creator', () => {
+    const Page = () => crowi.model('Page');
+
+    it('P-6 のrevision.page所有者認可、404と既存400', async () => {
+      const trashed = await createTestPage(`${PATH_PREFIX}owner-trashed`);
+      await Page().collection.updateOne({ _id: new Types.ObjectId(trashed.pageId) }, { $set: { status: 'deleted' } });
+      expect((await request(app).get(`/api/pages/revisions/${trashed.revisionId}`).set(authHeaders(accessToken))).status).toBe(200);
+
+      const hidden: [string, Record<string, unknown>][] = [
+        ['renaming', { $set: { status: 'renaming' } }],
+        ['marked', { $set: { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'move', fence: 'f', sourceDigestInputs: {} } } }],
+        ['creatorless', { $set: { grant: 2, grantedUsers: [new Types.ObjectId(accessTokenUserId)] }, $unset: { creator: '' } }],
+      ];
+      for (const [slug, update] of hidden) {
+        const page = await createTestPage(`${PATH_PREFIX}owner-${slug}`);
+        await Page().collection.updateOne({ _id: new Types.ObjectId(page.pageId) }, update);
+        const res = await request(app).get(`/api/pages/revisions/${page.revisionId}`).set(authHeaders(accessToken));
+        expect({ slug, status: res.status, code: res.body.error?.code }).toEqual({ slug, status: 404, code: 'PAGE_NOT_FOUND' });
+        const listed = await request(app).get(`/api/pages/${page.pageId}/revisions`).set(authHeaders(accessToken));
+        expect({ slug, listed: listed.status }).toEqual({ slug, listed: 404 });
+      }
+    });
+  });
+
   describe('GET /api/pages/revisions?ids=...', () => {
     it('returns 401 when no Authorization header is provided', async () => {
       const res = await request(app).get('/api/pages/revisions').query({ ids: '000000000000000000000000' }).set('Content-Type', 'application/json');
@@ -443,7 +467,7 @@ describe('Routes /api/pages/.../revisions (Hono)', () => {
       expect(bodies).toEqual(['# v1', '# v2']);
     });
 
-    it('returns 400 INVALID_REQUEST when revisions span different paths', async () => {
+    it('returns 404 PAGE_NOT_FOUND when revisions belong to different Pages', async () => {
       const { revisionId: r1 } = await createTestPage(`${PATH_PREFIX}mix-a`, '# a');
       const { revisionId: r2 } = await createTestPage(`${PATH_PREFIX}mix-b`, '# b');
 
@@ -452,8 +476,8 @@ describe('Routes /api/pages/.../revisions (Hono)', () => {
         .query({ ids: `${r1},${r2}` })
         .set(authHeaders(accessToken));
 
-      expect(res.status).toBe(400);
-      expect(res.body.error.code).toBe('INVALID_REQUEST');
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
     });
 
     it('returns 404 PAGE_NOT_FOUND when caller has no grant on the shared path', async () => {
@@ -584,4 +608,127 @@ describe('Routes /api/pages/.../revisions (Hono)', () => {
       expect(singleMarkdownRes.body.revision.contentType).toBe('markdown');
     });
   });
+});
+
+describe('Routes /api/pages/.../revisions — reachable reads (RFC-0026 mutation leaf)', () => {
+  const PATH_PREFIX = '/hono-revision-reachable/';
+  let ownerToken: string;
+  let owner: { _id: Types.ObjectId };
+
+  beforeAll(async () => {
+    const created = await createTestUser({ name: 'Reachable Owner', username: 'reachableOwner', email: 'reachable-owner@example.com' });
+    owner = created.user;
+    ownerToken = created.accessToken;
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    const { setRequestAuthorityForTests } = await import('src/service/page-authorization-evaluator');
+    setRequestAuthorityForTests(crowi, null);
+    await cleanupPathPrefix(PATH_PREFIX);
+  });
+
+  const stageOf = (pageId: Types.ObjectId) => ({ id: new Types.ObjectId(), pageId, accessVectorDigest: 'd' });
+
+  describe('R-A1/C のdetail/byIds/list、valid missing/foreign/mixed/orphan404とmalformed400、paginationから除外。両authorityで認可allow後に権限低下とpointer移動を挟み、新pointerにだけ一致するstaged Revisionを404、旧snapshotのcanonicalのみ許可、同じevidence参照と認可後Page再読ゼロ', () => {
+    it('answers missing, foreign, mixed and orphan ids with 404, keeps orphans out of the list and its pages, and serves only what the authorized snapshot made canonical', async () => {
+      const revisions = crowi.model('Revision').collection;
+      const pages = crowi.model('Page').collection;
+      const pageAuthorizationRead = await import('src/service/page-authorization-read');
+      const evaluator = await import('src/service/page-authorization-evaluator');
+      const { binding, pageUnder, publishPolicy } = await import('src/test/authorization-fixtures');
+
+      for (const authority of ['legacy', 'model'] as const) {
+        // A Page with two committed Revisions and one orphan staged candidate, under either authority.
+        const pageId = new Types.ObjectId();
+        const [r1, r2, orphan] = [new Types.ObjectId(), new Types.ObjectId(), new Types.ObjectId()];
+        const path = `${PATH_PREFIX}${authority}`;
+        const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds));
+        await revisions.insertMany([
+          { _id: r1, page: pageId, path, body: 'one', author: owner._id, createdAt: at(1) },
+          { _id: r2, page: pageId, path, body: 'two', author: owner._id, createdAt: at(2) },
+          { _id: orphan, page: pageId, path, body: 'orphan', author: owner._id, createdAt: at(3), authorizationStage: stageOf(pageId) },
+        ]);
+        // Created while creation is still open (model authority keeps creation closed until the hierarchy leaf).
+        const other = await createTestPage(`${PATH_PREFIX}${authority}-other`);
+        if (authority === 'model') {
+          const head = await publishPolicy(crowi, [binding('user', owner._id, 'manage')]);
+          await pageUnder(head, { _id: pageId, path, creator: owner._id, revision: r2, currentRevision: r2 });
+          evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+        } else {
+          await pages.insertOne({
+            _id: pageId,
+            path,
+            status: 'published',
+            grant: 1,
+            redirectTo: null,
+            creator: owner._id,
+            grantedUsers: [owner._id],
+            revision: r2,
+            currentRevision: r2,
+          });
+        }
+        const get = (url: string) => request(app).get(url).set(authHeaders(ownerToken));
+
+        expect((await get(`/api/pages/revisions/${r2}`)).status).toBe(200);
+        for (const [label, url] of [
+          ['missing', `/api/pages/revisions/${new Types.ObjectId()}`],
+          ['orphan', `/api/pages/revisions/${orphan}`],
+          ['batch missing', `/api/pages/revisions?ids=${r1},${new Types.ObjectId()}`],
+          ['batch mixed', `/api/pages/revisions?ids=${r1},${other.revisionId}`],
+          ['batch orphan', `/api/pages/revisions?ids=${r1},${orphan}`],
+        ] as const) {
+          expect({ authority, label, status: (await get(url)).status }).toEqual({ authority, label, status: 404 });
+        }
+        expect((await get('/api/pages/revisions/not-an-id')).status).toBe(400);
+        expect((await get(`/api/pages/revisions?ids=${r1},nope`)).status).toBe(400);
+        const list = await get(`/api/pages/${pageId}/revisions?limit=1`);
+        expect(list.status).toBe(200);
+        expect(list.body.revisions.map((row: { _id: string }) => row._id)).toEqual([String(r2)]);
+        const second = await get(`/api/pages/${pageId}/revisions?limit=1&offset=1`);
+        expect(second.body.revisions.map((row: { _id: string }) => row._id)).toEqual([String(r1)]);
+        expect(second.body.pager.next).toBeNull();
+
+        // Between the authorization and the read, the pointer moves to a staged R3 and the actor loses access: the read
+        // stays on the authorized snapshot, R3 is not served, R2 still is, and nothing reads the Page again.
+        const r3 = new Types.ObjectId();
+        await revisions.insertOne({ _id: r3, page: pageId, path, body: 'three', author: owner._id, createdAt: at(4), authorizationStage: stageOf(pageId) });
+        const real = pageAuthorizationRead.authorizeRevisionPage;
+        let pageReadsAfter = 0;
+        let afterAuthorize = false;
+        const realLoad = evaluator.loadRawPageVersionEvidence;
+        jest.spyOn(evaluator, 'loadRawPageVersionEvidence').mockImplementation(async (c, id) => {
+          if (afterAuthorize) pageReadsAfter += 1;
+          return realLoad(c, id);
+        });
+        const reachability = await import('src/service/page-access/revision-reachability');
+        const reachable = jest.spyOn(reachability, 'findReachableRevision');
+        jest.spyOn(pageAuthorizationRead, 'authorizeRevisionPage').mockImplementation(async (...args) => {
+          const result = await real(...args);
+          await pages.updateOne({ _id: pageId }, { $set: { revision: r3, currentRevision: r3, grant: 4, grantedUsers: [] } });
+          afterAuthorize = true;
+          return result;
+        });
+        expect((await get(`/api/pages/revisions/${r3}`)).status).toBe(404);
+        afterAuthorize = false;
+        await pages.updateOne({ _id: pageId }, { $set: { revision: r2, currentRevision: r2, grant: 1, grantedUsers: [owner._id] } });
+        const allowed = await get(`/api/pages/revisions/${r2}`);
+        expect(allowed.status).toBe(200);
+        expect(allowed.body.revision.body).toBe('two');
+        expect(pageReadsAfter).toBe(0);
+        const authorized = (await (pageAuthorizationRead.authorizeRevisionPage as jest.Mock).mock.results.at(-1)?.value) as { evidence: unknown };
+        expect(reachable.mock.calls.at(-1)?.[2]).toBe(authorized.evidence);
+        jest.restoreAllMocks();
+        evaluator.setRequestAuthorityForTests(crowi, null);
+        await pages.deleteOne({ _id: pageId });
+        await revisions.deleteMany({ page: pageId });
+      }
+    });
+  });
+
+  const createTestPage = async (path: string) => {
+    const res = await request(app).post('/api/pages').set(authHeaders(ownerToken)).send({ path, body: '# other' });
+    expect(res.status).toBe(200);
+    return { pageId: res.body.page._id as string, revisionId: res.body.page.revision._id as string };
+  };
 });

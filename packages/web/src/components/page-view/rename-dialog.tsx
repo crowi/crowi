@@ -1,10 +1,10 @@
 'use client';
 
-import type { PageWithRevision } from '@crowi/api-contract';
+import type { MovePagePreviewRequest, MovePreview, MoveStrategy, PageWithRevision } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { AlertCircle, ArrowRight, ExternalLink, Loader2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { type RefObject, useId, useMemo, useRef, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -15,8 +15,20 @@ import { Switch } from '@/components/ui/switch';
 import { notify } from '@/lib/notify';
 import { pagePathToHref } from '@/lib/page-path';
 import { usePageList } from '@/lib/use-page-list';
-import { PageRevisionConflictError, type RenameTreeConflict, RenameTreeConflictError, useRenamePage, useRenameSubtree } from '@/lib/use-page-mutations';
+import {
+  confirmationFieldsOf,
+  HierarchyPendingError,
+  HierarchyReviewRequiredError,
+  PageRevisionConflictError,
+  type RenameTreeConflict,
+  RenameTreeConflictError,
+  reviewNeedsConfirmation,
+  useMovePreview,
+  useRenamePage,
+  useRenameSubtree,
+} from '@/lib/use-page-mutations';
 import { cn } from '@/lib/utils';
+import { canConfirmReview, HierarchyReviewPanel } from './hierarchy-review-panel';
 
 /**
  * Two modes:
@@ -30,7 +42,9 @@ type RenameDialogProps = {
   onOpenChange: (open: boolean) => void;
 } & ({ page: PageWithRevision; folderPath?: never } | { folderPath: string; page?: never });
 
-type Feedback = { kind: 'conflict' | 'error'; message: string } | { kind: 'tree_conflict'; message: string; conflicts: RenameTreeConflict[]; partial: boolean };
+type Feedback =
+  | { kind: 'conflict' | 'error' | 'pending'; message: string }
+  | { kind: 'tree_conflict'; message: string; conflicts: RenameTreeConflict[]; partial: boolean };
 
 const DESCENDANT_PREVIEW_LIMIT = 5;
 
@@ -52,6 +66,9 @@ function validateNewPath(path: string): PathValidation {
  */
 export function RenameDialog(props: RenameDialogProps) {
   const { open, onOpenChange } = props;
+  // The new-path input is reached through this ref, never a document id: a
+  // page body heading may carry any id, and focus must land on this field.
+  const newPathInputRef = useRef<HTMLInputElement | null>(null);
   // Select only the last path segment (the page name) on open, so the user can
   // retype the leaf without disturbing the parent path — like renaming a file in
   // an editor. Two Radix FocusScope behaviours fight this and both must be
@@ -79,7 +96,7 @@ export function RenameDialog(props: RenameDialogProps) {
     const start = stripped.lastIndexOf('/') + 1;
     const end = stripped.length;
     requestAnimationFrame(() => {
-      const el = document.getElementById('rename-new-path') as HTMLInputElement | null;
+      const el = newPathInputRef.current;
       if (!el) return;
       el.focus();
       el.setSelectionRange(start, end);
@@ -101,9 +118,15 @@ export function RenameDialog(props: RenameDialogProps) {
       <DialogContent className="sm:max-w-2xl" onOpenAutoFocus={focusAndSelectLeaf}>
         {open &&
           (props.page ? (
-            <RenameDialogForm basePath={props.page.path} pageId={props.page._id} revisionId={props.page.revision?._id} onOpenChange={onOpenChange} />
+            <RenameDialogForm
+              basePath={props.page.path}
+              pageId={props.page._id}
+              revisionId={props.page.revision?._id}
+              onOpenChange={onOpenChange}
+              newPathInputRef={newPathInputRef}
+            />
           ) : (
-            <RenameDialogForm basePath={props.folderPath} isFolder onOpenChange={onOpenChange} />
+            <RenameDialogForm basePath={props.folderPath} isFolder onOpenChange={onOpenChange} newPathInputRef={newPathInputRef} />
           ))}
       </DialogContent>
     </Dialog>
@@ -120,20 +143,44 @@ interface RenameDialogFormProps {
   /** True when renaming a portal-less folder (always a subtree move by path). */
   isFolder?: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Owned by `RenameDialog`, which focuses and selects the leaf on open. */
+  newPathInputRef: RefObject<HTMLInputElement | null>;
 }
 
-function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOpenChange }: RenameDialogFormProps) {
+function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOpenChange, newPathInputRef }: RenameDialogFormProps) {
+  const currentPathId = useId();
+  const newPathId = useId();
+  const includeDescendantsId = useId();
   const router = useRouter();
   const renameMutation = useRenamePage();
   const renameSubtreeMutation = useRenameSubtree();
+  const previewMutation = useMovePreview();
 
-  const [newPath, setNewPath] = useState(basePath);
+  const [newPath, setNewPathState] = useState(basePath);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   // Folder mode is always a subtree move; page mode is opt-in via the switch.
-  const [includeDescendantsState, setIncludeDescendants] = useState(false);
+  const [includeDescendantsState, setIncludeDescendantsState] = useState(false);
   const includeDescendants = isFolder || includeDescendantsState;
+  // RFC-0026 M: the review of a move under page-level permissions, and what the user chose in it. Any change to the
+  // move itself drops the review: its token binds exactly the move that was reviewed.
+  const [review, setReview] = useState<MovePreview | null>(null);
+  const [strategy, setStrategy] = useState<MoveStrategy | null>(null);
+  const [destructiveAcknowledged, setDestructiveAcknowledged] = useState(false);
+  const dropReview = () => {
+    setReview(null);
+    setStrategy(null);
+    setDestructiveAcknowledged(false);
+  };
+  const setNewPath = (value: string) => {
+    setNewPathState(value);
+    dropReview();
+  };
+  const setIncludeDescendants = (value: boolean) => {
+    setIncludeDescendantsState(value);
+    dropReview();
+  };
 
-  const isSubmitting = renameMutation.isPending || renameSubtreeMutation.isPending;
+  const isSubmitting = renameMutation.isPending || renameSubtreeMutation.isPending || previewMutation.isPending;
   const isUnchanged = newPath === basePath;
   const validation = validateNewPath(newPath);
   const isInvalid = !validation.ok;
@@ -197,6 +244,28 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
   // descendants behind — block it rather than treat the failure as "empty".
   const canSubmit = !isSubmitting && !isUnchanged && !isInvalid && !descendantError && (!isFolder || descendantCount > 0);
 
+  // The redirect is always requested (legacy behaviour), and the preview is sent the same value the execute is.
+  const previewRequest = (chosen: MoveStrategy | null): MovePagePreviewRequest =>
+    isFolder
+      ? { old_path: basePath, new_path: newPath, create_redirect: true, ...(chosen ? { strategy: chosen } : {}) }
+      : {
+          page_id: pageId as string,
+          new_path: newPath,
+          include_descendants: includeDescendants,
+          create_redirect: true,
+          ...(chosen ? { strategy: chosen } : {}),
+        };
+
+  const chooseStrategy = async (chosen: MoveStrategy) => {
+    setStrategy(chosen);
+    setDestructiveAcknowledged(false);
+    try {
+      setReview(await previewMutation.mutateAsync(previewRequest(chosen)));
+    } catch (err) {
+      setFeedback({ kind: 'error', message: err instanceof Error ? err.message : m['page.rename.failed']() });
+    }
+  };
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!canSubmit) return;
@@ -204,12 +273,26 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
     setFeedback(null);
 
     try {
+      // First the review. A move that changes nothing a user has to decide goes straight on; one that does (a scope
+      // change, a strategy, a destructive confirmation) stops here until the user confirms.
+      let reviewed = review;
+      if (!reviewed) {
+        reviewed = await previewMutation.mutateAsync(previewRequest(strategy));
+        if (reviewNeedsConfirmation(reviewed)) {
+          setReview(reviewed);
+          return;
+        }
+      } else if (!canConfirmReview(reviewed, { destructiveAcknowledged })) {
+        return;
+      }
+      const confirmation = confirmationFieldsOf(reviewed, { strategy, destructiveAcknowledged });
+
       if (isFolder) {
         const count = await renameSubtreeMutation.mutateAsync({
           old_path: basePath,
           new_path: newPath,
           create_redirect: true,
-          idempotencyKey: crypto.randomUUID().replaceAll('-', ''),
+          ...confirmation,
         });
         onOpenChange(false);
         notify.info(m['page.rename.success_tree']({ count }));
@@ -226,10 +309,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
         // Match legacy behaviour: always create a redirect page from the old path.
         create_redirect: true,
         include_descendants: includeDescendants,
-        // One key per submit. A user who clicks again after a failure means a
-        // fresh attempt, not "replay the one that failed" — reusing the key
-        // would answer from the earlier operation instead of retrying.
-        idempotencyKey: crypto.randomUUID().replaceAll('-', ''),
+        ...confirmation,
       });
 
       onOpenChange(false);
@@ -240,6 +320,16 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
       }
       router.replace(pagePathToHref(result.page.path));
     } catch (err) {
+      if (err instanceof HierarchyPendingError) {
+        // Accepted but not finished: nothing moved as far as this dialog can tell. Submitting again continues it.
+        setFeedback({ kind: 'pending', message: err.message });
+        return;
+      }
+      if (err instanceof HierarchyReviewRequiredError) {
+        dropReview();
+        setFeedback({ kind: 'error', message: m['page.hierarchy.stale']() });
+        return;
+      }
       if (err instanceof PageRevisionConflictError) {
         setFeedback({ kind: 'conflict', message: err.message });
         return;
@@ -304,7 +394,14 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
 
       {descendantError && <ErrorAlert message={m['page_list.failed_to_load']()} onRetry={() => void refetchDescendants()} />}
 
-      {feedback && feedback.kind !== 'tree_conflict' && (
+      {feedback && feedback.kind === 'pending' && (
+        <Alert>
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>{feedback.message}</AlertDescription>
+        </Alert>
+      )}
+
+      {feedback && feedback.kind !== 'tree_conflict' && feedback.kind !== 'pending' && (
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" />
           <AlertTitle>{feedback.kind === 'conflict' ? m['page.rename.conflict_title']() : m['page.rename.error_title']()}</AlertTitle>
@@ -332,14 +429,15 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
       )}
 
       <div className="space-y-2">
-        <Label htmlFor="rename-current-path">{m['page.rename.current_path']()}</Label>
-        <Input id="rename-current-path" value={basePath} readOnly className="font-mono text-sm bg-muted" />
+        <Label htmlFor={currentPathId}>{m['page.rename.current_path']()}</Label>
+        <Input id={currentPathId} value={basePath} readOnly className="font-mono text-sm bg-muted" />
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor="rename-new-path">{m['page.rename.new_path']()}</Label>
+        <Label htmlFor={newPathId}>{m['page.rename.new_path']()}</Label>
         <Input
-          id="rename-new-path"
+          ref={newPathInputRef}
+          id={newPathId}
           value={newPath}
           onChange={(event) => setNewPath(event.target.value)}
           disabled={isSubmitting}
@@ -368,13 +466,13 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
         <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-0.5">
-              <Label htmlFor="rename-include-descendants" className="text-sm font-medium">
+              <Label htmlFor={includeDescendantsId} className="text-sm font-medium">
                 {m['page.rename.include_descendants']()}
               </Label>
               <p className="text-xs text-muted-foreground">{m['page.rename.descendants_count']({ count: descendantCount })}</p>
             </div>
             <Switch
-              id="rename-include-descendants"
+              id={includeDescendantsId}
               checked={includeDescendants}
               onCheckedChange={setIncludeDescendants}
               disabled={isSubmitting}
@@ -391,15 +489,31 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
         </div>
       )}
 
+      {review && (
+        <HierarchyReviewPanel
+          preview={review}
+          operation={{ kind: 'move', fromPath: basePath, toPath: newPath, subtree: includeDescendants }}
+          strategy={strategy}
+          onStrategyChange={chooseStrategy}
+          destructiveAcknowledged={destructiveAcknowledged}
+          onDestructiveAcknowledgedChange={setDestructiveAcknowledged}
+          disabled={isSubmitting}
+        />
+      )}
+
       <DialogFooter>
         <DialogClose asChild>
           <Button type="button" variant="outline" disabled={isSubmitting}>
             {m['page.rename.cancel']()}
           </Button>
         </DialogClose>
-        <Button type="submit" disabled={!canSubmit}>
+        <Button type="submit" disabled={!canSubmit || (review !== null && !canConfirmReview(review, { destructiveAcknowledged }))}>
           {isSubmitting && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
-          {isSubmitting && includeDescendants ? m['page.rename.submitting_tree']({ count: moveCount }) : m['page.rename.submit']()}
+          {review
+            ? m['page.hierarchy.confirm']()
+            : isSubmitting && includeDescendants
+              ? m['page.rename.submitting_tree']({ count: moveCount })
+              : m['page.rename.submit']()}
         </Button>
       </DialogFooter>
     </form>

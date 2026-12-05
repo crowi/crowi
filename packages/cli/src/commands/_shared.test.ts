@@ -1,5 +1,5 @@
 import { CliError, EXIT } from '../lib/http';
-import { rethrowNewerEndpointHint, rethrowScopeHint } from './_shared';
+import { rethrowNewerEndpointHint, rethrowPolicyModelHint, rethrowScopeHint } from './_shared';
 
 /**
  * The re-throw helpers translate a raw API failure into an actionable hint.
@@ -39,5 +39,23 @@ describe('rethrowScopeHint (regression guard)', () => {
   it('maps a 403 to a re-login-with-scope hint', () => {
     const err = new CliError('forbidden', { status: 403 });
     expect(() => rethrowScopeHint(err, 'comments:write')).toThrow(/--scope "comments:write"/);
+  });
+});
+
+describe('rethrowPolicyModelHint', () => {
+  it('maps POLICY_MODEL_REQUIRED to exit 7', () => {
+    const err = new CliError('conflict', { status: 409, apiCode: 'POLICY_MODEL_REQUIRED', exitCode: EXIT.CONFLICT });
+    try {
+      rethrowPolicyModelHint(err);
+      throw new Error('should have thrown');
+    } catch (caught) {
+      expect((caught as CliError).exitCode).toBe(EXIT.UNAVAILABLE);
+      expect((caught as CliError).message).toContain('not in effect');
+    }
+  });
+
+  it('leaves other errors untouched', () => {
+    const err = new CliError('conflict', { status: 409, apiCode: 'OTHER', exitCode: EXIT.CONFLICT });
+    expect(() => rethrowPolicyModelHint(err)).toThrow(err);
   });
 });

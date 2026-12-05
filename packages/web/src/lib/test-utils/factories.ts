@@ -6,7 +6,7 @@
  * principle and stay local — centralise on the 3rd copy.
  */
 
-import type { Attachment, Page } from '@crowi/api-contract';
+import type { Attachment, Notification, Page } from '@crowi/api-contract';
 
 /**
  * Build a minimal `Page` fixture (a list row: no revision, no grant).
@@ -49,6 +49,29 @@ export function makeAttachment(overrides: Partial<Attachment> = {}): Attachment 
     url: '/api/attachments/att-1',
     originalUrl: '/api/attachments/att-1/original',
     inUse: true,
+    ...overrides,
+  };
+}
+
+/**
+ * The page reference the API serves for a notification whose target the
+ * reader can no longer open (unreadable or deleted).
+ */
+export const REDACTED_NOTIFICATION_TARGET: Notification['target'] = { _id: '', path: '', status: null };
+
+/**
+ * Build a `Notification` fixture: a COMMENT by alice on `/docs/guide`.
+ */
+export function makeNotification(overrides: Partial<Notification> = {}): Notification {
+  return {
+    _id: 'n-1',
+    user: 'recipient',
+    targetModel: 'Page',
+    target: { _id: 'page-1', path: '/docs/guide', status: 'published' },
+    action: 'COMMENT',
+    status: 'UNREAD',
+    actionUsers: [{ _id: 'u-1', username: 'alice', name: 'Alice', email: 'alice@example.com', createdAt: '2026-05-01T00:00:00.000Z' }],
+    createdAt: '2026-05-01T00:00:00.000Z',
     ...overrides,
   };
 }

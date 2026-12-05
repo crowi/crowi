@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { ISSUABLE_SCOPES } from '@crowi/api-contract';
+import { ISSUABLE_SCOPES, isExplicitPermissionScope } from '@crowi/api-contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { m } from '@paraglide/messages.js';
 
@@ -19,7 +19,9 @@ vi.mock('@/lib/use-access-tokens', () => ({
 
 import { AccessTokensSection } from './access-tokens-section';
 
-const RESOURCE_READS = ISSUABLE_SCOPES.filter((s) => s.endsWith(':read'));
+// Explicit permission scopes are covered by neither umbrella, so each is ticked on its own.
+const EXPLICIT = ISSUABLE_SCOPES.filter(isExplicitPermissionScope);
+const RESOURCE_READS = ISSUABLE_SCOPES.filter((s) => s.endsWith(':read') && !isExplicitPermissionScope(s));
 const WRITES = ISSUABLE_SCOPES.filter((s) => s === 'write' || s.endsWith(':write'));
 
 beforeEach(() => {
@@ -67,13 +69,15 @@ describe('AccessTokensSection scope picker', () => {
     expectEditable('read', true);
     for (const s of RESOURCE_READS) expectFixed(s);
     for (const s of WRITES) expectEditable(s, false);
+    for (const s of EXPLICIT) expectEditable(s, false);
   });
 
-  it('ticking write fixes the other 13 scopes (AC-2)', () => {
+  it('ticking write fixes every other scope apart from the explicit permission scopes (AC-2)', () => {
     openDialog();
     click('write');
     expectEditable('write', true);
-    for (const s of ISSUABLE_SCOPES.filter((x) => x !== 'write')) expectFixed(s);
+    for (const s of ISSUABLE_SCOPES.filter((x) => x !== 'write' && !isExplicitPermissionScope(x))) expectFixed(s);
+    for (const s of EXPLICIT) expectEditable(s, false);
   });
 
   it('unticking write leaves everything checked and editable except the resource reads read covers (AC-3)', () => {
@@ -82,7 +86,8 @@ describe('AccessTokensSection scope picker', () => {
     click('write');
     expectEditable('write', false);
     for (const s of RESOURCE_READS) expectFixed(s);
-    for (const s of ISSUABLE_SCOPES.filter((x) => x !== 'write' && !RESOURCE_READS.includes(x))) expectEditable(s, true);
+    for (const s of ISSUABLE_SCOPES.filter((x) => x !== 'write' && !RESOURCE_READS.includes(x) && !isExplicitPermissionScope(x))) expectEditable(s, true);
+    for (const s of EXPLICIT) expectEditable(s, false);
   });
 
   it('unticking read leaves the resource reads checked and individually removable (AC-4)', () => {
@@ -146,5 +151,16 @@ describe('AccessTokensSection scope picker', () => {
     expect(checkbox('write').closest('label')).toHaveTextContent('すべての書き込みと読み取り');
     expect(m['me.access_tokens.scope_read_all_hint']({}, { locale: 'en' })).toBe('All read access');
     expect(m['me.access_tokens.scope_write_all_hint']({}, { locale: 'en' })).toBe('All read and write access');
+  });
+
+  it('lets an explicit permission scope be ticked on its own, sent alongside the umbrella, with its hint', async () => {
+    openDialog();
+    expect(checkbox('roles:read').closest('label')).toHaveTextContent(m['oauth.consent.scope_roles_read']());
+    click('roles:read');
+    expectEditable('roles:read', true);
+    await create();
+    await waitFor(() => expect(createMutateAsync).toHaveBeenCalledTimes(1));
+    expect(createMutateAsync.mock.calls[0][0].scopes).toEqual(expect.arrayContaining(['read', 'roles:read']));
+    expect(createMutateAsync.mock.calls[0][0].scopes).toHaveLength(2);
   });
 });

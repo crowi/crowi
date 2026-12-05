@@ -5,6 +5,7 @@ import { completeOperation, createPageHistoryOperation, resolvePageHistoryOperat
 import type { CreateOperationInput } from './operation';
 import { enterTransition } from './transition';
 import type { PageTransitionInput } from './transition';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0021 Phase 2c-2a — the operation record and the operator's sweep
@@ -51,7 +52,7 @@ describe('service/page-history/operation (RFC-0021 Phase 2c-2a)', () => {
       grantedUsers: [user._id],
     });
     const revision = await Revision.prepareRevision(page, 'body', user, { format: 'markdown' });
-    await Page.pushRevision(page, revision, user);
+    await pushRevisionForTest(page, revision, user);
     return Page.findById(page._id);
   }
 
@@ -412,4 +413,183 @@ describe('service/page-history/operation (RFC-0021 Phase 2c-2a)', () => {
       expect(result.reports.map((r) => r.operationId)).toEqual([secondInput.operationId]);
     });
   });
+});
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 J: the page-history records of a joint path operation are its children
+// ---------------------------------------------------------------------------------------------
+
+describe('joint path operations: parent first, fixed children, parent-only termination (RFC-0026 J) — AC-4', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const joint = require('src/service/page-access/joint-hierarchy') as typeof import('src/service/page-access/joint-hierarchy');
+  const subtree = require('./commands/subtree-rename') as typeof import('./commands/subtree-rename');
+  const operationModule = require('./operation') as typeof import('./operation');
+  const adminOperations = require('src/service/page-access/admin-operations') as typeof import('src/service/page-access/admin-operations');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { clearCollections, collectionOf, makeUser } = fixtures;
+  const { armOff, armOn, randomTag, readyPage, runHierarchyCommand } = hierarchy;
+
+  let alice: { _id: Types.ObjectId };
+  const parentOf = async () => collectionOf('authorizationoperations').findOne({ command: 'pages.hierarchy.rename' });
+  const expireLeases = () => collectionOf('authorizationoperations').updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(0) } });
+
+  /** The shared dispatcher whose invalidation port fails while `down` is set. */
+  let down = false;
+  const realDispatcher = adminOperations.createAdminAuthorizationDispatcher;
+  const flakyDispatcher = () =>
+    realDispatcher(crowi, {
+      invalidationPublisher: async () => {
+        if (down) throw new Error('invalidation down');
+      },
+    });
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+    down = false;
+    await clearCollections('pagehistoryoperations');
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await armOff();
+    await clearCollections('pages', 'authorizationoperations', 'pagehistoryoperations', 'pagehistoryevents', 'pointeroperationgates' as never);
+  });
+
+  it('creates the parent first; a stop before the child leaves the same child to be created once by the resend', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/jo-${tag}/a`, alice);
+    await armOn('legacy');
+    const create = jest.spyOn(operationModule, 'createJointChildOperation').mockRejectedValueOnce(new Error('stopped before the child'));
+    const key = hierarchy.hierarchyKey();
+    await expect(runHierarchyCommand({ command: 'rename', actor: alice, pageId: page._id, newPath: `/jo-${tag}/b`, idempotencyKey: key })).rejects.toThrow(
+      'stopped before the child',
+    );
+    const parent = await parentOf();
+    expect(parent).toMatchObject({ state: 'pending' });
+    expect(await collectionOf('pagehistoryoperations').countDocuments({ parentAuthorizationOperationId: { $exists: true } })).toBe(0);
+    create.mockRestore();
+
+    await expireLeases();
+    const resent = await runHierarchyCommand({ command: 'rename', actor: alice, pageId: page._id, newPath: `/jo-${tag}/b`, idempotencyKey: key });
+    expect(resent.kind).toBe('completed');
+    const children = await collectionOf('pagehistoryoperations')
+      .find({ parentAuthorizationOperationId: { $exists: true } })
+      .toArray();
+    expect(children).toHaveLength(1);
+    const identity = joint.jointChildIdentity(parent?._id as Types.ObjectId, 'rename', page._id);
+    expect(children[0]).toMatchObject({
+      command: 'hierarchy_rename',
+      operationId: identity.operationId,
+      idempotencyKey: identity.idempotencyKey,
+      parentAuthorizationOperationId: parent?._id,
+    });
+    expect(identity.operationId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+
+  it('files the event under the child id, keeps the child out of every public lookup, and never lets the generic path end it', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/jo-${tag}/a`, alice);
+    await armOn('legacy');
+    expect((await runHierarchyCommand({ command: 'rename', actor: alice, pageId: page._id, newPath: `/jo-${tag}/b` })).kind).toBe('completed');
+    const child = await PageHistoryOperationModel().findOne({ command: 'hierarchy_rename' });
+    const event = await collectionOf('pagehistoryevents').findOne({ page: page._id, kind: 'page_renamed' });
+    expect(event).toMatchObject({ operationId: child?.operationId });
+    // A public lookup by the child's own scope and key finds nothing: only its parent answers for it.
+    expect(
+      await resolvePageHistoryOperation(
+        crowi,
+        { actor: child?.actor ?? null, command: 'hierarchy_rename', idempotencyKey: child?.idempotencyKey as string },
+        child?.requestFingerprint as string,
+      ),
+    ).toEqual({ kind: 'miss' });
+    // The generic terminal write does not touch a joint child.
+    const before = await PageHistoryOperationModel().findById(child?._id).lean();
+    await completeOperation(crowi, child?.operationId as string, { status: 'moot' });
+    expect(await PageHistoryOperationModel().findById(child?._id).lean()).toMatchObject({ result: before?.result });
+  });
+
+  it('files every member of a subtree move under the history root fixed group id, which is its evidence', async () => {
+    const tag = randomTag();
+    const top = await readyPage(`/jo-${tag}/top`, alice);
+    await readyPage(`/jo-${tag}/top/x`, alice);
+    await armOn('legacy');
+    expect(
+      (await runHierarchyCommand({ command: 'subtree-rename', actor: alice, pageId: top._id, newPath: `/jo-${tag}/moved`, includeDescendants: true })).kind,
+    ).toBe('completed');
+    const parent = await collectionOf('authorizationoperations').findOne({ command: 'pages.hierarchy.subtree-rename' });
+    const root = await PageHistoryOperationModel().findOne({ command: 'hierarchy_subtree_rename' });
+    expect(root?.groupOperationId).toBe(subtree.jointSubtreeGroupOperationId(parent?._id as Types.ObjectId));
+    const members = await PageHistoryOperationModel().find({ command: 'hierarchy_subtree_rename_member' });
+    expect(members).toHaveLength(2);
+    for (const member of members) {
+      expect(member.parentHistoryOperationId?.equals(root?._id as Types.ObjectId)).toBe(true);
+      expect(await collectionOf('pagehistoryevents').findOne({ page: member.page, operationId: root?.groupOperationId })).not.toBeNull();
+      expect(await operationModule.hasOperationCompletionEvidence(crowi, member)).toBe(true);
+    }
+    // The root's own result is never read as its members' success: its evidence is theirs.
+    expect(await joint.jointHierarchyPredicate(crowi, root as never)).toBe(true);
+  });
+
+  it('starts no retention while the parent is unfinished, and 30 days from its end once it is terminal', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/jo-${tag}/a`, alice);
+    await armOn('legacy');
+    down = true;
+    const key = hierarchy.hierarchyKey();
+    const first = await runHierarchyCommand({
+      command: 'rename',
+      actor: alice,
+      pageId: page._id,
+      newPath: `/jo-${tag}/b`,
+      idempotencyKey: key,
+      dispatcher: flakyDispatcher(),
+    });
+    expect(first.kind).toBe('pending');
+    // The move landed and the child's evidence holds, but the parent is not terminal: no retention yet.
+    const child = await PageHistoryOperationModel().findOne({ command: 'hierarchy_rename' }).lean();
+    expect(child).toMatchObject({ expiresAt: null });
+
+    down = false;
+    await expireLeases();
+    const resumed = await runHierarchyCommand({
+      command: 'rename',
+      actor: alice,
+      pageId: page._id,
+      newPath: `/jo-${tag}/b`,
+      idempotencyKey: key,
+      dispatcher: flakyDispatcher(),
+    });
+    expect(resumed.kind).toBe('completed');
+    const parent = await parentOf();
+    const settled = await PageHistoryOperationModel().findOne({ command: 'hierarchy_rename' }).lean();
+    expect(settled?.result?.status).toBe('succeeded');
+    const finished = (parent?.finishedAt as Date).getTime();
+    expect((settled?.expiresAt as Date).getTime()).toBe(finished + 30 * 24 * 60 * 60 * 1000);
+  });
+
+  it('settles the retention left unset when the stop fell between the parent end and the children', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/jo-${tag}/a`, alice);
+    await armOn('legacy');
+    const retention = jest.spyOn(operationModule, 'startJointChildRetention').mockRejectedValueOnce(new Error('stopped before retention'));
+    await expect(runHierarchyCommand({ command: 'rename', actor: alice, pageId: page._id, newPath: `/jo-${tag}/b` })).rejects.toThrow(
+      'stopped before retention',
+    );
+    retention.mockRestore();
+    expect(await parentOf()).toMatchObject({ state: 'succeeded' });
+    expect(await PageHistoryOperationModel().findOne({ command: 'hierarchy_rename' }).lean()).toMatchObject({ expiresAt: null });
+    // The repair hands the child to its terminal parent, which starts the retention.
+    const report = await resumeStrandedTransitions(crowi, {
+      minAgeMs: 0,
+      resumeJointChild: (operation) => joint.resumeJointHierarchyChild(crowi, operation, realDispatcher(crowi)),
+    });
+    expect(report.reports).toEqual([expect.objectContaining({ action: 'completed', reason: 'joint-parent-succeeded' })]);
+    expect((await PageHistoryOperationModel().findOne({ command: 'hierarchy_rename' }).lean())?.expiresAt).toBeInstanceOf(Date);
+  });
+
+  function PageHistoryOperationModel() {
+    return crowi.model('PageHistoryOperation');
+  }
 });

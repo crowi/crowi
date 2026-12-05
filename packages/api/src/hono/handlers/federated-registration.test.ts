@@ -701,8 +701,10 @@ describe('Routes /api/auth/federated-registration (Hono)', () => {
         throw new Error('injected crash: page side effect');
       });
       try {
+        // The account becomes active even though its home Page failed: the home is retried apart from the sign-in (S-2).
         const submitRes = await request(app).post(`/api/auth/federated-registration/${token}`).set(jsonHeaders).send({ username });
-        expect(submitRes.status).toBe(500);
+        expect(submitRes.status).toBe(200);
+        expect(submitRes.body.status).toBe('active');
       } finally {
         pageSpy.mockRestore();
       }
