@@ -12,10 +12,11 @@
  *    a deleted, artifact or another user's draft Page — existence is never leaked.
  *  - 500 INTERNAL_ERROR when the read is pending (a transition holds the Page), the database failed or the
  *    authorization state kept changing: nothing is minted from an undecided read.
+ *  - 403 INSUFFICIENT_SCOPE for a credential without `pages:read`.
  *  - 200 with a token signing the probe's whole access vector and epoch. An actor who may read but not edit (or
- *    whose edit is pending) gets a readonly token; a full editor cap makes it readonly too.
+ *    whose edit is pending), a credential without `pages:write`, and a full editor cap all get a readonly token.
  */
-import { getYjsTokenRoute } from '@crowi/api-contract';
+import { getYjsTokenRoute, PAGE_OPERATION_REQUIREMENTS, scopeSatisfies } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
@@ -27,6 +28,7 @@ import { isValidObjectId } from 'src/util/ts-rest-helpers';
 import { createWsTokenUtil } from 'src/util/ws-token';
 
 import type { CrowiHonoBindings } from '../app';
+import { applyScope } from '../middleware/require-scope';
 
 import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 
@@ -36,6 +38,7 @@ export const registerPageCollabRoutes = <E extends OpenAPIHono<CrowiHonoBindings
   // The handler captures the signing util at construction time, so a test that changes the secret must set it before
   // the app is built.
   const wsTokenUtil = createWsTokenUtil();
+  applyScope(app, getYjsTokenRoute, PAGE_OPERATION_REQUIREMENTS.readContent.scope);
 
   return app.openapi(getYjsTokenRoute, async (c) => {
     const user = c.get('user');
@@ -61,7 +64,9 @@ export const registerPageCollabRoutes = <E extends OpenAPIHono<CrowiHonoBindings
     if (facts.status === 'draft' && facts.creatorId !== userId) return c.json(PAGE_NOT_FOUND_BODY, 404);
 
     try {
-      const readonly = decisions.edit !== 'allow' || (await checkEditorCap(crowi, pageId)).readonly;
+      // The credential caps the account: without the edit scope the connection is readonly whatever the account may do.
+      const canWrite = scopeSatisfies(PAGE_OPERATION_REQUIREMENTS.editContent.scope, c.get('authScopes') ?? new Set());
+      const readonly = !canWrite || decisions.edit !== 'allow' || (await checkEditorCap(crowi, pageId)).readonly;
       const { token, expiresAt } = wsTokenUtil.signWsToken({ userId, pageId, readonly, epoch: facts.epoch, av: probe.av });
       return c.json({ wsToken: token, pageId, expiresAt: expiresAt.toISOString(), readonly }, 200);
     } catch (err) {

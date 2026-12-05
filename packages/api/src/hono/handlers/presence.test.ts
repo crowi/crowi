@@ -7,6 +7,7 @@ process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secr
 
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
+import { createJwtUtil } from 'src/util/jwt';
 import { createPresenceTokenUtil } from 'src/util/presence-token';
 import request from 'supertest';
 
@@ -15,6 +16,7 @@ describe('Routes /api/pages/:id/presence-token (Hono getPresenceToken)', () => {
   let accessToken: string;
   let userId: string;
   let otherAccessToken: string;
+  let ownerUser: Awaited<ReturnType<typeof createTestUser>>['user'];
 
   beforeAll(async () => {
     const [owner, other] = await Promise.all([
@@ -24,6 +26,7 @@ describe('Routes /api/pages/:id/presence-token (Hono getPresenceToken)', () => {
     accessToken = owner.accessToken;
     userId = owner.user._id.toString();
     otherAccessToken = other.accessToken;
+    ownerUser = owner.user;
   });
 
   afterEach(async () => {
@@ -153,5 +156,16 @@ describe('Routes /api/pages/:id/presence-token (Hono getPresenceToken)', () => {
     const wsToken = createWsTokenUtil().signWsToken({ userId: 'u', pageId: 'p', readonly: false, epoch: 0 }).token;
     const verified = createPresenceTokenUtil().verifyPresenceToken(wsToken);
     expect(verified).toBeNull();
+  });
+
+  it('refuses the presence token and the liker list to a credential without pages:read', async () => {
+    const pageId = await createPage('scope-none');
+    const token = createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes: ['profile:read'], clientId: 'crowi-cli' });
+    for (const route of ['presence-token', 'likers']) {
+      const res = await request(app).get(`/api/pages/${pageId}/${route}`).set(authHeaders(token));
+      expect({ route, status: res.status, code: res.body.error?.code }).toEqual({ route, status: 403, code: 'INSUFFICIENT_SCOPE' });
+    }
+    const reader = createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes: ['pages:read'], clientId: 'crowi-cli' });
+    expect((await request(app).get(`/api/pages/${pageId}/presence-token`).set(authHeaders(reader))).status).toBe(200);
   });
 });

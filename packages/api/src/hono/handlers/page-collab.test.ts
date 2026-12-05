@@ -16,6 +16,7 @@ import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { _setEditorCapCounterForTesting } from 'src/util/collab-cap';
 import type { EditorCapCounter } from 'src/util/editor-cap-counter';
+import { createJwtUtil } from 'src/util/jwt';
 import { createWsTokenUtil } from 'src/util/ws-token';
 import request from 'supertest';
 
@@ -24,6 +25,7 @@ describe('Routes /api/pages/:id/yjs-token (Hono getYjsToken)', () => {
   let accessToken: string;
   let userId: string;
   let otherAccessToken: string;
+  let ownerUser: Awaited<ReturnType<typeof createTestUser>>['user'];
 
   beforeAll(async () => {
     const [owner, other] = await Promise.all([
@@ -33,6 +35,7 @@ describe('Routes /api/pages/:id/yjs-token (Hono getYjsToken)', () => {
     accessToken = owner.accessToken;
     userId = owner.user._id.toString();
     otherAccessToken = other.accessToken;
+    ownerUser = owner.user;
   });
 
   afterEach(async () => {
@@ -439,6 +442,33 @@ describe('Routes /api/pages/:id/yjs-token (Hono getYjsToken)', () => {
       const [, payloadB64] = (res.body.wsToken as string).split('.');
       const decoded = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
       expect(decoded.readonly).toBe(true);
+    });
+  });
+
+  describe('caps the token by the credential scopes', () => {
+    const scoped = (scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes, clientId: 'crowi-cli' });
+
+    it('gives a credential without pages:write a readonly token even when the account may edit', async () => {
+      const pageId = await createPage('scope-read-only');
+      const res = await request(app)
+        .get(`/api/pages/${pageId}/yjs-token`)
+        .set(authHeaders(scoped(['pages:read'])));
+      expect(res.status).toBe(200);
+      expect(res.body.readonly).toBe(true);
+      const editor = await request(app)
+        .get(`/api/pages/${pageId}/yjs-token`)
+        .set(authHeaders(scoped(['pages:write'])));
+      expect(editor.status).toBe(200);
+      expect(editor.body.readonly).toBe(false);
+    });
+
+    it('refuses a credential without pages:read with INSUFFICIENT_SCOPE', async () => {
+      const pageId = await createPage('scope-none');
+      const res = await request(app)
+        .get(`/api/pages/${pageId}/yjs-token`)
+        .set(authHeaders(scoped(['profile:read'])));
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('INSUFFICIENT_SCOPE');
     });
   });
 });
