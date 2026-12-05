@@ -1,5 +1,0 @@
----
-"@crowi/api": minor
----
-
-A wiki installed on an empty database now starts under the new page permissions (page access policies) from its first boot, with every protection stage enabled and the authority switched. The staged migration and cutover procedure is only needed when upgrading an existing wiki, which keeps the legacy permissions until its operator runs it. When the build or plugin set does not meet a prerequisite, a fresh install starts under the legacy permissions and logs a warning naming the prerequisite; that start records nothing, so a later start on the still-empty database begins under the new permissions once the prerequisite holds. A deployment installed this way refuses to start (server and CLI alike) with `cutover-unmigrated-data` once it finds a live page without a page access policy, as happens when a v1 or legacy dump is restored after the first start; the message names the remedy (stop, delete the activation row, apply the upgrade migrations). Restore legacy data before the first start instead.
