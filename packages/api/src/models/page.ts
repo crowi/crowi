@@ -1188,7 +1188,9 @@ export default (crowi: Crowi) => {
    *
    * Note: this is a raw existence check independent of grant — the guard is
    * about path uniqueness, not visibility, so a twin the caller cannot see
-   * still blocks (and we never leak it; the guard returns a generic 400).
+   * still blocks. The 400 a guard returns may name the twin's path: it is the
+   * caller's own requested path with the trailing slash flipped, so it tells
+   * them only that something occupies it, never what.
    */
   pageSchema.statics.findExistingTwin = async function (path, options = {}) {
     // The root portal `/` strips to '' — there is no `/x` ↔ `/x/` pairing

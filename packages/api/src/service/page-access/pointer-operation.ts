@@ -832,6 +832,10 @@ async function recheckStructure(exec: Execution): Promise<Step> {
   }
   if (intent.authorization === RECOVERY_POINTER_AUTHORIZATION) return recheckRecoveryPointer(exec, 'after-mark');
   const marked = await loadMarkedPages(handle.crowi, handle.id);
+  // A region that left out its own anchor would publish a policy nothing follows and still report it applied.
+  if ((intent.mode === 'install' || intent.mode === 'remove') && !marked.some((page) => page.pageId.equals(intent.anchorPageId))) {
+    return abandonMarkers(exec, 'policy-revision-stale');
+  }
   const targets: StructuralTarget[] = [];
   const heads = new Map<string, PolicySnapshotHead>();
   for (const { evidence, marker } of marked) {

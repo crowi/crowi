@@ -615,6 +615,15 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
     return badRequest(TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR.code, TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR.message);
   }
 
+  // Under model authority the caller's authority over the move is settled before the destination rules: their
+  // refusals list paths, and those may only be paths of Pages the caller is allowed to move.
+  let gated: ModelMoveGate | null = null;
+  if (mode === 'model') {
+    const checked = await authorizeModelMove(crowi, { actorId, root, movers, destinationPath: request.command === 'trash' ? null : rootTo });
+    if (!checked.ok) return refuse(checked.refusal);
+    gated = checked.gate;
+  }
+
   // ---- the destination rules of the existing command ----
   let occupant: MovePlan['occupant'] = null;
   const replacedStubs: MovePlan['replacedStubs'] = [];
@@ -719,6 +728,7 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
 
   return buildModelPlan(crowi, {
     request,
+    gate: gated as ModelMoveGate,
     root,
     movers,
     rootFrom,
@@ -732,10 +742,72 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
   });
 }
 
+type ModelMoveGate = { destination: ScopeDecision | null };
+type ScopeDecision = Extract<Awaited<ReturnType<typeof resolveScope>>, { ok: true }>;
+
+/**
+ * The model gates of a move, in their order: M-2's READ on a folder named by path, every mover held or without a
+ * pointer, the destination scope's READ and EDIT, and MANAGE over every mover's current policy. The MANAGE over what
+ * the rule re-points (M-3) still runs once the plan is built.
+ */
+async function authorizeModelMove(
+  crowi: Crowi,
+  input: { actorId: Types.ObjectId; root: Root | null; movers: readonly PageVersionEvidence[]; destinationPath: string | null },
+): Promise<{ ok: true; gate: ModelMoveGate } | { ok: false; refusal: HierarchyRefusal }> {
+  const { actorId, root, movers } = input;
+  // M-2: a folder named by path with no Page of its own is the caller's to move only if some member is readable to
+  // them; otherwise it answers as hidden, before any other refusal can say something is there.
+  if (!root) {
+    const decisions = await authorizePagesRead(
+      crowi,
+      movers.map((mover) => snapshotOfEvidence(mover)),
+      actorId,
+      'read',
+      { lifecycle: 'any' },
+    );
+    if (![...decisions.values()].includes('allow')) return { ok: false, refusal: { status: 404 } };
+  }
+
+  // A mover held by another operation, or one whose pointer is missing, cannot be planned: the region needs repair.
+  for (const mover of movers) {
+    if (mover.accessPolicyTransition || mover.historyTransition) return { ok: false, refusal: { status: 409, code: 'PAGE_TRANSITION_IN_PROGRESS' } };
+    if (!mover.effectiveAccessPolicyId) return { ok: false, refusal: { status: 409, code: 'POLICY_UNUSABLE' } };
+  }
+
+  let destination: ScopeDecision | null = null;
+  if (input.destinationPath !== null) {
+    const resolved = await resolveScope(
+      crowi,
+      input.destinationPath,
+      actorId,
+      movers.map((mover) => mover.pageId),
+    );
+    if (!resolved.ok) return { ok: false, refusal: resolved.refusal };
+    // The destination scope must be readable and editable to the caller.
+    if (resolved.read !== 'allow') return { ok: false, refusal: { status: 404 } };
+    if (resolved.edit !== 'allow') return { ok: false, refusal: { status: 403 } };
+    destination = resolved;
+  }
+
+  const heads = new Map<string, PolicySnapshotHead>();
+  for (const mover of movers) {
+    const hex = objectIdHex(mover.effectiveAccessPolicyId as Types.ObjectId);
+    if (heads.has(hex)) continue;
+    const head = await readCurrentPolicy(crowi, mover.effectiveAccessPolicyId as Types.ObjectId);
+    if (!head) return { ok: false, refusal: { status: 409, code: 'POLICY_UNUSABLE' } };
+    heads.set(hex, head);
+  }
+  const decided = await authorizeStructuralPolicy(crowi, { actorId, targets: [...heads.values()].map((policy) => ({ policy })) });
+  if (decided.kind === 'unavailable') return { ok: false, refusal: { status: 409, code: 'POLICY_UNUSABLE' } };
+  if (decided.kind === 'deny') return { ok: false, refusal: { status: 403 } };
+  return { ok: true, gate: { destination } };
+}
+
 async function buildModelPlan(
   crowi: Crowi,
   input: {
     request: MovePlanRequest;
+    gate: ModelMoveGate;
     root: Root | null;
     movers: PageVersionEvidence[];
     rootFrom: string;
@@ -751,27 +823,7 @@ async function buildModelPlan(
   const { request, root, movers, rootFrom, rootTo, fromBase, toBase } = input;
   const actorId = request.actor._id;
   const command = request.command;
-  const moverIds = movers.map((m) => m.pageId);
-  const moverHex = new Set(moverIds.map(objectIdHex));
-
-  // M-2: a folder named by path with no Page of its own is the caller's to move only if some member is readable to
-  // them; otherwise it answers as hidden, before any other refusal can say something is there.
-  if (!root) {
-    const decisions = await authorizePagesRead(
-      crowi,
-      movers.map((mover) => snapshotOfEvidence(mover)),
-      actorId,
-      'read',
-      { lifecycle: 'any' },
-    );
-    if (![...decisions.values()].includes('allow')) return refuse({ status: 404 });
-  }
-
-  // A mover held by another operation, or one whose pointer is missing, cannot be planned: the region needs repair.
-  for (const mover of movers) {
-    if (mover.accessPolicyTransition || mover.historyTransition) return refuse({ status: 409, code: 'PAGE_TRANSITION_IN_PROGRESS' });
-    if (!mover.effectiveAccessPolicyId) return refuse({ status: 409, code: 'POLICY_UNUSABLE' });
-  }
+  const moverHex = new Set(movers.map((m) => objectIdHex(m.pageId)));
 
   // ---- the root's own anchor, and the parent scopes on both sides ----
   let rootAnchor: PolicySnapshotHead | null = null;
@@ -786,16 +838,8 @@ async function buildModelPlan(
   const source = await resolveScope(crowi, rootFrom, actorId, root ? [root.page._id] : []);
   if (!source.ok) return refuse(source.refusal);
   const destinationPath = command === 'trash' ? null : rootTo;
-  let destination: Awaited<ReturnType<typeof resolveScope>> | null = null;
-  if (destinationPath !== null) {
-    destination = await resolveScope(crowi, destinationPath, actorId, moverIds);
-    if (!destination.ok) return refuse(destination.refusal);
-    // The destination scope must be readable and editable to the caller.
-    if (destination.read !== 'allow') return refuse({ status: 404 });
-    if (destination.edit !== 'allow') return refuse({ status: 403 });
-  }
   const sourceParent = source.anchor.policy;
-  const destinationParent = destination && destination.ok ? destination.anchor.policy : null;
+  const destinationParent = input.gate.destination ? input.gate.destination.anchor.policy : null;
   const sameScope = destinationParent === null || sourceParent._id.equals(destinationParent._id);
 
   // ---- strategies ----
@@ -928,7 +972,7 @@ async function buildModelPlan(
   }
   if (pages.length > MAX_TARGETS) return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);
 
-  // ---- M-3: MANAGE over every policy whose pointer this changes and every anchor moved or removed ----
+  // ---- M-3: MANAGE over every moved Page's policy, every policy whose pointer this changes and every anchor removed ----
   const finalPointer = (page: MovePlanPage): string | null => {
     if (page.class === 'mover') return rule.movedTarget ?? page.pointer;
     if (page.class === 'remainder') return page.pointer === rule.remainderFrom ? rule.remainderTo : page.pointer;
@@ -938,7 +982,7 @@ async function buildModelPlan(
   const structural = new Map<string, PolicySnapshotHead>();
   for (const page of pages) {
     if (!page.pointer) continue;
-    const changes = finalPointer(page) !== page.pointer || page.anchor;
+    const changes = page.class === 'mover' || finalPointer(page) !== page.pointer || page.anchor;
     if (!changes || structural.has(page.pointer)) continue;
     const head = anchorHeads.get(page.pointer) ?? (await readCurrentPolicy(crowi, new Types.ObjectId(page.pointer)));
     if (!head) return refuse({ status: 409, code: 'POLICY_UNUSABLE' });

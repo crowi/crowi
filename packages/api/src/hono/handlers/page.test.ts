@@ -8482,6 +8482,54 @@ describe('Routes /api/pages — path operations (RFC-0026 row 8b)', () => {
         expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
       });
 
+      it('a folder by path the caller can edit but not manage: move-preview and the execute answer 403, while a manager moves it', async () => {
+        const tag = randomTag();
+        const { policy } = await anchoredPage(`/hroute-${tag}`, [binding('user', alice.user._id, 'manage'), binding('user', bob.user._id, 'edit')]);
+        await readyPage(`/hroute-${tag}/folder`, alice.user, { head: policy });
+        const child = await readyPage(`/hroute-${tag}/folder/a`, alice.user, { head: policy });
+        await armOn('model');
+        acceptInvalidation();
+        const body = { old_path: `/hroute-${tag}/folder`, new_path: `/hroute-${tag}/moved` };
+        const refused = await post('/pages/move-preview', body, as(bob));
+        expect({ status: refused.status, body: refused.body }).toEqual({ status: 403, body: notGranted });
+        const execute = await post('/pages/rename-subtree', { ...body, previewToken: 'v1.x' }, as(bob));
+        expect({ status: execute.status, body: execute.body }).toEqual({ status: 403, body: notGranted });
+        expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+
+        const preview = await post('/pages/move-preview', body, as(alice));
+        expect(preview.status).toBe(200);
+        expect(preview.body).toMatchObject({ mode: 'model', canExecute: true, visiblePageCount: 2 });
+        const executed = await post(
+          '/pages/rename-subtree',
+          { ...body, previewToken: preview.body.previewToken, scopeConfirmationDigest: preview.body.confirmation.scopeEffect?.digest },
+          as(alice),
+        );
+        expect(executed.status).toBe(200);
+        expect(await collectionOf('pages').findOne({ _id: child._id })).toMatchObject({ path: `/hroute-${tag}/moved/a` });
+      });
+
+      it('a folder by path moved onto itself names none of its hidden Pages: 404 when nothing is readable, 403 when some is', async () => {
+        const tag = randomTag();
+        const { policy } = await anchoredPage(`/hroute-${tag}/secret`, [binding('user', alice.user._id, 'manage')]);
+        await readyPage(`/hroute-${tag}/secret/confidential`, alice.user, { head: policy });
+        await armOn('model');
+        const body = { old_path: `/hroute-${tag}/secret`, new_path: `/hroute-${tag}/secret` };
+        const hidden = await post('/pages/move-preview', body, as(bob));
+        expect({ status: hidden.status, body: hidden.body }).toEqual({ status: 404, body: { error: { code: 'PAGE_NOT_FOUND', message: 'Page not found' } } });
+        const hiddenExecute = await post('/pages/rename-subtree', { ...body, previewToken: 'v1.x' }, as(bob));
+        expect(hiddenExecute.status).toBe(404);
+        expect(JSON.stringify(hiddenExecute.body)).not.toContain('confidential');
+
+        const readable = await publishPolicy(crowi, [binding('user', alice.user._id, 'manage'), binding('user', bob.user._id, 'read')]);
+        await readyPage(`/hroute-${tag}/secret/open`, alice.user, { head: readable });
+        const partly = await post('/pages/move-preview', body, as(bob));
+        expect({ status: partly.status, body: partly.body }).toEqual({ status: 403, body: notGranted });
+        const partlyExecute = await post('/pages/rename-subtree', { ...body, previewToken: 'v1.x' }, as(bob));
+        expect(partlyExecute.status).toBe(403);
+        expect(JSON.stringify(partlyExecute.body)).not.toContain('confidential');
+        expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+      });
+
       it('a destination scope the caller cannot edit: move-preview answers 403', async () => {
         const tag = randomTag();
         const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });

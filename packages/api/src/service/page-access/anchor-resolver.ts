@@ -34,7 +34,10 @@ export type ResolvedAnchor = Readonly<{
 
 export type AnchorResolution =
   | { kind: 'ok'; anchor: ResolvedAnchor }
-  | { kind: 'unavailable'; code: 'policy-missing' | 'null-head' | 'invalid-epoch' | 'manifest-incomplete' | 'root-missing' | 'scope-mismatch' };
+  | {
+      kind: 'unavailable';
+      code: 'pointer-missing' | 'policy-missing' | 'null-head' | 'invalid-epoch' | 'manifest-incomplete' | 'root-missing' | 'scope-mismatch';
+    };
 
 /** The path a segment comparison works on: no trailing slash, the root as the empty string. */
 export const segmentBase = (path: string): string => (path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path === '/' ? '' : path);
@@ -143,11 +146,19 @@ export async function resolveNearestAnchor(crowi: Crowi, path: string, opts: { i
   )) as unknown as CandidateRow[];
 
   const live = rows
-    .filter((row) => canBeAncestor(row) && !ignored.has(objectIdHex(row._id)) && isObjectId(row.effectiveAccessPolicyId))
+    .filter((row) => canBeAncestor(row) && !ignored.has(objectIdHex(row._id)))
     .sort((a, b) => depthOf(b.path) - depthOf(a.path) || b.path.length - a.path.length);
+  const model = readRequestAuthority(crowi).mode === 'model';
 
   for (const row of live) {
-    const policyId = row.effectiveAccessPolicyId as Types.ObjectId;
+    if (!isObjectId(row.effectiveAccessPolicyId)) {
+      // An ancestor without a pointer is not stepped past under model authority. The Page at the path itself is what
+      // the resolution is for (a creation seeding its pointer), and legacy authority resolves through Pages the
+      // backfill has not reached yet.
+      if (model && row.path !== path) return { kind: 'unavailable', code: 'pointer-missing' };
+      continue;
+    }
+    const policyId = row.effectiveAccessPolicyId;
     let head: PolicySnapshotHead | null;
     try {
       head = await readCurrentPolicy(crowi, policyId);
@@ -273,12 +284,21 @@ export async function scanRegion(
   const nested = input.excludeNestedAnchors
     ? (input.nestedAnchors ?? (await nestedAnchors(crowi, input.rootPath, input.rootPageId ?? null))).map((anchor) => anchor.path)
     : [];
+  const rootPageId = input.rootPageId ?? null;
+  const rootBase = segmentBase(input.rootPath);
+  // The root's portal twin, when it is an anchor too, shares the root's segment. R-1 gives what lies below to the
+  // longer twin, so `/a/` takes the whole segment but the root `/a` itself, while `/a` takes only its own path.
+  const governedByNested = (path: string, anchorPath: string): boolean => {
+    if (!rootPageId || segmentBase(anchorPath) !== rootBase) return isWithinSegment(path, anchorPath);
+    return anchorPath.endsWith('/') ? path !== input.rootPath && isWithinSegment(path, anchorPath) : path === anchorPath;
+  };
 
   const members: RegionMember[] = [];
   for (const row of batch) {
     const prepared = row.creationReceipt?.state === 'prepared' && typeof row.creationReceipt.requestedPath === 'string';
     const governingPath = prepared ? (row.creationReceipt?.requestedPath as string) : row.path;
-    if (nested.some((anchorPath) => isWithinSegment(governingPath, anchorPath))) continue;
+    const isRoot = rootPageId !== null && row._id.equals(rootPageId);
+    if (!isRoot && nested.some((anchorPath) => governedByNested(governingPath, anchorPath))) continue;
     members.push(
       Object.freeze({
         _id: row._id,

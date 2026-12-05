@@ -25,10 +25,13 @@ import {
   publishPolicy,
 } from 'src/test/authorization-fixtures';
 import { createRecordingPorts, expireLease, type RecordingPorts } from 'src/test/authorization-operation-fixtures';
+import { withCutoverSnapshot } from 'src/test/cutover-fixtures';
+import { readyPage } from 'src/test/hierarchy-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
-import { crowi } from 'src/test/setup';
+import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
+import request from 'supertest';
 import { createHonoApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { readPageAccessViewOutcome, registerPageAccessRoutes } from './page-access';
@@ -1267,6 +1270,47 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       const currentOuter = await headOf(outer.head._id);
       await manifests().deleteMany({ policyId: currentOuter._id });
       expect(await policy(alice, inner.pageId)).toEqual({ status: 404, body: NOT_FOUND });
+    });
+  });
+
+  describe('a Page whose portal twin is an anchor re-points itself when it installs or removes its own policy', () => {
+    const readByPath = (path: string, token: string) => request(app).get('/api/pages').query({ path }).set(authHeaders(token));
+
+    it('installs an own policy on /x under an anchored /x/, so /x follows it and another user is refused the read', async () => {
+      const manager = await makeActor('twin');
+      const other = await makeActor('twin');
+      const everyone = (await roleModel.readEveryoneRole(crowi)) as { _id: Types.ObjectId };
+      const portal = await anchorFixture(`${PREFIX}twin/`, [binding('role', everyone._id, 'manage')]);
+      const page = await readyPage(`${PREFIX}twin`, manager, { head: portal.head });
+
+      const installed = await install(manager, page._id, [binding('user', manager._id, 'manage')]);
+      expect(installed).toMatchObject({ status: 200, body: { outcome: 'applied' } });
+      expect(await pointerOf(page._id)).toBe(installed.body.policyId);
+      expect(await pointerOf(portal.pageId)).toBe(String(portal.head._id));
+
+      await enableArmsForTest('model-authority');
+      await withCutoverSnapshot(crowi, { mode: 'model' }, async () => {
+        expect((await readByPath(`${PREFIX}twin`, other.token)).status).toBe(403);
+        expect((await readByPath(`${PREFIX}twin`, manager.token)).status).toBe(200);
+      });
+
+      expect((await remove(manager, page._id)).status).toBe(200);
+      expect(await pointerOf(page._id)).toBe(String(portal.head._id));
+    });
+
+    it('fails the install before publishing anything when the anchor Page is not among the members it marked', async () => {
+      const manager = await makeActor('twin-guard');
+      const page = await pageUnder(root, { path: `${PREFIX}twinguard` });
+      const scan = anchorResolver.scanRegion;
+      jest.spyOn(anchorResolver, 'scanRegion').mockImplementation(async (c, input) => {
+        const batch = await scan(c, input);
+        return { ...batch, members: batch.members.filter((member) => !member._id.equals(page)) };
+      });
+      const before = await durableCounts();
+      const refused = await install(manager, page, [binding('user', manager._id, 'manage')]);
+      expect(refused).toEqual({ status: 409, body: { error: { code: 'POLICY_REVISION_STALE', message: expect.any(String) } } });
+      expect(await pointerOf(page)).toBe(String(root._id));
+      expect((await durableCounts()).markers).toBe(before.markers);
     });
   });
 

@@ -140,6 +140,33 @@ describe('anchor resolver and region (AC-1)', () => {
     expect(await resolveNearestAnchor(crowi, '/headless/child')).toEqual({ kind: 'unavailable', code: 'null-head' });
   });
 
+  it('under model authority stops at an ancestor without a readable pointer, and under legacy steps past it as before', async () => {
+    const outer = await anchorAt('/np', manager._id);
+    await collectionOf('pages').insertOne({ _id: newId(), path: '/np/mid', status: 'published', redirectTo: null });
+    await collectionOf('pages').insertOne({ _id: newId(), path: '/np/odd', status: 'published', redirectTo: null, effectiveAccessPolicyId: 'not-an-id' });
+    // Shallower than the anchor that governs: never reached.
+    await collectionOf('pages').insertOne({ _id: newId(), path: '/np2', status: 'published', redirectTo: null });
+    const deep = await anchorAt('/np2/deep', manager._id);
+
+    for (const path of ['/np/mid/child', '/np/odd/child']) {
+      const legacy = await resolveNearestAnchor(crowi, path);
+      if (legacy.kind !== 'ok') throw new Error('unresolved');
+      expect(legacy.anchor.anchorPageId?.equals(outer.pageId)).toBe(true);
+    }
+
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    for (const path of ['/np/mid/child', '/np/odd/child']) {
+      expect({ path, resolved: await resolveNearestAnchor(crowi, path) }).toEqual({ path, resolved: { kind: 'unavailable', code: 'pointer-missing' } });
+    }
+    const below = await resolveNearestAnchor(crowi, '/np2/deep/x');
+    if (below.kind !== 'ok') throw new Error('unresolved');
+    expect(below.anchor.anchorPageId?.equals(deep.pageId)).toBe(true);
+    // The Page at the path itself is what the resolution is for: its own missing pointer does not stop it.
+    const self = await resolveNearestAnchor(crowi, '/np/mid');
+    if (self.kind !== 'ok') throw new Error('unresolved');
+    expect(self.anchor.anchorPageId?.equals(outer.pageId)).toBe(true);
+  });
+
   it('scans a region by segment in _id order with prepared creations on the same cursor, leaving nested anchors, stubs and trash out', async () => {
     const root = await rootHead();
     const anchor = await anchorAt('/region', manager._id);
@@ -174,6 +201,39 @@ describe('anchor resolver and region (AC-1)', () => {
     expect(new Set(ids)).toEqual(new Set([hexOf(anchor.pageId), ...inside.map(hexOf), hexOf(creation)]));
     expect(members.find((member) => member.id === hexOf(creation))?.kind).toBe('creation');
     expect(ids).not.toContain(hexOf(nested.pageId));
+  });
+
+  describe('a Page and its portal twin both anchors', () => {
+    const scanAll = async (rootPath: string, rootPageId: Types.ObjectId) => {
+      const ids: string[] = [];
+      let after: Types.ObjectId | null = null;
+      do {
+        const batch = await scanRegion(crowi, { rootPath, rootPageId, excludeNestedAnchors: true, after });
+        ids.push(...batch.members.map((member) => hexOf(member._id)));
+        after = batch.next;
+      } while (after);
+      return new Set(ids);
+    };
+
+    it('rooted at the Page, the region is the Page alone: the portal twin governs everything below', async () => {
+      const page = await anchorAt('/pair', manager._id);
+      await anchorAt('/pair/', manager._id);
+      await pageUnder(await rootHead(), { path: '/pair/child' });
+      expect(await scanAll('/pair', page.pageId)).toEqual(new Set([hexOf(page.pageId)]));
+    });
+
+    it('rooted at the portal, the region is the portal and what lies below, without the Page twin or deeper anchors', async () => {
+      const root = await rootHead();
+      const page = await anchorAt('/pairp', manager._id);
+      const portal = await anchorAt('/pairp/', manager._id);
+      const child = await pageUnder(root, { path: '/pairp/child' });
+      const deeper = await anchorAt('/pairp/deeper', manager._id);
+      await pageUnder(root, { path: '/pairp/deeper/below' });
+      const members = await scanAll('/pairp/', portal.pageId);
+      expect(members).toEqual(new Set([hexOf(portal.pageId), hexOf(child)]));
+      expect(members).not.toContain(hexOf(page.pageId));
+      expect(members).not.toContain(hexOf(deeper.pageId));
+    });
   });
 
   it('authorizes a structural change only with MANAGE over every pre-change policy, decided on the actor own principals', async () => {

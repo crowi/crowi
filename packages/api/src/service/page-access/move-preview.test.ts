@@ -4,6 +4,7 @@ import { binding, clearCollections, collectionOf, makeUser, newId, publishPolicy
 import { armOff, armOn, confirmationOf, loadUser, planFor, randomTag, rawStub, readyPage, runHierarchyCommand } from 'src/test/hierarchy-fixtures';
 import { crowi } from 'src/test/setup';
 import * as adminOperations from './admin-operations';
+import * as anchorResolver from './anchor-resolver';
 import {
   buildMovePlan,
   buildRestorePreview,
@@ -42,12 +43,13 @@ describe('move preview (M) — AC-1', () => {
   });
 
   afterEach(async () => {
+    jest.restoreAllMocks();
     await armOff();
     await clearCollections('pages', 'authorizationoperations', 'pagehistoryoperations');
     await resetNonRootPolicies();
   });
 
-  it('answers 404 with no detail for a page the caller cannot read, and counts only readable pages', async () => {
+  it('answers 404 with no detail for a page the caller cannot read, and refuses a subtree holding one it cannot manage', async () => {
     const tag = randomTag();
     const anchorId = newId();
     const aliceOnly = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: anchorId });
@@ -66,11 +68,12 @@ describe('move preview (M) — AC-1', () => {
     });
     expect(refused).toEqual({ ok: false, refusal: { status: 404 } });
 
-    // A subtree whose one member bob cannot read: that member moves, and is counted nowhere.
+    // A subtree with one member bob cannot read: moving it needs MANAGE on that member too, so the whole move is
+    // refused, with nothing about the member.
     const top = await readyPage(`/mp-${tag}/top`, bob, { head: root });
     await readyPage(`/mp-${tag}/top/visible`, bob, { head: root });
     await readyPage(`/mp-${tag}/top/hidden`, alice, { head: aliceOnly });
-    const subtree = await planFor({
+    const subtree = await plan({
       command: 'subtree-rename',
       actor: bob,
       pageId: top._id,
@@ -80,9 +83,51 @@ describe('move preview (M) — AC-1', () => {
       createRedirect: false,
       strategy: null,
     });
-    expect(subtree.pages.filter((page) => page.class === 'mover')).toHaveLength(3);
-    expect(toMovePreview(subtree)).toMatchObject({ mode: 'model', visiblePageCount: 2 });
-    expect(JSON.stringify(toMovePreview(subtree))).not.toContain('hidden');
+    expect(subtree).toEqual({ ok: false, refusal: { status: 403 } });
+  });
+
+  it('re-checks MANAGE over every moved Page policy under the gate, even when no pointer changes', async () => {
+    const tag = randomTag();
+    const anchorId = newId();
+    const scope = await publishPolicy(crowi, [binding('user', alice._id, 'manage')], { kind: 'page', anchorPageId: anchorId });
+    await collectionOf('pages').insertOne({
+      _id: anchorId,
+      path: `/mp-${tag}`,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      effectiveAccessPolicyId: scope._id,
+      accessGeneration: 1,
+      creator: alice._id,
+    });
+    const child = await readyPage(`/mp-${tag}/folder/a`, alice, { head: scope });
+    await armOn('model');
+    const request = {
+      command: 'subtree-rename' as const,
+      actor: alice,
+      pageId: null,
+      oldPath: `/mp-${tag}/folder`,
+      newPath: `/mp-${tag}/moved`,
+      includeDescendants: true,
+      createRedirect: false,
+      strategy: null,
+    };
+    const before = await planFor(request);
+    expect(before.sameScope).toBe(true);
+    // Only the check an accepted operation makes under the gate, after it marked the moved set.
+    const underGate: string[][] = [];
+    const real = anchorResolver.authorizeStructuralPolicy;
+    jest.spyOn(anchorResolver, 'authorizeStructuralPolicy').mockImplementation(async (c, input) => {
+      if ((await collectionOf('pages').countDocuments({ 'accessPolicyTransition.operationId': { $exists: true } })) > 0) {
+        underGate.push(input.targets.map((target) => (target.policy ? String(target.policy._id) : 'legacy')));
+      }
+      return real(c, input);
+    });
+    const outcome = await runHierarchyCommand({ ...request, ...confirmationOf(before) });
+    expect(outcome).toMatchObject({ kind: 'completed' });
+    expect(underGate.length).toBeGreaterThan(0);
+    expect(underGate.every((targets) => targets.includes(String(scope._id)))).toBe(true);
+    expect(await collectionOf('pages').findOne({ _id: child._id })).toMatchObject({ path: `/mp-${tag}/moved/a` });
   });
 
   it('compares the source and destination parent policies, never the root page own anchor', async () => {

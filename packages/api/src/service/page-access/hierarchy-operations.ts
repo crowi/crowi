@@ -932,9 +932,12 @@ async function checkMarks(crowi: Crowi, operation: AuthorizationOperationDocumen
   if (h.command === 'hard-delete') return { ok: true };
   // M-6: the marked set read back from each marker's own source (N, not N + 1) is the set the plan was built from.
   const rebuilt: Pick<MovePlanPage, 'pageId' | 'path' | 'status' | 'revision' | 'generation' | 'pointer' | 'class'>[] = [];
+  const movers = new Set<string>();
   for (const page of marked) {
     const source = page.marker.sourceDigestInputs;
     const pointer = nullOrValue(source.effectiveAccessPolicyId);
+    const pageClass = await classOf(crowi, operation, h, page);
+    if (pageClass === 'mover') movers.add(objectIdHex(page.pageId));
     rebuilt.push({
       pageId: page.pageId,
       path: source.path,
@@ -942,19 +945,23 @@ async function checkMarks(crowi: Crowi, operation: AuthorizationOperationDocumen
       revision: page.evidence.revision ? objectIdHex(page.evidence.revision) : null,
       generation: source.sourceGeneration,
       pointer: pointer ? objectIdHex(pointer) : null,
-      class: await classOf(crowi, operation, h, page),
+      class: pageClass,
     });
   }
   if (digestTargets(rebuilt) !== h.targetsDigest) return stale;
   if (h.authority === 'model') {
-    // R-3 under the gate, on what was marked: MANAGE over every policy a changed pointer leaves.
+    // R-3 under the gate, on what was marked: MANAGE over every moved Page's policy and every policy a changed pointer leaves.
     const targets: StructuralTarget[] = [];
     const seen = new Set<string>();
     for (const page of marked) {
-      const final = await finalOfPage(crowi, operation, page);
       const pointer = nullOrValue(page.marker.sourceDigestInputs.effectiveAccessPolicyId);
-      if (!final || !pointer) continue;
-      const changes = !(final.effectiveAccessPolicyId ?? null)?.equals(pointer);
+      if (!pointer) continue;
+      let changes = movers.has(objectIdHex(page.pageId));
+      if (!changes) {
+        const final = await finalOfPage(crowi, operation, page);
+        if (!final) continue;
+        changes = !(final.effectiveAccessPolicyId ?? null)?.equals(pointer);
+      }
       const hex = objectIdHex(pointer);
       if (!changes || seen.has(hex)) continue;
       seen.add(hex);
