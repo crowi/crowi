@@ -41,7 +41,7 @@ Trusted Publisher 等はそちら)。この skill はエージェント手順に
 
 ## モード 1: pre-flight(すべて read-only)
 
-1. **changeset**: `pnpm changeset status` — 溜まっている changeset と bump 内容。
+1. **changeset**: `pnpm changeset status` — 溜まっている changeset と bump 内容。2.0.0 の正式版より後は、`@crowi/api` / `@crowi/web` / `@crowi/api-contract` が `minor` に上がるのは、ロードマップのマイナーの目玉の機能が入るときだけである (規則は `crowi-changesets` の bump level の節)。目玉の機能でない changeset が `minor` を持っていたら、材料に No-Go の理由として書き、`patch` に直すよう示す。
 2. **Version PR**: `gh pr list --head changeset-release/main --state open --json number,title,url`
    — open なら差分(CHANGELOG / bump)を要約。無ければ「changeset が無い or CI 未走」。
 3. **CI**: `gh run list --branch main --limit 5 --json displayTitle,conclusion,workflowName`

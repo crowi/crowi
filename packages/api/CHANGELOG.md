@@ -1,5 +1,18 @@
 # @crowi/api
 
+## 2.0.0-alpha.32
+
+### Minor Changes
+
+- 7694ae3: MCP clients can now attach files to a page: `crowi_begin_attachment_upload` issues a 10-minute upload URL, the client PUTs the raw bytes to it, and the response carries a Markdown snippet for `crowi_update_page`. Also raises the web proxy's request-body limit so large uploads through the Next rewrite are no longer truncated.
+
+### Patch Changes
+
+- 309989e: Move the transitive `glob` to 14.0.7, which fixes an advisory where `ignore` patterns lacked the brace-expansion limit applied to search patterns. Crowi pulls `glob` in only through the email template library's formatter, which uses it in its command-line tool and not when Crowi renders mail.
+- 24ccf7a: Update dependencies that had reported vulnerabilities: `ws` to 8.23 (memory exhaustion from unbounded automatic pong replies, which applied to Crowi's real-time collaboration and notification sockets), `mongoose` to 9.13 (bypasses of `sanitizeProjection` and `sanitizeFilter`, which Crowi does not enable), and the transitive `dompurify` to 3.5 (a `SAFE_FOR_TEMPLATES` bypass; the diagram renderer does not turn that option on), `fast-xml-parser` to 5.12.1 (slow validation of crafted XML attributes) and `cross-spawn` to 7.1 (development tooling only).
+- Updated dependencies [7694ae3]
+  - @crowi/api-contract@2.0.0-alpha.32
+
 ## 2.0.0-alpha.31
 
 ### Patch Changes

@@ -27227,6 +27227,412 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pages/{pageId}/attachment-uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue a temporary upload URL for one file on a page
+         * @description Returns `upload_url`, valid for 10 minutes and bound to this page, `filename` and `size_bytes`. Send the raw file bytes to it with `PUT /attachment-uploads/{token}`; that request needs no `Authorization` header because the URL itself is the credential. The URL is not single-use. Requires the `attachments:write` scope.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Page id (24-char hex ObjectId) */
+                    pageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The file name to store, including its extension (e.g. photo.png). */
+                        filename: string;
+                        /** @description The MIME type of the file. Omit to infer it from the filename extension. */
+                        mime_type?: string;
+                        /** @description The exact byte size of the file you will PUT. */
+                        size_bytes: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Upload URL issued */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            upload_url: string;
+                            /** @enum {string} */
+                            method: "PUT";
+                            headers: {
+                                [key: string]: string;
+                            };
+                            expires_at: string;
+                            max_bytes: number;
+                            instructions: string;
+                        };
+                    };
+                };
+                /** @description Invalid page id (`INVALID_PAGE_ID`) or invalid request body (`VALIDATION_ERROR`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The credential lacks the `attachments:write` scope */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found or not granted (`PAGE_NOT_FOUND`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description `size_bytes` exceeds the upload size limit (`FILE_TOO_LARGE`) */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description MIME type not in the upload allow-list (`DISALLOWED_MIME`) */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description The public origin (`CLIENT_URL`) is not configured in production (`PUBLIC_ORIGIN_UNSET`) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/attachment-uploads/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Upload the raw bytes of a file to a temporary upload URL
+         * @description Authorized by the signed `{token}` from `POST /pages/{pageId}/attachment-uploads`; any `Authorization` header is ignored. The body is the raw file bytes (not multipart). `Content-Length` is required and must equal the declared `size_bytes`; chunked requests are rejected. The response `markdown` can be placed in the page body to embed or link the file.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Signed upload token from `upload_url` */
+                    token: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            responses: {
+                /** @description Attachment created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            attachment: {
+                                id: string;
+                                originalName: string;
+                                fileFormat: string;
+                                fileSize: number;
+                                url: string;
+                                createdAt: string;
+                            };
+                            url: string;
+                            markdown: string;
+                        };
+                    };
+                };
+                /** @description Invalid page id (`INVALID_PAGE_ID`), empty body (`EMPTY_BODY`), body length differs from the declared size (`SIZE_MISMATCH`), or malformed token parameter (`VALIDATION_ERROR`) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description The upload URL is expired, tampered with, or its issuer no longer exists (`UPLOAD_URL_INVALID`) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The issuing user is no longer active (`UPLOAD_FORBIDDEN`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found or no longer granted (`PAGE_NOT_FOUND`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description `Content-Length` is missing, e.g. chunked transfer (`CONTENT_LENGTH_REQUIRED`) */
+                411: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Body exceeds the upload size limit (`FILE_TOO_LARGE`) */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The signed MIME type is no longer in the upload allow-list (`DISALLOWED_MIME`) */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Per-user rate limit exceeded */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            error: "too_large" | "disallowed_type" | "DISALLOWED_MIME" | "rate_limited" | "no_permission";
+                            message: string;
+                            details?: {
+                                [key: string]: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Storage failure (`UPLOAD_FAILED`) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/search": {
         parameters: {
             query?: never;

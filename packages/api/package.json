@@ -1,6 +1,6 @@
 {
   "name": "@crowi/api",
-  "version": "2.0.0-alpha.31",
+  "version": "2.0.0-alpha.32",
   "main": "dist/app.js",
   "types": "dist/app.d.ts",
   "bin": {
@@ -42,8 +42,8 @@
     "test": "env -u DEBUG TZ=UTC node --no-sparkplug --max-old-space-size=8192 node_modules/jest/bin/jest.js --maxWorkers=5 ${CROWI_TEST_JSON_OUTPUT_FILE:+--json --outputFile=$CROWI_TEST_JSON_OUTPUT_FILE}",
     "test:server": "env -u DEBUG jest lib --maxWorkers=5",
     "coverage": "npm test -- --coverage",
-    "build": "tsc && tsc-alias",
-    "type-check": "tsc --noEmit -p tsconfig.typecheck.json",
+    "build": "node --max-old-space-size=8192 node_modules/typescript/bin/tsc && tsc-alias",
+    "type-check": "node --max-old-space-size=8192 node_modules/typescript/bin/tsc --noEmit -p tsconfig.typecheck.json",
     "type-check:watch": "npm run type-check -- --watch",
     "clean": "rm -rf dist tsconfig.tsbuildinfo",
     "crypto:gen-key": "node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\"",
@@ -74,7 +74,7 @@
     "jsonwebtoken": "^9.0.2",
     "mdast-util-to-string": "^4.0.0",
     "mjml": "^5.3.0",
-    "mongoose": "^9.12.1",
+    "mongoose": "^9.13.2",
     "mongoose-paginate-v2": "^1.9.1",
     "openid-client": "^6.8.4",
     "parse5": "8.0.1",
@@ -89,7 +89,7 @@
     "sharp": "^0.35.5",
     "shiki": "^4.0.2",
     "unified": "^11.0.5",
-    "ws": "^8.21.0",
+    "ws": "^8.23.1",
     "zod": "catalog:"
   },
   "devDependencies": {

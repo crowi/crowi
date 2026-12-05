@@ -1,5 +1,11 @@
 # @crowi/api-contract
 
+## 2.0.0-alpha.32
+
+### Minor Changes
+
+- 7694ae3: MCP clients can now attach files to a page: `crowi_begin_attachment_upload` issues a 10-minute upload URL, the client PUTs the raw bytes to it, and the response carries a Markdown snippet for `crowi_update_page`. Also raises the web proxy's request-body limit so large uploads through the Next rewrite are no longer truncated.
+
 ## 2.0.0-alpha.31
 
 No changes in this release.

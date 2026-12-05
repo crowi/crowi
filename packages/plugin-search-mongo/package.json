@@ -1,6 +1,6 @@
 {
   "name": "@crowi/plugin-search-mongo",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.6",
   "description": "Infra-free MongoDB $regex search driver for Crowi 2.0.",
   "repository": {
     "type": "git",
@@ -48,7 +48,7 @@
     "eslint": "catalog:",
     "jest": "catalog:",
     "mongodb-memory-server": "^11.2.0",
-    "mongoose": "^9.12.1",
+    "mongoose": "^9.13.2",
     "ts-jest": "catalog:",
     "tsup": "catalog:",
     "typescript": "catalog:",

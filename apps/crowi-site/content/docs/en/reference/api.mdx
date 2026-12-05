@@ -28,7 +28,7 @@ Every scope a token can carry. `write` implies the `read` of the same resource, 
 | `bookmarks:read` | Reading bookmarks | Yes |
 | `bookmarks:write` | Adding and removing bookmarks | Yes |
 | `attachments:read` | Listing and downloading attachments | Yes |
-| `attachments:write` | Uploading and deleting attachments | Yes |
+| `attachments:write` | Uploading (including issuing upload URLs) and deleting attachments | Yes |
 | `notifications:read` | Reading notifications | Yes |
 | `notifications:write` | Marking notifications read and changing subscriptions | Yes |
 | `profile:read` | Reading your own and other users' profiles | Yes |
@@ -198,6 +198,32 @@ The tools a client sees after connecting to `/api/mcp`.
 | `crowi_apply_access_change_plan` | Request execution of a proposal (does not approve) | Same |
 | `crowi_preview_policy_restore` | Check the undo of a completed page permission change without storing it | `pages:read` and `page-access:propose` |
 | `crowi_propose_policy_restore` | Store a proposal that undoes a completed page permission change (a person approves it on the Web) | `pages:read` and `page-access:propose` |
+| `crowi_begin_attachment_upload` | Issue a temporary upload URL for an attachment | `attachments:write` |
+
+### Attachment upload URLs
+
+`crowi_begin_attachment_upload` uses two routes. The steps are on [Using Crowi from AI tools (MCP)](../guide/mcp#adding-an-attachment).
+
+- `POST /api/pages/{pageId}/attachment-uploads` — takes `{ filename, size_bytes, mime_type? }` and returns `{ upload_url, method, headers, expires_at, max_bytes, instructions }`. Needs normal authentication, `attachments:write` and edit permission (`edit`) on the page. Stores nothing.
+- `PUT /api/attachment-uploads/{token}` — this is `upload_url` itself. The body is the file's raw bytes, and `Authorization` is not read (the URL is the credential). `Content-Length` is required and must equal `size_bytes`; `Content-Type` is ignored. On success it returns 201 with `{ attachment, url, markdown }`. The URL expires after 10 minutes and is not single-use. At most 20 requests per user per minute.
+
+PUT errors (`{ error: { code, message } }`, except 429, which is `{ error: 'rate_limited', message, details }`):
+
+| status | `error.code` | Meaning |
+| --- | --- | --- |
+| 400 | `INVALID_PAGE_ID` | The page id is malformed |
+| 400 | `EMPTY_BODY` | `Content-Length: 0` |
+| 400 | `SIZE_MISMATCH` | `Content-Length` or the bytes received differ from `size_bytes` (wrapped in multipart, line endings dropped, cut off part-way, …) |
+| 401 | `UPLOAD_URL_INVALID` | The URL has expired or been tampered with, or the user who issued it no longer exists |
+| 403 | `UPLOAD_FORBIDDEN` | The user who issued the URL is no longer active |
+| 404 | `PAGE_NOT_FOUND` | The page does not exist, or the user who issued the URL can no longer edit it |
+| 411 | `CONTENT_LENGTH_REQUIRED` | No `Content-Length` (chunked) |
+| 413 | `FILE_TOO_LARGE` | Over the size limit |
+| 415 | `DISALLOWED_MIME` | A file type that cannot be uploaded |
+| 429 | `rate_limited` | Rate limit reached (with `Retry-After`) |
+| 500 | `UPLOAD_FAILED` | Saving failed |
+
+The issuing route returns 400 `INVALID_PAGE_ID` for a malformed page id, 404 `PAGE_NOT_FOUND` for a page you cannot edit (including one you can only read), 413 `FILE_TOO_LARGE` when `size_bytes` is over the limit and 415 `DISALLOWED_MIME` for a type that cannot be uploaded, and 503 `PUBLIC_ORIGIN_UNSET` when `CLIENT_URL` is not set in production.
 
 ## Related pages
 

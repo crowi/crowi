@@ -7,7 +7,7 @@
  * — PAT Bearer only, see `mcp/auth.ts`), per-tool scope enforcement, and
  * in-process dispatch are all exercised end-to-end. Covers:
  *
- *   (a) `tools/list` returns all 32 tools.
+ *   (a) `tools/list` returns all 33 tools.
  *   (b) `crowi_get_page` returns a real page's body.
  *   (c) a read-only (`pages:read`) PAT calling a write tool gets the
  *       dispatched route's 403 INSUFFICIENT_SCOPE mapped to `isError`.
@@ -127,7 +127,7 @@ describe('MCP server (/api/mcp)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('lists all 32 tools via tools/list', async () => {
+  it('lists all 33 tools via tools/list', async () => {
     const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
     expect(res.status).toBe(200);
     const rpc = parseRpc(res);
@@ -136,6 +136,7 @@ describe('MCP server (/api/mcp)', () => {
     expect(names).toEqual(
       [
         'crowi_autocomplete_pages',
+        'crowi_begin_attachment_upload',
         'crowi_create_page',
         'crowi_delete_page',
         'crowi_get_backlinks',
@@ -169,7 +170,72 @@ describe('MCP server (/api/mcp)', () => {
         'crowi_propose_policy_restore',
       ].sort(),
     );
-    expect(names).toHaveLength(32);
+    expect(names).toHaveLength(33);
+  });
+
+  describe('crowi_begin_attachment_upload', () => {
+    const listedTool = async () => {
+      const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+      const tools = (parseRpc(res).result?.tools ?? []) as Array<{
+        name: string;
+        description: string;
+        inputSchema: { properties: Record<string, unknown>; required?: string[] };
+      }>;
+      return tools.find((t) => t.name === 'crowi_begin_attachment_upload');
+    };
+
+    it('describes the begin → raw PUT → crowi_update_page flow', async () => {
+      const tool = await listedTool();
+      expect(tool).toBeDefined();
+      for (const phrase of [
+        'nothing is saved until you HTTP PUT',
+        'no Authorization header',
+        'not multipart or form data',
+        'Content-Length must equal the size_bytes you declared',
+        'valid for 10 minutes and is not single-use',
+        'connection reset',
+        'crowi_update_page',
+        'attachments:write',
+      ]) {
+        expect(tool?.description).toContain(phrase);
+      }
+      expect(Object.keys(tool?.inputSchema.properties ?? {}).sort()).toEqual(['filename', 'mime_type', 'page_id', 'size_bytes']);
+      expect([...(tool?.inputSchema.required ?? [])].sort()).toEqual(['filename', 'page_id', 'size_bytes']);
+    });
+
+    it('dispatches to the begin route and returns the upload URL as structuredContent', async () => {
+      const res = await callMcp(fullPatToken, {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'crowi_begin_attachment_upload', arguments: { page_id: pageId, filename: 'photo.png', size_bytes: 1234 } },
+      });
+      expect(res.status).toBe(200);
+      const result = parseRpc(res).result as { isError?: boolean; content: Array<{ text: string }>; structuredContent?: Record<string, unknown> };
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent?.upload_url).toMatch(/\/api\/attachment-uploads\/[A-Za-z0-9_.-]+$/);
+      expect(typeof result.structuredContent?.expires_at).toBe('string');
+      expect(typeof result.structuredContent?.max_bytes).toBe('number');
+      expect(result.structuredContent?.method).toBe('PUT');
+      expect(result.content[0].text).toContain('Nothing is saved until you PUT the file.');
+      expect(result.content[0].text).toContain(String(result.structuredContent?.upload_url));
+      expect(result.content[0].text).not.toContain('photo.png');
+    });
+
+    it('maps a PAT without attachments:write to an isError result (403 INSUFFICIENT_SCOPE)', async () => {
+      const pagesOnly = await patToken(user, ['pages:write']);
+      const res = await callMcp(pagesOnly, {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'crowi_begin_attachment_upload', arguments: { page_id: pageId, filename: 'photo.png', size_bytes: 1234 } },
+      });
+      expect(res.status).toBe(200);
+      const result = parseRpc(res).result as { isError?: boolean; content: Array<{ text: string }>; structuredContent?: { status?: number } };
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent?.status).toBe(403);
+      expect(result.content[0].text).toContain('INSUFFICIENT_SCOPE');
+    });
   });
 
   it('list tool keeps legacy input and output', async () => {
@@ -746,7 +812,7 @@ describe('MCP server (/api/mcp)', () => {
         expect(revertDescription).toContain(step);
       }
       expect(revertDescription).not.toMatch(/retry the (same )?revert/i);
-      expect(tools).toHaveLength(32);
+      expect(tools).toHaveLength(33);
       // Negative checks alone would pass on an emptied-out description too —
       // assert the replacement text actually mentions the discriminator.
       expect(byName('crowi_get_page')).not.toMatch(/^Read a wiki page \(markdown body/);

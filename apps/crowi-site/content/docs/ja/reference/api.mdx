@@ -28,7 +28,7 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 | `bookmarks:read` | ブックマークの読み取り | はい |
 | `bookmarks:write` | ブックマークの追加・削除 | はい |
 | `attachments:read` | 添付ファイルの一覧と取得 | はい |
-| `attachments:write` | 添付ファイルのアップロードと削除 | はい |
+| `attachments:write` | 添付ファイルのアップロード (アップロード URL の発行を含む) と削除 | はい |
 | `notifications:read` | 通知の読み取り | はい |
 | `notifications:write` | 通知の既読化と購読の変更 | はい |
 | `profile:read` | 自分と他ユーザーのプロフィールの読み取り | はい |
@@ -198,6 +198,32 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 | `crowi_apply_access_change_plan` | 変更案の実行を要求する (承認はしない) | 同上 |
 | `crowi_preview_policy_restore` | 完了したページの権限の変更を元に戻す変更を、保存せずに確認する | `pages:read` と `page-access:propose` |
 | `crowi_propose_policy_restore` | 完了したページの権限の変更を元に戻す変更案を保存する (承認は人が Web で行う) | `pages:read` と `page-access:propose` |
+| `crowi_begin_attachment_upload` | 添付ファイル用の一時アップロード URL を発行する | `attachments:write` |
+
+### 添付ファイルのアップロード URL
+
+`crowi_begin_attachment_upload` は次の 2 つの route を使います。手順は [AI ツールから使う (MCP)](../guide/mcp#添付ファイルを追加する) にあります。
+
+- `POST /api/pages/{pageId}/attachment-uploads` — 本文 `{ filename, size_bytes, mime_type? }` を受け取り、`{ upload_url, method, headers, expires_at, max_bytes, instructions }` を返します。通常の認証と `attachments:write`、そのページの編集権限 (`edit`) が要ります。何も保存しません。
+- `PUT /api/attachment-uploads/{token}` — `upload_url` そのものです。本文はファイルの生のバイト列で、`Authorization` は見ません (URL が資格です)。`Content-Length` は必須で `size_bytes` と一致しなければならず、`Content-Type` は無視されます。成功すると 201 で `{ attachment, url, markdown }` を返します。URL は 10 分で失効し、使い捨てではありません。ユーザーあたり 1 分に 20 回までです。
+
+PUT のエラーは次のとおりです (`{ error: { code, message } }`。429 だけは `{ error: 'rate_limited', message, details }`)。
+
+| status | `error.code` | 意味 |
+| --- | --- | --- |
+| 400 | `INVALID_PAGE_ID` | ページ id が不正 |
+| 400 | `EMPTY_BODY` | `Content-Length: 0` |
+| 400 | `SIZE_MISMATCH` | `Content-Length` か受け取ったバイト数が `size_bytes` と違う (multipart で包んだ、改行が落ちた、途中で切れたなど) |
+| 401 | `UPLOAD_URL_INVALID` | URL が期限切れか改ざんされている、または発行したユーザーがもういない |
+| 403 | `UPLOAD_FORBIDDEN` | 発行したユーザーが有効な状態ではなくなった |
+| 404 | `PAGE_NOT_FOUND` | ページが無いか、発行したユーザーがそのページを編集できなくなった |
+| 411 | `CONTENT_LENGTH_REQUIRED` | `Content-Length` が無い (chunked) |
+| 413 | `FILE_TOO_LARGE` | 大きさの上限を超えた |
+| 415 | `DISALLOWED_MIME` | 送れない種類のファイル |
+| 429 | `rate_limited` | 回数の上限に達した (`Retry-After` 付き) |
+| 500 | `UPLOAD_FAILED` | 保存に失敗した |
+
+発行の route は、ページ id の不正 (400 `INVALID_PAGE_ID`)・編集できないページ (読めるだけのページを含む。404 `PAGE_NOT_FOUND`)・`size_bytes` の上限超過 (413 `FILE_TOO_LARGE`)・送れない種類 (415 `DISALLOWED_MIME`) のほか、本番で `CLIENT_URL` が設定されていないときに 503 `PUBLIC_ORIGIN_UNSET` を返します。
 
 ## 関連ページ
 

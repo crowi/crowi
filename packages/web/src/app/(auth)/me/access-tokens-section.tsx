@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Check, Copy, Key, Plus, Trash2 } from 'lucide-react';
-import { ISSUABLE_SCOPES, isExplicitPermissionScope, isReadOnlyDelegationScope } from '@crowi/api-contract';
+import { ISSUABLE_SCOPES, isExplicitPermissionScope } from '@crowi/api-contract';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -20,6 +20,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { isScopeImplied, minimalScopes, uncheckScope } from '@/lib/access-token-scopes';
 import { useAccessTokens, useCreateAccessToken, useDeleteAccessToken } from '@/lib/use-access-tokens';
 import { m } from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
@@ -39,16 +40,27 @@ function expiresAtFromPreset(value: string): string | null {
 }
 
 /**
- * Read-only scopes from the issuable catalog, pre-selected by default so a
- * default token cannot be made destructive by prompt injection; `*:write`
- * stays an explicit opt-in.
+ * The default token is read-only so it cannot be turned into a destructive
+ * one by a prompt-injection attack; `*:write` stays an explicit opt-in
+ * (RFC-0011 §10.7).
  */
-const READ_ONLY_SCOPES: string[] = ISSUABLE_SCOPES.filter(isReadOnlyDelegationScope);
+const defaultScopes = (): Set<string> => new Set(['read']);
+
+const UMBRELLA_HINTS: Record<string, () => string> = {
+  read: () => m['me.access_tokens.scope_read_all_hint'](),
+  write: () => m['me.access_tokens.scope_write_all_hint'](),
+};
 
 function explicitScopeHint(scope: string): string {
   if (scope === 'roles:read') return m['oauth.consent.scope_roles_read']();
   if (scope === 'roles:propose') return m['oauth.consent.scope_roles_propose']();
   return m['oauth.consent.scope_page_access_propose']();
+}
+
+function scopeHint(scope: string): string | null {
+  const umbrella = UMBRELLA_HINTS[scope];
+  if (umbrella) return umbrella();
+  return isExplicitPermissionScope(scope) ? explicitScopeHint(scope) : null;
 }
 
 export function AccessTokensSection() {
@@ -59,7 +71,8 @@ export function AccessTokensSection() {
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [name, setName] = useState('');
-  const [selectedScopes, setSelectedScopes] = useState<string[]>(READ_ONLY_SCOPES);
+  // Only the scopes the user ticked; ones they cover are derived for display.
+  const [selectedScopes, setSelectedScopes] = useState<Set<string>>(defaultScopes);
   const [expiryPreset, setExpiryPreset] = useState<string>('90');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -69,13 +82,13 @@ export function AccessTokensSection() {
 
   const resetForm = () => {
     setName('');
-    setSelectedScopes(READ_ONLY_SCOPES);
+    setSelectedScopes(defaultScopes());
     setExpiryPreset('90');
     setFormError(null);
   };
 
   const toggleScope = (scope: string) => {
-    setSelectedScopes((prev) => (prev.includes(scope) ? prev.filter((s) => s !== scope) : [...prev, scope]));
+    setSelectedScopes((prev) => (prev.has(scope) ? uncheckScope(scope, prev) : new Set(prev).add(scope)));
   };
 
   const handleCreate = async () => {
@@ -84,14 +97,15 @@ export function AccessTokensSection() {
       setFormError(m['me.access_tokens.error_name_required']());
       return;
     }
-    if (selectedScopes.length === 0) {
+    const scopes = minimalScopes(selectedScopes);
+    if (scopes.length === 0) {
       setFormError(m['me.access_tokens.error_scope_required']());
       return;
     }
     try {
       const result = await createToken.mutateAsync({
         name: name.trim(),
-        scopes: selectedScopes,
+        scopes,
         expiresAt: expiresAtFromPreset(expiryPreset),
       });
       setIssuedToken(result.token);
@@ -189,18 +203,23 @@ export function AccessTokensSection() {
               <div className="space-y-2">
                 <Label>{m['me.access_tokens.scopes_label']()}</Label>
                 <div className="grid grid-cols-2 gap-2 rounded-md border p-3">
-                  {ISSUABLE_SCOPES.map((scope) => (
-                    <label key={scope} className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        className="size-4 rounded border-input"
-                        checked={selectedScopes.includes(scope)}
-                        onChange={() => toggleScope(scope)}
-                      />
-                      <span className="font-mono">{scope}</span>
-                      {isExplicitPermissionScope(scope) && <span className="text-xs text-muted-foreground">{explicitScopeHint(scope)}</span>}
-                    </label>
-                  ))}
+                  {ISSUABLE_SCOPES.map((scope) => {
+                    const implied = isScopeImplied(scope, selectedScopes);
+                    const hint = scopeHint(scope);
+                    return (
+                      <label key={scope} className={`flex items-center gap-2 text-sm ${implied ? 'text-muted-foreground' : ''}`}>
+                        <input
+                          type="checkbox"
+                          className="size-4 rounded border-input"
+                          checked={implied || selectedScopes.has(scope)}
+                          disabled={implied}
+                          onChange={() => toggleScope(scope)}
+                        />
+                        <span className="font-mono">{scope}</span>
+                        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
 

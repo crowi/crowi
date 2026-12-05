@@ -1020,6 +1020,8 @@
   "me.access_tokens.revoke_dialog_confirm": "Revoke",
   "me.access_tokens.revoke_dialog_title": "Revoke access token",
   "me.access_tokens.revoke_dialog_warn": "The token \"{name}\" will stop working immediately. This cannot be undone.",
+  "me.access_tokens.scope_read_all_hint": "All read access",
+  "me.access_tokens.scope_write_all_hint": "All read and write access",
   "me.access_tokens.scopes_label": "Scopes",
   "me.account_info.account_id": "Account ID",
   "me.account_info.created_at": "Created",

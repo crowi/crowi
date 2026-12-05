@@ -11,6 +11,7 @@ Realtime collaboration runs inside the api process. There is no separate process
 
 - The WebSocket endpoint is `/collab` on the same host as the api. The reverse proxy in front has to pass the `Upgrade` header through (configuration examples are in [Deployment topologies](./deployment)).
 - Connections authenticate with a short-lived token, signed with `SECRET_TOKEN` — the same signing secret behind the api's Web session, external-account linking, and email tokens. **`SECRET_TOKEN` is required even on a single replica**; the api refuses to boot if it is unset, empty, whitespace-only, or a known placeholder. Across several replicas the token is minted on one replica and verified on another, so `SECRET_TOKEN` has to be the exact same value everywhere.
+- Access to the page is checked again when a connection opens, and every 10 seconds while it stays open. When a visibility change shuts someone out, their connection is closed at once on the replica that handled the change, and within 10 seconds on the others.
 - MongoDB is the source of truth for page content; Redis only carries live routing. Stopping every replica loses no edits — they are restored from MongoDB.
 - The per-page simultaneous-editor cap (20 by default) is counted in Redis, so it stays correct across replicas. Anyone past the cap joins read-only.
 
@@ -29,6 +30,7 @@ services:
       SECRET_TOKEN: ${SECRET_TOKEN}
       CROWI_ENCRYPTION_KEY: ${CROWI_ENCRYPTION_KEY}
       REDIS_URL: redis://redis:6379   # optional on a single replica
+      CLIENT_URL: https://wiki.example.com   # names the Redis keyspace
   web:
     image: crowi/crowi-web:2.0.0-alpha.17
   mongodb:
@@ -59,6 +61,7 @@ services:
     environment:
       MONGO_URI: mongodb://mongodb:27017/crowi
       REDIS_URL: redis://redis:6379           # required with several replicas
+      CLIENT_URL: https://wiki.example.com   # names the Redis keyspace
       CROWI_MULTI_INSTANCE: "2"
       SECRET_TOKEN: ${SECRET_TOKEN}
       CROWI_ENCRYPTION_KEY: ${CROWI_ENCRYPTION_KEY}

@@ -49,6 +49,7 @@ import { registerArtifactRoutes } from './handlers/artifact';
 import { registerArtifactStreamRoutes } from './handlers/artifact-stream';
 import { registerAttachmentRoutes } from './handlers/attachment';
 import { registerAttachmentStreamRoutes } from './handlers/attachment-stream';
+import { registerAttachmentUploadUrlRoutes } from './handlers/attachment-upload-url';
 import { registerAutocompleteRoutes } from './handlers/autocomplete';
 import { registerBacklinkRoutes } from './handlers/backlink';
 import { registerBookmarkRoutes } from './handlers/bookmark';
@@ -286,6 +287,10 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withDraft = registerDraftRoutes(withPresence, crowi);
   const withAutocomplete = registerAutocompleteRoutes(withDraft, crowi);
   const withAttachment = registerAttachmentRoutes(withAutocomplete, crowi);
+  // Signed-URL upload: begin (`/pages/:pageId/attachment-uploads`) rides on
+  // the revision-owned `/pages/*` jwtAuth apply; the PUT
+  // (`/attachment-uploads/:token`) is authorized by its token alone.
+  const withAttachmentUpload = registerAttachmentUploadUrlRoutes(withAttachment, crowi);
   // RFC-0006 Phase 6 Sub-batch D — raw streaming attachment routes
   // (`GET /attachments/by-key/:key`, `GET /attachments/:id`). Hono
   // native via `Readable.toWeb`, no Express bridge. Registers
@@ -302,7 +307,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   registerAttachmentStreamRoutes(withAttachment, crowi);
   // Artifact routes must register after registerRevisionRoutes
   // to inherit the /pages/* JWT middleware.
-  const withArtifact = registerArtifactRoutes(withAttachment, crowi);
+  const withArtifact = registerArtifactRoutes(withAttachmentUpload, crowi);
   registerArtifactStreamRoutes(withArtifact, crowi);
   // Batch 7 — search. Singleton literal path `/search` (OUTSIDE the
   // revision-owned `/pages/*` apply). The handler installs jwtAuth on

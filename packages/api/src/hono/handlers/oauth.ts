@@ -80,7 +80,7 @@ const DEVICE_CODE_TTL_MS = 10 * 60 * 1000;
 const DEVICE_POLL_INTERVAL_SEC = 5;
 
 /** Dev fallback web origin when `CLIENT_URL` is unset (matches `.env.example`). */
-const DEV_CLIENT_BASE_URL = 'http://localhost:4302';
+export const DEV_CLIENT_BASE_URL = 'http://localhost:4302';
 
 const FORBIDDEN_BODY: ForbiddenError = {
   error: {

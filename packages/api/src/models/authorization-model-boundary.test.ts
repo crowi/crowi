@@ -699,9 +699,9 @@ describe('authorization model boundary', () => {
     expect(typecheck.exclude).not.toContain('**/*.test-d.ts');
     expect(typecheck.exclude).toEqual(expect.arrayContaining(['**/*.test.ts', '**/*.test.js', 'src/test/**/*', 'dist']));
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'packages/api/package.json'), 'utf8')) as { scripts: Record<string, string> };
-    expect(pkg.scripts['type-check']).toBe('tsc --noEmit -p tsconfig.typecheck.json');
+    expect(pkg.scripts['type-check']).toBe('node --max-old-space-size=8192 node_modules/typescript/bin/tsc --noEmit -p tsconfig.typecheck.json');
     // The build script uses the plain config, so `.test-d.ts` never reaches `dist`.
-    expect(pkg.scripts.build).toBe('tsc && tsc-alias');
+    expect(pkg.scripts.build).toBe('node --max-old-space-size=8192 node_modules/typescript/bin/tsc && tsc-alias');
   });
 
   it('limits pageAccessTransitionSchema imports to the page schema module and its test', () => {

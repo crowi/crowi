@@ -18,9 +18,11 @@ attachment linked to that page.
 
 ## Adding a file
 
-Use the Attachments section in the page footer to pick a file and upload
-it. Once the upload finishes, the file is added to the list right away,
-along with a record of who uploaded it and when.
+Use the **Attach file** button on the edit screen to pick a file and upload
+it. Once the upload finishes, Markdown referencing the file is inserted at
+the cursor, along with a record of who uploaded it and when. After you save
+the page, the file appears in the page's attachment list as an attachment
+the body refers to.
 
 The uploaded file is stored wherever the operator configured — local disk,
 S3 and so on. For choosing a storage backend, see
@@ -31,7 +33,7 @@ S3 and so on. For choosing a storage backend, see
 Whichever of the following three ways you attach a file, the decision of
 whether to accept it uses **the same criteria**:
 
-- Uploading from the Attachments section in the page footer
+- Uploading with the **Attach file** button on the edit screen
 - **Pasting** into the editor
 - **Dragging and dropping** into the editor
 
@@ -181,9 +183,9 @@ file by **pasting** it into the editor or **dragging and dropping** it.
 The uploaded attachment is bound to the page you're editing, and its
 Markdown syntax is inserted automatically at the cursor.
 
-> **Note**: This only works inside the edit screen's editor. Uploading
-> from the Attachments section in the page footer still works as
-> described above.
+> **Note**: This only works inside the edit screen's editor. To pick a
+> file to upload instead, use the **Attach file** button at the bottom of
+> the edit screen.
 
 ### Pasting a file
 
@@ -267,6 +269,14 @@ If an upload fails (a network disconnect, a permission error), the
 progress placeholder is **removed from the body** and the reason is shown
 in a toast notification. No broken Markdown is left behind, so you can
 simply paste / drop again.
+
+## Attaching from MCP / AI
+
+An AI assistant connected over MCP can attach files to a page too. The AI receives a temporary upload URL, sends the file to it, and then puts the returned Markdown into the page body. The steps and the scope the token needs are on [Using Crowi from AI tools (MCP)](./mcp#adding-an-attachment).
+
+- The size limit (`CROWI_UPLOAD_MAX_BYTES`, 50 MB by default) and the allowed file types are the same as for any other attachment.
+- A stored attachment appears in the list like one attached from the browser and is removed the same way.
+- If the same attachment ends up stored twice (for example after a resend), delete the extra one from the attachment list.
 
 ## Removing an attachment
 

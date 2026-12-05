@@ -28,6 +28,11 @@ Choosing the bump level:
 - `minor` — new feature, new endpoint, backward-compatible config addition.
 - `major` — breaking change (API removal, endpoint contract change, newly-required config).
 
+From 2.0.0 stable on, the product version (`@crowi/api` / `@crowi/web` / `@crowi/api-contract`, bumped together by the `fixed` group) follows the published roadmap instead of the rule above:
+- `minor` is reserved for the one big feature a roadmap minor is named after (2.1 = MCP over OAuth, 2.2 = Discord sign-in and role sync, 2.3 = iOS app, 2.4 = TOTP and passkeys; the list grows with the roadmap). Only the changeset that completes that feature uses `minor`.
+- Every other change to these three packages uses `patch`, including small new features and new endpoints that ship between roadmap minors. A `minor` here would bump the product to the next roadmap number before its feature exists.
+- Packages outside the `fixed` group (`@crowi/cli`, `@crowi/plugin-api`, the plugins) keep plain semver.
+
 Choosing the target package:
 - Changed API behavior → `@crowi/api`.
 - Changed Web UI → `@crowi/web` (private, so it is never published, but a CHANGELOG.md is still generated).

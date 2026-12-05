@@ -26,6 +26,7 @@ import { type McpToolResult, okResult, runTool } from './result';
 import { accessTools } from './tools/access';
 import { accessPlanTools, PLAN_TOOL_SENTENCE } from './tools/access-plans';
 import { accessRestoreTools } from './tools/access-restore';
+import { attachmentTools } from './tools/attachment';
 import { pageTools } from './tools/page';
 import { searchTools } from './tools/search';
 
@@ -183,7 +184,7 @@ export interface McpServerContext {
  */
 export const buildMcpServer = (ctx: McpServerContext): McpServer => {
   const server = new McpServer(SERVER_INFO, { instructions: SERVER_INSTRUCTIONS });
-  const descriptors: ToolDescriptor[] = [...pageTools, ...searchTools, ...accessTools, ...accessPlanTools, ...accessRestoreTools];
+  const descriptors: ToolDescriptor[] = [...pageTools, ...searchTools, ...attachmentTools, ...accessTools, ...accessPlanTools, ...accessRestoreTools];
 
   for (const tool of descriptors) {
     // The SDK validates `args` against `tool.schema` before invoking the

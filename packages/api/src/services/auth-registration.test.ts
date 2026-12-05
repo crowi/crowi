@@ -1146,25 +1146,38 @@ describe('provisionPendingRegistration / drainUserActivation (RFC-0014 phase 2)'
       await moveToProvisioning(grantHash);
 
       const [preCreated] = (await Fixture.generate('User', [{ name: 'Pre Created', username, email, status: User().STATUS_REGISTERED }])) as UserDocument[];
-      // Past expiry: the ACTIVE row's own 24h TTL already lapsed, but its
-      // activation marker never reached `done` — the exact shape a stuck
-      // marker can leave a grant in indefinitely without this check.
-      await PendingAuthRegistration().updateOne(
-        { provider, providerUserId },
-        { $set: { userId: preCreated._id, state: 'ACTIVE', expiresAt: new Date(Date.now() - 1000) } },
-      );
-      await UserIdentity().create({ userId: preCreated._id, provider, providerUserId });
-      await UserActivation().ensurePendingMarker(preCreated._id);
 
-      const outcome = await provisionPendingRegistration(crowi, token, username);
-      expect(outcome.kind).toBe('not_found');
+      // The row below is deliberately past its expiresAt, which makes it
+      // eligible for mongod's TTL monitor at any moment. Asserting it is still
+      // there afterwards would race that sweep, so this test takes the TTL
+      // index off this file's private database for its duration. Accepting a
+      // missing row instead would hide a regression in the expiry check.
+      const collection = PendingAuthRegistration().collection;
+      await PendingAuthRegistration().init();
+      await collection.dropIndex('pendingAuthRegistration_ttl');
+      try {
+        // Past expiry: the ACTIVE row's own 24h TTL already lapsed, but its
+        // activation marker never reached `done` — the exact shape a stuck
+        // marker can leave a grant in indefinitely without this check.
+        await PendingAuthRegistration().updateOne(
+          { provider, providerUserId },
+          { $set: { userId: preCreated._id, state: 'ACTIVE', expiresAt: new Date(Date.now() - 1000) } },
+        );
+        await UserIdentity().create({ userId: preCreated._id, provider, providerUserId });
+        await UserActivation().ensurePendingMarker(preCreated._id);
 
-      // Nothing was mutated by the rejected attempt.
-      const row = await PendingAuthRegistration().findOne({ provider, providerUserId });
-      expect(row?.state).toBe('ACTIVE');
-      expect(row?.expiresAt?.getTime()).toBeLessThan(Date.now());
-      const reloaded = await User().findById(preCreated._id);
-      expect(reloaded?.status).toBe(User().STATUS_REGISTERED);
+        const outcome = await provisionPendingRegistration(crowi, token, username);
+        expect(outcome.kind).toBe('not_found');
+
+        // Nothing was mutated by the rejected attempt.
+        const row = await PendingAuthRegistration().findOne({ provider, providerUserId });
+        expect(row?.state).toBe('ACTIVE');
+        expect(row?.expiresAt?.getTime()).toBeLessThan(Date.now());
+        const reloaded = await User().findById(preCreated._id);
+        expect(reloaded?.status).toBe(User().STATUS_REGISTERED);
+      } finally {
+        await collection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'pendingAuthRegistration_ttl' });
+      }
     });
 
     it('a resumed (not fresh) ACTIVE completion does not extend expiresAt another 24h — only a genuinely FIRST completion sets a fresh terminal TTL', async () => {
