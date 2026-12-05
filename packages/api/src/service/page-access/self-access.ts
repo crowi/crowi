@@ -20,14 +20,13 @@ import {
   decideByModel,
   decisionEvidenceKey,
   describeModelHandle,
-  describeModelPage,
   isHiddenByLifecycle,
   modelHandleRestsOnEvidence,
   operationEligibility,
   readActiveUserPrimary,
   readRequestAuthority,
-  resolveModelAccessContext,
 } from '../page-authorization-evaluator';
+import { readModelPagesView } from '../page-authorization-read';
 import { type NamedRole, readOwnRoleNames } from './active-roles';
 import { readRoleUsagePages } from './admin-role-reads';
 import { readVerifiedBindings, resolveNearestAnchor } from './anchor-resolver';
@@ -295,12 +294,13 @@ export async function readSelfPolicyChunk(
   if (present.length === 0) return [];
 
   checkBudget(budget);
-  const context = await resolveModelAccessContext(crowi, capture.actorId, {
-    kind: 'page',
-    pageIds: present.map(({ head }) => head.anchorPageId as Types.ObjectId),
-  });
-  if (context.kind === 'denied' || context.kind === 'unstable') throw stale();
-  const handle = context.handle;
+  const view = await readModelPagesView(
+    crowi,
+    capture.actorId,
+    present.map(({ head }) => head.anchorPageId as Types.ObjectId),
+  );
+  if (view.kind !== 'ready') throw stale();
+  const handle = view.handle;
   const described = describeModelHandle(handle);
   if (described.actorGeneration !== capture.generation || described.authorityVersion !== readRequestAuthority(crowi).version) throw stale();
 
@@ -314,7 +314,7 @@ export async function readSelfPolicyChunk(
     if (!modelHandleRestsOnEvidence(handle, pageId, evidence)) throw stale();
     if (isHiddenByLifecycle(evidence, capture.actorId, 'live')) continue;
 
-    const description = describeModelPage(handle, pageId);
+    const description = view.describe(pageId);
     if (description.kind === 'unversioned') throw description.code === 'unresolved-policy' ? unavailable() : stale();
 
     const opts = { readEntry: true as const, lifecycle: 'live' as const, redirect: 'pair' as const };

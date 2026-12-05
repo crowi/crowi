@@ -27,6 +27,7 @@ import {
   describeModelQueryPageAccess,
   loadRawPageVersionEvidence,
   type ModelAccessHandle,
+  type ModelPageDescription,
   modelHandleRestsOnEvidence,
   operationEligibility,
   PageEvidenceMalformedError,
@@ -403,6 +404,19 @@ export async function evaluatePageAccessLevel(
 }
 
 type PageAccessInput = PageDocument | Readonly<Record<string, unknown>>;
+/**
+ * A page-scoped model context for callers outside this adapter (the self access overview): the handle to decide with
+ * and a description of each page in scope. Materializing the context stays inside the read adapter.
+ */
+export type ModelPagesView = { kind: 'ready'; handle: ModelAccessHandle; describe: (pageId: Types.ObjectId) => ModelPageDescription } | { kind: 'unavailable' };
+
+export async function readModelPagesView(crowi: Crowi, actorId: Types.ObjectId, pageIds: readonly Types.ObjectId[]): Promise<ModelPagesView> {
+  const resolved = await resolveModelAccessContext(crowi, actorId, { kind: 'page', pageIds });
+  if (resolved.kind !== 'ok') return { kind: 'unavailable' };
+  const { handle } = resolved;
+  return { kind: 'ready', handle, describe: (pageId) => describeModelPage(handle, pageId) };
+}
+
 export type CallerAccessMap = ReadonlyMap<string, PageCallerAccess | null>;
 
 const nullMap = (ids: readonly string[]): Map<string, PageCallerAccess | null> => new Map(ids.map((id) => [id, null]));
