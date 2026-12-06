@@ -107,7 +107,7 @@ profile: <alias>`, see [Errors & exit codes](#errors--exit-codes)).
 ## Commands
 
 Auth / lifecycle: `login`, `logout`, `whoami`, `profiles`. Read: `search`,
-`get` (alias `cat`), `diff`, `ls`, `recent`. Write: `create`, `edit`, `update`, `mv`, `rm`.
+`get` (alias `cat`), `toc`, `section`, `diff`, `ls`, `recent`. Write: `create`, `edit`, `update`, `mv`, `rm`.
 Phase 2 (need extra scopes): `comment`, `attach`, `bookmark`, `watch`, `open`.
 
 ### Comparing a page with a file (`diff`)
@@ -165,6 +165,13 @@ feed straight into a fetch:
 
 ```bash
 crowi search onboarding --template '{{path}}' | head -1 | crowi get - > onboarding.md
+```
+
+`toc` and `section` read a long markdown page piece by piece. `crowi toc <path-or-id>` prints one line per heading, `<anchorId><TAB>#… <text>` (`cut -f1` gives the anchorId; the number of `#` is the depth), and `crowi section <path-or-id> <anchorId>` prints just that section: the heading and everything under it up to the next heading of the same or a higher level. Both take `--revision <id>`, accept `-` to read the page reference from stdin, and need `pages:read`. `--json` adds the page and revision ids. They refuse an artifact (HTML) page with exit `6`, and `section` exits `4` for an anchor the page does not have. The MCP tools `crowi_get_toc` and `crowi_get_section` do the same.
+
+```bash
+crowi toc /specs/big-spec
+crowi section /specs/big-spec rollout-plan
 ```
 
 ## Shell completion

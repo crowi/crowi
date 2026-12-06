@@ -172,6 +172,8 @@ The tools a client sees after connecting to `/api/mcp`.
 | `crowi_list_child_pages` | List child pages | `pages:read` |
 | `crowi_get_page_history` | List a page's revisions | `pages:read` |
 | `crowi_get_revision` | Read the body of one revision | `pages:read` |
+| `crowi_get_toc` | List a markdown page's headings (anchorId, depth, text) | `pages:read` |
+| `crowi_get_section` | Read one section of a markdown page by anchorId | `pages:read` |
 | `crowi_get_backlinks` | List the pages linking to this one | `pages:read` |
 | `crowi_autocomplete_pages` | Suggest page paths | `pages:read` |
 | `crowi_create_page` | Create a page (optional `content_type`: `markdown` or `artifact`) | `pages:write` |

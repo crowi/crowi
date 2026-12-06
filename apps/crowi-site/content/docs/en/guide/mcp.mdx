@@ -36,6 +36,8 @@ Once connected, the client sees the `crowi_*` tools and the AI can call them on 
 
 The tools, and the scope each one needs, are listed on [HTTP API](../reference/api). The reading tools work under `pages:read` and the writing tools under `pages:write`. Adding an attachment needs `attachments:write`.
 
+A long markdown page does not have to be read whole. `crowi_get_toc` returns only the page's headings, each with an `anchor_id`, and `crowi_get_section` takes one of those anchors and returns just that section: the heading and everything under it up to the next heading of the same or a higher level. Neither works on an artifact (HTML) page; they answer `PAGE_CONTENT_TYPE_UNSUPPORTED`. The same is available from the command line as `crowi toc` and `crowi section`.
+
 `crowi_update_page` takes the revision the client read along with the update. If someone else saved the page in the meantime the call fails as a conflict, and the AI re-reads the page and tries again.
 
 ### Checking what you can do on a page

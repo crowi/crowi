@@ -32,17 +32,20 @@ import {
   AutocompleteRequestSchema,
   CreatePageRequestSchema,
   GetBacklinksRequestSchema,
+  formatTocLine,
   GetPageRequestSchema,
+  GetPageSectionRequestSchema,
   ListPageChildrenRequestSchema,
   ListPagesRequestSchema,
   ListRevisionsRequestSchema,
   RenamePageRequestSchema,
+  tocLabel,
   UpdatePageRequestSchema,
 } from '@crowi/api-contract';
 import { z } from 'zod';
 
 import { ApiToolError } from '../dispatch';
-import { okResult, okResultWithBody } from '../result';
+import { errorResult, okResult, okResultWithBody } from '../result';
 import type { ToolDescriptor } from '../server';
 import { PLAN_TOOL_SENTENCE } from './access-plans';
 
@@ -264,6 +267,45 @@ const mapPageResult = (body: unknown) => {
   });
 };
 
+/**
+ * `crowi_get_toc` — the selected revision's headings from the same `GET /pages` answer. An artifact revision has no
+ * markdown headings, so it is refused here (the route itself answers 200 for it).
+ */
+const mapTocResult = (body: unknown) => {
+  const page = (body as { page?: Json }).page ?? {};
+  const revision = (page.revision as Json | undefined) ?? {};
+  const contentType = typeof revision.contentType === 'string' ? revision.contentType : (page.contentType ?? 'markdown');
+  if (contentType !== 'markdown') {
+    return errorResult(
+      new ApiToolError(422, { error: { code: 'PAGE_CONTENT_TYPE_UNSUPPORTED', message: 'Sections are not available for artifact (HTML) pages' } }),
+    );
+  }
+  const meta = (revision.meta as Json | undefined) ?? {};
+  const entries = ((meta.toc as Array<{ level: number; text: string; anchorId: string }> | undefined) ?? []).filter(
+    (entry) => entry && typeof entry.anchorId === 'string',
+  );
+  return okResultWithBody(entries.length ? entries.map(formatTocLine).join('\n') : 'No headings.', {
+    path: page.path,
+    page_id: page._id,
+    revision_id: revision._id,
+    content_type: contentType,
+    toc: entries.map((entry) => ({ level: entry.level, text: tocLabel(entry.text), anchor_id: entry.anchorId })),
+  });
+};
+
+/** `crowi_get_section` — one section's markdown from `GET /pages/section`. */
+const mapSectionResult = (body: unknown) => {
+  const section = (body as { section?: Json }).section ?? {};
+  return okResultWithBody(typeof section.body === 'string' ? section.body : '', {
+    path: section.path,
+    page_id: section.pageId,
+    revision_id: section.revisionId,
+    anchor_id: section.anchorId,
+    level: section.level,
+    text: typeof section.text === 'string' ? tocLabel(section.text) : section.text,
+  });
+};
+
 /** `{ revision }` single revision body (carried in both places, see above). */
 const mapRevisionResult = (body: unknown) => {
   const revision = (body as { revision?: Json }).revision ?? {};
@@ -361,6 +403,28 @@ export const pageTools: ToolDescriptor[] = [
     kind: 'query',
     scope: 'pages:read',
     resultMapper: mapPageResult,
+  },
+  {
+    name: 'crowi_get_toc',
+    description:
+      'List the headings of a long markdown page (by `path` or `page_id`, optionally `revision_id`) without its body. Each heading is `anchor_id`, its depth and its text; `anchor_id` is what `crowi_get_section` takes. Use this first, then call `crowi_get_section` with the `anchor_id` of the part you need instead of reading the whole page with `crowi_get_page`. Not available for artifact (HTML) pages.',
+    method: 'GET',
+    path: '/pages',
+    schema: GetPageRequestSchema.shape,
+    kind: 'query',
+    scope: 'pages:read',
+    resultMapper: mapTocResult,
+  },
+  {
+    name: 'crowi_get_section',
+    description:
+      'Read one section of a markdown page: the heading whose `anchor_id` `crowi_get_toc` returned, and everything under it up to the next heading of the same or a higher level (deeper sub-headings are included). Pass `path` or `page_id` as for `crowi_get_page`, plus `anchor`. Call `crowi_get_toc` first to learn the anchors. Not available for artifact (HTML) pages.',
+    method: 'GET',
+    path: '/pages/section',
+    schema: GetPageSectionRequestSchema.shape,
+    kind: 'query',
+    scope: 'pages:read',
+    resultMapper: mapSectionResult,
   },
   {
     name: 'crowi_list_pages',

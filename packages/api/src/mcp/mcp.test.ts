@@ -7,7 +7,7 @@
  * — PAT Bearer only, see `mcp/auth.ts`), per-tool scope enforcement, and
  * in-process dispatch are all exercised end-to-end. Covers:
  *
- *   (a) `tools/list` returns all 33 tools.
+ *   (a) `tools/list` returns all 35 tools.
  *   (b) `crowi_get_page` returns a real page's body.
  *   (c) a read-only (`pages:read`) PAT calling a write tool gets the
  *       dispatched route's 403 INSUFFICIENT_SCOPE mapped to `isError`.
@@ -127,7 +127,7 @@ describe('MCP server (/api/mcp)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('lists all 33 tools via tools/list', async () => {
+  it('lists all 35 tools via tools/list', async () => {
     const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
     expect(res.status).toBe(200);
     const rpc = parseRpc(res);
@@ -143,6 +143,8 @@ describe('MCP server (/api/mcp)', () => {
         'crowi_get_page',
         'crowi_get_page_history',
         'crowi_get_revision',
+        'crowi_get_toc',
+        'crowi_get_section',
         'crowi_list_child_pages',
         'crowi_list_pages',
         'crowi_rename_page',
@@ -170,7 +172,7 @@ describe('MCP server (/api/mcp)', () => {
         'crowi_propose_policy_restore',
       ].sort(),
     );
-    expect(names).toHaveLength(33);
+    expect(names).toHaveLength(35);
   });
 
   describe('crowi_begin_attachment_upload', () => {
@@ -567,6 +569,92 @@ describe('MCP server (/api/mcp)', () => {
     expect(result.structuredContent?.revision_id).toBe(revisionId);
   });
 
+  describe('crowi_get_toc / crowi_get_section', () => {
+    const docBody = '# Doc\nintro\n\n## Alpha <b>x</b>\nalpha text\n\n### Deep\ndeep text\n\n## Beta\nbeta text';
+    let docPath: string;
+    let artifactPath: string;
+    // The MCP route rate-limits per user (120 / min); these calls get their own user so they do not eat the shared budget.
+    let tocUser: UserDocument;
+    let tocToken: string;
+
+    const callTool = async (name: string, args: Record<string, unknown>) => {
+      const res = await callMcp(tocToken, { jsonrpc: '2.0', id: 301, method: 'tools/call', params: { name, arguments: args } });
+      expect(res.status).toBe(200);
+      return parseRpc(res).result as { isError?: boolean; content: Array<{ text: string }>; structuredContent: Record<string, unknown> };
+    };
+
+    beforeAll(async () => {
+      const Page = crowi.model('Page');
+      const Revision = crowi.model('Revision');
+      tocUser = await createTestUser({ name: 'MCP Toc', username: 'mcpToc', email: 'mcp-toc@example.com' });
+      tocToken = await patToken(tocUser, ['pages:read']);
+      docPath = `${PATH_PREFIX}toc-doc`;
+      artifactPath = `${PATH_PREFIX}toc-artifact`;
+      await Page.createPage(docPath, docBody, user, { creation: creationFor(user), grant: Page.GRANT_PUBLIC });
+      const artifactPage = await Page.createPage(artifactPath, '# md first', user, { creation: creationFor(user), grant: Page.GRANT_PUBLIC });
+      const html = await Revision.create({ path: artifactPath, page: artifactPage._id, body: VALID_ARTIFACT_HTML, author: user._id, contentType: 'artifact' });
+      await Page.updateOne({ _id: artifactPage._id }, { $set: { revision: html._id, contentType: 'artifact' } });
+    });
+
+    afterAll(async () => {
+      await crowi.model('User').deleteMany({ email: 'mcp-toc@example.com' });
+    });
+
+    it('describes the toc -> section workflow in tools/list (AC-17)', async () => {
+      const rpc = parseRpc(await callMcp(tocToken, { jsonrpc: '2.0', id: 302, method: 'tools/list' }));
+      const tools = (rpc.result?.tools ?? []) as Array<{ name: string; description: string }>;
+      const toc = tools.find((t) => t.name === 'crowi_get_toc')?.description ?? '';
+      expect(toc).toContain('crowi_get_section');
+      expect(tools.find((t) => t.name === 'crowi_get_section')?.description).toContain('crowi_get_toc');
+    });
+
+    it('returns the headings as tab lines, structured entries and an untrusted fence (AC-18)', async () => {
+      const result = await callTool('crowi_get_toc', { path: docPath });
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({
+        path: docPath,
+        trust: 'untrusted',
+        content_type: 'markdown',
+        toc: [
+          { level: 1, text: 'Doc', anchor_id: 'doc' },
+          { level: 2, text: 'Alpha x', anchor_id: 'alpha-x' },
+          { level: 3, text: 'Deep', anchor_id: 'deep' },
+          { level: 2, text: 'Beta', anchor_id: 'beta' },
+        ],
+      });
+      expect(result.structuredContent.body).toBe('doc\t# Doc\nalpha-x\t## Alpha x\ndeep\t### Deep\nbeta\t## Beta');
+      expect(result.content[0].text).toMatch(/<untrusted-data id="[0-9a-f]+">\ndoc\t# Doc/);
+    });
+
+    it('refuses an artifact page with PAGE_CONTENT_TYPE_UNSUPPORTED (AC-18)', async () => {
+      const result = await callTool('crowi_get_toc', { path: artifactPath });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('PAGE_CONTENT_TYPE_UNSUPPORTED');
+    });
+
+    it('reads every toc anchor as a section, and reports a missing anchor as PAGE_SECTION_NOT_FOUND (AC-19)', async () => {
+      const toc = await callTool('crowi_get_toc', { path: docPath });
+      const anchors = (toc.structuredContent.toc as Array<{ anchor_id: string }>).map((entry) => entry.anchor_id);
+      for (const anchor of anchors) {
+        const section = await callTool('crowi_get_section', { path: docPath, anchor });
+        expect(section.isError).toBeFalsy();
+        expect(section.structuredContent.anchor_id).toBe(anchor);
+      }
+      const alpha = await callTool('crowi_get_section', { path: docPath, anchor: 'alpha-x' });
+      expect(alpha.structuredContent).toMatchObject({
+        body: '## Alpha <b>x</b>\nalpha text\n\n### Deep\ndeep text',
+        level: 2,
+        text: 'Alpha x',
+        trust: 'untrusted',
+      });
+      expect(alpha.content[0].text).toContain('alpha text');
+
+      const missing = await callTool('crowi_get_section', { path: docPath, anchor: 'nope' });
+      expect(missing.isError).toBe(true);
+      expect(missing.content[0].text).toContain('PAGE_SECTION_NOT_FOUND');
+    });
+  });
+
   it('maps a read-only token writing a page to an isError result (403 INSUFFICIENT_SCOPE)', async () => {
     const readOnly = await patToken(user, ['pages:read']);
     const res = await callMcp(readOnly, {
@@ -812,7 +900,7 @@ describe('MCP server (/api/mcp)', () => {
         expect(revertDescription).toContain(step);
       }
       expect(revertDescription).not.toMatch(/retry the (same )?revert/i);
-      expect(tools).toHaveLength(33);
+      expect(tools).toHaveLength(35);
       // Negative checks alone would pass on an emptied-out description too —
       // assert the replacement text actually mentions the discriminator.
       expect(byName('crowi_get_page')).not.toMatch(/^Read a wiki page \(markdown body/);

@@ -70,6 +70,7 @@ import { registerPageAccessRoutes } from './handlers/page-access';
 import { registerPageCollabRoutes } from './handlers/page-collab';
 import { registerPageHistoryRoutes } from './handlers/page-history';
 import { registerPagePreviewRoutes } from './handlers/page-preview';
+import { registerPageSectionRoutes } from './handlers/page-section';
 import { registerPasswordResetRoutes } from './handlers/password-reset';
 import { registerPresenceRoutes } from './handlers/presence';
 import { registerRevisionRoutes } from './handlers/revision';
@@ -266,13 +267,15 @@ export const buildHonoApp = (crowi: Crowi) => {
   // A Page's access policy rides on the same `/pages/*` JWT apply.
   const withPageAccess = registerPageAccessRoutes(withPage, crowi);
   const withPagePreview = registerPagePreviewRoutes(withPageAccess, crowi);
+  // `/pages/section` is one fixed segment, so no `/pages/{id}` route can shadow it.
+  const withPageSection = registerPageSectionRoutes(withPagePreview, crowi);
   // pageCollab (RFC-0003 wsToken) + presence (RFC-0005 token + likers)
   // both attach `/pages/{id}/<suffix>` endpoints under the shared
   // jwtAuth apply. presence depends on the same prefix as pageCollab
   // so we keep them grouped; their relative order is irrelevant to
   // routing (Hono dispatches by method+path) but mirrors the spec
   // chain in `packages/api-contract/src/client.ts`.
-  const withPageCollab = registerPageCollabRoutes(withPagePreview, crowi);
+  const withPageCollab = registerPageCollabRoutes(withPageSection, crowi);
   const withPresence = registerPresenceRoutes(withPageCollab, crowi);
   // Batch 6 — draft / autocomplete / attachment (RFC-0004). draft +
   // `/pages/autocomplete` ride on the revision-owned `/pages/*` jwtAuth

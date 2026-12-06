@@ -790,6 +790,9 @@ const bookmarkBacklinkCommentRevisionChain = new OpenAPIHono()
 // notification chains.
 const pageChain = new OpenAPIHono()
   .openapi(pageRoutes.getPageRoute, (c) => c.json(stubPageWithRevision, 200))
+  .openapi(pageRoutes.getPageSectionRoute, (c) =>
+    c.json({ section: { pageId: '', path: '', revisionId: '', anchorId: '', level: 1, text: '', body: '' } }, 200),
+  )
   .openapi(pageRoutes.listPagesRoute, (c) => c.json(stubListPages, 200))
   .openapi(pageRoutes.listPageChildrenRoute, (c) => c.json(stubListPageChildren, 200))
   .openapi(pageRoutes.createPageRoute, (c) => c.json(stubPageResponse, 200))
