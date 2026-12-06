@@ -198,6 +198,13 @@ In-flight work is whatever sits in `.feature-state/specs/`.
 - Origin is on GitHub but pushes are intentional. Do not create branches /
   PRs unless asked.
 
+### Release lines: main is 2.0, `dev-2.1` is 2.1
+2.0 is feature-frozen. Until 2.0 ships, main takes only security fixes, UI improvements and bug fixes; everything else in this file that says "main" applies to that work unchanged.
+- **New features target `dev-2.1`.** 2.1's headline feature is OAuth for external MCP connectors (RFC-0022). Feature worktrees branch from `dev-2.1` and are integrated back into `dev-2.1`, not into main.
+- **Fixes land on main first, then reach `dev-2.1` by merging main into it** (`git merge main` on `dev-2.1`). Never rebase `dev-2.1`, never cherry-pick a fix the other way, and never merge `dev-2.1` into main before 2.0 ships. A bug found while working on `dev-2.1` that also exists in 2.0 is fixed on main and merged forward.
+- **Changesets written on `dev-2.1` stay there** and are released as 2.1 once it merges into main after 2.0.
+- Pushing `dev-2.1` waits for an instruction, the same as main.
+
 ### Answering "where does X stand?"
 Before answering whether something was merged, pushed, released, recorded on the wiki, or which specs are ready, run `bash .claude/scripts/status.sh` and answer from its tables (main's unpushed commits, each worktree's ahead/behind, task status and whether it is in main, every spec's status, the latest tag and its wiki record). Do not answer from memory of the conversation: those facts change under other sessions.
 

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, dev, dev2-2]
+    branches: [main, dev, dev2-2, dev-2.1]
     # Skip the code-validating pipeline (test / lint / changeset-status) when a
     # push touches ONLY non-code paths. A mixed code+docs change still runs CI
     # (paths-ignore skips only when EVERY changed file matches). ci.yml itself is
