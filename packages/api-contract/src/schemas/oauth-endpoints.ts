@@ -35,6 +35,8 @@ export const OAUTH_ERROR_CODES = [
   'authorization_pending',
   'slow_down',
   'expired_token',
+  // RFC 8707 §2 — the requested `resource` is invalid, unknown or unsupported.
+  'invalid_target',
 ] as const;
 export type OAuthErrorCode = (typeof OAUTH_ERROR_CODES)[number];
 
@@ -63,6 +65,8 @@ export const AuthorizeRequestSchema = z.object({
   code_challenge: z.string().min(1),
   code_challenge_method: z.literal('S256'),
   state: z.string().optional(),
+  /** RFC 8707 resource indicator. Validated against the issuer's MCP resource by the handler. */
+  resource: z.string().optional(),
 });
 export type AuthorizeRequest = z.infer<typeof AuthorizeRequestSchema>;
 
@@ -102,6 +106,10 @@ export type AuthorizeResponse = z.infer<typeof AuthorizeResponseSchema>;
  * Accepted as `application/x-www-form-urlencoded` (RFC 6749) **or** JSON.
  * The schema models the JSON/object shape; the handler normalises form
  * bodies into the same shape before validating.
+ *
+ * `resource` (RFC 8707) is deliberately not declared here: the handler reads
+ * it from the raw body so a repeated form value or a JSON array stays
+ * distinguishable and is rejected as `invalid_target`.
  */
 export const TokenRequestSchema = z.discriminatedUnion('grant_type', [
   z.object({
@@ -168,6 +176,8 @@ export type RevokeResponse = z.infer<typeof RevokeResponseSchema>;
 export const DeviceAuthorizeRequestSchema = z.object({
   client_id: z.string().min(1),
   scope: z.string().min(1),
+  /** Declared only so the handler can reject it with `invalid_target`; device grants are never resource-bound. */
+  resource: z.string().optional(),
 });
 export type DeviceAuthorizeRequest = z.infer<typeof DeviceAuthorizeRequestSchema>;
 
