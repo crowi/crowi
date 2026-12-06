@@ -1069,7 +1069,9 @@ describe('同一fixtureでESと同じrebuild metadata/ACK/hits/total、先頭/�
   });
 
   it('switches the alias when every active shard refreshed and only unassigned replicas are missing (a single-node cluster)', async () => {
-    const { client, outcome } = await rebuild(docsOf(1), (fake) => fake.indices.refresh.mockResolvedValue(ok({ _shards: { total: 2, successful: 1, failed: 0 } })));
+    const { client, outcome } = await rebuild(docsOf(1), (fake) =>
+      fake.indices.refresh.mockResolvedValue(ok({ _shards: { total: 2, successful: 1, failed: 0 } })),
+    );
     expect(outcome).toBe('ok');
     expect(client.indices.updateAliases).toHaveBeenCalledTimes(1);
   });
