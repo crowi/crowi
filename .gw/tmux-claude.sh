@@ -57,15 +57,25 @@ if [ -n "$main" ] && [ "$wt" != "$main" ] && [ -d "$main/.feature-state" ]; then
   add_dir_args=(--add-dir "$main/.feature-state")
 fi
 
+# Without -t, tmux puts the window in the current client's session, which from
+# a process outside tmux (an agent session, a cron) is whichever session was
+# used last — often another project's. Prefer the session named after the repo.
+target_args=()
+if tmux has-session -t "=$repo" 2>/dev/null; then
+  target_args=(-t "=$repo:")
+fi
+
 # Hand tmux the argv directly instead of a command string: a string is run
 # through a shell, so a quote inside any value (a model name here) would end
 # the quoting and the rest would be read as shell syntax.
 if [ "${GW_TMUX_CLAUDE_DRYRUN:-0}" = "1" ]; then
-  printf 'tmux new-window -c %q -n %q -- claude --remote-control %q --name %q' "$wt" "$winname" "$name" "$name"
+  printf 'tmux new-window'
+  [ "${#target_args[@]}" -gt 0 ] && printf ' -t %q' "${target_args[1]}"
+  printf ' -c %q -n %q -- claude --remote-control %q --name %q' "$wt" "$winname" "$name" "$name"
   [ -n "${GW_CLAUDE_MODEL:-}" ] && printf ' --model %q' "$GW_CLAUDE_MODEL"
   [ "${#add_dir_args[@]}" -gt 0 ] && printf ' --add-dir %q' "$main/.feature-state"
   printf '\n'
   exit 0
 fi
 
-exec tmux new-window -c "$wt" -n "$winname" -- claude --remote-control "$name" --name "$name" "${model_args[@]}" "${add_dir_args[@]}"
+exec tmux new-window "${target_args[@]}" -c "$wt" -n "$winname" -- claude --remote-control "$name" --name "$name" "${model_args[@]}" "${add_dir_args[@]}"
