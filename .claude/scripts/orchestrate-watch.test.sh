@@ -18,7 +18,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/git-test-env.sh"
 SCRIPT="$HERE/orchestrate-watch.sh"
 
-REQUIRED_TOOLS="git jq date sed grep basename dirname sleep sort paste"
+REQUIRED_TOOLS="git jq date sed grep basename dirname sleep sort paste awk"
 
 for c in $REQUIRED_TOOLS bash; do
   command -v "$c" >/dev/null 2>&1 || { echo "SKIP: required tool not found: $c"; exit 0; }
@@ -65,13 +65,14 @@ backdated_ts() {
   date -u -v-"$1"d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "$1 days ago" +%Y-%m-%dT%H:%M:%SZ
 }
 
-# make_worktree <id> <days-ago>
-# Adds a worktree at $WORK/<id> branched off main, with one commit backdated
-# <days-ago> days — simulates a worktree whose last commit is that old.
+# make_worktree <id> <days-ago> [<base> [<branch>]]
+# Adds a worktree at $WORK/<id> on <branch> (default <id>/impl) branched off
+# <base> (default main), with one commit backdated <days-ago> days —
+# simulates a worktree whose last commit is that old.
 make_worktree() {
-  local id="$1" days="$2" wt="$WORK/$1" ts
-  git -C "$ROOT" worktree add -q -b "$id/impl" "$wt" main >/dev/null 2>&1
-  echo "wip" >"$wt/wip.txt"
+  local id="$1" days="$2" base="${3:-main}" branch="${4:-$1/impl}" wt="$WORK/$1" ts
+  git -C "$ROOT" worktree add -q -b "$branch" "$wt" "$base" >/dev/null 2>&1
+  echo "wip on $id" >"$wt/wip.txt"
   git -C "$wt" add wip.txt
   ts="$(backdated_ts "$days")"
   GIT_AUTHOR_DATE="$ts" GIT_COMMITTER_DATE="$ts" \
@@ -98,6 +99,17 @@ task_json "longlived-stalled" true
 make_worktree "longlived-stalled" 20 # 20d >= ORCH_STALL_DAYS_LONG(14)
 task_json "longlived-false-stale" false
 make_worktree "longlived-false-stale" 5 # explicit false -> normal threshold(3)
+# The dev-2.1 release line: its integration checkout (one backdated commit
+# ahead of main, so it would read as stalled if it were treated as a
+# feature) and a feature worktree branched from it and recorded on it.
+make_worktree "dev-2.1" 6 main dev-2.1
+make_worktree "line-feat" 5 dev-2.1
+git -C "$ROOT" config branch.line-feat/impl.crowiLine dev-2.1
+# A detached HEAD and a branch with an unreadable line both count against main.
+make_worktree "detached-stale" 5
+git -C "$WORK/detached-stale" checkout -q --detach
+make_worktree "badline-stale" 5
+git -C "$ROOT" config branch.badline-stale/impl.crowiLine no-such-line
 ok "fixture worktrees + task files created"
 
 # ---------------------------------------------------------------------------
@@ -129,6 +141,22 @@ assert_stalled longlived-stalled yes \
 assert_stalled longlived-false-stale yes \
   "longLived: false explicitly still uses the normal ORCH_STALL_DAYS threshold" \
   "longlived-false-stale should have been reported STALLED (normal threshold)"
+
+assert_stalled detached-stale yes \
+  "a detached-HEAD worktree is still measured against main" \
+  "detached-stale should have been reported STALLED (counted against main)"
+
+assert_stalled badline-stale yes \
+  "a worktree with an unreadable crowiLine is still measured against main" \
+  "badline-stale should have been reported STALLED (counted against main)"
+
+assert_stalled dev-2.1 no \
+  "the dev-2.1 integration checkout is not reported as a stalled feature" \
+  "dev-2.1 is a release line's checkout and should never be reported STALLED"
+
+echo "$OUT" | grep -q '^STALLED: line-feat (1 ahead,' \
+  && ok "a dev-2.1 feature counts its commits against dev-2.1, not main" \
+  || fail "line-feat should be STALLED with 1 commit ahead of dev-2.1 (2 ahead of main): $OUT"
 
 # run_once — one --once pass against the fixture repo, output on stdout.
 run_once() {
@@ -210,6 +238,12 @@ OUT="$(run_once)"
 echo "$OUT" | grep -q '^MAIN_INFRA_CHANGED: [0-9a-f]* \[skills\] ->.* legacy-stale' \
   && ok "a skill change on main names the worktrees that lack it" \
   || fail "MAIN_INFRA_CHANGED for the skill commit was not emitted: $OUT"
+echo "$OUT" | grep '^MAIN_INFRA_CHANGED: ' | grep -q ' line-feat@dev-2.1' \
+  && ok "a worktree on dev-2.1 is named with its line" \
+  || fail "line-feat should be listed as line-feat@dev-2.1: $OUT"
+echo "$OUT" | grep '^MAIN_INFRA_CHANGED: ' | grep -qE ' dev-2\.1( |$)' \
+  && fail "the dev-2.1 integration checkout was listed as a worktree role: $OUT" \
+  || ok "the dev-2.1 integration checkout is not listed as a worktree role"
 OUT="$(run_once)"
 echo "$OUT" | grep -q '^MAIN_INFRA_CHANGED: ' \
   && fail "a restarted watcher re-emitted MAIN_INFRA_CHANGED" \

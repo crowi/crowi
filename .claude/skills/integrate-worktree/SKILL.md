@@ -29,6 +29,7 @@ description: |
 - ローカルのみで完結 (push / PR は明示指示があるまで行わない)。
 - 並行 worktree が他にも存在する可能性があるので、main への merge 後はそれらが追従して
   rebase する想定。
+- 統合先は worktree のブランチのリリースライン (`main` か `dev-2.1`)。ラインの正本は CLAUDE.md の「Release lines: main is 2.0, `dev-2.1` is 2.1」節。以下で「main」と書いた手順は、dev-2.1 の worktree では dev-2.1 の統合用 checkout と dev-2.1 の write lock に読み替える (Step 0 で決めた `$LINE` / `$INTEG` / `$LOCK` を使う)。
 
 ## ワークフロー
 
@@ -39,20 +40,37 @@ worktree 作業確認 → main へ merge → conflict 解消 → 自動チェッ
   → site docs 追随 (/crowi-docs-refresh — drain point のみ)
 ```
 
+dev-2.1 に統合するときは、selective `/crowi-qa` と site docs 追随を行わない。main に統合したときは、stale spec/task 掃除の後に main を dev-2.1 へ取り込む (Step 8.7)。
+
+### Step 0: 統合先のラインを決める
+
+この skill は main worktree をカレントにしたまま進める。ブランチのライン・統合先の checkout・write lock は `.claude/scripts/release-line.sh` だけが知っているので、ここで 1 回だけ引いて以降はこの 3 つの変数を使う:
+
+```bash
+WORKTREE_PATH=$(git worktree list | awk -v name="$IDENTIFIER" '$0 ~ name {print $1}' | head -1)
+BRANCH=$(git -C "$WORKTREE_PATH" symbolic-ref --short HEAD)
+bash .claude/scripts/release-line.sh is-line "$BRANCH" && echo "ABORT: $BRANCH is a release line itself"
+LINE=$(bash .claude/scripts/release-line.sh line "$BRANCH")     # crowiLine。無ければ main
+INTEG=$(bash .claude/scripts/release-line.sh checkout "$LINE")  # main: main worktree / dev-2.1: dev-2.1 の checkout
+LOCK=$(bash .claude/scripts/release-line.sh lock "$LINE")       # main-write.lock / dev-2.1-write.lock (どちらも main worktree の .feature-state)
+```
+
+- ブランチがライン自身 (`main`・`dev-2.1`) なら中止する。dev-2.1 を main に merge するのは 2.0 の出荷後で、この skill の仕事ではない。
+- `LINE` が dev-2.1 で `checkout` が exit 3 (統合用の checkout が無い) なら中止し、crowi-kickoff の Step 3.5 の手順 (`gw checkout dev-2.1 --no-project-hooks`) で作るよう報告する。
+- git の操作は `git -C "$INTEG"` (または `(cd "$INTEG" && ...)`) で統合先の checkout に向ける。`.feature-state/` (task・spec・lock・`kickoff-chain.json`) は、ラインに関わらず常に main worktree のものを使う。dev-2.1 の checkout は `.feature-state` を持たない。
+- 報告と merge commit のメッセージでは「main」を `$LINE` に置き換える。
+
 ### Step 1: worktree の作業内容を確認
 
 ```bash
-# 対象 worktree のパスを特定
-WORKTREE_PATH=$(git worktree list | awk -v name="$IDENTIFIER" '$0 ~ name {print $1}' | head -1)
-
 # 作業ツリーが clean か (uncommitted があれば中止)
 cd "$WORKTREE_PATH" && git status --short
 
-# main から先行している commit を確認
-git log --oneline main..HEAD
+# ラインから先行している commit を確認
+git log --oneline "$LINE..HEAD"
 
 # 触ったファイル一覧
-git diff --name-only main..HEAD
+git diff --name-only "$LINE..HEAD"
 ```
 
 `git status --short` に出力があれば **中止**。worktree 側で commit していない変更は
@@ -60,40 +78,43 @@ git diff --name-only main..HEAD
 
 ### Step 2: merge 前の状態確認 + main write lock 取得
 
-main 側の作業ツリーが clean か確認:
+統合先の作業ツリーが clean か確認:
 
 ```bash
-cd <main worktree>
-git status
+git -C "$INTEG" status
 ```
 
 clean でなければ中止。merge は dirty な main では行わない。
 
-**main write lock を取得する**(CLAUDE.md「main write lock」が正本。並行セッションが
-main に commit / reset すると merge 状態を相互破壊するため — 実例 2026-07-06):
+**統合先の write lock を取得する**(CLAUDE.md「main write lock」が正本。並行セッションが
+main に commit / reset すると merge 状態を相互破壊するため — 実例 2026-07-06)。dev-2.1 の lock も同じ形で、場所だけが違う:
 
 ```bash
 ( set -o noclobber; printf '{ "owner": "integrate-worktree(<id>)", "purpose": "merge <id>", "at": "%s" }\n' \
-    "$(date -u +%FT%TZ)" > .feature-state/main-write.lock ) 2>/dev/null || { cat .feature-state/main-write.lock; }
+    "$(date -u +%FT%TZ)" > "$LOCK" ) 2>/dev/null || { cat "$LOCK"; }
 ```
 
 busy なら中止して保持者を報告(奪わない)。lock は **Step 8 完了後(または中断時)に必ず
-`rm .feature-state/main-write.lock` で解放**する。
+`rm "$LOCK"` で解放**する。
+
+dev-2.1 の checkout で初めてゲートを回すときは、`node_modules` が無いので Step 4 の前に `(cd "$INTEG" && pnpm install)` を 1 回回す。
 
 ### Step 3: merge
 
 `--no-ff --no-commit` で衝突を確認:
 
 ```bash
-git merge <branch> --no-ff --no-commit
+git -C "$INTEG" merge <branch> --no-ff --no-commit
 ```
+
+Step 3.1 から Step 5 まで (衝突解消・ノイズ除外・`MERGED_FILES` の捕捉・ゲート・merge commit) は、すべて `$INTEG` で実行する。
 
 衝突あり → Step 3.1 へ。なし → Step 3.2 へ。
 
 #### Step 3.1: 衝突解消
 
 ```bash
-git status --short  # AA / UU 行が衝突
+git -C "$INTEG" status --short  # AA / UU 行が衝突
 ```
 
 各衝突ファイルについて:
@@ -112,7 +133,7 @@ worktree 側で生成された **作業メモ系のファイル** (例: `.review
 含まれていたら main 履歴に残さない方が良い。`.gitignore` に追加して unstage する:
 
 ```bash
-git rm --cached <noise file>
+git -C "$INTEG" rm --cached <noise file>
 # .gitignore に追加してこの merge commit に含める
 ```
 
@@ -127,7 +148,7 @@ main を指したまま — `git diff main..HEAD --name-only` は常に空にな
 今回の merge が変更したファイルの正しい集合は **staged 差分**から得る:
 
 ```bash
-MERGED_FILES=$(git diff --cached --name-only)
+MERGED_FILES=$(git -C "$INTEG" diff --cached --name-only)
 ```
 
 Step 3.2 のノイズ除外が終わった直後 (= merge commit 作成前) にこの時点で捕捉し、Step 5 で
@@ -146,6 +167,7 @@ merge commit を作る前に、統合後のビルド / 型 / テスト / lint �
 > install で `pnpm-lock.yaml` が更新されたら stage に含めて merge commit に同梱する。
 
 ```bash
+cd "$INTEG"   # ゲートは統合先の checkout で回す (main なら main worktree のまま)
 grep -qE '(^|/)(package\.json|pnpm-lock\.yaml)$' <(git diff --cached --name-only) \
   && pnpm install   # 依存追加を含む merge のときだけ
 pnpm --filter @crowi/api-contract build  # contract 編集を含む場合
@@ -155,6 +177,7 @@ pnpm --filter @crowi/api test
 pnpm lint                                 # errors=0 必須
 
 bash .claude/skills/_shared/e2e-gate.sh --cached
+cd -          # main worktree に戻る (.feature-state はこちらにある)
 ```
 
 ゲートの結果を退行と判断する前に、次の 2 つを確かめる。どちらも製品のコードは正しいのに壊れて見える形で、merge のたびに踏みうる。
@@ -190,8 +213,10 @@ pnpm --filter @crowi/e2e e2e tests/<変更された spec>.spec.ts
 **commit の直前に merge 状態が生きていることを確認する**(必須ガード):
 
 ```bash
-test -f .git/MERGE_HEAD || echo "ABORT: merge state lost"
+git -C "$INTEG" rev-parse -q --verify MERGE_HEAD >/dev/null || echo "ABORT: merge state lost"
 ```
+
+(`test -f .git/MERGE_HEAD` は使わない。dev-2.1 の checkout は linked worktree で、`.git` がファイルなので常に失敗する。)
 
 Step 4 が長い(テスト・e2e 等)と、まれに MERGE_HEAD が失われて `git commit` が
 **単親の通常 commit** を作ってしまう(実例: 2026-07-06 の live-page-content-sync 統合。
@@ -202,7 +227,7 @@ Step 3 からやり直す。commit 後は `git log -1 --format='%p'` で **親�
 メッセージは標準的な merge commit 形式 + 衝突解消の要点:
 
 ```
-Merge branch '<branch>' into main
+Merge branch '<branch>' into <line>
 
 <取り込んだ機能の 1-2 行サマリ>
 
@@ -269,6 +294,8 @@ docker compose up -d mongodb redis mailpit   # 直前に running だったもの
 
 ### Step 5.6: 統合後コードへの selective `/crowi-qa` 呼び出し (必須フック)
 
+**`$LINE` が dev-2.1 のときはこの Step を行わない。** QA の対象は main worktree の dev server で、dev-2.1 の統合結果を serve していない。報告に「post-merge QA: skipped (dev-2.1 は main の dev server で検証できない)」と 1 行書く。
+
 Step 5.5 で止めるのは **source worktree** 側の dev/watch プロセスであり、統合後のコードを
 実際に serve しているのは main worktree で動いている別の `pnpm dev` インスタンス
 (`/crowi-qa main` の target 解決と同じ main の proxy)。merge commit (Step 5) によって main
@@ -315,8 +342,10 @@ source worktree はコンフリクト解消前の状態を含む場合があり�
 
 ```bash
 gw end <identifier>
-git branch -d <branch>  # 安全削除 (-D は使わない、merge 済みなら -d で OK)
+git -C "$INTEG" branch -d <branch>  # 安全削除 (-D は使わない、merge 済みなら -d で OK)
 ```
+
+`git branch -d` は、実行した checkout の HEAD に merge 済みかで判定する。dev-2.1 に統合したブランチは main の checkout からは未 merge に見えるので、必ず `$INTEG` で実行する。`gw end` が「未 push / 未 merge の commit がある」と止めたときは、dev-2.1 に統合したブランチなら起こりうる (gw が main と比べている可能性がある)。`-f` は使わず、ブランチが `$LINE` に含まれること (`git -C "$INTEG" merge-base --is-ancestor <branch> HEAD`) を添えてユーザーに確かめる。
 
 `gw end` が branch 削除まで含む場合もあるので、`gw end --help` で確認してから手順を決める。
 ローカル環境によって挙動が変わるので、`git branch -d` が「already deleted」エラーを
@@ -380,7 +409,7 @@ tmux list-panes -a -F '#{window_id}|#{pane_current_path}' \
 ### Step 7: simplify で統合後のコードを最適化
 
 merge 直後は、両側の変更が混ざってコードに重複や非効率が生まれていることがある。
-`simplify` skill を呼んで統合差分をレビューする:
+`simplify` skill を呼んで統合差分をレビューする。修正・レビュー・`refactor(merge)` の commit は `$INTEG` で行い、Step 2 の lock を持ったまま進める:
 
 ```
 simplify <description of merged work>
@@ -523,7 +552,7 @@ spec の不在に気づき、消失事故かどうかの確認に時間を使っ
 
 ```bash
 ~/.agents/skills/agmsg/scripts/send.sh crowi <自分の role> planner \
-  "<id> を main へ統合しました (<merge sha>)。
+  "<id> を <line> へ統合しました (<merge sha>)。
 - 削除: .feature-state/specs/<...>.md と tasks/<id>.json (統合完了に伴う正規の掃除で、消失事故ではありません)
 - ゲート: <型 / テスト / lint / e2e の結果を 1 行>
 - 差し戻し / 積み残し: <simplify や review で drop した指摘があれば 1 行。無ければ「なし」>"
@@ -535,6 +564,28 @@ spec の不在に気づき、消失事故かどうかの確認に時間を使っ
   残した理由を同じ通知に 1 行足す。planner が次に再 ground するかどうかの判断材料になる。
 - agmsg が使えない環境ではスキップしてよいが、Step 11 の報告に「planner 未通知」と明記する
   (黙って省略しない)。
+
+### Step 8.7: main の変更を dev-2.1 に取り込む (`$LINE` が main のときのみ)
+
+main に統合したものは、dev-2.1 に merge で流す (CLAUDE.md の Release lines 節)。`$LINE` が dev-2.1 のときは何もしない。Step 8 で main の lock を外した後に行う。
+
+手順は 1 つずつ別の Bash 呼び出しで行い、前の手順が成功したときだけ次へ進む:
+
+1. `DEV=$(bash .claude/scripts/release-line.sh checkout dev-2.1)` — exit 3 (統合用の checkout が無い) なら、この Step はここで終わり、報告にそう書く。checkout がある限り毎回行う。
+2. `git -C "$DEV" status --porcelain` が空でなければ、取り込まずに報告して終わる。
+3. lock を取る。busy (取れずに保持者が表示された) なら、奪わず・merge せず・lock の file を消さずに、保持者と「dev-2.1 への main の取り込みは未実施」を報告して終わる:
+
+   ```bash
+   DLOCK=$(bash .claude/scripts/release-line.sh lock dev-2.1)
+   ( set -o noclobber; printf '{ "owner": "integrate-worktree(<id>)", "purpose": "merge main into dev-2.1", "at": "%s" }\n' \
+       "$(date -u +%FT%TZ)" > "$DLOCK" ) 2>/dev/null || { cat "$DLOCK"; }
+   ```
+4. `git -C "$DEV" merge --no-edit main`
+5. 自分が取った lock を外す (`rm "$DLOCK"`)。4 が失敗したときも、merge を戻した後に外す。
+
+- 取り込みだけを行い、ゲート・QA・simplify は回さない (dev-2.1 側のゲートは次に dev-2.1 へ統合するときに回る)。
+- 衝突したら `git -C "$DEV" merge --abort` で取り込む前に戻し、lock を外し、衝突したファイルを報告する (衝突の解消は判断が要るので、ここでは行わない)。統合そのものは成功として扱う。
+- rebase しない・dev-2.1 を送らない・main に dev-2.1 を merge しない。
 
 ### Step 9: 直列チェーンの前進 (crowi-kickoff の複数 spec 指定時のみ)
 
@@ -566,6 +617,8 @@ CHAIN=.feature-state/kickoff-chain.json
 > の瞬間なので、その完了点を持つ integrate-worktree が次の kickoff を呼ぶのが唯一整合する。
 
 ### Step 10: site docs 追随 (`/crowi-docs-refresh` — drain point のみ)
+
+**`$LINE` が dev-2.1 のときはこの Step を行わない。** site は main の push から deploy され、2.1 のドキュメントは 2.1 と一緒に出る。報告に「docs 追随: skipped (dev-2.1)」と 1 行書く。
 
 統合された機能の user-visible 変更を crowi.wiki の docs に追随させる。統合完了は
 docs delta が確定する瞬間なので、ここが呼び出し点。ただし **毎統合ではなく drain
@@ -607,12 +660,12 @@ print('PENDING' if p else 'DRAIN')"
   `git log --oneline <戻し先>..HEAD` を確認し、自分の作業以外の commit が混ざっていたら
   reset しない**(並行セッションの commit を破壊する — 実例 2026-07-06、reflog から復旧)。
 - **中断するとき**: どの経路で中断しても `.feature-state/main-write.lock` を解放してから
-  終わる(取りっぱなしは並行セッションを永久に待たせる)。
+  終わる(取りっぱなしは並行セッションを永久に待たせる)。dev-2.1 に統合しているときは `$LOCK` (`dev-2.1-write.lock`)、Step 8.7 の途中なら `$DLOCK` を同じく解放する。
 
 ## 範囲外
 
 - worktree の **作成** (`gw start`) はこの skill の対象外
-- main を origin に push する操作 (常にユーザー指示待ち)
+- main を origin に push する操作 (常にユーザー指示待ち)。dev-2.1 も同じ
 - 複数 worktree の連続マージ (1 回の起動で 1 worktree)
 
 ## 補足: なぜ skill 化するか

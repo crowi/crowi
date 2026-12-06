@@ -26,7 +26,7 @@ Bash({ command: 'pgrep -f "^bash .*manager-watch.sh" >/dev/null && echo already-
 4. **稼働状態を把握する**(state ファイルを実際に読む):
    - `git worktree list` — 稼働中の worktree(= 進行中 or 統合待ちの feature)。
    - `.feature-state/tasks/*.json` の `status` — `READY_TO_INTEGRATE`(統合待ち)/ `IN_PROGRESS` / `REVIEW` / `NEEDS_WORK` / phase gated を仕分け。
-   - `.feature-state/main-write.lock` — 残っていれば前セッションの取りっぱなし(>30分なら人間に surface、勝手に消さない)。
+   - `.feature-state/main-write.lock` と `.feature-state/dev-2.1-write.lock` — 残っていれば前セッションの取りっぱなし(>30分なら人間に surface、勝手に消さない)。
    - `.feature-state/kickoff-chain.json` — 直列チェーンの継続待ちがあるか。
    - `git log --oneline -3` + `git status --porcelain`(main が clean か・自分以外の untracked/WIP がないか)。
 5. ユーザーに「manager として起動完了・inbox N 件・稼働 worktree と signal の状況・張り直した watcher」を簡潔に報告し、指示を待つ。
@@ -57,7 +57,7 @@ Bash({ command: 'pgrep -f "^bash .*manager-watch.sh" >/dev/null && echo already-
 - **check:openapi は merge commit 後に回す**: 再生成物を HEAD と比較するため、no-commit merge 中に回すと必ず drift 判定で落ちる。Step 4 では staged と一致だけ確認し、本体は commit 後。
 - **web type-check は `pnpm --filter @crowi/web type-check` を使う**: この script が `pretype-check` で paraglide を compile してから `next typegen && tsc` を回す。`next typegen && tsc` だけを手で叩くと paraglide の生成物が前回のまま残り、merge で入った新しい i18n キーが `me.oauth_sessions.* does not exist` の型エラーとして出る(退行に見えるが世代ずれ)。
 - **main を push したら CI を `ci-watch.sh` で見張る**: push の直後に `bash .claude/scripts/ci-watch.sh` を background Bash で起動し、終了通知で結果を報告する(赤なら原因を調べる)。poll loop をその場で組まない。`gh run list --commit` は 40 桁の SHA でしか一致せず、短い SHA を渡した手書きの loop は何も拾わないまま待ち続ける(実際に CI の赤を見逃した)。スクリプトは SHA を完全形に直し、実行が現れなければ exit 2 で止まる。
-- **確認すべき state ファイル**: `.feature-state/tasks/*.json`(status)/ `main-write.lock` / `kickoff-chain.json` / `orchestrate-state.json`(`lastReviewedMainSha` = C レーン review の基点)。
+- **確認すべき state ファイル**: `.feature-state/tasks/*.json`(status)/ `main-write.lock` / `dev-2.1-write.lock` / `kickoff-chain.json` / `orchestrate-state.json`(`lastReviewedMainSha` = C レーン review の基点)。
 - **自分の作っていない working-tree の WIP / untracked は温存**する(別セッション由来。上書き・削除しない — CLAUDE.md)。
 - **「flaky test 検知」の agmsg を受けても自分で root-cause を追わない**: worktree セッションからの flaky 報告(crowi-complete-feature の「テスト系ゲート (6・9・10) が flaky で落ちたら」手順由来)に対し、manager がその場で flake の原因を推論・修正するのは禁止(CLAUDE.md の flake/CI-infra rule)。Agent tool で適切な model を割り当てた subagent(診断は Codex `--tier sol`、または Fable model の Agent)を dispatch し、`/crowi-fix`(または `/dev-fix`)を repro → root cause → fix → gates → commit まで end-to-end で走らせる。manager 自身の仕事は triage(優先度・今対応するかの判断)と dispatch のみで、hands-on の修正はしない。
 

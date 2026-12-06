@@ -39,7 +39,7 @@ description: |
    (`abc123..HEAD`) が渡されたらそれ。
 2. **未コミット変更がある** (`git status --porcelain` 非空) → 作業ツリー差分
    (`git diff HEAD`) をレビュー。
-3. **ブランチが main 以外** → `main...HEAD` (ブランチが積んだ差分)。
+3. **ブランチが main 以外** → `<line>...HEAD` (ブランチが積んだ差分)。`<line>` はブランチのリリースライン (`bash .claude/scripts/release-line.sh line`。記録が無ければ main、dev-2.1 の feature なら dev-2.1)。
 4. **main 上** → 直近の実装 commit 範囲。crowi-orchestrate C 経由なら
    `<lastReviewedMainSha>..main` が渡ってくる前提。単発起動時は直近 1 commit
    (`HEAD~1..HEAD`) を既定にし、範囲が欲しければ引数で渡すよう促す。
@@ -73,7 +73,7 @@ findings は `--out` に構造化 JSON で受け取る。
 1. スコープを prompt 内の取得指示に翻訳する (`<SCOPE_INSTRUCTIONS>`):
    - 未コミット変更 → 「`git status --porcelain` + `git diff HEAD` で取得し、
      untracked ファイルは直接読め」
-   - ブランチ差分 → 「`git diff main...HEAD`」
+   - ブランチ差分 → 「`git diff <line>...HEAD`」
    - 単一 commit → 「`git show <sha>`」
    - git range → 「`git diff A..B`」
    - path・エリア → 「`<path>` 配下のファイルを読め」

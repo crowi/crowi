@@ -63,6 +63,7 @@ snapshot >"$BEFORE"
 # makes a stray `git init` mark the shared config bare.
 SUITE=(
   "$HERE/orchestrate-watch.test.sh"
+  "$HERE/release-line.test.sh"
   "$HERE/task-state.test.sh"
   "$HERE/../skills/crowi-feature/tests/pipeline-contract-v2-review.test.sh"
   "$HERE/../skills/_shared/tests/validate-implementation-spec.test.sh"

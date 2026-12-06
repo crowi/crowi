@@ -29,7 +29,7 @@ description: |
 今 kickoff し、`/integrate-worktree` がそれを main に統合し終えた時点で次を自動 kickoff
 する。整合の要る feature を順に着地させたい / 並列 worktree を増やしたくないときに使う。
 
-- **前提チェックは全 spec ぶん先にやる**(Step 1-3 を渡された全 id に対して実行)。1 つでも
+- **前提チェックは全 spec ぶん先にやる**(Step 1-3 を渡された全 id に対して実行。dev-2.1 の spec は Step 2 の判定に dev-2.1 の checkout が要るので、先に Step 3.5 で main と dev-2.1 を揃えてから全 id を判定する)。1 つでも
   not-ready / 重複なら、**チェーンを一切開始せず**欠落を列挙して中止する(途中で詰まる
   連鎖を作らない)。全 id が ready のときだけ進む。
 - 先頭 id だけ Step 4-5(worktree 作成・起動・指示投入)を行う。残りは起動しない。
@@ -111,12 +111,32 @@ description: |
   (「kickoff は main セッションから」)。main が dirty でも kickoff 自体は可
   (main に対して行うのは Step 3.5 の取り込みと送信だけで、作業ツリーの変更には触らない)。
 
+### Step 1.5: リリースラインの決定
+
+worktree を切る元と統合先 (リリースライン) を spec の front matter から決める。ラインの正本は CLAUDE.md の「Release lines: main is 2.0, `dev-2.1` is 2.1」節で、ブランチとラインの対応・統合先の checkout・write lock の場所は `.claude/scripts/release-line.sh` だけが知っている (この skill の中で導き直さない)。
+
+```bash
+LINE=$(bash .claude/scripts/release-line.sh spec ".feature-state/specs/<id>.md")   # release_line が無ければ main
+```
+
+- 値は `main` か `dev-2.1`。それ以外 (typo など) は helper が exit 2 で拒むので、そのまま中止して報告する。
+- 2.0 が凍結されている間、新しい feature の spec は `release_line: dev-2.1` を持つ前提。**`release_line` の無い feature の spec (`id` が `feature-` で始まり、fix・UI の改善・セキュリティの修正ではないもの) は、main で切ってよいかをユーザーに確かめてから main で kickoff する。** fix・UI の改善・セキュリティの修正は main に行くので、確かめずに main で進める。
+- 直列チェーンでは spec ごとにラインを決める。ラインの異なる spec が混ざっていても、各 spec はそれぞれのラインで kickoff される。
+- 以下の手順で「`<line>`」と書いたところは、この `LINE` の値を指す。
+
 ### Step 2: implementation-ready 判定(orchestrate B と同一基準)
 
 `.claude/skills/_shared/spec-contract.md` が正本。repo root で validator を実行する:
 
 ```bash
 bash .claude/skills/_shared/validate-implementation-spec.sh ".feature-state/specs/<id>.md"
+```
+
+**`LINE` が `dev-2.1` のときは、validator を dev-2.1 の checkout で実行する。** validator は実行した checkout の HEAD と作業ツリーに対して `grounded_at` と参照 path を照合するので、main で回すと 2.1 にしか無いコードを根拠にした spec が stale と判定される。手順の順番は Step 1 → 1.5 → 3 → 3.5 (dev-2.1 に main を取り込むところまで) → 2 → 4 にし、取り込んだ後の dev-2.1 で判定する:
+
+```bash
+DEV=$(bash .claude/scripts/release-line.sh checkout dev-2.1)   # Step 3.5 で用意済み
+(cd "$DEV" && bash .claude/skills/_shared/validate-implementation-spec.sh "<main worktree の絶対パス>/.feature-state/specs/<id>.md")
 ```
 
 exit 0 のときだけ続行する(`WARN:` が stderr に出ていても exit 0 なら着手を止めない — symbol 粒度の freshness 判定が「共有ファイルへの無関係な変更」を soft に落としたもので、hard stale ではない)。validator は次をまとめて検証する:
@@ -161,11 +181,50 @@ git push origin HEAD:main           # 未 push の commit があれば送る
 - push が拒否されたら、`--force` を使わずに中止して報告する。
 - 直列チェーンで integrate-worktree が次の spec を kickoff するときも同じ手順を通る。
 
+#### `LINE` が `dev-2.1` のとき: dev-2.1 に main を取り込む
+
+main を揃えた後に続けて行う。main の取り込みと送信は上のとおりで、dev-2.1 は**送らない** (dev-2.1 の push はユーザーの指示を待つ)。
+
+1. 統合用の checkout があるかを確かめ、無ければ main worktree から作る。`--no-project-hooks` は Claude のセッションを起動しないためで、`.feature-state` の配線もされない (この checkout では lock も task も読まないので要らない):
+
+   ```bash
+   bash .claude/scripts/release-line.sh checkout dev-2.1      # exit 3 = まだ無い
+   gw checkout dev-2.1 --no-project-hooks                     # 無いときだけ。main worktree で実行する
+   DEV=$(bash .claude/scripts/release-line.sh checkout dev-2.1)
+   ```
+
+   `gw checkout` の後も helper が exit 3 を返したら (gw が別の場所に作った等)、中止して報告する。
+
+   `--no-project-hooks` は crowi の `.gwrc` の hook を外すだけで、global の `~/.gwrc` に `post_checkout_hook` があればそちらが走る。その hook が checkout に tmux window と Claude のセッションを開いたら、指示は何も送らず、integrate-worktree の Step 6.5 と同じ判定 (アイドルなら閉じてよい) でその window を閉じる。
+
+   作った直後の checkout には `node_modules` が無い。`pnpm install` をその checkout で 1 回回す (integrate-worktree のゲートがこの checkout で走るため)。
+2. dev-2.1 の write lock を取る。場所は helper が返す (main worktree の `.feature-state/dev-2.1-write.lock`)。取り方は main write lock と同じ noclobber で、busy なら奪わずに中止して保持者を報告する:
+
+   ```bash
+   LOCK=$(bash .claude/scripts/release-line.sh lock dev-2.1)
+   ( set -o noclobber; printf '{ "owner": "crowi-kickoff(<id>)", "purpose": "merge main into dev-2.1", "at": "%s" }\n' \
+       "$(date -u +%FT%TZ)" > "$LOCK" ) 2>/dev/null || { cat "$LOCK"; }
+   ```
+3. dev-2.1 の checkout で main を取り込む。rebase はしない:
+
+   ```bash
+   git -C "$DEV" merge --no-edit main
+   ```
+
+   衝突したら `git -C "$DEV" merge --abort` で取り込む前に戻し、lock を外し、衝突したファイルを報告して kickoff を中止する (衝突の解消は判断が要るので、kickoff の中では行わない)。
+4. lock を外す (`rm "$LOCK"`)。中止したときも必ず外す。
+
 ### Step 4: worktree 作成 + queue 初期化
 
+ブランチにラインを記録してから、ラインの先頭から worktree を切る。記録は complete-feature・integrate-worktree・orchestrate・status.sh が `release-line.sh line` で読む:
+
 ```bash
-GW_CLAUDE_MODEL=sonnet gw start <id>   # hook が .feature-state 配線 + tmux window + claude 起動までやる
+git config "branch.<id>/impl.crowiLine" <line>
+GW_CLAUDE_MODEL=sonnet gw start <id> <line>   # hook が .feature-state 配線 + tmux window + claude 起動までやる
 ```
+
+- `<line>` が main のときも記録する (記録の無いブランチも main として扱われるが、明示しておくと読み違えない)。
+- 起動後、worktree が `<line>` の先頭から切られたことを確かめる。`git -C ../crowi-<id> rev-parse HEAD` が `git rev-parse <line>` と一致しなければ、gw が別の起点を使ったので、指示を投入せずに報告して止める。
 
 - **モデルは起動フラグで渡す**。`GW_CLAUDE_MODEL` は `.gw/tmux-claude.sh` が
   `claude --model <name>` に変換する。実装は sonnet で十分(spec が
@@ -260,6 +319,7 @@ signal を受けたら orchestrate A と同じ裏取り(clean / headSha 一致 /
 ### Step 6: 報告
 
 - worktree path / branch / window(投入済み or 手動手順)
+- リリースライン (`main` か `dev-2.1`)。dev-2.1 のときは、main を dev-2.1 に取り込んだか (取り込んだ commit 数、または取り込む commit が無かったこと) と、dev-2.1 は送っていないことを 1 行で書く
 - signal watcher を張った(or 既存)ことを 1 行
 - 次に人間がやること(通常なし。spec が multi-phase で gated phase を含むならその旨)
 - **staleness warnings**: Step 2 で保持した `WARN:` がある spec id ごとに見出しを立て、配下に validator の raw `WARN:` 行を原文のまま転記する(要約・書き換えしない)。`WARN:` が無かった spec には見出しを出さない。
@@ -273,7 +333,8 @@ WARN: referenced path changed but grounded symbol lines are identical: <path> (s
 
 ## 鉄則
 
-- **push しない** (例外は Step 3.5 の main の送信だけ) / **spec を書き換えない** / **not ready を勝手に ready 扱いしない**
+- **push しない** (例外は Step 3.5 の main の送信だけ。dev-2.1 は送らない) / **spec を書き換えない** / **not ready を勝手に ready 扱いしない**
+- dev-2.1 に main を取り込むのは merge だけ。dev-2.1 を rebase しない・main に dev-2.1 を merge しない
 - worktree は gw 経由のみ(`git worktree add/remove` 直呼び禁止)
 - 投入する指示は**最初の 1 通のみ**。以後 worktree セッションの作業に割り込まない
   (進捗の把握は orchestrate A/E と agmsg 側に任せる)
@@ -288,6 +349,9 @@ WARN: referenced path changed but grounded symbol lines are identical: <path> (s
 | path-only 参照、または symbol 粒度の 5 条件を満たさない変化(mode 不一致・binary・dirty 等、file-level hard stale) | `ERROR:` で中止(exit 1)。symbol hard stale と同様に再 ground / review する |
 | symbol 外の変更だけが起きた(共有ファイルへの無関係な追加など) | `WARN:` は出るが exit 0。着手は止めない。Step 6 の staleness warnings に転記する |
 | gw start 失敗(同名 branch 残骸等) | gw のエラーを提示して中止。`-f` 系は使わずユーザーに委ねる |
+| `release_line` が未知の値 | helper が exit 2 で拒む。spec を書き換えずに中止して報告する |
+| `release_line` の無い新しい feature の spec | main で切ってよいかをユーザーに確かめる (Step 1.5) |
+| main を dev-2.1 に取り込むと衝突する | `merge --abort` して lock を外し、衝突したファイルを報告して中止する (Step 3.5) |
 | claude 起動待ち timeout | 手動手順を表示(worktree は残す) |
 | `tmux-submit` が `SUBMITTED` 以外を返した | 本文と Enter を send-keys で直接打たない (貼り付けの処理が終わる前に届いた Enter は改行として扱われ、指示が入力欄に残ったまま止まる)。`SUBMITTED` が出たときだけ送ったと報告する。それ以外が出たら同じ本文を送り直さず、出力と `tmux capture-pane -p -t <pane_id> \| tail -8` の画面を報告する。 |
 | spec が umbrella(他 spec をフェーズとして参照する形式) | kickoff の手順自体は変わらない(通常どおり `/crowi-feature <id>` を投入)。umbrella は spec_contract の値に関わらず crowi-feature SKILL 側で needsPlanner=true に倒される(v2 fast path はどの spec からも sub-spec phases を機械導出できないため)。feature-planner が `phases:` の sub-spec 群から実装順序 / `extraGates` / `longLived` 相当を task state へ seed する。 |

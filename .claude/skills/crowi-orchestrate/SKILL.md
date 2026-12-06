@@ -50,12 +50,16 @@ event → 対応(各 lane の実行手順・鉄則は下記の従来定義のま
 | `REVIEW_THRESHOLD: <n> impl commits since <sha>` | C | `/crowi-review <sha>..main` → 完了後 `lastReviewedMainSha` を更新 |
 | `NEW_DEPENDABOT: #<n> <sev> <pkg>` | D | 報告(fix は `/crowi-deps`)。`knownDependabotAlerts` の更新は act 時 |
 | `NEW_FLAKY_ISSUE: #<n> <title>` / `UPDATED_FLAKY_ISSUE: #<n> <title>` | F | 報告のみ(fix は manager 判断で `/crowi-fix`)。`knownFlakyTestIssues` の更新は act 時 |
-| `MAIN_INFRA_CHANGED: <sha> [<areas>] -> <ids>` | G | 列挙された worktree の role に main の取り込みを頼む(下記 G) |
+| `MAIN_INFRA_CHANGED: <sha> [<areas>] -> <ids>` | G | 列挙された worktree の role に、そのラインの取り込みを頼む(下記 G。dev-2.1 の worktree は `<id>@dev-2.1` と出る) |
 
 B(spec groom)は分析仕事なので watch に含めない — 単発 `/crowi-orchestrate` で
 on-demand 実行する。
 
 注意: 一度出した event は `.feature-state/orchestrate-watch.seen` に記録され、起動し直しても再通知されない(`READY_TO_INTEGRATE` は signal の headSha ごとなので、手直しして立て直した signal は再び通知される)。セッションを起動し直したときの現況把握は、この通知ではなく state ファイルを直接読んで行う(crowi-role-manager 起動手順 4)。script が書くのはこの seen ファイルだけで、lane の state ファイルは**読むだけ**(書き込みはモデルが act するときに従来どおり行う)。/loop モードも従来どおり使える(watch が動かせない環境の fallback)。
+
+## リリースライン
+
+worktree の統合先は、ブランチのリリースライン (`main` か `dev-2.1`) で決まる。ラインの正本は CLAUDE.md の「Release lines: main is 2.0, `dev-2.1` is 2.1」節で、ブランチのライン・統合先の checkout・write lock は `.claude/scripts/release-line.sh` だけが知っている (`line <branch>` / `checkout <line>` / `lock <line>` / `drift <line>`)。以下で `<line>` と書いたところはこの値で、記録の無いブランチは main。dev-2.1 の統合用 checkout (ブランチが `dev-2.1` の worktree) はライン自身なので、feature の worktree として扱わない (A の対象・E の停滞・G の送り先のどれにもしない)。
 
 ## A. integrate watcher (行動系)
 
@@ -67,11 +71,11 @@ ready for merge な worktree を取り込む。
    (worktree 名 = task id の運用)。worktree が見つからなければ報告して skip。
 3. **裏取り (signal を鵜呑みにしない):**
    - worktree が clean (`git -C <wt> status --porcelain` 空)
-   - `git log main..<branch>` が非空
+   - `git log <line>..<branch>` が非空 (`<line>` = `bash .claude/scripts/release-line.sh line <branch>`)
    - `tasks/{id}.json` の `readyForMerge.headSha` が現在の branch HEAD と一致
      (古い signal でない。ズレていたら「signal が stale」と報告して skip)
-4. main の作業ツリーが clean か確認。dirty なら **integrate せず** その旨を報告
-   (この tick では取り込まない)。
+4. 統合先の作業ツリー (`release-line.sh checkout <line>` が返す checkout。main なら main worktree) が clean か確認。dirty なら **integrate せず** その旨を報告
+   (この tick では取り込まない)。dev-2.1 の checkout が無いときも integrate せずに報告する。
 5. 揃ったら **`/integrate-worktree <id>` を起動** (Skill 経由)。
    - integrate-worktree は merge → conflict 解消 → check → gw end → simplify を行う。
    - **conflict 解消に設計判断が要る / check が落ちる** で詰まったら、強行せず中断し、
@@ -85,13 +89,13 @@ ready for merge な worktree を取り込む。
 
 `.feature-state/specs/*.md` を 1 つずつ評価する (read-only 中心)。
 
-各 spec について、repo root で `bash .claude/skills/_shared/validate-implementation-spec.sh <spec>` を実行する。ready 条件の正本は `.claude/skills/_shared/spec-contract.md` + validator であり、lane B 独自の簡易判定を持たない。依存(他 spec / 他機能)の解決状況だけは machine-readable でない場合があるため、validator green 後に追加確認する。exit 0 は `WARN:` が stderr に出ていても ready(symbol 粒度の freshness 判定が共有ファイルへの無関係な変更を soft に落としたもの)。1 回の scan の間、各 spec の validator 実行について **stdout・stderr・exit status を当該 spec id と対応づけて**保持し(spec をまたいで混ざらないようにするため)、走査した spec id ごとにその `WARN:` 行を保持しておく。
+各 spec について、repo root で `bash .claude/skills/_shared/validate-implementation-spec.sh <spec>` を実行する。spec が `release_line: dev-2.1` を持つ (`bash .claude/scripts/release-line.sh spec <spec>` が `dev-2.1` を返す) ときは、dev-2.1 の checkout (`release-line.sh checkout dev-2.1`) に移って spec を絶対パスで渡す (crowi-kickoff の Step 2 と同じ。main で回すと 2.1 にしか無いコードを根拠にした spec が stale と判定される)。dev-2.1 の checkout が無ければ、その spec は判定せず「dev-2.1 の checkout が無いため未判定」と報告する。ready 条件の正本は `.claude/skills/_shared/spec-contract.md` + validator であり、lane B 独自の簡易判定を持たない。依存(他 spec / 他機能)の解決状況だけは machine-readable でない場合があるため、validator green 後に追加確認する。exit 0 は `WARN:` が stderr に出ていても ready(symbol 粒度の freshness 判定が共有ファイルへの無関係な変更を soft に落としたもの)。1 回の scan の間、各 spec の validator 実行について **stdout・stderr・exit status を当該 spec id と対応づけて**保持し(spec をまたいで混ざらないようにするため)、走査した spec id ごとにその `WARN:` 行を保持しておく。
 
 分類して報告:
 
 - **着手 ready**: validator green (exit 0) かつ依存解決済み → 「`<id>` は implementation-ready」と報告。`WARN:` があれば同じ報告に spec id ごとグループ化して raw `WARN:` 行を原文のまま添える(要約・書き換えしない)。必要なら「`/crowi-kickoff <id>` で worktree を切って実装に着手できます」と提案する (worktree 作成・実装着手は user 判断、ここでは提案まで)。
 - **not ready**: validator の `ERROR:`(exit 1)と未解決依存を列挙する。legacy contract / path-symbol map 欠落 / AC-test 対応欠落 / stale(symbol line hard stale、または path-only・5 条件不成立の file-level hard stale)も not ready。自動補完・安価なモデルでの再設計はしない。
-- **stale 削除候補 (提案のみ・自動削除しない)**: 対応機能が main に integrate 済みに
+- **stale 削除候補 (提案のみ・自動削除しない)**: 対応機能が main (spec が `release_line: dev-2.1` なら dev-2.1) に integrate 済みに
   見える spec。判定根拠の例: 同名 task が `COMMITTED` かつ worktree が既に無い、かつ
   機能コードが main に存在。→ 「`<id>` は削除候補 (根拠: …)」と提示し、**削除は
   user 承認を待つ** (絶対に自分で消さない)。
@@ -234,7 +238,7 @@ release ready まで数フェーズを跨ぐような長期 worktree(例: umbrel
 ```bash
 git worktree list --porcelain   # main 以外の各 worktree を列挙
 # 各 worktree <wt> (id = dir basename から crowi- を除去) について:
-git -C <wt> log main..HEAD --oneline | wc -l    # 積んだ commit 数
+git -C <wt> log <line>..HEAD --oneline | wc -l  # 積んだ commit 数 (<line> は worktree のブランチのライン)
 git -C <wt> log -1 --format=%ct                  # 最終 commit の epoch
 git -C <wt> status --porcelain | head -1         # dirty か (作業中の気配)
 # .feature-state/tasks/<id>.json の status / readyForMerge.headSha
@@ -242,7 +246,7 @@ git -C <wt> status --porcelain | head -1         # dirty か (作業中の気配
 
 **停滞判定** (すべて成立):
 
-1. `main..HEAD` の commit 数 > 0
+1. `<line>..HEAD` の commit 数 > 0 (ライン自身の checkout は対象外)
 2. `readyForMerge` が無い、または `readyForMerge.headSha` ≠ 現在の HEAD (stale signal)
 3. 最終 commit から閾値以上経過
 
@@ -330,7 +334,7 @@ worktree のセッションは、自分の checkout にある skill・hook・wor
 
 1. event に並んだ id ごとに、`.feature-state/orchestrate-state.json` の `mainSyncHold`(id の配列)を見る。含まれる id には送らない。最終 QA の途中など、取り込むと困る worktree をユーザーの指示で入れておく。
 2. 送る前に、送る id と送らない id (理由つき) を 1 行で manager の報告に出す。確認は待たない。
-3. 送る id それぞれの role に agmsg で送る。role は kickoff と同じく spec id:
+3. 送る id それぞれの role に agmsg で送る。role は kickoff と同じく spec id。`<id>@dev-2.1` と出た worktree は dev-2.1 から切られているので、頼むのは main ではなく dev-2.1 の取り込み (role 名は `@dev-2.1` を除いた id)。本文の「main を取り込み」を「dev-2.1 を取り込み」に変える。dev-2.1 がまだその commit を含んでいない (`git merge-base --is-ancestor <sha> dev-2.1` が偽) ときは、本文に「dev-2.1 はまだこの commit を含んでいないので、dev-2.1 に main が取り込まれてから取り込んでください」と足し、報告にも「dev-2.1 が main を未取り込み」と書く (main の dev-2.1 への取り込みは integrate-worktree の Step 8.7 と crowi-kickoff が行い、orchestrate は行わない):
 
 ```bash
 ~/.agents/skills/agmsg/scripts/send.sh crowi manager <id> \
@@ -348,6 +352,7 @@ worktree のセッションは、自分の checkout にある skill・hook・wor
   E で停滞の出入りがあった、F で flaky-test issue の新規/更新があった、または G で main の取り込みを頼んだ場合のみ、
   簡潔に報告。
 - **staleness warnings**(B の `WARN:`)はそれ単独では出力条件にしない。`WARN:` は再 ground されるまで毎回の validation で出続けるので、条件に含めると orchestrate が毎 tick 報告し続け、「新規イベントのみ / 変化なし」の契約を壊す。B が ready / stale を新規報告するときに、その spec id の `WARN:` があれば**添えて**出す(spec id ごとにグループ化した raw `WARN:` 行)。
+- **dev-2.1 のずれ**: 何かを報告するときと単発の `/crowi-orchestrate` では、`bash .claude/scripts/release-line.sh drift dev-2.1` の値を 1 行添える (「dev-2.1: 未 push <N> commits / main から未取り込み <M> commits」)。報告するだけで、取り込みも push もしない。`M` が 0 でなければ、次の integrate (Step 8.7) か kickoff で取り込まれる。ブランチが無ければ (exit 3) 書かない。
 - どれも変化なしなら「変化なし」一言で終える (毎 tick の冗長な列挙はしない)。
 
 ## loop との組み合わせ
