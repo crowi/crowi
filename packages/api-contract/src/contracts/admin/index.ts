@@ -23,3 +23,4 @@ export * from './search';
 export * from './security';
 export * from './storage';
 export * from './users';
+export * from './wiki-guidelines';
