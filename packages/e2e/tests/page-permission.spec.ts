@@ -16,8 +16,8 @@ import { expect, test } from '../src/fixtures';
 
 const ACCESS_ENTRY = /^(Access|アクセス権限)$/;
 const PAGE_SETTINGS = /^(Page settings|ページ設定)$/;
-const VISIBILITY = /^(Visibility|公開範囲)$/;
-const RESTRICTED_OPTION = /^(Anyone with the link|リンクを知っている人)$/;
+const VISIBILITY = /^(Visibility|公開範囲)(?:: .+)?$/;
+const RESTRICTED_OPTION = /^(Anyone with the link|リンクを知っている人(?:のみ)?)$/;
 const LEGACY_BANNER_TITLE = /^(Share this link to invite an editor|リンクを共有すると編集メンバーを招待できます)$/;
 const POLICY_BANNER_TITLE = /^(Share this link to give access|リンクを共有してアクセスを渡せます)$/;
 const POLICY_MANAGED = /(managed by the access policy|アクセスポリシーで管理します)/;

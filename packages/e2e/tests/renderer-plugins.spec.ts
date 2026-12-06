@@ -268,7 +268,7 @@ test('KaTeX geometry matches the unsanitised producer output; display math is co
   const actual = await boundary.evaluate((root) => {
     const measure = (p: Element) => {
       const origin = p.getBoundingClientRect();
-      return Array.from(p.querySelectorAll('.katex .base')).map((el) => {
+      return Array.from(p.querySelectorAll('.katex .katex-base')).map((el) => {
         const r = el.getBoundingClientRect();
         return { x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height };
       });
@@ -302,7 +302,7 @@ test('KaTeX geometry matches the unsanitised producer output; display math is co
       const origin = katexRoot.getBoundingClientRect();
       const w = wrapper as HTMLElement;
       return {
-        boxes: Array.from(katexRoot.querySelectorAll('.base')).map((el) => {
+        boxes: Array.from(katexRoot.querySelectorAll('.katex-base')).map((el) => {
           const r = el.getBoundingClientRect();
           return { x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height };
         }),
@@ -346,7 +346,7 @@ test('KaTeX geometry matches the unsanitised producer output; display math is co
     document.body.appendChild(surface);
     const measure = (p: Element) => {
       const origin = p.getBoundingClientRect();
-      return Array.from(p.querySelectorAll('.katex .base')).map((el) => {
+      return Array.from(p.querySelectorAll('.katex .katex-base')).map((el) => {
         const r = el.getBoundingClientRect();
         return { x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height };
       });
@@ -356,7 +356,7 @@ test('KaTeX geometry matches the unsanitised producer output; display math is co
       display: Array.from(surface.querySelectorAll('.display-probe')).map((d) => {
         const katexRoot = d.querySelector('.katex') as HTMLElement;
         const origin = katexRoot.getBoundingClientRect();
-        return Array.from(katexRoot.querySelectorAll('.base')).map((el) => {
+        return Array.from(katexRoot.querySelectorAll('.katex-base')).map((el) => {
           const r = el.getBoundingClientRect();
           return { x: r.left - origin.left, y: r.top - origin.top, w: r.width, h: r.height };
         });
@@ -370,6 +370,9 @@ test('KaTeX geometry matches the unsanitised producer output; display math is co
     const close = (a: Box[], b: Box[]) =>
       a.length === b.length &&
       a.every((box, i) => Math.abs(box.x - b[i].x) <= 1 && Math.abs(box.y - b[i].y) <= 1 && Math.abs(box.w - b[i].w) <= 1 && Math.abs(box.h - b[i].h) <= 1);
+    // Two empty measurements would compare equal, so an outdated selector
+    // must fail here rather than pass every geometry check.
+    for (const m of [...actual.inline, ...actual.display]) expect(m.boxes.length).toBeGreaterThan(0);
     actual.inline.forEach((m, i) => {
       expect(
         close(m.boxes, baseline.inline[i]),
