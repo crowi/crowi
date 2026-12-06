@@ -5,13 +5,11 @@
  * Does NOT wrap `createJwtAuth` (design decision 4 in the spec) — it calls
  * `resolveCredential` directly with `{ cookieEligible: false,
  * headerTokenKinds: {'pat'} }` so a web-session Bearer, the
- * `crowi.accessToken` cookie, and an (unbound, RFC-0022 out of scope for
- * now) `oauth_access` token are all rejected at this single boundary —
+ * `crowi.accessToken` cookie, and an `oauth_access` token are all rejected at this single boundary —
  * before any cookie read or DB lookup differs from the PAT path. RFC-0022
  * §6.2/§7 scopes `/mcp` to PAT or a canonical-MCP-resource-bound
- * `oauth_access`; `signOauthAccessToken` does not yet mint a resource/
- * audience claim, so this spec rejects `oauth_access` outright until that
- * binding lands (out of scope here).
+ * `oauth_access`; `oauth_access` (bound or not) is rejected until MCP's
+ * acceptance of it is implemented.
  *
  * A `resolveCredential` failure is mapped differently from every other
  * boundary: a `401` (credential unresolved) is wrapped in a JSON-RPC error
@@ -27,7 +25,7 @@ import { createMiddleware } from 'hono/factory';
 
 import type Crowi from 'src/crowi';
 
-import { createAuthDeps, type HeaderTokenKind, type HonoAuthVariables, resolveCredential } from '../hono/middleware/auth';
+import { AUDIENCE_POLICY_FORBID, createAuthDeps, type HeaderTokenKind, type HonoAuthVariables, resolveCredential } from '../hono/middleware/auth';
 
 /**
  * JSON-RPC "server error" code for the auth-required case. Mirrors
@@ -47,7 +45,7 @@ export const createMcpAuth = (crowi: Crowi) => {
   const deps = createAuthDeps(crowi);
 
   return createMiddleware<{ Variables: HonoAuthVariables }>(async (c, next) => {
-    const result = await resolveCredential(c, deps, { cookieEligible: false, headerTokenKinds: MCP_HEADER_TOKEN_KINDS });
+    const result = await resolveCredential(c, deps, { cookieEligible: false, headerTokenKinds: MCP_HEADER_TOKEN_KINDS, audience: AUDIENCE_POLICY_FORBID });
     if (!result.ok) {
       if (result.status === 401) {
         return c.json(jsonRpcError(JSONRPC_AUTH_REQUIRED, 'MCP requires a valid Personal Access Token.'), 401);

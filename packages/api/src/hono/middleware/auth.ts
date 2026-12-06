@@ -21,6 +21,13 @@
  *     implemented yet, so `oauth_access` is rejected at this boundary until
  *     it is).
  *
+ *   - `audience`: how an audience-bound `oauth_access` token (one carrying
+ *     `aud`, minted for the MCP resource) is treated. Every boundary today is
+ *     `forbid` — REST must never honour a token minted for another resource
+ *     (RFC-0022 §6.4), and MCP rejects every `oauth_access` until its
+ *     acceptance lands. The field is required so a new boundary cannot be
+ *     added without stating its audience handling.
+ *
  * Every boundary shares the rest: 401 `AUTHENTICATION_REQUIRED` on missing /
  * invalid / expired token or unknown user (body shape matches
  * `AuthenticationRequiredErrorSchema`), 403 `USER_REGISTERED` /
@@ -87,7 +94,14 @@ export type HeaderTokenKind = 'pat' | 'access' | 'oauth_access';
 export interface CredentialPolicy {
   cookieEligible: boolean;
   headerTokenKinds: ReadonlySet<HeaderTokenKind>;
+  audience: AudiencePolicy;
 }
+
+/** How a boundary treats an `oauth_access` token that carries `aud`. */
+export type AudiencePolicy = { mode: 'forbid' };
+
+/** Reject every audience-bound token (the REST boundaries, and MCP until it accepts them). */
+export const AUDIENCE_POLICY_FORBID: AudiencePolicy = { mode: 'forbid' };
 
 /** Every header-Bearer credential kind — the `createJwtAuth` / `createAttachmentAuth` default. */
 export const HEADER_TOKEN_KINDS_STANDARD: ReadonlySet<HeaderTokenKind> = new Set(['pat', 'access', 'oauth_access']);
@@ -225,6 +239,11 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
     if (!payload) {
       return { ok: false, status: 401 };
     }
+    // Defence in depth on top of `verifyToken`'s fixed issuer: a token with
+    // `aud` was minted for another resource and must not authenticate here.
+    if (policy.audience.mode === 'forbid' && payload.type === 'oauth_access' && payload.aud !== undefined) {
+      return { ok: false, status: 401 };
+    }
     resolved = {
       userId: payload.userId,
       // OAuth access tokens are not web sessions; only `access` (Bearer
@@ -313,7 +332,7 @@ export const createJwtAuth = (crowi: Crowi) => {
   const deps = createAuthDeps(crowi);
 
   return createMiddleware<{ Variables: HonoAuthVariables }>(async (c, next) => {
-    const result = await resolveCredential(c, deps, { cookieEligible: false, headerTokenKinds: HEADER_TOKEN_KINDS_STANDARD });
+    const result = await resolveCredential(c, deps, { cookieEligible: false, headerTokenKinds: HEADER_TOKEN_KINDS_STANDARD, audience: AUDIENCE_POLICY_FORBID });
     if (!result.ok) {
       return respondToCredentialFailure(c, result);
     }
@@ -346,7 +365,7 @@ export const createAttachmentAuth = (crowi: Crowi) => {
 
   return createMiddleware<{ Variables: HonoAuthVariables }>(async (c, next) => {
     const cookieEligible = isAttachmentDeliveryRequest(c.req.method, c.req.path);
-    const result = await resolveCredential(c, deps, { cookieEligible, headerTokenKinds: HEADER_TOKEN_KINDS_STANDARD });
+    const result = await resolveCredential(c, deps, { cookieEligible, headerTokenKinds: HEADER_TOKEN_KINDS_STANDARD, audience: AUDIENCE_POLICY_FORBID });
     if (!result.ok) {
       return respondToCredentialFailure(c, result);
     }

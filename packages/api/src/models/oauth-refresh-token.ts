@@ -52,6 +52,8 @@ export interface OAuthRefreshTokenDocument extends Document {
    * family on every load). Missing, null and '' all mean "no family".
    */
   familyId?: string | null;
+  /** Canonical MCP resource this chain is bound to; absent = unbound (general API). */
+  resource?: string;
 }
 
 export interface OAuthRefreshTokenModel extends Model<OAuthRefreshTokenDocument> {
@@ -126,6 +128,10 @@ export default (crowi: Crowi) => {
       required: false,
     },
     familyId: {
+      type: String,
+      required: false,
+    },
+    resource: {
       type: String,
       required: false,
     },
