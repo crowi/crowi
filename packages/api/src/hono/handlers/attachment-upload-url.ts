@@ -53,7 +53,7 @@ import {
   UPLOAD_RATE_WINDOW_MS,
 } from './attachment';
 import { allocateUploadTmpPath, buildAttachmentMarkdown, loadAttachableGrantedPage, saveAttachmentFromTmp, streamBodyToTmp } from './attachment-save';
-import { DEV_CLIENT_BASE_URL } from './oauth';
+import { DEV_CLIENT_BASE_URL } from 'src/util/oauth-resource';
 
 const debug = Debug('crowi:hono:handlers:attachment-upload-url');
 

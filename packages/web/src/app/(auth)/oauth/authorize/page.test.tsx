@@ -12,14 +12,15 @@ import { makeApiResponse, nextNavigationMockModule } from '@/lib/test-utils/mock
  * redirect automatically, while a non-trusted client (`crowi-cli`) is
  * completely unchanged.
  */
-const { searchParamsGet, clientInfoGet, authorizePost, denyPost } = vi.hoisted(() => ({
+const { searchParamsGet, searchParamsGetAll, clientInfoGet, authorizePost, denyPost } = vi.hoisted(() => ({
   searchParamsGet: vi.fn(),
+  searchParamsGetAll: vi.fn(),
   clientInfoGet: vi.fn(),
   authorizePost: vi.fn(),
   denyPost: vi.fn(),
 }));
 
-vi.mock('next/navigation', () => nextNavigationMockModule({ push: vi.fn(), searchParamsGet }));
+vi.mock('next/navigation', () => nextNavigationMockModule({ push: vi.fn(), searchParamsGet, searchParamsGetAll }));
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
     oauth: {
@@ -38,9 +39,14 @@ const BASE_PARAMS: Record<string, string> = {
   code_challenge_method: 'S256',
 };
 
-const setParams = (overrides: Record<string, string>) => {
-  const params = { ...BASE_PARAMS, ...overrides };
-  searchParamsGet.mockImplementation((key: string) => params[key] ?? null);
+const setParams = (overrides: Record<string, string | string[]>) => {
+  const params: Record<string, string | string[]> = { ...BASE_PARAMS, ...overrides };
+  const all = (key: string) => {
+    const value = params[key];
+    return value === undefined ? [] : Array.isArray(value) ? value : [value];
+  };
+  searchParamsGet.mockImplementation((key: string) => all(key)[0] ?? null);
+  searchParamsGetAll.mockImplementation(all);
 };
 
 const renderPage = (wrapper: 'plain' | 'strict' = 'plain') => {
@@ -70,6 +76,7 @@ let hrefAssignments: string[];
 
 beforeEach(() => {
   searchParamsGet.mockReset();
+  searchParamsGetAll.mockReset();
   clientInfoGet.mockReset();
   authorizePost.mockReset();
   denyPost.mockReset();
@@ -185,6 +192,48 @@ describe('OAuth authorize page — trusted client skip-consent', () => {
     renderPage();
 
     await waitFor(() => expect(approveButton()).toBeInTheDocument());
+    expect(authorizePost).not.toHaveBeenCalled();
+  });
+});
+
+describe('OAuth authorize page — resource indicator', () => {
+  const MCP = 'https://wiki.example.com/api/mcp';
+  const cliInfo = () => clientInfoGet.mockResolvedValue(makeApiResponse(200, { clientId: 'crowi-cli', name: 'Crowi CLI', firstParty: true, trusted: false }));
+
+  it('passes a single resource through to the authorize body', async () => {
+    setParams({ client_id: 'crowi-cli', resource: MCP });
+    cliInfo();
+    authorizePost.mockResolvedValue(makeApiResponse(200, { redirectUri: 'http://127.0.0.1:51234/callback?code=c' }));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '許可する' }));
+    await waitFor(() => expect(authorizePost).toHaveBeenCalledTimes(1));
+    expect(authorizePost).toHaveBeenCalledWith({
+      json: {
+        client_id: 'crowi-cli',
+        redirect_uri: 'http://127.0.0.1:51234/callback',
+        scope: 'pages:read',
+        code_challenge: 'challenge-value',
+        code_challenge_method: 'S256',
+        resource: MCP,
+      },
+    });
+  });
+
+  it('omits resource from the body when the URL has none', async () => {
+    setParams({ client_id: 'crowi-cli' });
+    cliInfo();
+    authorizePost.mockResolvedValue(makeApiResponse(200, { redirectUri: 'http://127.0.0.1:51234/callback?code=c' }));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '許可する' }));
+    await waitFor(() => expect(authorizePost).toHaveBeenCalledTimes(1));
+    expect(authorizePost.mock.calls[0][0].json).not.toHaveProperty('resource');
+  });
+
+  it('treats repeated resource values as an invalid request and never posts', async () => {
+    setParams({ client_id: 'crowi-cli', resource: [MCP, MCP] });
+    cliInfo();
+    renderPage();
+    expect(await screen.findByText('この認可リクエストは無効、または情報が不足しています。')).toBeInTheDocument();
     expect(authorizePost).not.toHaveBeenCalled();
   });
 });

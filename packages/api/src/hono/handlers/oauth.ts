@@ -27,11 +27,21 @@
  * envelope), their contracts declare no request body and the handler
  * parses + validates manually.
  *
+ * Resource binding (RFC 8707, RFC-0022 §15.1): an authorize / token / refresh
+ * request may name `resource` = this server's MCP URL. It is normalized and
+ * checked against the issuer-derived MCP resource (`util/oauth-resource.ts`,
+ * built from `CLIENT_URL` only); a bound code / refresh chain carries the
+ * resource forward and mints audience-bound access tokens (`aud` / `iss` /
+ * `family_id`). Without `resource` every grant behaves exactly as before.
+ * Device grants are never resource-bound (`invalid_target` if one is named).
+ *
  * Token storage: authorization codes and refresh tokens are stored as
  * SHA-256 hashes only; the plaintext is returned once and never persisted
  * (same model as PATs). Access tokens are stateless scope-bearing JWTs
  * (`signOauthAccessToken`).
  */
+
+import crypto from 'node:crypto';
 import type { ForbiddenError, NotFoundError, OAuthError, TokenResponse } from '@crowi/api-contract';
 import {
   authorizeDenyRoute,
@@ -50,7 +60,6 @@ import {
   tokenRoute,
 } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
-import crypto from 'node:crypto';
 import Debug from 'debug';
 import type { Context } from 'hono';
 import type { Types } from 'mongoose';
@@ -59,6 +68,7 @@ import type Crowi from 'src/crowi';
 import { createJwtUtil } from 'src/util/jwt';
 import { buildAuthorizationResponseUri, isRedirectUriAllowed } from 'src/util/oauth-redirect-uri';
 import { isWithinReuseGrace } from 'src/util/oauth-refresh-grace';
+import { buildMcpBinding, DEV_CLIENT_BASE_URL, type McpBinding, resolveRequestedResource } from 'src/util/oauth-resource';
 import { verifyPkceS256 } from 'src/util/pkce';
 import { normalizeUserCode } from 'src/util/user-code';
 
@@ -78,9 +88,6 @@ const ACCESS_TOKEN_TTL_SEC = Number(process.env.JWT_ACCESS_TOKEN_TTL_SECONDS) ||
 const DEVICE_CODE_TTL_MS = 10 * 60 * 1000;
 /** Default minimum poll spacing for the device grant (seconds, RFC 8628 §3.2). */
 const DEVICE_POLL_INTERVAL_SEC = 5;
-
-/** Dev fallback web origin when `CLIENT_URL` is unset (matches `.env.example`). */
-export const DEV_CLIENT_BASE_URL = 'http://localhost:4302';
 
 const FORBIDDEN_BODY: ForbiddenError = {
   error: {
@@ -117,6 +124,8 @@ const oauthError = (error: OAuthError['error'], description?: string): OAuthErro
 
 const INVALID_REFRESH_BODY = oauthError('invalid_grant', 'Refresh token is invalid, expired, or revoked');
 const INVALID_GRANT_BODY = oauthError('invalid_grant', 'The authorization was revoked');
+const INVALID_TARGET_BODY = oauthError('invalid_target', 'The requested resource is invalid or not supported');
+const RESOURCE_MISMATCH_BODY = oauthError('invalid_grant', 'The requested resource does not match the authorized resource');
 
 /** Constructor name only: a driver/model error message may carry values. */
 const errorClass = (err: unknown): string => (err instanceof Error ? err.name : typeof err);
@@ -138,6 +147,24 @@ async function readBody(c: Context): Promise<Record<string, unknown>> {
     return form as Record<string, unknown>;
   } catch {
     return {};
+  }
+}
+
+/**
+ * The raw `resource` request value, or `undefined` when absent. Read apart
+ * from `readBody` so a repeated form value (`parseBody({ all: true })` yields
+ * an array) stays distinguishable from a single string and is rejected by
+ * `resolveRequestedResource`; a JSON array arrives as an array too.
+ */
+async function readRawResource(c: Context): Promise<unknown> {
+  const contentType = c.req.header('content-type') ?? '';
+  try {
+    if (contentType.includes('application/json')) {
+      return ((await c.req.json()) as Record<string, unknown>).resource;
+    }
+    return (await c.req.parseBody({ all: true })).resource;
+  } catch {
+    return undefined;
   }
 }
 
@@ -203,7 +230,7 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         return c.json(FORBIDDEN_BODY, 403);
       }
       const user = c.get('user');
-      const { client_id, redirect_uri, scope, code_challenge, code_challenge_method, state } = c.req.valid('json');
+      const { client_id, redirect_uri, scope, code_challenge, code_challenge_method, state, resource } = c.req.valid('json');
 
       try {
         const client = await OAuthClient.findByClientId(client_id);
@@ -232,6 +259,13 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         }
         const { granted } = scopeCheck;
 
+        // After client / redirect / PKCE / scope so an invalid request never
+        // learns how its `resource` was judged.
+        const requestedResource = resolveRequestedResource(crowi, resource);
+        if (requestedResource.kind === 'invalid') {
+          return c.json(INVALID_TARGET_BODY, 400);
+        }
+
         const { code, codeHash } = OAuthAuthorizationCode.generateCode();
         await OAuthAuthorizationCode.create({
           codeHash,
@@ -242,6 +276,7 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           codeChallengeMethod: 'S256',
           redirectUri: redirect_uri,
           expiresAt: new Date(Date.now() + AUTH_CODE_TTL_MS),
+          ...(requestedResource.kind === 'mcp' ? { resource: requestedResource.resource } : {}),
         });
 
         return c.json({ redirectUri: buildAuthorizationResponseUri(redirect_uri, { code, state }) }, 200);
@@ -278,13 +313,30 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         return c.json(oauthError('invalid_request', 'Malformed token request'), 400);
       }
       const body = parsed.data;
+      const rawResource = await readRawResource(c);
 
       try {
         if (body.grant_type === 'authorization_code') {
+          const requested = resolveRequestedResource(crowi, rawResource);
+          if (requested.kind === 'invalid') {
+            return c.json(INVALID_TARGET_BODY, 400);
+          }
+
           // Atomic single-use consume: a second exchange of the same code
-          // returns null (consumedAt already set) → invalid_grant.
-          const record = await OAuthAuthorizationCode.consume(OAuthAuthorizationCode.hashCode(body.code));
+          // returns null (consumedAt already set) → invalid_grant. The family
+          // is minted before issuing and stamped onto the row by `consume`
+          // so a later replay of this code can revoke it.
+          const codeHash = OAuthAuthorizationCode.hashCode(body.code);
+          const familyId = crypto.randomUUID();
+          const record = await OAuthAuthorizationCode.consume(codeHash, familyId);
           if (!record) {
+            // Replay of a consumed code revokes the family it produced, but
+            // only for the client the code was issued to. The response is
+            // identical either way.
+            const replayed = await OAuthAuthorizationCode.findConsumed(codeHash, new Date());
+            if (replayed?.familyId && replayed.clientId === body.client_id) {
+              await OAuthRefreshToken.revokeFamily(replayed.familyId, replayed.userId);
+            }
             return c.json(oauthError('invalid_grant', 'Authorization code is invalid, expired, or already used'), 400);
           }
           if (record.clientId !== body.client_id || record.redirectUri !== body.redirect_uri) {
@@ -294,17 +346,30 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             return c.json(oauthError('invalid_grant', 'PKCE verification failed'), 400);
           }
 
+          const bound = record.resource ?? null;
+          if (requested.kind === 'mcp' && requested.resource !== bound) {
+            return c.json(RESOURCE_MISMATCH_BODY, 400);
+          }
+          const binding = bound === null ? null : buildMcpBinding(crowi);
+          if (bound !== null && (binding === null || binding.resource !== bound)) {
+            return c.json(RESOURCE_MISMATCH_BODY, 400);
+          }
+
           const user = await User.findById(record.userId);
           if (!user || user.status !== User.STATUS_ACTIVE) {
             return c.json(oauthError('invalid_grant', 'User is no longer active'), 400);
           }
 
-          const issued = await issueTokens(user, record.clientId, record.scopes, crypto.randomUUID());
+          const issued = await issueTokens({ user, clientId: record.clientId, scopes: record.scopes, familyId, binding });
           if (!issued) return c.json(INVALID_GRANT_BODY, 400);
           return c.json(issued, 200);
         }
 
         if (body.grant_type === 'refresh_token') {
+          const requested = resolveRequestedResource(crowi, rawResource);
+          if (requested.kind === 'invalid') {
+            return c.json(INVALID_TARGET_BODY, 400);
+          }
           const presentedHash = OAuthRefreshToken.hashToken(body.refresh_token);
           const active = await OAuthRefreshToken.findActiveByHash(presentedHash);
 
@@ -344,6 +409,16 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             return c.json(oauthError('invalid_grant', 'client_id mismatch'), 400);
           }
 
+          // Resource checks leave the presented row untouched.
+          const bound = active.resource ?? null;
+          if (requested.kind === 'mcp' && requested.resource !== bound) {
+            return c.json(RESOURCE_MISMATCH_BODY, 400);
+          }
+          const binding = bound === null ? null : buildMcpBinding(crowi);
+          if (bound !== null && (binding === null || binding.resource !== bound)) {
+            return c.json(RESOURCE_MISMATCH_BODY, 400);
+          }
+
           // Optional down-scoping: requested scopes must be a subset of the
           // token's existing scopes (no scope escalation on refresh).
           let nextScopes = active.scopes;
@@ -372,7 +447,14 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             // findActiveByHash never returns a family-less row; this narrows the type.
             return c.json(INVALID_REFRESH_BODY, 400);
           }
-          const issued = await issueTokens(user, active.clientId, nextScopes, active.familyId, active.authorizedAt ?? active.createdAt);
+          const issued = await issueTokens({
+            user,
+            clientId: active.clientId,
+            scopes: nextScopes,
+            familyId: active.familyId,
+            authorizedAt: active.authorizedAt ?? active.createdAt,
+            binding,
+          });
           if (!issued) return c.json(INVALID_REFRESH_BODY, 400);
           const successorHash = OAuthRefreshToken.hashToken(issued.refresh_token);
           active.revokedAt = new Date();
@@ -383,6 +465,10 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         }
 
         if (body.grant_type === 'urn:ietf:params:oauth:grant-type:device_code') {
+          // Device grants are general-API only; reject before touching the code.
+          if (rawResource !== undefined) {
+            return c.json(INVALID_TARGET_BODY, 400);
+          }
           const hash = OAuthDeviceCode.hashDeviceCode(body.device_code);
           const record = await OAuthDeviceCode.findByDeviceCodeHash(hash);
           // findByDeviceCodeHash filters consumed + expired, so a null here
@@ -426,7 +512,7 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             return c.json(oauthError('invalid_grant', 'User is no longer active'), 400);
           }
 
-          const issued = await issueTokens(user, consumed.clientId, consumed.grantedScopes, crypto.randomUUID());
+          const issued = await issueTokens({ user, clientId: consumed.clientId, scopes: consumed.grantedScopes, familyId: crypto.randomUUID(), binding: null });
           if (!issued) return c.json(INVALID_GRANT_BODY, 400);
           return c.json(issued, 200);
         }
@@ -494,8 +580,11 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
     })
     .openapi(deviceAuthorizeRoute, async (c) => {
       // Public (RFC 8628 §3.1) — a headless client starts the device flow.
-      const { client_id, scope } = c.req.valid('json');
+      const { client_id, scope, resource } = c.req.valid('json');
       try {
+        if (resource !== undefined) {
+          return c.json(INVALID_TARGET_BODY, 400);
+        }
         const scopeCheck = await validateClientAndScopes(client_id, scope);
         if ('error' in scopeCheck) {
           return c.json(scopeCheck.error, 400);
@@ -595,22 +684,27 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
    * `authorizedAt` is the family's origin authorization time: first grants
    * default to "now", a refresh grant passes `active.authorizedAt ??
    * active.createdAt` so every successor reports the SAME authorization time.
+   * `binding` (MCP resource grants only) makes the access token
+   * audience-bound and stamps the resource onto the refresh row.
    *
    * Returns null when the family was revoked while this request was in
    * flight: the freshly inserted row is revoked and no token is returned.
    */
-  async function issueTokens(
-    user: { _id: Types.ObjectId; email: string },
-    clientId: string,
-    scopes: string[],
-    familyId: string,
-    authorizedAt: Date = new Date(),
-  ): Promise<TokenResponse | null> {
+  async function issueTokens(params: {
+    user: { _id: Types.ObjectId; email: string };
+    clientId: string;
+    scopes: string[];
+    familyId: string;
+    authorizedAt?: Date;
+    binding: McpBinding | null;
+  }): Promise<TokenResponse | null> {
+    const { user, clientId, scopes, familyId, authorizedAt = new Date(), binding } = params;
     const accessToken = jwtUtil.signOauthAccessToken({
       user,
       scopes,
       clientId,
       expiresInSec: ACCESS_TOKEN_TTL_SEC,
+      ...(binding ? { binding: { issuer: binding.issuer, audience: binding.resource, familyId } } : {}),
     });
     const { token: refreshToken, tokenHash } = OAuthRefreshToken.generateToken();
     const row = await OAuthRefreshToken.create({
@@ -621,6 +715,7 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
       expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
       authorizedAt,
       familyId,
+      ...(binding ? { resource: binding.resource } : {}),
     });
     // A revoke that saved its record before this insert is invisible to the
     // bulk update, so re-check after the insert.

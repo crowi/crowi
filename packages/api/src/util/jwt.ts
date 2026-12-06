@@ -36,7 +36,27 @@ export type TokenPayload =
       /** space-delimited scope claim (RFC 6749 §3.3) */
       scope: string;
       client_id: string;
+      aud?: undefined;
+      family_id?: undefined;
+    }
+  | {
+      /** MCP-bound OAuth access token: audience-restricted, carries no `email`. */
+      userId: string;
+      email?: undefined;
+      type: 'oauth_access';
+      scope: string;
+      client_id: string;
+      aud: string;
+      iss: string;
+      family_id: string;
     };
+
+/** Audience binding minted into an OAuth access token (RFC 8707 resource). */
+export interface OauthAudienceBinding {
+  issuer: string;
+  audience: string;
+  familyId: string;
+}
 
 /** Token types a Bearer credential may carry through `verifyToken`. */
 export type VerifiableTokenType = TokenPayload['type'];
@@ -121,8 +141,27 @@ export function createJwtUtil(crowi: Crowi) {
     scopes: readonly string[];
     clientId: string;
     expiresInSec?: number;
+    /** When set the token is audience-bound (`aud` / `iss` / `family_id`) and omits `email`. */
+    binding?: OauthAudienceBinding;
   }): string {
-    const { user, scopes, clientId, expiresInSec } = params;
+    const { user, scopes, clientId, expiresInSec, binding } = params;
+    if (binding) {
+      return jwt.sign(
+        {
+          userId: user._id.toString(),
+          type: 'oauth_access',
+          scope: scopes.join(' '),
+          client_id: clientId,
+          family_id: binding.familyId,
+        },
+        secret,
+        {
+          expiresIn: expiresInSec ?? ACCESS_TOKEN_TTL_SEC,
+          issuer: binding.issuer,
+          audience: binding.audience,
+        },
+      );
+    }
     return jwt.sign(
       {
         userId: user._id.toString(),

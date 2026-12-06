@@ -1740,9 +1740,22 @@ describe('MCP server (/api/mcp)', () => {
       expect(res.body.error.code).toBe(JSONRPC_AUTH_REQUIRED);
     });
 
-    it('rejects an unbound oauth_access token with a JSON-RPC 401 (RFC-0022 resource/audience binding not implemented yet, AC-5)', async () => {
+    it('rejects an unbound oauth_access token with a JSON-RPC 401 (AC-5)', async () => {
       const unbound = oauthToken(['pages:read']);
       const res = await callMcp(unbound, { jsonrpc: '2.0', id: 53, method: 'tools/list' });
+      expect(res.status).toBe(401);
+      expect(res.body.jsonrpc).toBe('2.0');
+      expect(res.body.error.code).toBe(JSONRPC_AUTH_REQUIRED);
+    });
+
+    it('rejects an audience-bound oauth_access token with a JSON-RPC 401 (MCP accepts PATs only)', async () => {
+      const bound = jwtUtil.signOauthAccessToken({
+        user,
+        scopes: ['pages:read'],
+        clientId: 'crowi-cli',
+        binding: { issuer: 'https://wiki.example.com', audience: 'https://wiki.example.com/api/mcp', familyId: 'fam-1' },
+      });
+      const res = await callMcp(bound, { jsonrpc: '2.0', id: 531, method: 'tools/list' });
       expect(res.status).toBe(401);
       expect(res.body.jsonrpc).toBe('2.0');
       expect(res.body.error.code).toBe(JSONRPC_AUTH_REQUIRED);

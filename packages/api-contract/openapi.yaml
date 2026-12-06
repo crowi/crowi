@@ -373,6 +373,7 @@ components:
             - authorization_pending
             - slow_down
             - expired_token
+            - invalid_target
         error_description:
           type: string
       required:
@@ -397,6 +398,8 @@ components:
           enum:
             - S256
         state:
+          type: string
+        resource:
           type: string
       required:
         - client_id
@@ -554,6 +557,8 @@ components:
         scope:
           type: string
           minLength: 1
+        resource:
+          type: string
       required:
         - client_id
         - scope
@@ -16459,6 +16464,8 @@ paths:
                     - S256
                 state:
                   type: string
+                resource:
+                  type: string
               required:
                 - client_id
                 - redirect_uri
@@ -16497,6 +16504,7 @@ paths:
                       - authorization_pending
                       - slow_down
                       - expired_token
+                      - invalid_target
                   error_description:
                     type: string
                 required:
@@ -16607,6 +16615,7 @@ paths:
                       - authorization_pending
                       - slow_down
                       - expired_token
+                      - invalid_target
                   error_description:
                     type: string
                 required:
@@ -16708,6 +16717,7 @@ paths:
                       - authorization_pending
                       - slow_down
                       - expired_token
+                      - invalid_target
                   error_description:
                     type: string
                 required:
@@ -16732,6 +16742,7 @@ paths:
                       - authorization_pending
                       - slow_down
                       - expired_token
+                      - invalid_target
                   error_description:
                     type: string
                 required:
@@ -16867,6 +16878,8 @@ paths:
                 scope:
                   type: string
                   minLength: 1
+                resource:
+                  type: string
               required:
                 - client_id
                 - scope
@@ -16917,6 +16930,7 @@ paths:
                       - authorization_pending
                       - slow_down
                       - expired_token
+                      - invalid_target
                   error_description:
                     type: string
                 required:

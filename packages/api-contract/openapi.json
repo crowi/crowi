@@ -510,7 +510,8 @@
               "access_denied",
               "authorization_pending",
               "slow_down",
-              "expired_token"
+              "expired_token",
+              "invalid_target"
             ]
           },
           "error_description": {
@@ -547,6 +548,9 @@
             ]
           },
           "state": {
+            "type": "string"
+          },
+          "resource": {
             "type": "string"
           }
         },
@@ -774,6 +778,9 @@
           "scope": {
             "type": "string",
             "minLength": 1
+          },
+          "resource": {
+            "type": "string"
           }
         },
         "required": [
@@ -23866,6 +23873,9 @@
                   },
                   "state": {
                     "type": "string"
+                  },
+                  "resource": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -23917,7 +23927,8 @@
                         "access_denied",
                         "authorization_pending",
                         "slow_down",
-                        "expired_token"
+                        "expired_token",
+                        "invalid_target"
                       ]
                     },
                     "error_description": {
@@ -24078,7 +24089,8 @@
                         "access_denied",
                         "authorization_pending",
                         "slow_down",
-                        "expired_token"
+                        "expired_token",
+                        "invalid_target"
                       ]
                     },
                     "error_description": {
@@ -24227,7 +24239,8 @@
                         "access_denied",
                         "authorization_pending",
                         "slow_down",
-                        "expired_token"
+                        "expired_token",
+                        "invalid_target"
                       ]
                     },
                     "error_description": {
@@ -24260,7 +24273,8 @@
                         "access_denied",
                         "authorization_pending",
                         "slow_down",
-                        "expired_token"
+                        "expired_token",
+                        "invalid_target"
                       ]
                     },
                     "error_description": {
@@ -24467,6 +24481,9 @@
                   "scope": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "resource": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -24535,7 +24552,8 @@
                         "access_denied",
                         "authorization_pending",
                         "slow_down",
-                        "expired_token"
+                        "expired_token",
+                        "invalid_target"
                       ]
                     },
                     "error_description": {

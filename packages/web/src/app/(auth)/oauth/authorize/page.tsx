@@ -45,9 +45,13 @@ function ConsentScreen() {
   const codeChallenge = params.get('code_challenge') ?? '';
   const codeChallengeMethod = params.get('code_challenge_method') ?? 'S256';
   const state = params.get('state') ?? undefined;
+  // RFC 8707 `resource` is passed through verbatim; the server validates it. More than one value is never a valid request.
+  const resources = params.getAll('resource');
+  const resource = resources.length === 1 ? resources[0] : undefined;
 
   const scopes = scope.split(/\s+/).filter((s) => s.length > 0);
-  const requestValid = clientId !== '' && redirectUri !== '' && scopes.length > 0 && codeChallenge !== '' && codeChallengeMethod === 'S256';
+  const requestValid =
+    clientId !== '' && redirectUri !== '' && scopes.length > 0 && codeChallenge !== '' && codeChallengeMethod === 'S256' && resources.length <= 1;
 
   const clientInfoQuery = useOAuthClientInfo(requestValid ? clientId : '');
   // Explicit permission scopes always need a human click, even for trusted clients.
@@ -69,6 +73,7 @@ function ConsentScreen() {
           code_challenge: codeChallenge,
           code_challenge_method: 'S256',
           ...(state != null ? { state } : {}),
+          ...(resource !== undefined ? { resource } : {}),
         },
       });
       if (response.status === 200) {
