@@ -25,6 +25,7 @@
  * keeps accumulating memory for as long as the client stays connected.
  */
 
+import { scopeSatisfies } from '@crowi/api-contract';
 import { StreamableHTTPTransport } from '@hono/mcp';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import { HTTPException } from 'hono/http-exception';
@@ -32,6 +33,7 @@ import { HTTPException } from 'hono/http-exception';
 import type Crowi from 'src/crowi';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
+import { resolveWikiGuidelines } from 'src/util/wiki-guidelines';
 
 import type { CrowiHonoBindings } from '../hono/app';
 import { createMcpAuth } from './auth';
@@ -110,7 +112,10 @@ export const attachMcp = (app: OpenAPIHono<CrowiHonoBindings>, crowi: Crowi): vo
     }
 
     const dispatch = makeDispatch(app, authorization, c.get('requestId'));
-    const server = buildMcpServer({ dispatch });
+    // Same gate as the `crowi_get_wiki_guidelines` tool's route (`pages:read`), so a narrower token never sees the text.
+    const authScopes = c.get('authScopes');
+    const guidelines = authScopes && scopeSatisfies('pages:read', authScopes) ? resolveWikiGuidelines(crowi).guidelines : null;
+    const server = buildMcpServer({ dispatch, guidelines });
 
     const transport = new StreamableHTTPTransport({
       // Stateless: no session id, no long-lived session map.

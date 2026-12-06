@@ -21,6 +21,8 @@ import { randomUUID } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ZodObject, ZodRawShape } from 'zod';
 
+import { formatWikiGuidelinesBlock } from 'src/util/wiki-guidelines';
+
 import type { ApiToolError, Dispatch, DispatchInit } from './dispatch';
 import { type McpToolResult, okResult, runTool } from './result';
 import { accessTools } from './tools/access';
@@ -28,6 +30,7 @@ import { accessPlanTools, PLAN_TOOL_SENTENCE } from './tools/access-plans';
 import { accessRestoreTools } from './tools/access-restore';
 import { attachmentTools } from './tools/attachment';
 import { pageTools } from './tools/page';
+import { guidelinesTools } from './tools/guidelines';
 import { searchTools } from './tools/search';
 
 /** Server identity advertised to MCP clients (`initialize` response). */
@@ -43,7 +46,7 @@ const SERVER_INFO = {
  * conventions that no single tool owns — path shape, date-page nesting,
  * the get-before-update lock dance, and grant values.
  */
-const SERVER_INSTRUCTIONS = `This server exposes a Crowi wiki (team knowledge base). When the user asks to
+export const SERVER_INSTRUCTIONS = `This server exposes a Crowi wiki (team knowledge base). When the user asks to
 search/read/create/update wiki pages, use these crowi_* tools — they operate on
 the wiki, not the local filesystem or codebase.
 
@@ -52,15 +55,6 @@ Path conventions:
   (directory) page; no trailing slash is the page itself.
 - Date-based pages nest by slash, NOT hyphens: \`/parent/YYYY/MM/DD/title\`
   (e.g. /crowi/qa/2026/06/08/mcp-server), never \`/parent/2026-06-08-title\`.
-
-Choosing where to create a page:
-- Personal notes / daily memos belong under the author's own user page:
-  \`/user/<username>/memo/YYYY/MM/DD/title\`. If you do not know the username, ask
-  the user rather than guessing.
-- Project / team content follows the existing structure of that project. Before
-  creating, explore with crowi_search_pages / crowi_list_child_pages /
-  crowi_autocomplete_pages to see where similar pages already live, then place the
-  new page to match that hierarchy instead of inventing a new top-level path.
 
 Linking to a page:
 - The stable link is the ID form, \`<wiki origin>/<page id>\` — the \`_id\`
@@ -175,7 +169,13 @@ const splicePathParams = (path: string, input: Record<string, unknown>): { path:
 /** Context captured per request and closed over by every tool. */
 export interface McpServerContext {
   dispatch: Dispatch;
+  /** The wiki's page-organization guidelines to put in `instructions`; `null` when the caller may not read them (no `pages:read`). */
+  guidelines: string | null;
 }
+
+/** `initialize` instructions: Crowi's mechanics, plus the wiki's guidelines when the caller may read them. */
+export const buildServerInstructions = (guidelines: string | null): string =>
+  guidelines === null ? SERVER_INSTRUCTIONS : `${SERVER_INSTRUCTIONS}\n\n${formatWikiGuidelinesBlock(guidelines)}`;
 
 /**
  * Build a per-request `McpServer` with the full tool catalog registered.
@@ -183,8 +183,16 @@ export interface McpServerContext {
  * by `attachMcp`.
  */
 export const buildMcpServer = (ctx: McpServerContext): McpServer => {
-  const server = new McpServer(SERVER_INFO, { instructions: SERVER_INSTRUCTIONS });
-  const descriptors: ToolDescriptor[] = [...pageTools, ...searchTools, ...attachmentTools, ...accessTools, ...accessPlanTools, ...accessRestoreTools];
+  const server = new McpServer(SERVER_INFO, { instructions: buildServerInstructions(ctx.guidelines) });
+  const descriptors: ToolDescriptor[] = [
+    ...pageTools,
+    ...searchTools,
+    ...attachmentTools,
+    ...accessTools,
+    ...accessPlanTools,
+    ...accessRestoreTools,
+    ...guidelinesTools,
+  ];
 
   for (const tool of descriptors) {
     // The SDK validates `args` against `tool.schema` before invoking the

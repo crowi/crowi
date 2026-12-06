@@ -45,6 +45,7 @@ import { ApiToolError } from '../dispatch';
 import { okResult, okResultWithBody } from '../result';
 import type { ToolDescriptor } from '../server';
 import { PLAN_TOOL_SENTENCE } from './access-plans';
+import { GUIDELINES_DESCRIPTION_NOTE } from './guidelines';
 
 // --- local shapes for routes without an exported named request schema ---
 
@@ -428,7 +429,7 @@ export const pageTools: ToolDescriptor[] = [
   // --------------------------------------------------------------- writes
   {
     name: 'crowi_create_page',
-    description: `Create a new wiki page at \`path\` with \`body\` (markdown by default; optional \`grant\` sets the new page's initial visibility: 1 public, 2 restricted, 3 specified, 4 owner). Fails if a page already exists at \`path\`. Paths are slash-separated hierarchies; date-based pages nest by slash, not hyphens — use \`/parent/YYYY/MM/DD/title\` (e.g. /crowi/qa/2026/06/08/mcp-server), not \`/parent/2026-06-08-title\`. The result's \`outcome\` is \`created\`, or \`pending\` when the server accepted the page but did not publish it yet: then call this tool again with only \`resumePageId\` (the returned page id) to finish it, or only \`cancelCreationPageId\` to cancel it — neither resends the body. ${ARTIFACT_DESCRIPTION_NOTE}`,
+    description: `Create a new wiki page at \`path\` with \`body\` (markdown by default; optional \`grant\` sets the new page's initial visibility: 1 public, 2 restricted, 3 specified, 4 owner). Fails if a page already exists at \`path\`. Paths are slash-separated hierarchies; date-based pages nest by slash, not hyphens — use \`/parent/YYYY/MM/DD/title\` (e.g. /crowi/qa/2026/06/08/mcp-server), not \`/parent/2026-06-08-title\`. ${GUIDELINES_DESCRIPTION_NOTE} The result's \`outcome\` is \`created\`, or \`pending\` when the server accepted the page but did not publish it yet: then call this tool again with only \`resumePageId\` (the returned page id) to finish it, or only \`cancelCreationPageId\` to cancel it — neither resends the body. ${ARTIFACT_DESCRIPTION_NOTE}`,
     method: 'POST',
     path: '/pages',
     // The whole strict object, not its shape: an unknown key (a stray `revision_id`, a typo) is refused by the SDK. The
@@ -460,8 +461,7 @@ export const pageTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_rename_page',
-    description:
-      'Rename/move a page (`page_id`) to `new_path`. Optionally pass `revision_id` (optimistic lock), `create_redirect` to leave a redirect at the old path (omitted means no redirect), and `include_descendants` to move the whole subtree. Pass `preview: true` first to see what the move would do; when it returns a `previewToken`, execute with that token, a `strategy` from its `allowedStrategies` when it lists any, and the confirmations it asks for. A pending answer is not a success: call again with the same arguments and idempotencyKey.',
+    description: `Rename/move a page (\`page_id\`) to \`new_path\`. ${GUIDELINES_DESCRIPTION_NOTE} Optionally pass \`revision_id\` (optimistic lock), \`create_redirect\` to leave a redirect at the old path (omitted means no redirect), and \`include_descendants\` to move the whole subtree. Pass \`preview: true\` first to see what the move would do; when it returns a \`previewToken\`, execute with that token, a \`strategy\` from its \`allowedStrategies\` when it lists any, and the confirmations it asks for. A pending answer is not a success: call again with the same arguments and idempotencyKey.`,
     method: 'POST',
     path: '/pages/rename',
     schema: { ...RenamePageRequestSchema.shape, ...HierarchyToolFields },
