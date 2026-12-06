@@ -213,7 +213,31 @@ describe('approvalStatus', () => {
 
 describe('check-approval against a git history', () => {
   const script = path.join(root, 'scripts/ci-budget.mjs');
-  const sh = (cwd, cmd, args) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  // A git hook (pre-push runs this file) exports GIT_DIR, and git prefers it
+  // over cwd: without dropping it, the fixture's `git init` re-initialises the
+  // real repository and marks its shared config bare. Same list as
+  // .claude/scripts/git-test-env.sh.
+  const gitEnv = { ...process.env };
+  for (const name of [
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+    'GIT_COMMON_DIR',
+    'GIT_CONFIG',
+    'GIT_CONFIG_COUNT',
+    'GIT_CONFIG_PARAMETERS',
+    'GIT_DIR',
+    'GIT_GRAFT_FILE',
+    'GIT_IMPLICIT_WORK_TREE',
+    'GIT_INDEX_FILE',
+    'GIT_NO_REPLACE_OBJECTS',
+    'GIT_OBJECT_DIRECTORY',
+    'GIT_PREFIX',
+    'GIT_REPLACE_REF_BASE',
+    'GIT_SHALLOW_FILE',
+    'GIT_WORK_TREE',
+  ]) {
+    delete gitEnv[name];
+  }
+  const sh = (cwd, cmd, args) => execFileSync(cmd, args, { cwd, env: gitEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
   function withRepo(fn) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-budget-git-'));
@@ -236,7 +260,7 @@ describe('check-approval against a git history', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
-  const check = (dir, base, head) => spawnSync('node', [script, 'check-approval', base, head], { cwd: dir, encoding: 'utf8' });
+  const check = (dir, base, head) => spawnSync('node', [script, 'check-approval', base, head], { cwd: dir, env: gitEnv, encoding: 'utf8' });
 
   test('falls back to the branch point with main when the base is all zeros or missing', () => {
     withRepo(({ dir, commit }) => {
