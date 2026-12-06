@@ -1,18 +1,32 @@
-import { type ListPagesResponse, type PageListRow, PageStatusEnum } from '@crowi/api-contract';
-import { m } from '@paraglide/messages.js';
-import { cleanup, render, screen } from '@testing-library/react';
+import { type ListPagesResponse, type Page, type PageListRow, PageStatusEnum } from '@crowi/api-contract';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makePage } from '@/lib/test-utils/factories';
 import { nextLinkMockModule } from '@/lib/test-utils/mocks';
 
-const { usePageList } = vi.hoisted(() => ({ usePageList: vi.fn() }));
+const { usePageList, listGet } = vi.hoisted(() => ({ usePageList: vi.fn(), listGet: vi.fn() }));
 vi.mock('@/lib/use-page-list', () => ({ usePageList }));
+vi.mock('@/lib/api-client', () => ({ apiClient: { pages: { list: { $get: listGet } } } }));
 // The current-revision lookup used to judge a past-revision portal (a disabled query unless asked for).
 const { usePage } = vi.hoisted(() => ({ usePage: vi.fn() }));
 vi.mock('@/lib/use-page', () => ({ usePage }));
 const { routerPush } = vi.hoisted(() => ({ routerPush: vi.fn() }));
 const { authUser } = vi.hoisted(() => ({ authUser: { value: null as { id: string; username: string } | null } }));
-vi.mock('@/lib/use-auth', () => ({ useAuth: () => ({ user: authUser.value }) }));
+const { useAuth, useAppInfo } = vi.hoisted(() => ({
+  useAuth: vi.fn(() => ({ user: authUser.value })),
+  useAppInfo: vi.fn(() => ({ data: undefined })),
+}));
+vi.mock('@/lib/use-auth', () => ({ useAuth }));
+vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
+// The edit gate has its own tests (use-page-level-gate.test.ts); here it allows everything.
+vi.mock('@/lib/use-page-level-gate', async () => {
+  const { canEditPageBodyInWeb } = await vi.importActual<typeof import('@/lib/page-editability')>('@/lib/page-editability');
+  return {
+    usePageLevelGate: () => ({ denies: () => false }),
+    useCanEditPageBodyInWeb: (_pageId: string | null, current: Parameters<typeof canEditPageBodyInWeb>[0]) => canEditPageBodyInWeb(current),
+  };
+});
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: routerPush }) }));
 vi.mock('next/link', () => nextLinkMockModule());
 // The header / banner / body pieces pull in the renderer and the api client.
@@ -32,14 +46,32 @@ vi.mock('./portal-header', () => ({
   PortalOverline: () => null,
 }));
 
+import { m } from '@paraglide/messages.js';
+import { pageKeys } from '@/lib/page-query-keys';
 import { PageList } from './page-list';
 
 /** A row at `path`, with an `_id` of its own so rows can share a list. */
 const pageAt = (path: string) => makePage({ _id: `id:${path}`, path });
 
-const serve = (response: Partial<ListPagesResponse>) => {
+/** A listing as the server sends it: every page states the caller's access, unknown (null) in these fixtures. */
+type ListFixture = Omit<Partial<ListPagesResponse>, 'pages' | 'portalPage' | 'contentPage'> & {
+  pages?: PageListRow[];
+  portalPage?: Page | null;
+  contentPage?: Page | null;
+};
+const withAccess = <T extends object>(page: T) => ({ ...page, access: null });
+
+const serve = ({ pages, portalPage, contentPage, ...response }: ListFixture) => {
   usePageList.mockReturnValue({
-    data: { pages: [], pager: { prev: null, next: null, offset: 0 }, portalPage: null, contentPage: null, total: 0, ...response },
+    data: {
+      pages: (pages ?? []).map(withAccess),
+      pager: { prev: null, next: null, offset: 0 },
+      portalPage: portalPage ? withAccess(portalPage) : null,
+      contentPage: contentPage ? withAccess(contentPage) : null,
+      total: 0,
+      portalPathOccupied: false,
+      ...response,
+    } satisfies ListPagesResponse,
     isLoading: false,
     error: null,
   });
@@ -64,6 +96,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   usePageList.mockReset();
+  listGet.mockReset();
+  useAuth.mockReset().mockImplementation(() => ({ user: authUser.value }));
+  useAppInfo.mockReset().mockImplementation(() => ({ data: undefined }));
   usePage.mockReset();
   routerPush.mockReset();
   portalHeaderProps.length = 0;
@@ -112,6 +147,185 @@ describe('PageList — portalize banner at the content-page fallback (RFC-0020, 
     expect(screen.queryByTestId('portalize-banner-stub')).toBeNull();
     // The page itself is still listed — only the banner is withheld.
     expect(row('/foo')).not.toBeNull();
+  });
+});
+
+describe('D-4(6)の単一ページ404cache→別session rename→30秒以内の一覧応答trueでcreate/portalize非表示、falseでhidden/不在とも同じ通常条件・未取得で抑止、実portal/content/own draft回帰', () => {
+  const createPortal = () => screen.queryByRole('button', { name: m['page_list.create_portal']() });
+
+  describe('offers Create Portal and the portalize banner only when the listing says the path is free', () => {
+    it('D-4(6)の単一ページ404cache→別session rename→30秒以内の一覧応答trueでcreate/portalize非表示、falseでhidden/不在とも同じ通常条件・未取得で抑止、実portal/content/own draft回帰', () => {
+      serve({ portalPathOccupied: false });
+      render(<PageList initialParams={{ path: '/free/' }} />);
+      expect(createPortal()).not.toBeNull();
+      cleanup();
+
+      serve({ portalPathOccupied: true });
+      render(<PageList initialParams={{ path: '/taken/' }} />);
+      expect(createPortal()).toBeNull();
+      cleanup();
+
+      serve({ contentPage: makePage({ _id: 'id:/foo', path: '/foo', contentType: 'markdown' }), portalPathOccupied: true });
+      render(<PageList initialParams={{ path: '/foo/' }} disableCreatePortal />);
+      expect(screen.queryByTestId('portalize-banner-stub')).toBeNull();
+      // The content page is still listed; only the offer to portalize into the taken path is withheld.
+      expect(row('/foo')).not.toBeNull();
+    });
+  });
+
+  describe('offers nothing while the listing has not answered', () => {
+    it('D-4(6)の単一ページ404cache→別session rename→30秒以内の一覧応答trueでcreate/portalize非表示、falseでhidden/不在とも同じ通常条件・未取得で抑止、実portal/content/own draft回帰', () => {
+      usePageList.mockReturnValue({ data: undefined, isLoading: true, error: null });
+      render(<PageList initialParams={{ path: '/pending/' }} />);
+      expect(createPortal()).toBeNull();
+    });
+  });
+
+  describe('keeps treating a draft portal it does not render as a free path', () => {
+    it('D-4(6)の単一ページ404cache→別session rename→30秒以内の一覧応答trueでcreate/portalize非表示、falseでhidden/不在とも同じ通常条件・未取得で抑止、実portal/content/own draft回帰', () => {
+      serve({ portalPage: makePage({ _id: 'id:/d/', path: '/d/', status: 'draft' }), portalPathOccupied: false });
+      render(<PageList initialParams={{ path: '/d/' }} />);
+      // Someone else's draft portal is not rendered as the portal card; the path is still free to the reader.
+      expect(createPortal()).not.toBeNull();
+    });
+  });
+
+  describe('against the real list query', () => {
+    const renderWithClient = (client: QueryClient, path: string) =>
+      render(
+        <QueryClientProvider client={client}>
+          <PageList initialParams={{ path }} />
+        </QueryClientProvider>,
+      );
+
+    const listing = (body: Partial<ListPagesResponse>) => ({
+      ok: true,
+      json: async () => ({
+        pages: [],
+        pager: { prev: null, next: null, offset: 0 },
+        portalPage: null,
+        contentPage: null,
+        total: 0,
+        portalPathOccupied: false,
+        ...body,
+      }),
+    });
+
+    describe('follows a listing that reports a readable stub, not a cached 404 of the single Page read at that path', () => {
+      it('D-4(6)の単一ページ404cache→別session rename→30秒以内の一覧応答trueでcreate/portalize非表示、falseでhidden/不在とも同じ通常条件・未取得で抑止、実portal/content/own draft回帰', async () => {
+        const actual = await vi.importActual<typeof import('@/lib/use-page-list')>('@/lib/use-page-list');
+        usePageList.mockImplementation(actual.usePageList);
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+        // The single Page read of the old portal path answered 404 before another session renamed a Page away
+        // from it (leaving a redirect stub). That cached answer is still fresh when the listing is fetched again.
+        await client.prefetchQuery({ queryKey: pageKeys.detail({ path: '/old/' }), queryFn: () => Promise.reject(new Error('Page not found')) });
+        expect(client.getQueryState(pageKeys.detail({ path: '/old/' }))?.status).toBe('error');
+
+        listGet.mockResolvedValue(listing({ portalPage: null, portalPathOccupied: true }));
+        renderWithClient(client, '/old/');
+        await waitFor(() => expect(listGet).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+        expect(createPortal()).toBeNull();
+        expect(client.getQueryState(pageKeys.detail({ path: '/old/' }))?.status).toBe('error');
+      });
+    });
+
+    describe('offers Create Portal from the same query when the listing reports the path free', () => {
+      it('D-4(6)の単一ページ404cache→別session rename→30秒以内の一覧応答trueでcreate/portalize非表示、falseでhidden/不在とも同じ通常条件・未取得で抑止、実portal/content/own draft回帰', async () => {
+        const actual = await vi.importActual<typeof import('@/lib/use-page-list')>('@/lib/use-page-list');
+        usePageList.mockImplementation(actual.usePageList);
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+        listGet.mockResolvedValue(listing({ portalPathOccupied: false }));
+        renderWithClient(client, '/fresh/');
+        await waitFor(() => expect(createPortal()).not.toBeNull());
+      });
+    });
+  });
+});
+
+describe('PageList of a folder with no page, under model authority', () => {
+  const accessButton = () => screen.queryByRole('button', { name: m['edit.page_access.open']() });
+  const signedInUnder = (authorityMode: 'model' | 'legacy') => {
+    useAuth.mockImplementation(() => ({ user: { id: 'u1', username: 'alice' }, isAuthenticated: true }) as never);
+    useAppInfo.mockImplementation(() => ({ data: { authorityMode } }) as never);
+  };
+
+  it('explains that access is set on a page and offers to create the portal', () => {
+    signedInUnder('model');
+    serve({ pages: [pageAt('/hr/recruiting/a')], total: 1, portalPathOccupied: false });
+    render(<PageList initialParams={{ path: '/hr/recruiting/' }} />);
+
+    fireEvent.click(accessButton() as HTMLElement);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(m['page_list.folder_access_title']());
+    expect(dialog).toHaveTextContent(m['page_list.folder_access_body']());
+    expect(within(dialog).getByRole('button', { name: m['page_list.create_portal']() })).toBeInTheDocument();
+  });
+
+  it('offers no access entry under legacy authority', () => {
+    signedInUnder('legacy');
+    serve({ pages: [pageAt('/hr/recruiting/a')], total: 1, portalPathOccupied: false });
+    render(<PageList initialParams={{ path: '/hr/recruiting/' }} />);
+    expect(accessButton()).toBeNull();
+  });
+
+  it('offers no access entry on the root list, whose access is the wiki-wide default', () => {
+    signedInUnder('model');
+    serve({ pages: [pageAt('/a')], total: 1, portalPathOccupied: true });
+    render(<PageList initialParams={{ path: '/' }} />);
+    expect(accessButton()).toBeNull();
+  });
+});
+
+describe('PageList of a path where a Page stands that the caller may not read', () => {
+  const createPortal = () => screen.queryByRole('button', { name: m['page_list.create_portal']() });
+  const pageRead = (answer: { isLoading?: boolean; notFound?: boolean; notGranted?: boolean }) =>
+    usePage.mockImplementation((params: { path?: string }) => ({
+      page: null,
+      isError: false,
+      error: null,
+      redirectTo: null,
+      isDeleted: false,
+      isLoading: false,
+      notFound: false,
+      notGranted: false,
+      ...(params.path === '/hr/salary/' ? answer : {}),
+    }));
+
+  it('shows that the page cannot be viewed, with no folder, no rows and nothing to create', () => {
+    pageRead({ notGranted: true });
+    serve({ pages: [pageAt('/hr/salary/2026')], total: 1, portalPathOccupied: false });
+    render(<PageList initialParams={{ path: '/hr/salary/' }} />);
+
+    expect(screen.getByText(m['page.read_forbidden_title']())).toBeInTheDocument();
+    expect(screen.getByText(m['page.read_forbidden_body']())).toBeInTheDocument();
+    expect(createPortal()).toBeNull();
+    expect(row('/hr/salary/2026')).toBeNull();
+    expect(screen.queryByText(m['page_list.empty_default']())).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  });
+
+  it('offers nothing while the page read has not answered, and the folder view once it says no Page is there', () => {
+    pageRead({ isLoading: true });
+    serve({ pages: [], portalPathOccupied: false });
+    const { rerender } = render(<PageList initialParams={{ path: '/hr/salary/' }} />);
+    expect(createPortal()).toBeNull();
+
+    pageRead({ notFound: true });
+    rerender(<PageList initialParams={{ path: '/hr/salary/' }} />);
+    expect(createPortal()).not.toBeNull();
+    expect(screen.queryByText(m['page.read_forbidden_title']())).toBeNull();
+  });
+
+  it('does not ask the page read when the listing already shows a Page at the path', () => {
+    pageRead({ notGranted: true });
+    serve({ contentPage: makePage({ _id: 'id:/hr/salary', path: '/hr/salary' }) });
+    render(<PageList initialParams={{ path: '/hr/salary/' }} />);
+
+    expect(usePage.mock.calls.every(([params]) => (params as { path?: string }).path === undefined)).toBe(true);
+    expect(screen.queryByText(m['page.read_forbidden_title']())).toBeNull();
   });
 });
 

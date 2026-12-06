@@ -1,20 +1,10 @@
 /**
- * RFC-0021 §6.3/DC-6 (Phase 2c-1) — AC-18's SECOND hop: `createCollabServer`
- * (`server.ts`) must forward the `draftPublisher` option it receives
- * straight through to `createSaveFlow`. The FIRST hop (`attachCollabServer`
- * -> `createCollabServer`) is covered in
- * `packages/api/src/collab/attach.test.ts`.
+ * The draft publisher is a required dependency of the collab save (D-7): `createCollabServer` refuses to build
+ * without one and forwards it verbatim to the save flow, the save flow never flips a draft's status itself, and a
+ * publish failure leaves the saved Revision standing while the next save publishes the draft.
  *
- * `server.ts` itself can't normally be imported under Jest — its value
- * import of `Hocuspocus` from `@hocuspocus/server` pulls in the transitive
- * `crossws` ESM-only bundle (see `presence-wiring.test.ts`'s doc comment for
- * the same documented constraint). Every OTHER file `server.ts` imports only
- * ever imports `@hocuspocus/server` as `import type` (erased at compile
- * time), so mocking `@hocuspocus/server` with a factory here removes the
- * ONLY value import that would otherwise pull in `crossws`, and `server.ts`
- * becomes importable. `./save-flow`'s `createSaveFlow` is mocked too so we
- * can capture the options it was called with, without spinning up a real
- * save flow (which needs live Mongoose models).
+ * `server.ts` imports `Hocuspocus` as a value, which pulls in `crossws`'s ESM-only bundle that Jest cannot load;
+ * mocking `@hocuspocus/server` removes that single value import.
  */
 
 jest.mock('@hocuspocus/server', () => ({
@@ -24,49 +14,141 @@ jest.mock('@hocuspocus/server', () => ({
 }));
 
 let lastCreateSaveFlowOpts: CreateSaveFlowOptions | null = null;
-jest.mock('../save-flow', () => ({
-  createSaveFlow: jest.fn((opts: unknown) => {
-    lastCreateSaveFlowOpts = opts as CreateSaveFlowOptions;
-    return { executeSave: jest.fn() };
-  }),
-}));
+jest.mock('../save-flow', () => {
+  const actual = jest.requireActual('../save-flow') as typeof import('../save-flow');
+  return {
+    ...actual,
+    createSaveFlow: jest.fn((opts: CreateSaveFlowOptions) => {
+      lastCreateSaveFlowOpts = opts;
+      return actual.createSaveFlow(opts);
+    }),
+  };
+});
 
-import type { CollabDraftPublisher, CollabModels } from '../models';
-import type { CreateSaveFlowOptions } from '../save-flow';
+import { Types } from 'mongoose';
+import * as Y from 'yjs';
+import { createCompactor } from '../compaction';
+import { createContributorsTracker } from '../contributors';
+import { createDocBaseRevisionStore } from '../doc-base-revision';
+import { createDocEpochStore } from '../doc-epoch';
+import type { CollabAuthorizationPort, CollabDraftPublisher, CollabPersistencePort } from '../models';
+import { type CreateSaveFlowOptions, createSaveFlow } from '../save-flow';
 import { createCollabServer } from '../server';
 import type { CollabWsTokenUtil } from '../types';
+import { CONTENT_FIELD } from '../yjs-doc';
+import { bindTestAccess, createTestAuthorization, createTestPersistence, createTestRechecker, makeFixtures } from './fixtures';
+import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
 
-const stubModels = { Page: {}, Revision: {}, PageYjsUpdate: {}, User: {}, PluginRenderCache: {} } as unknown as CollabModels;
 const stubWsTokenUtil: CollabWsTokenUtil = { verifyWsToken: () => null };
+const stubPersistence = {} as CollabPersistencePort;
+const stubAuthorization: CollabAuthorizationPort = {
+  probe: async () => ({ kind: 'denied' }),
+  readCollabAdmissionFacts: async () => null,
+};
 
-describe('createCollabServer -> createSaveFlow draftPublisher wiring (RFC-0021 §6.3/DC-6, AC-18)', () => {
-  beforeEach(() => {
-    lastCreateSaveFlowOpts = null;
-    jest.clearAllMocks();
+describe('D-7: required dependency、inline fallback無し、publish失敗後の次save retry', () => {
+  describe('createCollabServer requires and forwards the draft publisher', () => {
+    beforeEach(() => {
+      lastCreateSaveFlowOpts = null;
+    });
+
+    it('forwards the injected draftPublisher verbatim to createSaveFlow', async () => {
+      const draftPublisher: CollabDraftPublisher = jest.fn();
+      const engine = createCollabServer({
+        persistence: stubPersistence,
+        authorization: stubAuthorization,
+        wsTokenUtil: stubWsTokenUtil,
+        draftPublisher,
+        recheckTickMs: 0,
+      });
+      expect(lastCreateSaveFlowOpts?.draftPublisher).toBe(draftPublisher);
+      await engine.shutdown();
+    });
+
+    it('refuses to build an engine or a save flow without a draft publisher', () => {
+      expect(() =>
+        createCollabServer({
+          persistence: stubPersistence,
+          authorization: stubAuthorization,
+          wsTokenUtil: stubWsTokenUtil,
+          draftPublisher: undefined as unknown as CollabDraftPublisher,
+          recheckTickMs: 0,
+        }),
+      ).toThrow(/draftPublisher is required/);
+      expect(() =>
+        createSaveFlow({
+          persistence: stubPersistence,
+          compactor: { saveCheckpoint: jest.fn() },
+          contributorsTracker: createContributorsTracker(),
+          pageEventPublisher: { publish: jest.fn() },
+          docBaseRevisions: createDocBaseRevisionStore(),
+          docEpochRevisions: createDocEpochStore(),
+          draftPublisher: undefined as unknown as CollabDraftPublisher,
+        }),
+      ).toThrow(/draftPublisher is required/);
+    });
   });
 
-  it('forwards the injected draftPublisher verbatim to createSaveFlow', () => {
-    const draftPublisher: CollabDraftPublisher = jest.fn();
+  describe('a draft publish failure never fails the save, and the next save retries it', () => {
+    let memMongo: SmokeMongo;
+    let models: TestModels;
 
-    createCollabServer({ models: stubModels, wsTokenUtil: stubWsTokenUtil, canAccessPage: async () => true, draftPublisher });
+    beforeAll(async () => {
+      memMongo = await startInMemoryMongo();
+      models = registerTestModels().models;
+    });
 
-    expect(lastCreateSaveFlowOpts).not.toBeNull();
-    expect(lastCreateSaveFlowOpts?.draftPublisher).toBe(draftPublisher);
-  });
+    afterAll(async () => {
+      await memMongo.stop();
+    });
 
-  it('when omitted, createSaveFlow receives no draftPublisher (fallback to the inline updateOne is preserved)', () => {
-    createCollabServer({ models: stubModels, wsTokenUtil: stubWsTokenUtil, canAccessPage: async () => true });
+    it('runs no inline status write, keeps the saved Revision, and publishes on the next save', async () => {
+      const fixtures = makeFixtures(models);
+      const { pageId } = await fixtures.seedPage({ status: 'draft' });
+      const user = await fixtures.seedUser();
+      const persistence = createTestPersistence(models);
+      const authorization = createTestAuthorization(models);
+      const docEpochs = createDocEpochStore();
+      const docBases = createDocBaseRevisionStore();
+      const rechecker = createTestRechecker(authorization.port, docEpochs);
+      const calls: string[] = [];
+      let failNext = true;
+      const draftPublisher: CollabDraftPublisher = async (id) => {
+        calls.push(String(id));
+        if (failNext) {
+          failNext = false;
+          throw new Error('publish failed');
+        }
+        await models.Page.collection.updateOne({ _id: id, status: 'draft' }, { $set: { status: 'published' } });
+        return { status: 'committed' };
+      };
+      const flow = createSaveFlow({
+        persistence: persistence.port,
+        compactor: createCompactor({ persistence: persistence.port }),
+        contributorsTracker: createContributorsTracker(),
+        pageEventPublisher: { publish: jest.fn() },
+        docBaseRevisions: docBases,
+        docEpochRevisions: docEpochs,
+        draftPublisher,
+      });
 
-    expect(lastCreateSaveFlowOpts).not.toBeNull();
-    expect(lastCreateSaveFlowOpts?.draftPublisher).toBeUndefined();
-  });
+      const doc = new Y.Doc();
+      docEpochs.bindDocument(doc, 0);
+      docBases.set(pageId, null);
+      const access = bindTestAccess(rechecker, { pageId, userId: user._id.toHexString(), epoch: 0, document: doc });
 
-  it('does not build createSaveFlow at all when a pre-built saveFlow is injected (draftPublisher wiring is skipped, matching contentSequenceAllocator)', () => {
-    const draftPublisher: CollabDraftPublisher = jest.fn();
-    const injectedSaveFlow = { executeSave: jest.fn() };
+      doc.getText(CONTENT_FIELD).insert(0, 'first');
+      const first = await flow.executeSave({ pageId, userId: user._id.toHexString(), access, document: doc });
+      const afterFirst = await models.Page.collection.findOne({ _id: new Types.ObjectId(pageId) });
+      expect(afterFirst?.status).toBe('draft');
+      expect(String(afterFirst?.currentRevision)).toBe(first.revisionId);
 
-    createCollabServer({ models: stubModels, wsTokenUtil: stubWsTokenUtil, canAccessPage: async () => true, draftPublisher, saveFlow: injectedSaveFlow });
-
-    expect(lastCreateSaveFlowOpts).toBeNull();
+      doc.getText(CONTENT_FIELD).insert(5, ' second');
+      await flow.executeSave({ pageId, userId: user._id.toHexString(), access, document: doc });
+      const afterSecond = await models.Page.collection.findOne({ _id: new Types.ObjectId(pageId) });
+      expect(afterSecond?.status).toBe('published');
+      expect(calls).toEqual([pageId, pageId]);
+      await rechecker.stop();
+    });
   });
 });

@@ -138,7 +138,7 @@ Every MCP authentication `401` includes a Bearer challenge. Missing credentials 
 WWW-Authenticate: Bearer resource_metadata="https://wiki.example.com/.well-known/oauth-protected-resource", scope="pages:read pages:write"
 ```
 
-With the read-only cap, the challenge scope is `pages:read`. MCP clients take their initial request from the challenge `scope`, then from PRM `scopes_supported`. A client may request a smaller set. The consent screen remains authoritative about the actual scopes granted.
+With the read-only cap, the challenge scope is `pages:read`. The explicit permission scopes (`page-access:propose`, `roles:read`, `roles:propose`) are never part of a read-only cap: a read-only classification covers `read` and the non-explicit `*:read` scopes only. MCP clients take their initial request from the challenge `scope`, then from PRM `scopes_supported`. A client may request a smaller set. The consent screen remains authoritative about the actual scopes granted.
 
 Malformed, expired, revoked, wrong-issuer, wrong-audience, or otherwise ineligible credentials return the same metadata and scope guidance plus `error="invalid_token"` and a neutral `error_description`. No error reveals whether a client or family exists. Database and infrastructure failures fail closed as server errors rather than being reported as bad credentials. User-status and tool-permission failures retain their distinct authorization errors.
 

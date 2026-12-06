@@ -385,6 +385,32 @@ describe('Routes /api/auth (Hono)', () => {
       });
     });
 
+    it('reports the credential this request used: kind and its exact granted scopes, sorted, never stored profile values', async () => {
+      const res = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${accessToken}`);
+      expect(res.body.credential.kind).toBe('web');
+      expect(res.body.credential.scopes.length).toBeGreaterThan(1);
+      expect([...res.body.credential.scopes]).toEqual([...res.body.credential.scopes].sort());
+      expect(res.headers['cache-control']).toBe('private, no-store');
+
+      const user = await User().findOne({ email: ME_EMAIL });
+      const oauth = createJwtUtil(crowi).signOauthAccessToken({ user: user as never, scopes: ['write', 'pages:read'] as never, clientId: 'crowi-cli' });
+      const viaOauth = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${oauth}`);
+      expect(viaOauth.status).toBe(200);
+      expect(viaOauth.body.credential).toEqual({ kind: 'oauth', scopes: ['pages:read', 'write'] });
+
+      const empty = createJwtUtil(crowi).signOauthAccessToken({ user: user as never, scopes: [] as never, clientId: 'crowi-cli' });
+      expect((await request(app).get('/api/auth/me').set('Authorization', `Bearer ${empty}`)).body.credential).toEqual({ kind: 'oauth', scopes: [] });
+      expect(JSON.stringify(viaOauth.body)).not.toMatch(/clientId|client_id|tokenId|crowi-cli/);
+
+      const PersonalAccessToken = crowi.model('PersonalAccessToken');
+      const { token, tokenHash } = PersonalAccessToken.generateToken();
+      await PersonalAccessToken.create({ tokenHash, userId: user!._id, name: 'me-pat', scopes: ['pages:read'], expiresAt: null });
+      const viaPat = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${token}`);
+      expect(viaPat.body.credential).toEqual({ kind: 'pat', scopes: ['pages:read'] });
+      expect(JSON.stringify(viaPat.body)).not.toContain(token);
+      await PersonalAccessToken.deleteMany({ userId: user!._id });
+    });
+
     it('returns 401 AUTHENTICATION_REQUIRED without a bearer token', async () => {
       const res = await request(app).get('/api/auth/me');
       expect(res.status).toBe(401);

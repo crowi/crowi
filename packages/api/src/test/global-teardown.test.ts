@@ -14,6 +14,9 @@
  * file / worker in this run may also be writing.
  */
 import { randomUUID } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 // Plain CJS, no type declarations — required directly (same pattern as
 // `global-setup.test.ts`).
@@ -25,9 +28,13 @@ const { REDIS_SMOKE_CATEGORIES, writeMarker, listMarkedCategories } = require('.
 describe('globalTeardown — Redis smoke category coverage gate', () => {
   const originalRunId = process.env.CROWI_TEST_RUN_ID;
   const originalCi = process.env.CI;
+  const originalCoverageFile = process.env.CROWI_TEST_REDIS_SMOKE_COVERAGE_FILE;
 
   beforeEach(() => {
     process.env.CROWI_TEST_RUN_ID = `global-teardown-test-${randomUUID()}`;
+    // A sharded CI run sets this for the real teardown; these cases test the
+    // unsharded gate unless they set their own.
+    delete process.env.CROWI_TEST_REDIS_SMOKE_COVERAGE_FILE;
   });
 
   afterEach(() => {
@@ -35,6 +42,23 @@ describe('globalTeardown — Redis smoke category coverage gate', () => {
     else process.env.CROWI_TEST_RUN_ID = originalRunId;
     if (originalCi === undefined) delete process.env.CI;
     else process.env.CI = originalCi;
+    if (originalCoverageFile === undefined) delete process.env.CROWI_TEST_REDIS_SMOKE_COVERAGE_FILE;
+    else process.env.CROWI_TEST_REDIS_SMOKE_COVERAGE_FILE = originalCoverageFile;
+  });
+
+  it('CI + a coverage file: writes the categories this shard ran instead of throwing, and still cleans up', async () => {
+    process.env.CI = 'true';
+    const coverageFile = path.join(os.tmpdir(), `global-teardown-test-coverage-${randomUUID()}.json`);
+    process.env.CROWI_TEST_REDIS_SMOKE_COVERAGE_FILE = coverageFile;
+    writeMarker('collab');
+    writeMarker('boot');
+    try {
+      await expect(globalTeardown()).resolves.toBeUndefined();
+      expect(JSON.parse(fs.readFileSync(coverageFile, 'utf8')).categories.sort()).toEqual(['boot', 'collab']);
+      expect(listMarkedCategories()).toEqual([]);
+    } finally {
+      fs.rmSync(coverageFile, { force: true });
+    }
   });
 
   it('CI + all 9 categories marked: does not throw, and cleans up every marker it wrote', async () => {

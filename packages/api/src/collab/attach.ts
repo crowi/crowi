@@ -6,11 +6,11 @@ import type { Server as HttpServer, IncomingMessage } from 'node:http';
 import type {
   CollabContentSequenceAllocator,
   CollabDraftPublisher,
-  CollabModels,
   CollabPageEventPublisher,
   CollabWsTokenUtil,
   EditorCapCounter,
   InvalidateReason,
+  RecheckTarget,
 } from '@crowi/collab';
 import type { Extension } from '@hocuspocus/server';
 import Debug from 'debug';
@@ -22,8 +22,9 @@ import { getEditorCapCounter } from 'src/util/collab-cap';
 import { createWsTokenUtil } from 'src/util/ws-token';
 import { attachWsNamespace } from 'src/ws/attach-namespace';
 import type { WebSocket as WsWebSocket } from 'ws';
+import { createCollabAuthorizationAdapter } from './authorization';
 import { buildCollabRedisExtension } from './extension-redis';
-import { createCollabPageAccessCheck } from './page-access';
+import { createCollabPersistenceAdapter } from './persistence';
 
 const debug = Debug('crowi:collab:attach');
 
@@ -76,11 +77,11 @@ export interface AttachedCollab {
    */
   invalidatePages(pageIds: string[], reason: InvalidateReason): Promise<void>;
   /**
-   * After a grant change commits, close the live collab connections of users
-   * who can no longer open the page; everyone else keeps editing. In-process
-   * only, like `invalidatePages`. Never throws back into the grant write.
+   * Re-check the authorization of the live connections a target names (one Page, one actor, or all of them): a
+   * definite loss closes the real socket, an uncertain answer keeps the last definite decision. Resolves when every
+   * selected connection reached a decided, failed or closed state for this round — never a claim that access holds.
    */
-  revokeLostAccess(pageId: string): Promise<void>;
+  recheckConnections(target: RecheckTarget): Promise<void>;
 }
 
 /**
@@ -98,17 +99,10 @@ export interface AttachedCollab {
  * `server.listen`.
  */
 export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): Promise<AttachedCollab> {
-  // Reach for the api-side models — they were already wired by
-  // `setupModels` against the same Mongoose connection collab will
-  // use, so save / load / compaction all operate on the same row
-  // identities the HTTP path observes.
-  const models: CollabModels = {
-    Page: crowi.model('Page'),
-    Revision: crowi.model('Revision'),
-    PageYjsUpdate: crowi.model('PageYjsUpdate'),
-    User: crowi.model('User'),
-    PluginRenderCache: crowi.model('PluginRenderCache'),
-  };
+  // The typed ports: collab never holds a Page or Revision model. Every read and write of those collections, and
+  // every authorization question, goes through these two adapters.
+  const persistence = createCollabPersistenceAdapter(crowi);
+  const authorization = createCollabAuthorizationAdapter(crowi);
 
   // Independent `createWsTokenUtil()` call from the one
   // `hono/handlers/page-collab.ts` builds for signing — each resolves
@@ -127,43 +121,21 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
   // its built-in no-op shape (same fail-open posture as Phase 6).
   const editorCapCounter: EditorCapCounter = await getEditorCapCounter(crowi);
 
-  // pageEvent in-process adapter: the collab save flow publishes
-  // `update` after a successful checkpoint, and we forward it to the
-  // api's local `EventEmitter` so render-cache invalidation /
-  // mention-dispatch / search indexing react as if the save had
-  // happened over HTTP. Re-fetching Page + User mirrors what the
-  // cross-process subscriber did in `service/page-event-pubsub.ts`,
-  // so listeners can read the latest state without worrying about
-  // BSON ↔ JSON round-trips dropping fields.
+  // The page event of an accepted collab save: the Page as that save left it — the base it began from, the exact set
+  // it wrote and its own Revision — never a pointer some later save moved. Same wire shape as `Page.updatePage`, so
+  // the api-side listeners need no collab branch; the fourth argument flags that a new revision was created.
   const pageEventPublisher: CollabPageEventPublisher = {
-    async publish(eventName, payload) {
+    async publish(eventName, committed) {
       try {
-        const Page = crowi.model('Page');
-        const User = crowi.model('User');
-        // `revision` MUST be populated: `Page.updatePage` / `pushRevision`
-        // emit the event with `revision` as the full Revision document,
-        // and listeners rely on it — `events/page.ts` reads
-        // `revision.body` to build backlinks, `mention-dispatch` reads
-        // `revision.meta`. A bare ObjectId here makes those silently
-        // no-op (the backlink builder throws "no revision/body" and the
-        // error is swallowed at debug level).
-        const [pageDoc, userDoc] = await Promise.all([Page.findById(payload.pageId).populate('revision').exec(), User.findById(payload.userId).exec()]);
+        const [pageDoc, userDoc] = await Promise.all([persistence.committedPage(committed), crowi.model('User').findById(committed.userId).exec()]);
         if (!pageDoc) {
-          debug('pageEventPublisher: page %s not found, skipping emit', payload.pageId);
+          debug('pageEventPublisher: no committed snapshot for page %s, skipping emit', committed.pageId);
           return;
         }
-        // Same wire shape as `Page.updatePage` / `Page.createPage` so
-        // api-side listeners (events/page.ts, events/render-cache.ts,
-        // events/mention-dispatch.ts) don't need a collab-specific
-        // branch. The 4th arg flags "a new revision was created": a collab
-        // save always pushes a new revision (save-flow Step 2), so
-        // forward `true` for 'update' so events/page.ts fans out an UPDATE
-        // notification on the realtime path too.
-        crowi.event('Page').emit(eventName, pageDoc, userDoc, payload.bookmarkCount ?? 0, eventName === 'update');
-        debug('pageEventPublisher: emitted %s for page %s', eventName, payload.pageId);
-      } catch (err) {
-        // Save already committed — fan-out is best-effort.
-        console.warn(`[crowi:collab] pageEventPublisher.publish failed for page ${payload.pageId}:`, (err as Error).message);
+        crowi.event('Page').emit(eventName, pageDoc, userDoc, 0, eventName === 'update');
+      } catch {
+        // The save already committed; fan-out is best-effort.
+        console.warn(`[crowi:collab] pageEventPublisher.publish failed for page ${committed.pageId}`);
       }
     },
   };
@@ -240,10 +212,10 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
     }
     return outcome;
   };
-  const { hocuspocus, invalidator, accessRevoker } = collab.createCollabServer({
-    models,
+  const engine = collab.createCollabServer({
+    persistence,
+    authorization,
     wsTokenUtil,
-    canAccessPage: createCollabPageAccessCheck(crowi),
     debounce: DEFAULT_DEBOUNCE_MS,
     maxDebounce: DEFAULT_MAX_DEBOUNCE_MS,
     checkEditorCap,
@@ -253,8 +225,9 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
     presence: presenceDeps,
     contentSequenceAllocator,
     draftPublisher,
+    // The authorization invalidation runtime owns the 15-second re-check tick of every realtime connection.
+    recheckTickMs: 0,
   });
-  accessRevoker.start();
 
   /**
    * `attachWsNamespace`'s `onOpen` — collab's `resolveContext` is the
@@ -278,7 +251,11 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
    * generic one (before `onOpen` runs) so a single bad socket can never
    * crash the process.
    */
+  const { hocuspocus, invalidator } = engine;
   const onOpen = (ws: WsWebSocket, request: IncomingMessage): void => {
+    // The real socket is registered before Hocuspocus sees the connection, so a revoked connection is closed at the
+    // transport and not only in the Yjs protocol.
+    const transportClosed = engine.registerTransport(request, ws);
     const clientConnection = hocuspocus.handleConnection(ws as never, request as never);
     ws.on('message', (data: Buffer | ArrayBuffer) => {
       // `ws` default `binaryType: 'nodebuffer'` → Buffer (extends
@@ -290,6 +267,9 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
       clientConnection.handleMessage(view);
     });
     ws.on('close', (code: number, reason: Buffer) => {
+      // Recorded before Hocuspocus handles the close: no new authentication may start on this socket, while
+      // connections already bound keep their decision until Hocuspocus drained what they had received.
+      transportClosed();
       clientConnection.handleClose({ code, reason: reason?.toString?.() ?? '' });
     });
   };
@@ -334,19 +314,26 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
     async invalidatePages(pageIds, reason) {
       await invalidator.invalidatePages(pageIds, reason);
     },
-    async revokeLostAccess(pageId) {
-      await accessRevoker.revokeLostAccess(pageId);
+    recheckConnections(target) {
+      return engine.recheckConnections(target);
     },
     async shutdown() {
       // Re-entry from a second SIGINT (operator impatient with Ctrl-C)
       // or from app.ts orchestration. The first call owns the teardown.
       if (didShutdown) return;
       didShutdown = true;
-      accessRevoker.stop();
 
       // off upgrade → closeConnections (politely) → drain wait →
       // flushPendingStores → force-terminate stragglers → wss.close().
       await wsNamespace.shutdown();
+
+      // After the drain flushed the live documents: run the pending checkpoint jobs once more, then stop the
+      // connection registry (every remaining editor slot is released once) and its re-check timer.
+      try {
+        await engine.shutdown();
+      } catch (err) {
+        console.error('[crowi:collab] engine shutdown failed:', err);
+      }
 
       // Stop the RFC-0005 presence editing-hash refresher so its
       // `setInterval` does not outlive the collab engine. The timer is

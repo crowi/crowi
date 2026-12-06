@@ -4,6 +4,15 @@ import { pagePathToHref } from './page-path';
 import { SCROLL_TARGETS } from './scroll-to-section';
 
 /**
+ * The API replaces the target of a notification the reader may no longer
+ * open (the page became unreadable or was deleted) with an empty page
+ * reference. The empty `_id` is the marker: a real page always has one.
+ */
+export function isRedactedNotificationTarget(target: Pick<Notification['target'], '_id'>): boolean {
+  return target._id === '';
+}
+
+/**
  * Build the in-app href to navigate to when a notification is opened.
  * COMMENT notifications append the comments-section hash so the page
  * scrolls straight to the discussion that triggered the notification;
@@ -11,8 +20,13 @@ import { SCROLL_TARGETS } from './scroll-to-section';
  * `SCROLL_TARGETS.COMMENTS` id the comments heading renders with, so
  * page-content's hash-watching MutationObserver picks it up once the
  * AST has rendered.
+ *
+ * Returns `null` for a redacted target (`_id === ''`, see `isRedactedNotificationTarget`):
+ * the page is not one the reader may open, and an empty path must not be
+ * turned into a link to the root page.
  */
-export function resolveNotificationHref(notification: Pick<Notification, 'action' | 'target'>): string {
+export function resolveNotificationHref(notification: Pick<Notification, 'action' | 'target'>): string | null {
+  if (isRedactedNotificationTarget(notification.target)) return null;
   const href = pagePathToHref(notification.target.path);
   if (notification.action === NotificationActionEnum.COMMENT) {
     return `${href}#${SCROLL_TARGETS.COMMENTS}`;

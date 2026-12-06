@@ -5,6 +5,7 @@ import Crowi from 'src/crowi';
 import type { PageDocument, RenameTreeResult } from 'src/models/page';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
+import type { UserDocument } from 'src/models/user';
 import { mapWithConcurrency, RENAME_TREE_CONCURRENCY } from 'src/util/map-with-concurrency';
 
 import {
@@ -239,7 +240,7 @@ async function createRoot(crowi: Crowi, input: SubtreeRenameInput): Promise<Page
     const oldRoot = input.page.path;
     const descendantRoot = oldRoot.endsWith('/') ? oldRoot : `${oldRoot}/`;
     const selfPaths = new Set([oldRoot, oldRoot.replace(/\/+$/, '')]);
-    const subtree = (await Page.findListByStartWith(descendantRoot, input.user, { limit: 0 })) as PageDocument[];
+    const subtree = (await Page.findListByStartWith(descendantRoot, input.user as UserDocument, { limit: 0 })) as PageDocument[];
     members = [input.page, ...subtree.filter((page) => !selfPaths.has(page.path))];
   }
   const operationId = randomUUID();
@@ -379,4 +380,15 @@ function deriveDestinationPath(fromPath: string, oldBase: string, newBase: strin
   if (fromPath === oldBase) return newBase;
   const descendantPrefix = `${oldBase}/`;
   return fromPath.startsWith(descendantPrefix) ? `${newBase}${fromPath.slice(oldBase.length)}` : null;
+}
+
+/**
+ * RFC-0026 J-2: the fixed event group of a joint subtree move. Every member's `page_renamed` event is filed under it,
+ * and the member's evidence looks for it there; it is derived from the parent operation, never chosen per attempt.
+ */
+export function jointSubtreeGroupOperationId(parentAuthorizationOperationId: Types.ObjectId): string {
+  const digest = createHash('sha256')
+    .update(`crowi-hierarchy-subtree-group-v1\0${String(parentAuthorizationOperationId)}`)
+    .digest('hex');
+  return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
 }

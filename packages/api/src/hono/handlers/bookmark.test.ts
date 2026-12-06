@@ -296,4 +296,110 @@ describe('Routes /api/bookmarks (Hono)', () => {
       expect(second.body.pager.offset).toBe(2);
     });
   });
+
+  describe('GET /api/bookmarks/me — readable public Pages only (RFC-0026 B-2 / B-3)', () => {
+    const pages = () => crowi.model('Page').collection;
+    const bookmarks = () => crowi.model('Bookmark').collection;
+    let n = 0;
+
+    /** A raw Page shaped by `fields`, bookmarked by the tester at a distinct time (later rows list first). */
+    const bookmarked = async (fields: Record<string, unknown>, opts: { page?: boolean } = {}) => {
+      n += 1;
+      const pageId = new Types.ObjectId();
+      const path = `${PATH_PREFIX}b2-${n}`;
+      if (opts.page !== false) {
+        await pages().insertOne({ _id: pageId, path, status: 'published', grant: 1, creator: new Types.ObjectId(userId), redirectTo: null, ...fields });
+      }
+      await bookmarks().insertOne({ page: pageId, user: new Types.ObjectId(userId), createdAt: new Date(Date.UTC(2030, 0, 1) + n * 1000) });
+      return { pageId, path };
+    };
+
+    afterEach(async () => {
+      await bookmarks().deleteMany({ user: new Types.ObjectId(userId) });
+    });
+
+    describe('B-2 / B-3 の自分の一覧・publicOnly・dangling・raw total・D-4(9)(10)', () => {
+      describe('keeps own drafts and trashed Pages, drops stubs, foreign drafts, marked, private and dangling bookmarks, and counts the stored rows', () => {
+        it('B-2 / B-3 の自分の一覧・publicOnly・dangling・raw total・D-4(9)(10)', async () => {
+          const ownDraft = await bookmarked({ status: 'draft' });
+          const trashed = await bookmarked({ status: 'deleted' });
+          const plain = await bookmarked({});
+          await bookmarked({ redirectTo: `${PATH_PREFIX}elsewhere` });
+          await bookmarked({ status: 'draft', creator: new Types.ObjectId() });
+          await bookmarked({ accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } });
+          await bookmarked({ grant: 4 });
+          await bookmarked({}, { page: false });
+
+          const res = await request(app).get('/api/bookmarks/me').set(authHeaders(accessToken)).query({ limit: 20, offset: 0 });
+          expect(res.status).toBe(200);
+          expect(res.body.bookmarks.map((b: { page: { path: string } }) => b.page.path)).toEqual([plain.path, trashed.path, ownDraft.path]);
+          // `total` is the stored bookmark rows, not the readable Pages.
+          expect(res.body.total).toBe(8);
+        });
+      });
+
+      describe('pages over the stored rows, so a page of results may come back short without refilling it', () => {
+        it('B-2 / B-3 の自分の一覧・publicOnly・dangling・raw total・D-4(9)(10)', async () => {
+          await bookmarked({});
+          await bookmarked({ grant: 4 });
+          const newest = await bookmarked({});
+          const res = await request(app).get('/api/bookmarks/me').set(authHeaders(accessToken)).query({ limit: 2, offset: 0 });
+          expect(res.body.bookmarks.map((b: { page: { path: string } }) => b.page.path)).toEqual([newest.path]);
+          expect(res.body.total).toBe(3);
+        });
+      });
+    });
+
+    const listMine = async () =>
+      (await request(app).get('/api/bookmarks/me').set(authHeaders(accessToken)).query({ limit: 20, offset: 0 })).body.bookmarks.map(
+        (b: { page: { path: string } }) => b.page.path,
+      );
+
+    describe('drops a bookmarked redirect stub and keeps the readable Page next to it', () => {
+      it('D-4(9) の自分のbookmark一覧のstub除外', async () => {
+        const plain = await bookmarked({});
+        const stub = await bookmarked({ redirectTo: `${PATH_PREFIX}elsewhere` });
+        const listed = await listMine();
+        expect(listed).toContain(plain.path);
+        expect(listed).not.toContain(stub.path);
+      });
+    });
+
+    describe('drops a public foreign draft, keeps a public own draft, and drops an own private Page by publicOnly', () => {
+      it('D-4(10) のpublic foreign draft除外、own draftとpublicOnlyの対比', async () => {
+        const ownDraft = await bookmarked({ status: 'draft' });
+        const foreignDraft = await bookmarked({ status: 'draft', creator: new Types.ObjectId() });
+        const ownPrivate = await bookmarked({ grant: 4 });
+        const listed = await listMine();
+        expect(listed).toContain(ownDraft.path);
+        expect(listed).not.toContain(foreignDraft.path);
+        expect(listed).not.toContain(ownPrivate.path);
+      });
+    });
+  });
+});
+
+describe('Routes /api/bookmarks — removal from a Page no longer readable (RFC-0026 mutation leaf)', () => {
+  const PATH_PREFIX = '/hono-bookmark-levels/';
+
+  afterEach(() => cleanupPathPrefix(PATH_PREFIX));
+
+  describe('M-8 の読めなくなったPageから自分のBookmarkを削除可能', () => {
+    it("removes the actor's own bookmark of a Page they can no longer read, and nobody else's", async () => {
+      const Bookmark = crowi.model('Bookmark');
+      const owner = await createTestUser({ name: 'Bookmark Levels Owner', username: 'bookmarkLevelsOwner', email: 'bookmark-levels-owner@example.com' });
+      const reader = await createTestUser({ name: 'Bookmark Levels Reader', username: 'bookmarkLevelsReader', email: 'bookmark-levels-reader@example.com' });
+      const page = await createPageViaApi(owner.accessToken, `${PATH_PREFIX}shared`, '# shared');
+      expect((await request(app).post('/api/bookmarks').set(authHeaders(reader.accessToken)).send({ page_id: page._id })).status).toBe(200);
+      expect((await request(app).post('/api/bookmarks').set(authHeaders(owner.accessToken)).send({ page_id: page._id })).status).toBe(200);
+      // The owner makes the Page private: the reader can no longer read it, nor add a bookmark.
+      expect((await request(app).put('/api/pages/grant').set(authHeaders(owner.accessToken)).send({ page_id: page._id, grant: 4 })).status).toBe(200);
+      // (The add endpoint answers a refused Page with an empty bookmark, as it always has.)
+      expect((await request(app).post('/api/bookmarks').set(authHeaders(reader.accessToken)).send({ page_id: page._id })).body.bookmark).toBeNull();
+      // Removing their own bookmark is still allowed; only their own relation row goes.
+      expect((await request(app).delete('/api/bookmarks').set(authHeaders(reader.accessToken)).send({ page_id: page._id })).status).toBe(200);
+      expect(await Bookmark.countDocuments({ page: new Types.ObjectId(page._id), user: reader.user._id })).toBe(0);
+      expect(await Bookmark.countDocuments({ page: new Types.ObjectId(page._id), user: owner.user._id })).toBe(1);
+    });
+  });
 });

@@ -3,6 +3,7 @@ import request from 'supertest';
 
 import type { ActivityDocument } from 'src/models/activity';
 import type { NotificationDocument } from 'src/models/notification';
+import * as authorizationRead from 'src/service/page-authorization-read';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser, createPageViaApi } from 'src/test/test-helpers';
 
@@ -41,6 +42,7 @@ const seedNotification = async (params: {
   pageId: string | Types.ObjectId;
   action?: 'COMMENT' | 'LIKE';
   status?: 'UNREAD' | 'UNOPENED' | 'OPENED';
+  createdAt?: Date;
 }): Promise<NotificationDocument> => {
   const Notification = crowi.model('Notification');
   const Activity = crowi.model('Activity');
@@ -64,10 +66,13 @@ const seedNotification = async (params: {
     action,
     activities: [activityDoc._id],
     status,
+    ...(params.createdAt ? { createdAt: params.createdAt } : {}),
   })) as NotificationDocument;
 
   return notification;
 };
+
+const REDACTED_TARGET = { _id: '', path: '', status: null };
 
 describe('Routes /api/notifications (Hono)', () => {
   const PATH_PREFIX = '/hono-notification-test/';
@@ -94,7 +99,13 @@ describe('Routes /api/notifications (Hono)', () => {
     actorToken = a.accessToken;
   });
 
+  // Tighten a page so only its creator (the actor) can read it, as if the grant changed after the notification
+  // was created.
+  const makeUnreadableToRecipient = (pageId: string) =>
+    crowi.model('Page').collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { grant: 4 /* OWNER */, grantedUsers: [actor._id] } });
+
   afterEach(async () => {
+    jest.restoreAllMocks();
     await cleanupPathPrefix(PATH_PREFIX);
     const Notification = crowi.model('Notification');
     const Activity = crowi.model('Activity');
@@ -176,6 +187,132 @@ describe('Routes /api/notifications (Hono)', () => {
       const res = await request(app).get('/api/notifications').set(authHeaders(recipientToken));
       expect(res.status).toBe(200);
       expect(res.body.notifications).toEqual([]);
+    });
+  });
+
+  describe('target redaction at response time', () => {
+    describe('D-4(5)のreadableTargetIdsによるcreator欠損非公開Pageのtarget redaction、正常target・失敗時応答維持', () => {
+      describe('redacts the target of a notification whose page the recipient can no longer read or that no longer exists', () => {
+        it('D-4(5)のreadableTargetIdsによるcreator欠損非公開Pageのtarget redaction、正常target・失敗時応答維持', async () => {
+          const readable = await createPageViaApi(actorToken, `${PATH_PREFIX}redact-readable`, '# readable');
+          const tightened = await createPageViaApi(actorToken, `${PATH_PREFIX}redact-tightened`, '# tightened');
+          const gone = await createPageViaApi(actorToken, `${PATH_PREFIX}redact-gone`, '# gone');
+          const base = Date.now();
+          const nReadable = await seedNotification({ recipient: recipient._id, actor: actor._id, pageId: readable._id, createdAt: new Date(base) });
+          const nTightened = await seedNotification({ recipient: recipient._id, actor: actor._id, pageId: tightened._id, createdAt: new Date(base + 1000) });
+          const nGone = await seedNotification({ recipient: recipient._id, actor: actor._id, pageId: gone._id, createdAt: new Date(base + 2000) });
+          await makeUnreadableToRecipient(tightened._id);
+          await crowi.model('Page').collection.deleteOne({ _id: new Types.ObjectId(gone._id) });
+
+          const res = await request(app).get('/api/notifications').set(authHeaders(recipientToken));
+
+          expect(res.status).toBe(200);
+          expect(res.body.notifications.map((n: { _id: string }) => n._id)).toEqual([
+            nGone._id.toString(),
+            nTightened._id.toString(),
+            nReadable._id.toString(),
+          ]);
+          const [goneRow, tightenedRow, readableRow] = res.body.notifications;
+          expect(goneRow.target).toEqual(REDACTED_TARGET);
+          expect(tightenedRow.target).toEqual(REDACTED_TARGET);
+          expect(readableRow.target).toEqual({ _id: readable._id, path: readable.path, status: expect.any(String) });
+          // Everything but the page reference is still returned for a redacted row.
+          expect(tightenedRow).toMatchObject({
+            user: recipient._id.toString(),
+            targetModel: 'Page',
+            action: 'COMMENT',
+            status: 'UNREAD',
+            createdAt: new Date(base + 1000).toISOString(),
+          });
+          expect(tightenedRow.actionUsers.map((u: { _id: string }) => u._id)).toEqual([actor._id.toString()]);
+        });
+      });
+
+      describe('redacts the target of a private page that names no creator even though the recipient is listed on it', () => {
+        it('D-4(5)のreadableTargetIdsによるcreator欠損非公開Pageのtarget redaction、正常target・失敗時応答維持', async () => {
+          const creatorless = await createPageViaApi(actorToken, `${PATH_PREFIX}redact-creatorless`, '# creatorless');
+          const seeded = await seedNotification({ recipient: recipient._id, actor: actor._id, pageId: creatorless._id });
+          await crowi
+            .model('Page')
+            .collection.updateOne({ _id: new Types.ObjectId(creatorless._id) }, { $set: { grant: 2, grantedUsers: [recipient._id] }, $unset: { creator: '' } });
+
+          const res = await request(app).get('/api/notifications').set(authHeaders(recipientToken));
+          expect(res.status).toBe(200);
+          const row = res.body.notifications.find((n: { _id: string }) => n._id === seeded._id.toString());
+          expect(row.target).toEqual(REDACTED_TARGET);
+          expect(row.action).toBe('COMMENT');
+        });
+      });
+
+      describe('redacts the target on open as well', () => {
+        it('D-4(5)のreadableTargetIdsによるcreator欠損非公開Pageのtarget redaction、正常target・失敗時応答維持', async () => {
+          const tightened = await createPageViaApi(actorToken, `${PATH_PREFIX}redact-open`, '# open');
+          const seeded = await seedNotification({ recipient: recipient._id, actor: actor._id, pageId: tightened._id, status: 'UNOPENED' });
+          await makeUnreadableToRecipient(tightened._id);
+
+          const res = await request(app).post(`/api/notifications/${seeded._id.toString()}/open`).set(authHeaders(recipientToken));
+
+          expect(res.status).toBe(200);
+          expect(res.body.notification.status).toBe('OPENED');
+          expect(res.body.notification.target).toEqual(REDACTED_TARGET);
+          expect(res.body.notification.action).toBe('COMMENT');
+          expect(res.body.notification.actionUsers[0]._id).toBe(actor._id.toString());
+
+          const goneNotification = await seedNotification({ recipient: recipient._id, actor: actor._id, pageId: new Types.ObjectId(), status: 'UNOPENED' });
+          const orphaned = await request(app).post(`/api/notifications/${goneNotification._id.toString()}/open`).set(authHeaders(recipientToken));
+          expect(orphaned.status).toBe(200);
+          expect(orphaned.body.notification.target).toEqual(REDACTED_TARGET);
+        });
+      });
+
+      describe('keeps the pager based on the unredacted row count', () => {
+        it('D-4(5)のreadableTargetIdsによるcreator欠損非公開Pageのtarget redaction、正常target・失敗時応答維持', async () => {
+          const base = Date.now();
+          for (let i = 0; i < 3; i++) {
+            const page = await createPageViaApi(actorToken, `${PATH_PREFIX}pager-${i}`, `# ${i}`);
+            await seedNotification({ recipient: recipient._id, actor: actor._id, pageId: page._id, createdAt: new Date(base + i * 1000) });
+            // The two newest are the ones the recipient can no longer read.
+            if (i > 0) await makeUnreadableToRecipient(page._id);
+          }
+
+          const first = await request(app).get('/api/notifications').set(authHeaders(recipientToken)).query({ limit: 2, offset: 0 });
+          expect(first.status).toBe(200);
+          expect(first.body.notifications).toHaveLength(2);
+          expect(first.body.notifications.map((n: { target: unknown }) => n.target)).toEqual([REDACTED_TARGET, REDACTED_TARGET]);
+          expect(first.body.pager).toEqual({ prev: null, next: 2, offset: 0 });
+
+          const second = await request(app).get('/api/notifications').set(authHeaders(recipientToken)).query({ limit: 2, offset: 2 });
+          expect(second.status).toBe(200);
+          expect(second.body.notifications).toHaveLength(1);
+          expect(second.body.notifications[0].target).toEqual({ _id: expect.any(String), path: `${PATH_PREFIX}pager-0`, status: expect.any(String) });
+          expect(second.body.pager).toEqual({ prev: 0, next: null, offset: 2 });
+        });
+      });
+
+      describe('redacts every target instead of answering 500 when response-time authorization throws', () => {
+        it('D-4(5)のreadableTargetIdsによるcreator欠損非公開Pageのtarget redaction、正常target・失敗時応答維持', async () => {
+          const pageA = await createPageViaApi(actorToken, `${PATH_PREFIX}throw-a`, '# a');
+          const pageB = await createPageViaApi(actorToken, `${PATH_PREFIX}throw-b`, '# b');
+          const nA = await seedNotification({ recipient: recipient._id, actor: actor._id, pageId: pageA._id, createdAt: new Date(Date.now() - 1000) });
+          await seedNotification({ recipient: recipient._id, actor: actor._id, pageId: pageB._id, createdAt: new Date() });
+          jest.spyOn(authorizationRead, 'authorizePagesRead').mockRejectedValue(new Error('authorization unavailable'));
+
+          const list = await request(app).get('/api/notifications').set(authHeaders(recipientToken));
+          expect(list.status).toBe(200);
+          expect(list.body.notifications).toHaveLength(2);
+          for (const row of list.body.notifications) {
+            expect(row.target).toEqual(REDACTED_TARGET);
+            expect(row.action).toBe('COMMENT');
+            expect(row.actionUsers[0]._id).toBe(actor._id.toString());
+            expect(typeof row.createdAt).toBe('string');
+          }
+
+          const opened = await request(app).post(`/api/notifications/${nA._id.toString()}/open`).set(authHeaders(recipientToken));
+          expect(opened.status).toBe(200);
+          expect(opened.body.notification.target).toEqual(REDACTED_TARGET);
+          expect(opened.body.notification.status).toBe('OPENED');
+        });
+      });
     });
   });
 

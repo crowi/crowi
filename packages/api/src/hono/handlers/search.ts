@@ -17,23 +17,29 @@
  *     driver latency (Elasticsearch / Mongo regex) naturally throttles
  *     bursts and the RFC does not require an explicit budget here.
  *
- * Search backend availability:
+ * Search backend availability (`isSearchAvailable`, shared with the
+ * `/app/info` capability probe):
  *   - `crowi.getSearcher()` returns `null` when no `@crowi/plugin-search-*`
- *     is installed in the runner project. The handler returns 503
- *     `SERVICE_UNAVAILABLE` with `feature: 'search'` so callers can
- *     branch on the missing-subsystem case. The body is byte-identical
- *     with the ts-rest era (literal message preserved).
+ *     is installed in the runner project, and a driver that does not declare
+ *     `supportsAuthorizationFilter` cannot be trusted to filter hits or
+ *     count totals by authorization. Both return 503 `SERVICE_UNAVAILABLE`
+ *     with `feature: 'search'`, with distinct messages, before any
+ *     authorization is resolved or the driver is queried.
  *
  * The `data[].snippet` field carries the driver-supplied highlight string
  * verbatim (typically with `<mark>` tokens). The handler does NOT escape
  * it; the web client is responsible for sanitising before HTML render.
  *
- * Authorization (SEC-SEARCH-DELEGATED defense-in-depth):
- *   - The active `SearchDriver` is expected to filter hits by grant, but
- *     that check is fully delegated to a pluggable (possibly
- *     third-party) implementation. This handler does not trust it
- *     blindly: `Page.findListByPageIds` is called with the requesting
- *     `user._id` as viewer, which re-applies `visiblePageGrantOr` at the
+ * Authorization:
+ *   - The driver receives the viewer and the authorization the request runs
+ *     under (`SearchQuery.authorization`: the authority and the policy /
+ *     claim sets `readSearchViewer` resolved together for the request), and
+ *     applies it to both its hits and its `total`. There is no
+ *     administrator exception.
+ *   - SEC-SEARCH-DELEGATED defense-in-depth: the driver is a pluggable
+ *     (possibly third-party) implementation, so this handler does not trust
+ *     it blindly: `Page.findListByPageIds` is called with the requesting
+ *     user's read viewer, which re-applies its read filter at the
  *     Mongo query level, so any hit the viewer isn't authorized to read
  *     is dropped before it reaches `data[]`.
  *   - feature-restricted-grant-share-banner §7 — grant is not the only
@@ -49,19 +55,23 @@
  *     re-checked in this loop — that's already the populate filter's job
  *     immediately above, so an in-loop `isGrantedFor` would be redundant.
  */
-import { type SearchHit as SearchHitResponse, searchPagesRoute } from '@crowi/api-contract';
-import type { SearchHits, SearchQuery } from '@crowi/plugin-api';
+import { PAGE_OPERATION_REQUIREMENTS, type SearchHit as SearchHitResponse, searchPagesRoute } from '@crowi/api-contract';
+import type { SearchDriver, SearchHits, SearchQuery } from '@crowi/plugin-api';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
+import { compareSearchAuthorization } from 'src/service/page-access/cutover-compare';
+import { projectViewerCallerAccess, readSearchViewer, readViewer } from 'src/service/page-authorization-read';
 import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
 import { pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
+import { isDraftHiddenFrom } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
+import { callerCredentialOf } from './_helpers/caller-credential';
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:search');
@@ -80,6 +90,19 @@ const SEARCH_UNAVAILABLE_BODY = {
   },
 };
 
+/** 503 envelope for a registered driver that cannot apply the authorization filter. */
+const SEARCH_AUTHORIZATION_UNSUPPORTED_BODY = {
+  error: {
+    code: 'SERVICE_UNAVAILABLE' as const,
+    feature: 'search',
+    message: 'The registered search driver does not support authorization filtering. Update the search plugin to enable search.',
+  },
+};
+
+/** The one gate for running a search, also read by the `/app/info` capability probe. Memory only. */
+export const isSearchAvailable = (searcher: SearchDriver | null | undefined): searcher is SearchDriver =>
+  searcher != null && searcher.supportsAuthorizationFilter === true;
+
 export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
   const Page = crowi.model('Page');
   const Bookmark = crowi.model('Bookmark');
@@ -91,7 +114,7 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
   app.use('/search', createJwtAuth(crowi));
 
   // RFC-0010 — search is a page read.
-  applyScope(app, searchPagesRoute, 'pages:read');
+  applyScope(app, searchPagesRoute, PAGE_OPERATION_REQUIREMENTS.readContent.scope);
 
   return app.openapi(searchPagesRoute, async (c) => {
     const user = c.get('user');
@@ -103,23 +126,42 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
     if (!search) {
       return c.json(SEARCH_UNAVAILABLE_BODY, 503);
     }
-
-    const searchQuery: SearchQuery = {
-      q,
-      page,
-      limit,
-      ...(tree ? { pathPrefix: tree } : {}),
-      viewer: {
-        id: user._id.toString(),
-        username: user.username,
-        isAdmin: user.admin === true,
-      },
-      ...(type ? { grants: { types: [type] } } : {}),
-    };
+    if (!isSearchAvailable(search)) {
+      return c.json(SEARCH_AUTHORIZATION_UNSUPPORTED_BODY, 503);
+    }
 
     try {
+      // Resolved once and carried with the request: the driver filters under the
+      // authority the sets were resolved for, never one re-read afterwards.
+      const searchViewer = await readSearchViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+      const { authorization, authority } = searchViewer;
+      const searchQuery: SearchQuery = {
+        q,
+        page,
+        limit,
+        ...(tree ? { pathPrefix: tree } : {}),
+        viewer: {
+          id: user._id.toString(),
+          username: user.username,
+        },
+        authorization: { level: 'read', authority, ...authorization },
+        ...(type ? { grants: { types: [type] } } : {}),
+      };
+
       const driverResult: SearchHits = await search.query(searchQuery);
       const { total, hits, took } = driverResult;
+      // While the cutover compares: the same query once more under this request's model sets, reported only.
+      if (searchViewer.shadow) {
+        await compareSearchAuthorization(crowi, {
+          driver: search,
+          query: searchQuery,
+          legacyResult: driverResult,
+          actorId: user._id,
+          legacyFilter: searchViewer.viewer.readFilter,
+          shadowViewer: searchViewer.shadow.viewer,
+          shadowAuthorization: searchViewer.shadow.authorization,
+        });
+      }
 
       // Fast path: nothing to populate. Skipping the Mongo round-trip
       // matters for "no hits" queries which are the common case for
@@ -144,14 +186,19 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
       // revision.author) and bulk bookmark counts. Both are bounded by
       // `limit` (max 100) so the parallel work is small.
       //
-      // `findListByPageIds` is given `user._id` as the viewer so it
-      // re-applies `visiblePageGrantOr` (SEC-SEARCH-DELEGATED
+      // `findListByPageIds` is given the caller's read viewer so it
+      // re-applies the read filter (SEC-SEARCH-DELEGATED
       // defense-in-depth): the driver should already have filtered by
       // grant, but a stale index or a third-party driver's filtering bug
       // can outrun it — the API boundary re-checks rather than trusting
-      // the driver's hits unconditionally.
+      // the driver's hits unconditionally. The viewer admits every status a
+      // reader can reach; the status filter below narrows that to what a
+      // search result may show.
+      const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+      // The re-check runs under the authority the driver filtered with; a process authority never moves mid-request.
+      if (viewer.authority !== authority) return c.json(INTERNAL_ERROR_BODY, 500);
       const [pages, bookmarkCounts] = await Promise.all([
-        Page.findListByPageIds(objectIds, { limit: hits.length, select: PAGE_LIST_PAGE_SELECT }, user._id) as Promise<PageDocument[]>,
+        Page.findListByPageIds(objectIds, { limit: hits.length, select: PAGE_LIST_PAGE_SELECT }, viewer) as Promise<PageDocument[]>,
         Bookmark.getCountsByPageIds(objectIds),
       ]);
 
@@ -179,7 +226,7 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
         // creator. `deleted` (and any other status) falls outside this and
         // is dropped — soft-deleted pages must never surface in search
         // results even if a reindex gap left them in the index.
-        const isVisibleByStatus = populated.isPublished() || (populated.isDraft() && populated.isCreator(user));
+        const isVisibleByStatus = populated.isDraft() ? !isDraftHiddenFrom(populated, user) : populated.isPublished();
         if (!isVisibleByStatus) continue;
         authorizedHits.push({ hit, page: populated });
       }
@@ -194,24 +241,32 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
         authorizedHits.map(({ page }) => page),
         user,
       );
-      const data: SearchHitResponse[] = authorizedHits.map(({ hit }, i) => ({
+      // Projected with the hydration viewer, on the hits it returned; a null never drops a hit nor counts as dropped.
+      const accessById = await projectViewerCallerAccess(
+        crowi,
+        viewer,
+        authorizedHits.map(({ page }) => page),
+        callerCredentialOf(c),
+      );
+      const data: SearchHitResponse[] = authorizedHits.map(({ hit, page }, i) => ({
         pageId: hit.id,
         path: hit.path,
         score: hit.score,
         snippet: hit.snippet,
         bookmarkCount: bookmarkCounts.get(hit.id) ?? 0,
-        page: pageToListRowResponse(enrichedPages[i]),
+        page: pageToListRowResponse(enrichedPages[i], accessById.get(page._id.toHexString()) ?? null),
       }));
 
-      // Subtract the hits we dropped (not-granted / no backing doc) from
-      // the driver's raw total (CROWI-SEC-REVIEW-003): reporting the raw
-      // total alongside a filtered `data` is a private-page existence
-      // oracle — `data: []` with `total: 1` tells an ungranted caller
-      // that a private page matching their query exists. Per-page
-      // subtraction kills that crisp oracle; an exact authorized total
-      // across all result pages needs the grant predicate pushed into
-      // the driver query itself (tracked by
-      // feature-central-page-authorization's query-level-grant retrofit).
+      // `total` is the driver's count under the authorization filter. The
+      // hits this page dropped at hydration are subtracted so `data: []`
+      // never pairs with a positive total for this page (a private-page
+      // existence oracle, CROWI-SEC-REVIEW-003). Hits outside this page are
+      // never hydrated, so the total can still be off: a stale index
+      // (missed or failed reindex, concurrent writes, a page in an access
+      // transition) over- or under-counts until a rebuild after writes
+      // settle, and a page whose stored read evidence is malformed by a
+      // direct DB edit or import still counts until an administrator repairs
+      // the page or its authorization data.
       const dropped = hits.length - data.length;
       return c.json(
         {

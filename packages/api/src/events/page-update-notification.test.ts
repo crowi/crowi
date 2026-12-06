@@ -1,5 +1,6 @@
 import { faker } from '@faker-js/faker';
 import mongoose from 'mongoose';
+import { withRecordingNotifierDriver, sentTo } from 'src/test/recording-notifier-driver';
 import { crowi, Fixture } from 'src/test/setup';
 import { waitForModel } from 'src/test/wait-for-model';
 
@@ -17,7 +18,8 @@ import { waitForModel } from 'src/test/wait-for-model';
  * The chain under test: events/page.ts onUpdate → Activity.createByPageUpdate
  * → Activity.post('save') watcher fan-out → Notification.upsertByActivity.
  * We assert on the resulting Notification rows because that is what the
- * watcher actually receives.
+ * watcher actually receives. The page is persisted because the recipient
+ * selection reads it back to decide who may be notified.
  */
 const ObjectId = mongoose.Types.ObjectId;
 
@@ -40,6 +42,7 @@ const waitFor = <T>(model: ReturnType<typeof crowi.model>, filter: Record<string
   waitForModel(model as never, filter as never, MAX_TICKS) as Promise<T | null>;
 
 describe('page UPDATE notification fan-out (events/page.ts)', () => {
+  let Page: ReturnType<typeof crowi.model>;
   let Notification: ReturnType<typeof crowi.model>;
   let Activity: ReturnType<typeof crowi.model>;
   let Watcher: ReturnType<typeof crowi.model>;
@@ -53,13 +56,14 @@ describe('page UPDATE notification fan-out (events/page.ts)', () => {
   const watcherId = new ObjectId();
   const secondEditorId = new ObjectId();
   const ignorerId = new ObjectId();
+  const outsiderId = new ObjectId();
 
   // The set of user ids this block owns. All fan-out (Watcher/Activity/
   // Notification) this block produces is keyed on one of these users, so
   // scoping every cleanup to `{ user: { $in: ownedUserIds } }` resets this
   // block's state WITHOUT wiping other blocks' seed users / fan-out (a broad
   // `User.deleteMany({})` here was the root cause of cross-block 401 flake).
-  const ownedUserIds = [editorId, watcherId, secondEditorId, ignorerId];
+  const ownedUserIds = [editorId, watcherId, secondEditorId, ignorerId, outsiderId];
 
   // Reset only this block's fan-out rows (keyed on its owned users). Used by
   // every hook so the scoping lives in one place.
@@ -74,11 +78,17 @@ describe('page UPDATE notification fan-out (events/page.ts)', () => {
   let pageId: mongoose.Types.ObjectId;
   let publishedPage: { _id: mongoose.Types.ObjectId; status: string };
 
+  // Every page this block persists lives under one path prefix so cleanup never touches other suites' pages.
+  const PATH_PREFIX = '/page-update-notification-test/';
+  const persistPage = (_id: mongoose.Types.ObjectId, overrides: Record<string, unknown> = {}) =>
+    Fixture.generate('Page', [{ _id, path: `${PATH_PREFIX}${_id}`, grant: 1 /* PUBLIC */, creator: editorId, ...overrides }]);
+
   const emitBodyUpdate = (page: { _id: mongoose.Types.ObjectId; status: string }, user: { _id: mongoose.Types.ObjectId }) =>
     // 4th arg `true` = revisionCreated (a new body revision was pushed).
     pageEvent.emit('update', page, user, 0, true);
 
   beforeAll(async () => {
+    Page = crowi.model('Page');
     Notification = crowi.model('Notification');
     Activity = crowi.model('Activity');
     Watcher = crowi.model('Watcher');
@@ -93,17 +103,20 @@ describe('page UPDATE notification fan-out (events/page.ts)', () => {
       { _id: watcherId, email: faker.internet.email(), status: User.STATUS_ACTIVE },
       { _id: secondEditorId, email: faker.internet.email(), status: User.STATUS_ACTIVE },
       { _id: ignorerId, email: faker.internet.email(), status: User.STATUS_ACTIVE },
+      { _id: outsiderId, email: faker.internet.email(), status: User.STATUS_ACTIVE },
     ]);
   });
 
   afterAll(async () => {
     await clearOwned();
+    await Page.deleteMany({ path: { $regex: `^${PATH_PREFIX}` } });
   });
 
   beforeEach(async () => {
     await clearOwnedFanout();
     pageId = new ObjectId();
     publishedPage = { _id: pageId, status: 'published' };
+    await persistPage(pageId);
   });
 
   it('delivers an UPDATE notification to a WATCH watcher (covers HTTP + collab save paths)', async () => {
@@ -207,6 +220,42 @@ describe('page UPDATE notification fan-out (events/page.ts)', () => {
     await drain();
     expect(await Activity.countDocuments({ target: pageId, action: 'UPDATE' })).toBe(0);
     expect(await Notification.countDocuments({ user: watcherId, target: pageId, action: 'UPDATE' })).toBe(0);
+  });
+
+  describe('recipient authorization', () => {
+    it('creates no notification and no driver send for a watcher who cannot read the page', async () => {
+      // Only the editor and one reader may read this page; `watcherId` watches it but is outside the grant.
+      await Page.collection.updateOne({ _id: pageId }, { $set: { grant: Page.GRANT_SPECIFIED, grantedUsers: [editorId, outsiderId] } });
+      await Watcher.watchByPageId(watcherId, pageId, Watcher.STATUS_WATCH);
+      await Watcher.watchByPageId(outsiderId, pageId, Watcher.STATUS_WATCH);
+
+      await withRecordingNotifierDriver(async (sent) => {
+        emitBodyUpdate(publishedPage, { _id: editorId });
+
+        // The reader's notification proves the fan-out ran to completion before the absence is asserted.
+        await waitFor(Notification, { user: outsiderId, target: pageId, action: 'UPDATE' });
+        await drain();
+
+        expect(await Notification.countDocuments({ user: watcherId, target: pageId })).toBe(0);
+        expect(await Activity.countDocuments({ target: pageId, action: 'UPDATE' })).toBe(1);
+        expect(sentTo(sent, watcherId)).toEqual([]);
+        expect(sentTo(sent, outsiderId)).toHaveLength(1);
+      });
+    });
+
+    it('still notifies and forwards for a watcher who can read the page', async () => {
+      await Watcher.watchByPageId(watcherId, pageId, Watcher.STATUS_WATCH);
+
+      await withRecordingNotifierDriver(async (sent) => {
+        emitBodyUpdate(publishedPage, { _id: editorId });
+
+        expect(await waitFor(Notification, { user: watcherId, target: pageId, action: 'UPDATE' })).not.toBeNull();
+        await drain();
+
+        expect(sentTo(sent, watcherId)).toHaveLength(1);
+        expect(sentTo(sent, watcherId)[0].event).toBe('notification:UPDATE');
+      });
+    });
   });
 
   it('leaves existing COMMENT / LIKE / MENTION behaviour unchanged', async () => {

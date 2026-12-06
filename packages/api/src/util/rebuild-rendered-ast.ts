@@ -5,6 +5,7 @@ import type { RebuildRunner } from 'src/migration/rebuild-runner';
 import { metadataToRevisionMeta, type RevisionModel } from 'src/models/revision';
 import type { PageModel } from 'src/models/page';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
+import { isCanonicalPointerRow } from 'src/service/page-access/revision-reachability';
 import { applyRevisionAstBudget } from './revision-size-guard';
 
 /**
@@ -142,8 +143,14 @@ export async function runRenderedAstRebuild(crowi: Crowi, ctx: MigrationContext,
 
   await runner.mapBounded(targets, async (target) => {
     ctx.progress.setLabel(`rendered-ast ${target.path}`);
-    const revision = await Revision.findById(target.revisionId).select('rendererVersion body meta yjsUpdate contentType').lean<LeanRevisionRow | null>().exec();
-    if (!revision) return;
+    // R-B (maintenance): the id is the scanned Page's own pointer, never a caller's; a row naming another Page is never
+    // used, and a staged one only when its stage names that Page.
+    const revision = await Revision.findById(target.revisionId)
+      .select('rendererVersion body meta yjsUpdate contentType page authorizationStage')
+      .read('primary')
+      .lean<LeanRevisionRow | null>()
+      .exec();
+    if (!revision || !isCanonicalPointerRow(revision, target.pageId)) return;
     const observedVersion = revision.rendererVersion;
     // Monotonic version guard — identical to the unified predicate, so
     // a row skipped here is also never counted as "remaining".

@@ -10,12 +10,13 @@ import { normalizeProcessFailureReason } from './process-failure-reason';
  * not be swallowed by a reporter-teardown guard — see
  * `createShutdownHandler`'s doc comment).
  */
-export type ShutdownCrowi = Pick<Crowi, 'collabAttachment' | 'presenceAttachment' | 'notificationsAttachment'>;
+export type ShutdownCrowi = Pick<Crowi, 'authorizationInvalidation' | 'collabAttachment' | 'presenceAttachment' | 'notificationsAttachment'>;
 
 type AttachmentName = keyof ShutdownCrowi;
 
 /** Snapshot order for `createShutdownHandler`, which is also its attempt order. */
-const ATTACHMENT_ORDER: readonly AttachmentName[] = ['collabAttachment', 'presenceAttachment', 'notificationsAttachment'];
+// The invalidation runtime goes first: it stops delivering re-checks before the attachments it re-checks drain.
+const ATTACHMENT_ORDER: readonly AttachmentName[] = ['authorizationInvalidation', 'collabAttachment', 'presenceAttachment', 'notificationsAttachment'];
 
 /** Fixed epoch for every reduced record — never `new Date()`, since deriving it must not touch a timestamp formatter that may itself be the fault. */
 const REDUCED_TIMESTAMP = '1970-01-01T00:00:00.000Z';
@@ -123,7 +124,7 @@ export function createShutdownHandler(crowi: ShutdownCrowi, exit?: (code: number
     // runs, so a field wired in later (or nulled by a subsequent shutdown)
     // can never change what THIS invocation attempts.
     const snapshot: ReadonlyArray<readonly [AttachmentName, { shutdown(): Promise<void> } | null]> = ATTACHMENT_ORDER.map(
-      (name) => [name, crowi[name]] as const,
+      (name) => [name, crowi[name] ?? null] as const,
     );
 
     shutdownLogger.info('shutdown signal received', { signal });

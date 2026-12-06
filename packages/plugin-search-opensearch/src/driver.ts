@@ -22,7 +22,7 @@ import { Client } from '@opensearch-project/opensearch';
 type ClientOptions = NonNullable<ConstructorParameters<typeof Client>[0]>;
 import type { SearchDriver, SearchHits, SearchQuery, SearchableDoc, PluginLogger } from '@crowi/plugin-api';
 import { parseQuery } from './parse-query';
-import { buildSearchBody, type FunctionScoreParams } from './query-builder';
+import { accessClaimKey, buildSearchBody, type FunctionScoreParams } from './query-builder';
 import defaultMapping from './mappings/default.json';
 import kuromojiOverlay from './mappings/kuromoji.json';
 import sudachiOverlay from './mappings/sudachi.json';
@@ -83,6 +83,11 @@ export interface PageStreamDoc {
   updatedAt?: Date;
   /** RFC-0020 — denormalized kind hint; `'artifact'` empties `body` (see `pageStreamDocToEsSource`). */
   contentType?: string;
+  /** The Page's effective access policy; its string form is indexed. */
+  effectiveAccessPolicyId?: { toString(): string } | string | null;
+  accessGeneration?: number | null;
+  /** Carried by the stream; never a reason to skip a page (the API hides marked pages). */
+  accessPolicyTransition?: unknown;
 }
 
 export interface OpenSearchDriver extends SearchDriver {
@@ -136,7 +141,7 @@ export function applyConfig(config: OpenSearchDriverConfig): OSDriverState {
       requestTimeout: config.requestTimeout,
     };
   }
-  const { node, indexName } = parseUri(config.url);
+  const { node, indexName } = parseUri(config.url, config.indexName);
   const clientOpts: ClientOptions = {
     node,
     requestTimeout: config.requestTimeout,
@@ -213,18 +218,35 @@ export function createOpenSearchDriver(state: OSDriverState, deps: OpenSearchDri
       return requireClient(state.client);
     },
 
+    supportsAuthorizationFilter: true,
+
+    async isIndexingAvailable(): Promise<boolean> {
+      return checkUsableIndex(state.client, state.aliasName, log);
+    },
+
     async index(doc: SearchableDoc): Promise<void> {
-      const { client, aliasName } = snapshot(state);
+      // Held for the whole call: a concurrent reconfigure must not retarget it.
+      const { client, aliasName } = state;
+      if (!client || !(await checkUsableIndex(client, aliasName, log))) return;
       const source = docToEsSource(doc);
-      await client.index({
-        index: aliasName,
-        id: doc.id,
-        body: source as unknown as Record<string, unknown>,
-      });
+      if (!(await ensureAuthorizationMapping(client, aliasName, log))) return;
+      try {
+        await client.index({
+          index: aliasName,
+          id: doc.id,
+          body: source as unknown as Record<string, unknown>,
+          // Never let a write auto-create a concrete index under the alias name.
+          require_alias: true,
+        } as unknown as Parameters<Client['index']>[0]);
+      } catch (err) {
+        if (isNotFoundError(err) && !(await checkUsableIndex(client, aliasName, log))) return;
+        throw err;
+      }
     },
 
     async remove(id: string): Promise<void> {
-      const { client, aliasName } = snapshot(state);
+      const { client, aliasName } = state;
+      if (!client || !(await checkUsableIndex(client, aliasName, log))) return;
       try {
         await client.delete({ index: aliasName, id });
       } catch (err) {
@@ -256,6 +278,7 @@ export function createOpenSearchDriver(state: OSDriverState, deps: OpenSearchDri
         parsed: parseQuery(q.q),
         pathPrefix: q.pathPrefix,
         viewer: q.viewer,
+        authorization: q.authorization,
         grants: q.grants,
         functionScore,
         from,
@@ -271,8 +294,7 @@ export function createOpenSearchDriver(state: OSDriverState, deps: OpenSearchDri
       } as unknown as Parameters<Client['search']>[0]);
 
       const payload = (response.body ?? {}) as unknown as OsSearchResponseBody;
-      const totalRaw = payload.hits?.total;
-      const total = typeof totalRaw === 'number' ? totalRaw : (totalRaw?.value ?? 0);
+      const total = readExactTotal(payload);
 
       const rawHits = (payload.hits?.hits ?? []) as unknown as OsHit[];
       const hits = rawHits.map((h) => {
@@ -318,6 +340,11 @@ export function createOpenSearchDriver(state: OSDriverState, deps: OpenSearchDri
         log,
       });
 
+      // Every document is in the new index and searchable before the alias moves; a refresh that failed on any
+      // shard leaves the old alias in place.
+      log?.info('rebuild: refreshing index %s', newIndexName);
+      await refreshRebuiltIndex(client, newIndexName);
+
       log?.info('rebuild: switching alias %s -> %s', aliasName, newIndexName);
       await switchAlias(client, aliasName, newIndexName);
 
@@ -361,6 +388,94 @@ function snapshot(state: OSDriverState): { client: Client; aliasName: string; ba
 // Helpers
 // ---------------------------------------------------------------------------
 
+const MODULE = '@crowi/plugin-search-opensearch';
+
+type SearchIndexErrorCode = 'SEARCH_INDEX_ALIAS_CONFLICT' | 'SEARCH_INDEX_MAP_FAILED';
+
+/** A driver failure core maps to a fixed reason by `code`. Carries no config or raw cluster error. */
+class SearchIndexError extends Error {
+  constructor(readonly code: SearchIndexErrorCode) {
+    super(`${MODULE}: ${code}`);
+    this.name = 'SearchIndexError';
+  }
+}
+
+/**
+ * Whether single-document writes can reach an index under the alias.
+ * `false` — no client, or neither the alias nor anything else holds that name —
+ * means "not built yet" and is not a failure. A concrete index holding the alias
+ * name is not usable either, but it is a failure (`SEARCH_INDEX_ALIAS_CONFLICT`):
+ * writing there would bypass the rebuild's alias switch. A failing existence
+ * check is rethrown, never read as "absent". SDK 3.x answers `{ body: boolean }`.
+ */
+async function hasUsableIndex(client: Client | null, aliasName: string): Promise<boolean> {
+  if (!client) return false;
+  if ((await client.indices.existsAlias({ name: aliasName })).body === true) return true;
+  if ((await client.indices.exists({ index: aliasName })).body === true) throw new SearchIndexError('SEARCH_INDEX_ALIAS_CONFLICT');
+  return false;
+}
+
+async function checkUsableIndex(client: Client | null, aliasName: string, log: PluginLogger | undefined): Promise<boolean> {
+  try {
+    return await hasUsableIndex(client, aliasName);
+  } catch (err) {
+    if (err instanceof SearchIndexError) log?.warn('search index alias name is held by a concrete index', { code: err.code, module: MODULE });
+    throw err;
+  }
+}
+
+/** The authorization fields of the default mapping, applied to an existing index before the first write. */
+const AUTHORIZATION_MAPPING_PROPERTIES = (() => {
+  const properties = (defaultMapping as { mappings: { properties: Record<string, unknown> } }).mappings.properties;
+  return {
+    effective_policy_id: properties.effective_policy_id,
+    access_generation: properties.access_generation,
+    access_claim_key: properties.access_claim_key,
+  };
+})();
+
+/** Clients (per alias) whose index already carries the authorization mapping. A new client re-applies it. */
+const mappedAliases = new WeakMap<Client, Set<string>>();
+
+/**
+ * Put the authorization fields' mapping on the index behind `aliasName` so
+ * the first write of those fields cannot create an incompatible dynamic
+ * mapping. `true` once applied (remembered per client and alias), `false`
+ * when the index turns out not to exist yet (not remembered). Any other
+ * failure throws `SEARCH_INDEX_MAP_FAILED`, or the alias conflict.
+ */
+async function ensureAuthorizationMapping(client: Client, aliasName: string, log?: PluginLogger): Promise<boolean> {
+  if (mappedAliases.get(client)?.has(aliasName)) return true;
+  try {
+    await client.indices.putMapping({ index: aliasName, body: { properties: AUTHORIZATION_MAPPING_PROPERTIES } } as unknown as Parameters<
+      Client['indices']['putMapping']
+    >[0]);
+  } catch (err) {
+    if (isNotFoundError(err) && !(await checkUsableIndex(client, aliasName, log))) return false;
+    if (err instanceof SearchIndexError) throw err;
+    throw new SearchIndexError('SEARCH_INDEX_MAP_FAILED');
+  }
+  const aliases = mappedAliases.get(client) ?? new Set<string>();
+  aliases.add(aliasName);
+  mappedAliases.set(client, aliases);
+  return true;
+}
+
+/**
+ * The exact authorized total. A timed-out or partially failed search, a
+ * lower-bound (`gte`) total or a missing total is a failed query, never a
+ * count to report.
+ */
+function readExactTotal(response: OsSearchResponseBody): number {
+  if (response.timed_out === true || (response._shards?.failed ?? 0) > 0) {
+    throw new Error(`${MODULE}: search did not complete on every shard`);
+  }
+  const raw = response.hits?.total;
+  if (typeof raw === 'number') return raw;
+  if (raw && typeof raw.value === 'number' && (raw.relation === undefined || raw.relation === 'eq')) return raw.value;
+  throw new Error(`${MODULE}: search did not return an exact total`);
+}
+
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
 
@@ -374,7 +489,7 @@ function clampLimit(limit: number | undefined): number {
  * `https://{ID}:{PASSWORD}@{HOST}[/{indexName}]`. Returns the node
  * URL for the SDK and the base index name.
  */
-export function parseUri(uri: string): { node: string; indexName: string } {
+export function parseUri(uri: string, defaultIndexName = 'crowi'): { node: string; indexName: string } {
   if (!uri.startsWith('http')) {
     throw new Error('URL for OpenSearch should starts with http/https');
   }
@@ -382,7 +497,7 @@ export function parseUri(uri: string): { node: string; indexName: string } {
   const osUrl = new URL(uri);
   const auth = osUrl.username && osUrl.password ? `${osUrl.username}:${osUrl.password}@` : '';
   const node = `${osUrl.protocol}//${auth}${osUrl.host}`;
-  const indexName = osUrl.pathname && osUrl.pathname !== '/' ? osUrl.pathname.substring(1) : 'crowi';
+  const indexName = osUrl.pathname && osUrl.pathname !== '/' ? osUrl.pathname.substring(1) : defaultIndexName;
 
   return { node, indexName };
 }
@@ -490,24 +605,25 @@ async function indexAllPages(ctx: PageRebuildContext): Promise<void> {
       operations.push(source as unknown as Record<string, unknown>);
     }
 
+    // OpenSearch 3.x SDK: bulk operations go under `body`, not `operations`, and the answer is
+    // `{ body: { errors, took, items, ... } }`. A rebuild is complete only when every document of every batch was
+    // acknowledged: a request that failed, an item that failed, or an answer whose items cannot be counted rejects the
+    // whole rebuild before the alias moves.
+    let response: { body?: unknown } | undefined;
     try {
-      // OpenSearch 3.x SDK: bulk operations go under `body`, not
-      // `operations`. The response is `{ body: { errors, took, items, ... } }`.
-      const response = await ctx.client.bulk({
+      response = await ctx.client.bulk({
         body: operations,
         timeout: '1d',
       });
-      const payload = (response.body ?? {}) as { errors?: boolean; took?: number };
-      if (payload.errors) {
-        ctx.log?.warn('rebuild: bulk had item-level errors (took=%dms)', payload.took);
-      }
-    } catch (err) {
-      ctx.log?.error('rebuild: bulk failed: %o', err);
+    } catch {
+      throw new RebuildBarrierError('bulk-request-failed');
     }
+    assertBulkAcknowledged(response?.body, batch.length);
   };
 
   await ctx.iteratePages(async (doc: PageStreamDoc) => {
-    if (!doc.creator || !doc.revision || !shouldIndex(doc)) {
+    // A missing creator does not exclude a page (its username is omitted).
+    if (!shouldIndex(doc) || !hasSearchableBody(doc)) {
       skipped++;
       return;
     }
@@ -523,21 +639,65 @@ async function indexAllPages(ctx: PageRebuildContext): Promise<void> {
   ctx.log?.info('rebuild: indexed total=%d skipped=%d (allPageCount=%d)', total, skipped, allPageCount);
 }
 
+/**
+ * The indexed set, shared with the API's event and strict reindex paths: a
+ * real page (not a redirect) in published or legacy-null status. Drafts, the
+ * trash, wip / deprecated and transitional statuses are all excluded — the
+ * search route has no per-viewer draft filter, and the API's hydration would
+ * drop the others anyway. An access-transition marker is NOT a reason to
+ * exclude; the API hides marked pages at hydration.
+ */
 export function shouldIndex(doc: PageStreamDoc): boolean {
   if (doc.redirectTo !== null && doc.redirectTo !== undefined) return false;
-  if (doc.status === 'deleted') return false;
-  // Drafts must never be indexed: the search route has no per-viewer
-  // draft-author filter, so an indexed draft would leak its path/existence
-  // to other users. Pages are (re)indexed on the update event at publish.
-  if (doc.status === 'draft') return false;
-  // feature-restricted-grant-share-banner — wip / deprecated are excluded
-  // from the index too, matching list's visibility boundary
-  // (`visiblePageStatusOr` in `@crowi/api`). Without this, these pages
-  // would sit in the index as permanent dead hits once the search
-  // hydration's status drop lands (they're always returned by the driver,
-  // then always dropped, wasting a result slot every time).
-  if (doc.status === 'wip' || doc.status === 'deprecated') return false;
-  return true;
+  return doc.status === null || doc.status === undefined || doc.status === 'published';
+}
+
+/** The page's current revision exists and has a non-empty body (checked before an artifact's body is emptied). */
+function hasSearchableBody(doc: PageStreamDoc): boolean {
+  return typeof doc.revision?.body === 'string' && doc.revision.body !== '';
+}
+
+/**
+ * Why a rebuild stopped before its alias moved. A closed reason only: the backend's own error never leaves the driver,
+ * since it can carry document content or cluster details.
+ */
+export class RebuildBarrierError extends Error {
+  readonly reason: 'bulk-request-failed' | 'bulk-item-failed' | 'bulk-response-unreadable' | 'refresh-failed' | 'alias-read-failed' | 'alias-switch-failed';
+
+  constructor(reason: RebuildBarrierError['reason']) {
+    super(`@crowi/plugin-search-opensearch: rebuild stopped (${reason})`);
+    this.name = 'RebuildBarrierError';
+    this.reason = reason;
+  }
+}
+
+/** A bulk answer body acknowledges a batch only with `errors: false` and one successful item per document sent. */
+function assertBulkAcknowledged(body: unknown, documents: number): void {
+  if (typeof body !== 'object' || body === null) throw new RebuildBarrierError('bulk-response-unreadable');
+  const { errors, items } = body as { errors?: unknown; items?: unknown };
+  if (errors === true) throw new RebuildBarrierError('bulk-item-failed');
+  if (errors !== false || !Array.isArray(items) || items.length !== documents) throw new RebuildBarrierError('bulk-response-unreadable');
+  for (const item of items) {
+    const action = typeof item === 'object' && item !== null ? (Object.values(item)[0] as { status?: unknown; error?: unknown } | undefined) : undefined;
+    if (!action || typeof action.status !== 'number') throw new RebuildBarrierError('bulk-response-unreadable');
+    if (action.status < 200 || action.status >= 300 || action.error !== undefined) throw new RebuildBarrierError('bulk-item-failed');
+  }
+}
+
+/**
+ * Refresh the new index and require every active shard to have refreshed: a shard that failed is not a barrier.
+ * `total` also counts replicas the cluster never assigned (always the case on a single node), which appear in
+ * neither `successful` nor `failed`, so it cannot be compared with `successful`.
+ */
+async function refreshRebuiltIndex(client: Client, index: string): Promise<void> {
+  let response: { body?: unknown } | undefined;
+  try {
+    response = await client.indices.refresh({ index });
+  } catch {
+    throw new RebuildBarrierError('refresh-failed');
+  }
+  const shards = (response?.body as { _shards?: { total?: unknown; successful?: unknown; failed?: unknown } } | undefined)?._shards;
+  if (!shards || typeof shards.successful !== 'number' || shards.successful < 1 || shards.failed !== 0) throw new RebuildBarrierError('refresh-failed');
 }
 
 async function switchAlias(client: Client, aliasName: string, newIndex: string): Promise<void> {
@@ -549,21 +709,40 @@ async function switchAlias(client: Client, aliasName: string, newIndex: string):
     actions.push({ remove: { index: aliasInfo.index, alias: aliasName } });
   }
 
-  await client.indices.updateAliases({ body: { actions } });
+  let response: { body?: unknown } | undefined;
+  try {
+    response = await client.indices.updateAliases({ body: { actions } });
+  } catch {
+    throw new RebuildBarrierError('alias-switch-failed');
+  }
+  if ((response?.body as { acknowledged?: unknown } | undefined)?.acknowledged !== true) throw new RebuildBarrierError('alias-switch-failed');
 }
 
+/**
+ * The index the alias names now, or null when there is no alias yet. Only a plain `false` body from `existsAlias`
+ * means "no alias"; a failed or unreadable check, or an alias that exists but cannot be listed, stops the switch instead
+ * of being read as absent (which would add the alias without removing it from the old index).
+ */
 async function getCurrentAliasInfo(client: Client, aliasName: string): Promise<{ alias: string; index: string } | null> {
+  let exists: { body?: unknown } | undefined;
   try {
-    const exists = await client.indices.existsAlias({ name: aliasName });
-    // SDK 3.x: existsAlias returns `{ body: boolean, statusCode, ... }`.
-    // Treat anything that doesn't unwrap to `true` as "not present".
-    if (!exists.body) return null;
+    exists = await client.indices.existsAlias({ name: aliasName });
   } catch {
-    return null;
+    throw new RebuildBarrierError('alias-read-failed');
   }
-  const aliases = await client.cat.aliases({ name: aliasName, format: 'json' });
-  const list = (aliases.body ?? []) as unknown as Array<{ alias: string; index: string }>;
-  return list.length > 0 ? { alias: list[0].alias, index: list[0].index } : null;
+  if (exists?.body === false) return null;
+  if (exists?.body !== true) throw new RebuildBarrierError('alias-read-failed');
+  let aliases: { body?: unknown } | undefined;
+  try {
+    aliases = await client.cat.aliases({ name: aliasName, format: 'json' });
+  } catch {
+    throw new RebuildBarrierError('alias-read-failed');
+  }
+  const list = aliases?.body;
+  if (!Array.isArray(list) || list.length === 0) throw new RebuildBarrierError('alias-read-failed');
+  const first = list[0] as { alias?: unknown; index?: unknown };
+  if (typeof first.alias !== 'string' || typeof first.index !== 'string') throw new RebuildBarrierError('alias-read-failed');
+  return { alias: first.alias, index: first.index };
 }
 
 async function deleteOldIndices(client: Client, baseIndexName: string, keepIndexName: string): Promise<void> {
@@ -609,6 +788,9 @@ export const ES_FIELDS = {
   likeCount: 'like_count',
   createdAt: 'created_at',
   updatedAt: 'updated_at',
+  effectivePolicyId: 'effective_policy_id',
+  accessGeneration: 'access_generation',
+  accessClaimKey: 'access_claim_key',
 } as const;
 
 interface OsPageSource {
@@ -622,6 +804,9 @@ interface OsPageSource {
   like_count?: number;
   created_at?: Date | string;
   updated_at?: Date | string;
+  effective_policy_id?: string;
+  access_generation?: number;
+  access_claim_key?: string;
 }
 
 /**
@@ -652,7 +837,24 @@ export function docToEsSource(doc: SearchableDoc): OsPageSource {
   if (createdAt !== undefined) source.created_at = createdAt;
   const updatedAt = readDateLike(meta.updated_at ?? meta.updatedAt);
   if (updatedAt !== undefined) source.updated_at = updatedAt;
+  const effectivePolicyId = readString(meta.effective_policy_id);
+  if (effectivePolicyId !== undefined) source.effective_policy_id = effectivePolicyId;
+  const accessGeneration = readSafeInteger(meta.access_generation);
+  if (accessGeneration !== undefined) source.access_generation = accessGeneration;
+  const claimKey = readString(meta.access_claim_key);
+  if (claimKey !== undefined) source.access_claim_key = claimKey;
   return source;
+}
+
+/**
+ * The authorization meta keys of one page snapshot: its effective policy id,
+ * access generation (a missing generation is 0) and the `"<pageId>:<policyId>"`
+ * claim key. None of them when the page has no effective policy.
+ */
+export function accessMetaOf(pageId: string, policy: PageStreamDoc['effectiveAccessPolicyId'], generation: number | null | undefined): Record<string, unknown> {
+  if (policy === null || policy === undefined) return {};
+  const policyId = typeof policy === 'string' ? policy : policy.toString();
+  return { effective_policy_id: policyId, access_generation: generation ?? 0, access_claim_key: accessClaimKey(pageId, policyId) };
 }
 
 /**
@@ -669,8 +871,9 @@ function pageStreamDocToEsSource(doc: PageStreamDoc, bookmarkCount: number, like
   // rebuild must apply the same exclusion `indexPageInSearch` applies on
   // the event path, or the two would disagree after a rebuild.
   const isArtifact = doc.contentType === 'artifact';
+  const id = typeof doc._id === 'string' ? doc._id : doc._id.toString();
   const searchable: SearchableDoc = {
-    id: typeof doc._id === 'string' ? doc._id : doc._id.toString(),
+    id,
     path: doc.path,
     body: isArtifact ? '' : (doc.revision?.body ?? ''),
     meta: {
@@ -682,6 +885,7 @@ function pageStreamDocToEsSource(doc: PageStreamDoc, bookmarkCount: number, like
       like_count: likeCount,
       created_at: doc.createdAt,
       updated_at: doc.updatedAt,
+      ...accessMetaOf(id, doc.effectiveAccessPolicyId, doc.accessGeneration),
     },
   };
   return docToEsSource(searchable);
@@ -695,8 +899,10 @@ interface OsHit {
 }
 
 interface OsSearchResponseBody {
+  timed_out?: boolean;
+  _shards?: { failed?: number };
   hits?: {
-    total?: number | { value: number };
+    total?: number | { value?: number; relation?: string };
     hits?: OsHit[];
   };
 }
@@ -720,6 +926,10 @@ function readString(value: unknown): string | undefined {
 function readNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   return undefined;
+}
+
+function readSafeInteger(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
 }
 
 function readStringArray(value: unknown): string[] | undefined {

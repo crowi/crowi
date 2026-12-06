@@ -6,22 +6,62 @@
  * The heading is focused with a transient `tabIndex={-1}` (programmatic
  * focus only — the element does not enter the tab order permanently),
  * and `preventScroll` lets the smooth `scrollIntoView` own the motion.
+ *
+ * Targets are application headings registered by ref
+ * ({@link registerScrollTarget}), never looked up by document id: a page
+ * body can contain a heading with any id, including these, and an
+ * application shortcut must still land on the application's heading.
  */
 /**
- * DOM ids of the in-page sections the meta-chips jump to. The heading
- * elements rendered by `page-comments` / `backlink-list` must carry the
- * matching `id`; keeping both sides on these constants prevents the
- * chip target and the heading id from silently drifting apart.
+ * Keys of the in-page sections the meta-chips and notification links jump
+ * to. They double as the URL hash alias (`/page#comments-heading`), which
+ * stays stable for links already shared; the DOM ids of the headings
+ * themselves are generated per instance.
  */
 export const SCROLL_TARGETS = {
   COMMENTS: 'comments-heading',
   BACKLINKS: 'backlinks-heading',
 } as const;
 
-export function scrollToSection(headingId: string): void {
+const registeredTargets = new Map<string, HTMLElement>();
+
+/**
+ * Register the application heading for `key`. Returns the cleanup, which
+ * removes the entry only while it still points at this element, so a newer
+ * registration under the same key is never removed by an older unmount.
+ */
+export function registerScrollTarget(key: string, element: HTMLElement): () => void {
+  if (typeof window === 'undefined') return () => {};
+  registeredTargets.set(key, element);
+  return () => {
+    if (registeredTargets.get(key) === element) registeredTargets.delete(key);
+  };
+}
+
+/**
+ * A ref callback that registers its element under `key` while mounted
+ * (React 19 runs the returned cleanup on detach). Create it once per
+ * component (`useMemo` / module scope) so React does not re-run it on
+ * every render.
+ */
+export function scrollTargetRef(key: string): (element: HTMLElement | null) => (() => void) | undefined {
+  return (element) => (element ? registerScrollTarget(key, element) : undefined);
+}
+
+function registeredTarget(key: string): HTMLElement | null {
+  const element = registeredTargets.get(key);
+  return element?.isConnected ? element : null;
+}
+
+/** True for a hash alias that names an application section rather than a body heading. */
+export function isScrollTargetKey(value: string): boolean {
+  return (Object.values(SCROLL_TARGETS) as string[]).includes(value);
+}
+
+export function scrollToSection(key: string): void {
   if (typeof document === 'undefined') return;
 
-  const heading = document.getElementById(headingId);
+  const heading = registeredTarget(key);
   if (!heading) return;
 
   heading.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -61,7 +101,7 @@ export function scrollToSection(headingId: string): void {
  * changing — so it works for `router.push`-into-the-same-hash
  * navigations where `hashchange` never fires.
  */
-export function scrollToSectionWhenReady(headingId: string, timeoutMs: number = 5_000): void {
+export function scrollToSectionWhenReady(key: string, timeoutMs: number = 5_000): void {
   if (typeof document === 'undefined' || typeof window === 'undefined') return;
 
   let disposed = false;
@@ -78,12 +118,12 @@ export function scrollToSectionWhenReady(headingId: string, timeoutMs: number = 
 
   const tryScroll = () => {
     if (disposed) return;
-    const target = document.getElementById(headingId);
+    const target = registeredTarget(key);
     if (!target) return;
     const top = Math.round(target.getBoundingClientRect().top + window.scrollY);
     if (top === lastTargetTop) return;
     lastTargetTop = top;
-    scrollToSection(headingId);
+    scrollToSection(key);
   };
 
   const stop = () => {

@@ -1,0 +1,24 @@
+{
+  "$comment": [
+    "CI time budget. These limits are deliberate: they keep a full CI run under 15 minutes. When a run gets slow, make the tests cheaper; do not raise a limit to make the failure go away.",
+    "What to do when a limit is hit: `node scripts/ci-budget.mjs guidance`.",
+    "Loosening any value (raising a limit, adding or raising a file allowance, adding an approver) needs a `CI-Budget-Approved-By: <approver>` line in the commit message, from one of the approvers below. CI rejects it otherwise, and Claude Code's hooks refuse the edit. Tightening needs no approval.",
+    "jobTimeoutMinutes: every job in .github/workflows/ci.yml sets timeout-minutes to at most this value.",
+    "testStepMinutes: a test step over `warn` gets a warning; over `fail` the job fails.",
+    "testFileSeconds: a single api jest file over `warn` seconds gets a warning, unless it is listed in `allowances`, which records the files already known to be slow and their own limit. Lower or remove an allowance once that file gets faster."
+  ],
+  "jobTimeoutMinutes": 20,
+  "testStepMinutes": {
+    "warn": 9,
+    "fail": 15
+  },
+  "testFileSeconds": {
+    "warn": 120,
+    "allowances": {
+      "packages/api/src/models/page-write-boundary.test.ts": 300,
+      "packages/api/src/service/page-access/page-write-registry.test.ts": 280,
+      "packages/api/src/hono/handlers/page.test.ts": 160
+    }
+  },
+  "approvers": ["sotarok"]
+}

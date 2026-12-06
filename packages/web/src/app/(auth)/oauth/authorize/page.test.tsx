@@ -158,6 +158,16 @@ describe('OAuth authorize page — trusted client skip-consent', () => {
     expect(approveButton()).not.toBeInTheDocument();
   });
 
+  it('still renders ConsentCard for a trusted client when an explicit permission scope is requested', async () => {
+    setParams({ client_id: 'crowi-ios', redirect_uri: 'crowi-ios://callback', scope: 'pages:read roles:read' });
+    clientInfoGet.mockResolvedValue(makeApiResponse(200, { clientId: 'crowi-ios', name: 'Crowi for iOS', firstParty: true, trusted: true }));
+
+    renderPage();
+
+    await waitFor(() => expect(approveButton()).toBeInTheDocument());
+    expect(authorizePost).not.toHaveBeenCalled();
+  });
+
   it('renders ConsentCard unchanged for a non-trusted client (crowi-cli)', async () => {
     setParams({ client_id: 'crowi-cli' });
     clientInfoGet.mockResolvedValue(makeApiResponse(200, { clientId: 'crowi-cli', name: 'Crowi CLI', firstParty: true, trusted: false }));

@@ -11,6 +11,7 @@
     "---Configure---",
     "configuration",
     "encryption",
+    "authorization-indexes",
     "storage",
     "storage-gcp",
     "search-setup",

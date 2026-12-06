@@ -10,6 +10,7 @@ vi.mock('@/lib/use-backlinks', () => ({ useBacklinks }));
 vi.mock('@/lib/use-likers', () => ({ useLikers, likersKeys: { pagePrefix: (id: string) => ['likers', id] } }));
 vi.mock('@/lib/use-seen', () => ({ useSeenUsers }));
 
+import { registerScrollTarget, SCROLL_TARGETS } from '@/lib/scroll-to-section';
 import { MetaChipRow } from './meta-chip-row';
 
 function makePage(overrides: Partial<PageWithRevision> = {}): PageWithRevision {
@@ -162,17 +163,26 @@ describe('MetaChipRow', () => {
   });
 
   it('scrolls to the comments heading when the comment chip is clicked', () => {
+    // The comments section registers its heading by ref (RFC-0026 §13 C-1);
+    // a body element that merely carries the alias as its id is ignored.
+    const lookalike = document.createElement('h2');
+    lookalike.id = 'comments-heading';
+    lookalike.scrollIntoView = vi.fn();
+    document.body.appendChild(lookalike);
     const heading = document.createElement('h2');
-    heading.id = 'comments-heading';
     heading.scrollIntoView = vi.fn();
     heading.focus = vi.fn();
     document.body.appendChild(heading);
+    const unregister = registerScrollTarget(SCROLL_TARGETS.COMMENTS, heading);
 
     render(<MetaChipRow page={makePage({ commentCount: 3 })} />);
     fireEvent.click(screen.getByRole('button', { name: /コメント/ }));
 
     expect(heading.scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
     expect(heading.focus).toHaveBeenCalled();
+    expect(lookalike.scrollIntoView).not.toHaveBeenCalled();
+    unregister();
     document.body.removeChild(heading);
+    document.body.removeChild(lookalike);
   });
 });

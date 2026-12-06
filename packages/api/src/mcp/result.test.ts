@@ -8,7 +8,7 @@
  * breakout resistance, and the search-snippet fencing (§2).
  */
 import { ApiToolError } from './dispatch';
-import { errorResult, okResultWithBody, wrapUntrusted } from './result';
+import { errorResult, okResult, okResultWithBody, runTool, wrapUntrusted } from './result';
 import { mapSearchResult } from './tools/search';
 
 const NONCE_RE = /<untrusted-data id="([0-9a-f]+)">/;
@@ -135,5 +135,53 @@ describe('errorResult — artifact rejection diagnostics (AC-AAG-6/7)', () => {
   it('treats an unknown diagnostic code as a non-artifact envelope, never as a trusted code', () => {
     const r = errorResult(new ApiToolError(400, envelope({ diagnosticCode: 'SOMETHING_NEW' })));
     expect(r.structuredContent?.error).not.toHaveProperty('diagnosticCode');
+  });
+});
+
+describe('runTool', () => {
+  it('maps only an ApiToolError, with errorResult by default and a given mapper otherwise', async () => {
+    const err = new ApiToolError(409, { error: { code: 'PLAN_STALE', message: 'stale' } });
+    expect((await runTool(async () => okResult('ok'))).isError).toBeUndefined();
+    expect((await runTool(async () => Promise.reject(err))).structuredContent).toEqual({ status: 409, error: { code: 'PLAN_STALE', message: 'stale' } });
+    const mapped = await runTool(
+      async () => Promise.reject(err),
+      (e) => okResult(`mapped ${e.status}`),
+    );
+    expect(mapped.content[0].text).toBe('mapped 409');
+  });
+
+  it('rethrows anything else, mapper or not', async () => {
+    const mapper = jest.fn();
+    await expect(runTool(async () => Promise.reject(new Error('bug')), mapper)).rejects.toThrow('bug');
+    expect(mapper).not.toHaveBeenCalled();
+  });
+});
+
+describe('errorResult — page write refusal details', () => {
+  const refusal = { error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user', details: { requiredLevel: 'edit' } } };
+
+  it('carries requiredLevel in both channels and keeps isError', () => {
+    const r = errorResult(new ApiToolError(403, refusal));
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toBe('Error (PAGE_NOT_GRANTED): Page is not granted for the user\nrequiredLevel: edit');
+    expect(r.structuredContent).toEqual({ status: 403, error: { ...refusal.error } });
+  });
+
+  it('leaves a details-less read refusal and an invalid level unchanged', () => {
+    const plain = errorResult(new ApiToolError(403, { error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user' } }));
+    expect(plain.content[0].text).toBe('Error (PAGE_NOT_GRANTED): Page is not granted for the user');
+    expect(plain.structuredContent).toEqual({ status: 403, error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user' } });
+    const bad = errorResult(new ApiToolError(403, { error: { ...refusal.error, details: { requiredLevel: 'manage' } } }));
+    expect(bad.structuredContent).toEqual({ status: 403, error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user' } });
+  });
+
+  it('does not forward details of any other error', () => {
+    const scope = errorResult(new ApiToolError(403, { error: { code: 'INSUFFICIENT_SCOPE', message: 'missing', details: { requiredScope: 'pages:write' } } }));
+    expect(scope.structuredContent).toEqual({ status: 403, error: { code: 'INSUFFICIENT_SCOPE', message: 'missing' } });
+    const validation = errorResult(new ApiToolError(400, { error: { code: 'VALIDATION_ERROR', message: 'bad', details: { requiredLevel: 'edit' } } }));
+    expect(validation.content[0].text).toBe('Error (VALIDATION_ERROR): bad');
+    expect(validation.structuredContent).toEqual({ status: 400, error: { code: 'VALIDATION_ERROR', message: 'bad' } });
+    const flat = errorResult(new ApiToolError(429, { error: 'rate_limited', message: 'slow down' }));
+    expect(flat.structuredContent).toEqual({ status: 429, error: { code: 'rate_limited', message: 'slow down' } });
   });
 });

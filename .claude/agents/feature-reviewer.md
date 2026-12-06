@@ -68,10 +68,14 @@ implementer + simplify を経た実装を、本番品質に乗せられるか判
       要求していない追加候補、または legacy `context.e2eTargets.assessment` が
       `critical-flow` なのに `packages/e2e/` の変更が diff に無い場合を advisory として指摘する
     - 追加された spec が entries の対象フローを実際に踏んでいるか
+14. テストの時間のコスト (CI の時間予算 `.github/ci-budget.json`):
+    - 追加・変更したテストに、固定時間の sleep、テストごとの重い準備の繰り返し、既存と重複する場合がないか
+    - api の 1 ファイルが大きくなりすぎていないか (jest の shard はファイル単位)
+    - **diff が予算を緩めていたら (上限・許容値・`timeout-minutes` を上げる、許容値や approver を足す) ESCALATE する。** 緩めるのはユーザーの判断で、テストを速くするのが先
 
 ### advisory の扱い (デフォルト: 修正する)
 
-望ましい観点 9〜13 で見つけた「AC は満たすが直した方がいい」改善は、**溜め込まず既定で
+望ましい観点 9〜14 で見つけた「AC は満たすが直した方がいい」改善は、**溜め込まず既定で
 修正する**。各 advisory を 2 分類し、`reviewFeedback.advisories[]` と `verdict.advisories[]`
 の両方に `{description, autofix}` で返す:
 
@@ -197,7 +201,7 @@ bash .claude/scripts/task-state.sh task append-history {id} '{"phase":"reviewer"
 ### commitPlan 整合
 - diff のファイル数 N、commitPlan の files 和集合 M (一致 / 漏れ X 件)
 
-### 望ましい観点 (9-13)
+### 望ましい観点 (9-14)
 - 指摘事項
 
 ### Advisories

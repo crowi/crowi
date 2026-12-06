@@ -2,7 +2,16 @@ import type Crowi from 'src/crowi';
 import type { AttachmentDisplayDerivativesTaskOptions } from 'src/util/rebuild-attachment-display-derivatives';
 
 import { type RebuildOutcome, RebuildRunner } from './rebuild-runner';
-import { attachmentDisplayDerivativesRebuild, backlinkRebuild, renderedAstRebuild, rendererRebuild, searchRebuild, storageCopyRebuild } from './rebuilds';
+import {
+  attachmentDisplayDerivativesRebuild,
+  backlinkRebuild,
+  renderedAstRebuild,
+  rendererRebuild,
+  type SearchWorkTaskOptions,
+  searchRebuild,
+  searchWorkRebuild,
+  storageCopyRebuild,
+} from './rebuilds';
 
 /**
  * RFC-0008 §8.5 — the api-side surface the `@crowi/admin-cli` `rebuild`
@@ -89,6 +98,12 @@ export class RebuildCliApi {
 
   rebuildSearch(opts: RebuildSearchOptions = {}): Promise<RebuildOutcome> {
     return this.buildRunner(opts.dryRun, opts.progress).run(searchRebuild);
+  }
+
+  /** I-3 — inspect, retry or (in a maintenance stop) repair the per-Page search work. */
+  rebuildSearchWork(opts: SearchWorkTaskOptions & { progress?: RebuildProgress }): Promise<RebuildOutcome> {
+    const { progress, ...task } = opts;
+    return this.buildRunner(false, progress).run(searchWorkRebuild(task));
   }
 
   rebuildStorageCopy(opts: RebuildStorageCopyOptions): Promise<RebuildOutcome> {

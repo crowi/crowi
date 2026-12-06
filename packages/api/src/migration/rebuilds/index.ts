@@ -1,3 +1,5 @@
+import type { Types } from 'mongoose';
+import { drainPageSearchWork, inspectHeldPageSearchWork, openSearchMaintenanceContext, repairPageSearchWork } from 'src/service/page-search-work';
 import { type AttachmentDisplayDerivativesTaskOptions, runAttachmentDisplayDerivativesRebuild } from 'src/util/rebuild-attachment-display-derivatives';
 import { runBacklinkRebuild } from 'src/util/rebuild-backlink';
 import { runRenderedAstRebuild } from 'src/util/rebuild-rendered-ast';
@@ -25,10 +27,56 @@ export const searchRebuild: RebuildTask = defineRebuild({
   id: 'search',
   description: "Rebuild the search index from scratch using the active driver's rebuild().",
   async run(ctx) {
-    const summary = await runSearchRebuild(ctx.crowi);
+    // The operator CLI is the maintenance stop: the rebuild task never runs on a request path.
+    const summary = await runSearchRebuild(ctx.crowi, openSearchMaintenanceContext({ isolation: 'isolated-index' }));
     return { driverName: summary.driverName, pluginName: summary.pluginName };
   },
 });
+
+/** Options threaded from the CLI into the search-work task. */
+export interface SearchWorkTaskOptions {
+  mode: 'inspect' | 'retry' | 'repair';
+  /** For `repair`: how the operator isolated the backend from earlier in-flight writes. */
+  isolation?: 'drained' | 'isolated-index';
+  pageIds?: string[];
+}
+
+/**
+ * I-3 — `rebuild search-work`: list the held per-Page search work, drive the owed work through the ordinary
+ * worker, or (during a maintenance stop, with the operator's isolation asserted) resolve held rows one by one.
+ */
+export function searchWorkRebuild(opts: SearchWorkTaskOptions): RebuildTask {
+  return defineRebuild({
+    id: 'search-work',
+    description: 'Inspect, retry or repair the per-page search work queue.',
+    async run(ctx) {
+      if (opts.mode === 'inspect') {
+        const held = await inspectHeldPageSearchWork(ctx.crowi);
+        return { held: held.length, items: held.map((row) => `${row.pageId}#${row.ticket}:${row.code ?? '-'}`) };
+      }
+      if (opts.mode === 'retry') {
+        let processed = 0;
+        const failed: string[] = [];
+        let after: Types.ObjectId | null = null;
+        do {
+          const batch = await drainPageSearchWork(ctx.crowi, { after });
+          processed += batch.processed;
+          failed.push(...batch.failures.map((failure) => `${failure.pageId}:${failure.reason}`));
+          after = batch.next;
+        } while (after);
+        return { processed, failed: failed.length, failures: failed };
+      }
+      const context = opts.isolation ? openSearchMaintenanceContext({ isolation: opts.isolation }) : null;
+      const repaired = await repairPageSearchWork(ctx.crowi, { context, pageIds: opts.pageIds });
+      if (repaired.kind === 'refused') return { refused: repaired.reason, failed: 1 };
+      return {
+        acknowledged: repaired.acknowledged.length,
+        failed: repaired.failed.length,
+        failures: repaired.failed.map((failure) => `${failure.pageId}:${failure.reason}`),
+      };
+    },
+  });
+}
 
 /** Options threaded from the CLI into the storage-copy task via the runner. */
 export interface StorageCopyTaskOptions {

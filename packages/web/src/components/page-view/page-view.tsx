@@ -6,9 +6,9 @@ import { m } from '@paraglide/messages.js';
 import { useQueryClient } from '@tanstack/react-query';
 import { Edit2, FilePlus2, Info, Loader2, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from 'react';
+import { PageAccessOperationRecovery } from '@/components/editor/page-access-operation-recovery';
 import { PageComments } from '@/components/page-comments';
-import { AccessDeniedCard } from '@/components/ui/access-denied-card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -16,15 +16,17 @@ import { ErrorAlert } from '@/components/ui/error-alert';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { NotFoundCard } from '@/components/ui/not-found-card';
 import { apiClient } from '@/lib/api-client';
-import { canEditPageBodyInWeb } from '@/lib/page-editability';
+import { getPageAccessOperationStore } from '@/lib/page-access-operation-store';
 import { isUserHomePath, pagePathToHref, recoverOverEncodedPagePath } from '@/lib/page-path';
 import { isStalePageRevision } from '@/lib/page-revision';
+import { useAppInfo } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import { usePage } from '@/lib/use-page';
+import { usePageAccessSummary } from '@/lib/use-page-access';
+import { useCanEditPageBodyInWeb } from '@/lib/use-page-level-gate';
 import { usePageChildren } from '@/lib/use-page-children';
 import { commentKeys } from '@/lib/use-page-comments';
 import { usePageGrantAccent } from '@/lib/use-page-grant-accent';
-import { useRevertDeletedPage } from '@/lib/use-page-mutations';
 import { usePresence } from '@/lib/use-presence';
 import { skipRouteFocusFor } from '@/lib/use-route-focus';
 import { useMarkSeenOnView } from '@/lib/use-seen';
@@ -32,11 +34,13 @@ import { ArtifactView } from './artifact-view';
 import { AttachmentList } from './attachment-list';
 import { BacklinkList } from './backlink-list';
 import { CopyPageMarkdownButton } from './copy-page-markdown-button';
+import { canConfirmReview, HierarchyReviewPanel, useReviewedRestore } from './hierarchy-review-panel';
 import { LiveSyncBanner } from './live-sync-banner';
 import { initialLiveSyncBannerState, isDisplayingOld, type LiveSyncBannerEvent, reduceLiveSyncBanner } from './live-sync-banner-state';
 import { isHeadNewer, isLifecycleChanged, mergePageLevelFields, pageLevelFieldsChanged, pageUserDisplayName } from './live-sync-reconcile';
 import { PageContent } from './page-content';
 import { PageHeader } from './page-header';
+import { PageReadForbidden } from './page-read-forbidden';
 import { useTocScrollSpy } from './page-toc';
 import { PageTocColumns } from './page-toc-columns';
 import { PortalizeBanner } from './portalize-dialog';
@@ -93,8 +97,9 @@ interface PageViewProps {
 
 export function PageView({ path, revisionId }: PageViewProps) {
   const router = useRouter();
-  const { page, isLoading, isError, error, notFound, notGranted, redirectTo, isDeleted, refetch } = usePage({ path, revision_id: revisionId });
-  const revertMutation = useRevertDeletedPage();
+  const { page, isLoading, isError, isFetching, error, notFound, notGranted, redirectTo, isDeleted, refetch } = usePage({ path, revision_id: revisionId });
+  // RFC-0026 M: restore reviews first and asks for confirmation when the review does; a 202 keeps this trashed view.
+  const restore = useReviewedRestore((restored) => router.replace(pagePathToHref(restored.path)));
 
   // A historical view's `revision` is a past version, so the editor's
   // availability is judged from the page's CURRENT revision, fetched only for
@@ -102,7 +107,8 @@ export function PageView({ path, revisionId }: PageViewProps) {
   // resolves, no edit entry point is offered.
   const isViewingPastRevision = isStalePageRevision(page);
   const currentPageQuery = usePage({ page_id: isViewingPastRevision && page ? page._id : undefined });
-  const canEditBody = canEditPageBodyInWeb(isViewingPastRevision ? currentPageQuery.page : page);
+  // A viewer below edit gets no edit entry point at all: there is nothing to grey out into.
+  const canEditBody = useCanEditPageBodyInWeb(page?._id ?? null, isViewingPastRevision ? currentPageQuery.page : page);
 
   // Does this content page have descendants (`/path/...`)? If so it can be
   // turned into a portal that indexes them. Querying the portal-path children
@@ -165,8 +171,33 @@ export function PageView({ path, revisionId }: PageViewProps) {
   // `/presence` WebSocket is shared with PageHeader / LivePresenceRow via
   // the `presence` prop — opening a second socket here would regress the
   // 2-3s viewer-list lag the header lift originally fixed.
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const queryClient = useQueryClient();
+
+  // U-5: under model authority the share banner follows the Page's policy, read from the summary — and only for
+  // the latest published version, the one a link claim would reach.
+  const { data: appInfo } = useAppInfo();
+  const authorityMode = appInfo?.authorityMode ?? null;
+  const viewingLatestPublished = !!page && !isDeleted && !isStalePageRevision(page) && (page.status == null || page.status === PageStatusEnum.PUBLISHED);
+  const bannerSummary = usePageAccessSummary(page?._id ?? null, { enabled: isAuthenticated && authorityMode === 'model' && viewingLatestPublished });
+
+  // Q-4: access changes this actor sent for a Page at this path stay checkable when the Page itself answers 404
+  // (a removal in progress hides it), by the id they were sent for — the path only finds them.
+  const actorId = user?.id ?? null;
+  const accessStore = getPageAccessOperationStore(queryClient);
+  useSyncExternalStore(accessStore.subscribe, accessStore.getSnapshot, accessStore.getSnapshot);
+  const [knownPage, setKnownPage] = useState<{ actorId: string; path: string; pageId: string } | null>(null);
+  if (page && actorId && !isDeleted && (knownPage?.actorId !== actorId || knownPage.path !== path || knownPage.pageId !== page._id)) {
+    setKnownPage({ actorId, path, pageId: page._id });
+  }
+  const recoverablePageIds = actorId
+    ? [
+        ...new Set([
+          ...(knownPage && knownPage.actorId === actorId && knownPage.path === path ? [knownPage.pageId] : []),
+          ...accessStore.heldAtPath(actorId, path).map((entry) => entry.pageId),
+        ]),
+      ]
+    : [];
   const [bannerState, dispatchBanner] = useReducer(reduceLiveSyncBanner, initialLiveSyncBannerState);
   // Mirrors `bannerState` synchronously (dispatch alone is not enough — a
   // reconcile flight awaits the head-GET and must re-check the CURRENT
@@ -671,7 +702,7 @@ export function PageView({ path, revisionId }: PageViewProps) {
   }
 
   if (notGranted) {
-    return <AccessDeniedCard onGoBack={() => router.back()} />;
+    return <PageReadForbidden />;
   }
 
   // Still deciding whether this was a double-encoded link to a real page.
@@ -693,14 +724,19 @@ export function PageView({ path, revisionId }: PageViewProps) {
         }
         body={m['page.not_found_body']()}
         actions={
-          <div className="flex gap-2">
-            <Button variant="default" onClick={() => router.push(`/_edit?path=${encodeURIComponent(path)}`)}>
-              <FilePlus2 className="h-4 w-4 mr-2" />
-              {m['page.create_page']()}
-            </Button>
-            <Button variant="outline" onClick={() => router.back()}>
-              {m['common.go_back']()}
-            </Button>
+          <div className="space-y-3">
+            {recoverablePageIds.map((pageId) => (
+              <PageAccessOperationRecovery key={pageId} actorId={actorId} pageId={pageId} />
+            ))}
+            <div className="flex gap-2">
+              <Button variant="default" onClick={() => router.push(`/_edit?path=${encodeURIComponent(path)}`)}>
+                <FilePlus2 className="h-4 w-4 mr-2" />
+                {m['page.create_page']()}
+              </Button>
+              <Button variant="outline" onClick={() => router.back()}>
+                {m['common.go_back']()}
+              </Button>
+            </div>
           </div>
         }
       />
@@ -709,16 +745,9 @@ export function PageView({ path, revisionId }: PageViewProps) {
 
   if (page && isDeleted) {
     const handleRestore = () => {
-      revertMutation.mutate(
-        // One key per click — a repeat is a fresh attempt, not a replay.
-        { page_id: page._id, idempotencyKey: crypto.randomUUID().replaceAll('-', '') },
-        {
-          onSuccess: (restored) => {
-            router.replace(pagePathToHref(restored.path));
-          },
-        },
-      );
+      void restore.run(page._id);
     };
+    const restoreBlocked = restore.review !== null && !canConfirmReview(restore.review, { destructiveAcknowledged: restore.destructiveAcknowledged });
 
     return (
       <div className="space-y-4">
@@ -733,20 +762,35 @@ export function PageView({ path, revisionId }: PageViewProps) {
                 size="sm"
                 className="border-red-300 text-red-700 hover:bg-red-100 dark:border-red-700 dark:text-red-400 dark:hover:bg-red-900/40"
                 onClick={handleRestore}
-                disabled={revertMutation.isPending}
+                disabled={restore.isPending || restoreBlocked}
               >
-                {revertMutation.isPending ? (
+                {restore.isPending ? (
                   <>
                     <Loader2 className="h-4 w-4 mr-1 animate-spin" />
                     {m['page.restoring']()}
                   </>
+                ) : restore.review ? (
+                  m['page.hierarchy.confirm']()
                 ) : (
                   m['page.restore']()
                 )}
               </Button>
-              {revertMutation.isError && revertMutation.error instanceof Error && (
-                <p className="mt-2 text-sm text-red-700 dark:text-red-400" role="alert">
-                  {revertMutation.error.message}
+              {restore.review && (
+                <div className="mt-3">
+                  <HierarchyReviewPanel
+                    preview={restore.review}
+                    operation={{ kind: 'restore', trashPath: page.path }}
+                    strategy={null}
+                    onStrategyChange={() => undefined}
+                    destructiveAcknowledged={restore.destructiveAcknowledged}
+                    onDestructiveAcknowledgedChange={restore.setDestructiveAcknowledged}
+                    disabled={restore.isPending}
+                  />
+                </div>
+              )}
+              {restore.message && (
+                <p className="mt-2 text-sm text-red-700 dark:text-red-400" role={restore.message.kind === 'error' ? 'alert' : 'status'}>
+                  {restore.message.text}
                 </p>
               )}
             </div>
@@ -776,7 +820,12 @@ export function PageView({ path, revisionId }: PageViewProps) {
     // user-home page (which can't be renamed), and artifact pages (RFC-0020 —
     // what an artifact body means at the portal position is undefined).
     const showPortalizeBanner = !isStaleRevision && !isDraft && !isArtifact && hasDescendants && !isUserHomePath(page.path);
-    const showRestrictedShareBanner = shouldShowRestrictedShareBanner(page, { isStaleRevision, isDraft });
+    const showRestrictedShareBanner = shouldShowRestrictedShareBanner(page, {
+      isStaleRevision,
+      isDraft,
+      authorityMode,
+      summary: bannerSummary.isSuccess ? bannerSummary.data : null,
+    });
     const handleEdit = () => {
       router.push(`/_edit?page_id=${encodeURIComponent(page._id)}`);
     };
@@ -797,6 +846,8 @@ export function PageView({ path, revisionId }: PageViewProps) {
         <article className="space-y-12">
           {isStaleRevision && page.revision?._id && <StaleRevisionBanner pagePath={page.path} pageId={page._id} revisionId={page.revision._id} />}
           <PageHeader
+            grantReadOnly={isStaleRevision || isDisplayingOld(bannerState)}
+            pageQueryStatus={{ isFetching, isError }}
             page={renderedPage}
             onEdit={canEditBody ? handleEdit : undefined}
             showActions={!isStaleRevision}
@@ -808,7 +859,7 @@ export function PageView({ path, revisionId }: PageViewProps) {
             presence={presence}
             readingWidthEnabled
           />
-          {showRestrictedShareBanner && <RestrictedShareBanner pageId={page._id} />}
+          {showRestrictedShareBanner && <RestrictedShareBanner pageId={page._id} variant={authorityMode === 'model' ? 'model' : 'legacy'} />}
           {showPortalizeBanner && (
             <PortalizeBanner page={page} title={m['page.portalize_descendants_title']()} description={m['page.portalize_descendants_body']()} />
           )}

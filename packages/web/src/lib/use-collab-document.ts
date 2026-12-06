@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CollabForceReloadMessageSchema } from '@crowi/api-contract';
 import { HocuspocusProvider, WebSocketStatus } from '@hocuspocus/provider';
 import type { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
@@ -31,6 +32,14 @@ import { resolveWsUrl } from './resolve-ws-url';
  */
 function resolveCollabUrl(): string {
   return resolveWsUrl('collab');
+}
+
+function isForceReload(payload: string): boolean {
+  try {
+    return CollabForceReloadMessageSchema.safeParse(JSON.parse(payload)).success;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -69,6 +78,27 @@ export interface CollabUserField {
   colorLight?: string;
 }
 
+/**
+ * Why the server ended this session's editing: `'epoch-changed'` (close 4409 — a rename/trash/restore moved the Page
+ * to a new lifecycle epoch), `'revoked'` (close 4403 — read or edit was lost), `'force-reload'` (the server's
+ * `crowi:force-reload` message). The session stays readonly until a fresh token rebuilds the provider.
+ */
+export type CollabStopReason = 'epoch-changed' | 'revoked' | 'force-reload';
+
+export interface BeforeDocumentDisposeInfo {
+  /** This document saw a local edit (typing, a restore). */
+  locallyEdited: boolean;
+}
+
+/**
+ * Called synchronously with the text of a document that is about to be dropped by a forced exchange (a stop, or a
+ * token reissue for the same page). Not called when the page changes or the editor unmounts. Returning `false` means
+ * the text was not kept, so the teardown of the same document offers it again.
+ */
+export type BeforeDocumentDispose = (pageId: string, text: string, reason: CollabStopReason | 'token-swap', info: BeforeDocumentDisposeInfo) => boolean | void;
+
+const STOP_CLOSE_CODES: Readonly<Record<number, CollabStopReason>> = { 4409: 'epoch-changed', 4403: 'revoked' };
+
 interface UseCollabDocumentOptions {
   pageId: string | null | undefined;
   wsToken: string | null | undefined;
@@ -80,6 +110,13 @@ interface UseCollabDocumentOptions {
    * defensively even if the server forgets to set the flag.
    */
   initialReadonly?: boolean;
+  onBeforeDispose?: BeforeDocumentDispose;
+  /**
+   * Asked on every render while the current document holds local edits that no capture has kept: `true` keeps that
+   * document on the token it already uses instead of exchanging it for a newly issued one, because its text would
+   * have nowhere to be kept. Once it answers `false` again, the waiting token is used.
+   */
+  holdExchange?: (pageId: string) => boolean;
 }
 
 /**
@@ -122,6 +159,10 @@ interface UseCollabDocumentResult {
    */
   hasEverSynced: boolean;
   readonly: boolean;
+  /** Set when the server ended editing for this session; cleared by the next provider (a fresh token). */
+  stopped: CollabStopReason | null;
+  /** The current document holds text no recovery capture has kept (see `useCollabDocument`). */
+  uncapturedText: boolean;
   /**
    * Publish the local user identity to remote peers via
    * `awareness.setLocalStateField('user', ...)`. No-op until the
@@ -178,7 +219,44 @@ interface UseCollabDocumentResult {
  *     hook out to multiple listeners (Save flow + force-reload dialog)
  */
 export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabDocumentResult {
-  const { pageId, wsToken, initialReadonly = false } = options;
+  const { pageId, wsToken: issuedToken, initialReadonly = false, onBeforeDispose, holdExchange } = options;
+  const onBeforeDisposeRef = useRef(onBeforeDispose);
+  useEffect(() => {
+    onBeforeDisposeRef.current = onBeforeDispose;
+  }, [onBeforeDispose]);
+  // Layout effects run (and clean up) before the passive provider cleanup of the same commit, so the provider cleanup
+  // can tell a token swap for the same page apart from a page change or an unmount.
+  const latestPageIdRef = useRef(pageId);
+  const unmountingRef = useRef(false);
+  useLayoutEffect(() => {
+    latestPageIdRef.current = pageId;
+  }, [pageId]);
+  useLayoutEffect(() => {
+    unmountingRef.current = false;
+    return () => {
+      unmountingRef.current = true;
+    };
+  }, []);
+  const [stopped, setStopped] = useState<CollabStopReason | null>(null);
+  // The scope the server authenticated this provider with: a cap downgrade or a readonly token shows up here.
+  const [authReadonly, setAuthReadonly] = useState(false);
+  // The current document has local edits that no capture has kept yet (set from its transactions, cleared by a kept
+  // capture and by a rebuild).
+  const [unkeptEdits, setUnkeptEdits] = useState(false);
+  // Whether the server acknowledged an edit is no guide here: the provider resets its unsynced counter on every socket
+  // open and a failed authentication never clears it, and an acknowledged edit can still be lost when a rename moves
+  // the page to a new generation while the socket is down. Every local edit counts until a capture keeps it.
+  const uncapturedText = unkeptEdits;
+  const wantsHold = pageId != null && (holdExchange?.(pageId) ?? false);
+  const [tokenInUse, setTokenInUse] = useState<{ pageId: string | null | undefined; wsToken: string | null | undefined } | null>(null);
+  const holding =
+    uncapturedText && wantsHold && tokenInUse !== null && tokenInUse.pageId === pageId && tokenInUse.wsToken != null && tokenInUse.wsToken !== issuedToken;
+  const wsToken = holding ? tokenInUse.wsToken : issuedToken;
+  if (!holding && (tokenInUse === null || tokenInUse.pageId !== pageId || tokenInUse.wsToken !== issuedToken)) {
+    // React's "adjust state while rendering" shape: the token in use is known in the same render a new one arrives,
+    // before the provider effect could see it.
+    setTokenInUse({ pageId, wsToken: issuedToken });
+  }
 
   // Bundle the Yjs handles into one state slot so the mount effect
   // only fires `setSession` once when the provider is constructed (and
@@ -211,18 +289,72 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
   // listeners), so callers don't need to re-subscribe on every cycle.
   const statelessListenersRef = useRef<Set<StatelessListener>>(new Set());
 
+  // The capture of the current provider's document, for a stopped session that waits on a refused capture.
+  const captureCurrentRef = useRef<((reason: CollabStopReason | 'token-swap') => void) | null>(null);
+  // A stopped session cannot be edited further, so once a recovery slot frees, its refused text is kept at once:
+  // waiting for the teardown would leave it unkept if no fresh token arrives.
+  useEffect(() => {
+    if (stopped && uncapturedText && !wantsHold) captureCurrentRef.current?.(stopped);
+  }, [stopped, uncapturedText, wantsHold]);
+
   useEffect(() => {
     if (!pageId || !wsToken) return;
 
     const url = resolveCollabUrl();
     const doc = new Y.Doc();
     const undoManager = new Y.UndoManager(doc.getText('content'));
+    let captured = false;
+    let locallyEdited = false;
+    let unkept = false;
+    const markUnkept = (value: boolean): void => {
+      if (unkept === value) return;
+      unkept = value;
+      setUnkeptEdits(value);
+    };
+    const onAfterTransaction = (transaction: Y.Transaction): void => {
+      if (!transaction.local) return;
+      locallyEdited = true;
+      markUnkept(true);
+    };
+    doc.on('afterTransaction', onAfterTransaction);
+    let stoppedHere: CollabStopReason | null = null;
+    // The text is taken from this provider's own document at the moment it is given up, never from whatever document
+    // a later render holds.
+    const capture = (reason: CollabStopReason | 'token-swap'): void => {
+      if (captured) return;
+      captured = true;
+      try {
+        const kept = onBeforeDisposeRef.current?.(pageId, doc.getText('content').toString(), reason, { locallyEdited });
+        if (kept === false) captured = false;
+        else markUnkept(false);
+      } catch (err) {
+        console.error('[collab] before-dispose capture threw', err);
+      }
+    };
+    let provider: HocuspocusProvider | null = null;
+    captureCurrentRef.current = capture;
+    const stop = (reason: CollabStopReason): void => {
+      if (stoppedHere) return;
+      stoppedHere = reason;
+      capture(reason);
+      setStopped(reason);
+      setSynced(false);
+      // Do not reconnect with the token the server just refused; the session rebuilds on a fresh one.
+      provider?.disconnect();
+    };
 
-    const provider = new HocuspocusProvider({
+    provider = new HocuspocusProvider({
       url,
       name: pageId,
       token: wsToken,
       document: doc,
+      onAuthenticated: ({ scope }) => {
+        setAuthReadonly(scope !== 'read-write');
+      },
+      onClose: ({ event }) => {
+        const reason = STOP_CLOSE_CODES[event?.code ?? 0];
+        if (reason) stop(reason);
+      },
       onStatus: ({ status: wsStatus }) => {
         if (wsStatus === WebSocketStatus.Connecting) {
           setStatus('connecting');
@@ -271,6 +403,7 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
         if (state) setHasEverSynced(true);
       },
       onStateless: ({ payload }) => {
+        if (isForceReload(payload)) stop('force-reload');
         // Fan-out to subscribers. We iterate over a snapshot (`[...set]`)
         // so a listener that unsubscribes itself during dispatch doesn't
         // mutate the live set under iteration.
@@ -289,32 +422,40 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
     // `provider.awareness` is typed `Awareness | null` because the user
     // can opt out via `awareness: null` — we never do, so the runtime
     // value is always set. Non-null assertion at the type boundary.
-    const awareness = provider.awareness as CollabAwareness;
+    const live = provider;
+    const awareness = live.awareness as CollabAwareness;
 
     // The session publish is the React-side notification that the
     // external Hocuspocus resource has been constructed. Ownership of
     // the Y.Doc + provider lifetime is exactly this effect — see
     // cleanup below.
-    setSession({ ydoc: doc, yText: doc.getText('content'), yUndoManager: undoManager, awareness, provider });
+    setSession({ ydoc: doc, yText: doc.getText('content'), yUndoManager: undoManager, awareness, provider: live });
 
     return () => {
+      // A stopped document still waiting on a refused capture is offered under its stop reason.
+      if (!unmountingRef.current && latestPageIdRef.current === pageId) capture(stoppedHere ?? 'token-swap');
       // Destroy order matters: undo manager holds a reference to the
       // Y.Text observer, so kill it first, then the provider (which
       // unhooks awareness + WebSocket), then the doc.
+      doc.off('afterTransaction', onAfterTransaction);
       undoManager.destroy();
-      provider.destroy();
+      live.destroy();
       doc.destroy();
       setSession(null);
       setStatus('connecting');
       setSynced(false);
       setHasEverSynced(false);
+      setStopped(null);
+      setAuthReadonly(false);
+      setUnkeptEdits(false);
+      if (captureCurrentRef.current === capture) captureCurrentRef.current = null;
     };
   }, [pageId, wsToken]);
 
   // Readonly OR layer: sticky bit from the wsToken response (Phase 6
   // server-side cap defence; the server precomputes it at token issue
   // time) OR the auth-failed terminal state.
-  const readonly = initialReadonly || status === 'auth-failed';
+  const readonly = initialReadonly || authReadonly || status === 'auth-failed' || stopped !== null;
 
   const setLocalAwareness = useCallback(
     (user: CollabUserField | null) => {
@@ -354,6 +495,8 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
     synced,
     hasEverSynced,
     readonly,
+    stopped,
+    uncapturedText,
     setLocalAwareness,
     subscribeStateless,
     sendStateless,

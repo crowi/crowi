@@ -6,6 +6,9 @@ import { Command, type OptionValues } from 'commander';
 // published bundle.
 import { version as CLI_VERSION } from '../package.json';
 
+import { registerAccess } from './commands/access';
+import { registerAccessPlan } from './commands/access-plan';
+import { registerAccessRestore } from './commands/access-restore';
 import { registerAttach } from './commands/attach';
 import { registerBookmark } from './commands/bookmark';
 import { registerComment } from './commands/comment';
@@ -17,11 +20,14 @@ import { registerCat, registerGet } from './commands/get';
 import { registerLogin } from './commands/login';
 import { registerLogout } from './commands/logout';
 import { registerLs } from './commands/ls';
+import { registerMe } from './commands/me';
 import { registerMv } from './commands/mv';
 import { registerOpen } from './commands/open';
 import { registerProfiles } from './commands/profiles';
 import { registerRecent } from './commands/recent';
 import { registerRm } from './commands/rm';
+import { registerRoles } from './commands/roles';
+import { registerRolesPlan } from './commands/roles-plan';
 import { registerSearch } from './commands/search';
 import { registerUpdate } from './commands/update';
 import { registerWatch } from './commands/watch';
@@ -181,6 +187,14 @@ export function createProgram(): Command {
   registerBookmark(program);
   registerWatch(program);
   registerOpen(program);
+
+  // Permission read commands (admin-oriented reads need `roles:read`).
+  registerAccess(program);
+  registerRoles(program);
+  registerMe(program);
+  registerAccessPlan(program);
+  registerAccessRestore(program);
+  registerRolesPlan(program);
 
   // Phase 3 polish: shell-completion script generator (introspects the tree
   // above, so it must register after every other command).

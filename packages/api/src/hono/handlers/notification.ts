@@ -18,6 +18,11 @@
  *    does not leak the existence of another user's notifications.
  *  - The list endpoint over-fetches by +1 to derive `pager.next`
  *    without a second count query.
+ *  - A notification's target page is judged against the caller at
+ *    response time. One the caller can no longer read, or that no longer
+ *    exists, is serialized as the redacted `{ _id: '', path: '', status: null }`
+ *    — an id alone would still let the caller probe for the page. The
+ *    notification row itself (actors, action, time) is returned as is.
  */
 import {
   getNotificationsTokenRoute,
@@ -35,6 +40,8 @@ import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
 import type { NotificationDocument } from 'src/models/notification';
+import type { PageDocument } from 'src/models/page';
+import { authorizePagesRead } from 'src/service/page-authorization-read';
 import { createNotificationsTokenUtil } from 'src/util/notifications-token';
 import { isValidObjectId, toISOStringOrNull, toStringId, toUserPublic } from 'src/util/ts-rest-helpers';
 
@@ -107,6 +114,25 @@ const toPageRef = (page: PopulatedPageLike): PageRef => ({
   status: (page.status as 'wip' | 'published' | 'deleted' | 'deprecated' | 'draft' | null | undefined) ?? null,
 });
 
+const REDACTED_PAGE_REF: PageRef = { _id: '', path: '', status: null };
+
+/**
+ * The ids of the populated target Pages the recipient may read. Everything else — unreadable, deleted, or
+ * never populated — is redacted by `notificationToResponse`. A failed decision reads nobody, so the list still
+ * answers (with every target redacted) rather than failing for a reason the recipient cannot act on.
+ */
+const readableTargetIds = async (crowi: Crowi, docs: readonly NotificationDocument[], actorId: Types.ObjectId): Promise<ReadonlySet<string>> => {
+  const pages = docs.map((doc) => doc.target as unknown).filter((target): target is PageDocument => isPopulatedPage(target));
+  if (pages.length === 0) return new Set();
+  try {
+    const decisions = await authorizePagesRead(crowi, pages, actorId);
+    return new Set([...decisions].filter(([, decision]) => decision === 'allow').map(([pageId]) => pageId));
+  } catch (err) {
+    debug('Error authorizing notification targets:', (err as Error).message);
+    return new Set();
+  }
+};
+
 /**
  * Build the actionUsers array from a (possibly populated) notification.
  * Prefer the virtual `actionUsers` when populated, otherwise derive from
@@ -140,19 +166,12 @@ const buildActionUsers = (notification: NotificationLike): UserPublic[] => {
   return result;
 };
 
-const notificationToResponse = (doc: NotificationDocument): Notification => {
+const notificationToResponse = (doc: NotificationDocument, readableTargets: ReadonlySet<string>): Notification => {
   const obj = doc.toObject({ virtuals: true }) as unknown as NotificationLike;
 
   const userId = isPopulatedUserLike(obj.user) ? toStringId(obj.user._id) : toStringId(obj.user as Types.ObjectId | string);
 
-  let target: PageRef;
-  if (isPopulatedPage(obj.target)) {
-    target = toPageRef(obj.target);
-  } else if (obj.target) {
-    target = { _id: toStringId(obj.target as Types.ObjectId | string), path: '', status: null };
-  } else {
-    target = { _id: '', path: '', status: null };
-  }
+  const target = isPopulatedPage(obj.target) && readableTargets.has(toStringId(obj.target._id)) ? toPageRef(obj.target) : REDACTED_PAGE_REF;
 
   return {
     _id: toStringId(obj._id),
@@ -202,9 +221,11 @@ export const registerNotificationRoutes = <E extends OpenAPIHono<CrowiHonoBindin
           const next = hasNext ? offset + limit : null;
           const prev = offset > 0 ? Math.max(0, offset - limit) : null;
 
+          const readableTargets = await readableTargetIds(crowi, sliced, user._id);
+
           return c.json(
             {
-              notifications: sliced.map(notificationToResponse),
+              notifications: sliced.map((doc) => notificationToResponse(doc, readableTargets)),
               pager: { prev, next, offset },
             },
             200,
@@ -292,7 +313,9 @@ export const registerNotificationRoutes = <E extends OpenAPIHono<CrowiHonoBindin
             return c.json(NOTIFICATION_NOT_FOUND_BODY, 404);
           }
 
-          return c.json({ notification: notificationToResponse(populated) }, 200);
+          const readableTargets = await readableTargetIds(crowi, [populated], user._id);
+
+          return c.json({ notification: notificationToResponse(populated, readableTargets) }, 200);
         } catch (err) {
           debug('Error opening notification:', (err as Error).message);
           return c.json(INTERNAL_ERROR_BODY, 500);

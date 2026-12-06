@@ -7,6 +7,11 @@ import path from 'node:path';
 import jwt from 'jsonwebtoken';
 import { Types } from 'mongoose';
 import type { UserDocument } from 'src/models/user';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import { binding, collectionOf, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
+import * as cutover from 'src/test/cutover-fixtures';
+import * as hierarchy from 'src/test/hierarchy-fixtures';
+import * as writeHelpers from 'src/test/page-write-helpers';
 import { app, crowi } from 'src/test/setup';
 import { bearerAuthHeaders as authHeaders, createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import { createAttachmentUploadTokenUtil } from 'src/util/attachment-upload-token';
@@ -601,6 +606,63 @@ describe('signed-URL attachment upload (Hono)', () => {
         });
         await crowi.model('User').deleteOne({ _id: limited.user._id });
       });
+    });
+  });
+
+  describe('page permissions: both routes need edit on the page', () => {
+    afterEach(async () => {
+      setRequestAuthorityForTests(crowi, null);
+      await cutover.resetCutover(crowi);
+      await writeHelpers.resetArmsForTest();
+      await collectionOf('userauthorizationstates').deleteMany({});
+      await resetNonRootPolicies();
+    });
+
+    /** A page under its own policy: `owner` manages it and `other` holds `level`. */
+    const anchored = async (name: string, level: 'read' | 'comment' | 'edit') => {
+      const page = await hierarchy.readyPage(`${PATH_PREFIX}${name}`, owner);
+      const head = await publishPolicy(crowi, [binding('user', owner._id, 'manage'), binding('user', other._id, level)], {
+        kind: 'page',
+        anchorPageId: page._id,
+      });
+      await collectionOf('pages').updateOne({ _id: page._id }, { $set: { effectiveAccessPolicyId: head._id, authorizationPath: page.path } });
+      return String(page._id);
+    };
+
+    const asModel = async <T>(fn: () => Promise<T>) => {
+      await writeHelpers.enableArmsForTest('model-authority');
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      return cutover.withCutoverSnapshot(crowi, { mode: 'model' }, fn);
+    };
+
+    it.each(['read', 'comment'] as const)('refuses a %s holder with 404 at begin and at PUT, storing nothing', async (level) => {
+      const pageId = await anchored(`level-${level}`, level);
+      const { token } = createAttachmentUploadTokenUtil().signUploadToken({
+        sub: other._id.toString(),
+        pageId,
+        filename: 'pixel.png',
+        mime: 'image/png',
+        size: pngBuffer.length,
+      });
+      await asModel(async () => {
+        const begun = await begin(otherToken, pageId, { filename: 'pixel.png', size_bytes: pngBuffer.length });
+        expect(begun.status).toBe(404);
+        expect(begun.body.error.code).toBe('PAGE_NOT_FOUND');
+        const put = await rawRequest({ method: 'PUT', path: `/api/attachment-uploads/${token}`, body: pngBuffer });
+        expect(put.status).toBe(404);
+        expect((put.json().error as { code: string }).code).toBe('PAGE_NOT_FOUND');
+      });
+      expect(await attachmentCount(pageId)).toBe(0);
+    });
+
+    it('lets an edit holder begin and upload, so the refusal is about level only', async () => {
+      const pageId = await anchored('level-edit', 'edit');
+      await asModel(async () => {
+        const putPath = await beginPng(pageId, otherToken);
+        const put = await rawRequest({ method: 'PUT', path: putPath, body: pngBuffer });
+        expect(put.status).toBe(201);
+      });
+      expect(await attachmentCount(pageId)).toBe(1);
     });
   });
 });

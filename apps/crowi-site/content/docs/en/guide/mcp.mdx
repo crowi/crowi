@@ -13,7 +13,7 @@ The endpoint is `/api/mcp` on the same address you open the wiki with, for examp
 
 MCP authenticates with a **personal access token**. Issue one following [Account and security](./account-security).
 
-MCP uses three scopes. `pages:read` allows search, reading, history, backlinks and page listings; `pages:write` allows creating, updating, renaming, deleting and restoring; `attachments:write` allows adding attachments (the full catalog is on [HTTP API](../reference/api)).
+Most MCP tools use three scopes. `pages:read` allows search, reading, history, backlinks and page listings; `pages:write` allows creating, updating, renaming, deleting and restoring; `attachments:write` allows adding attachments. Reading Roles and proposing permission changes need further scopes of their own (see [Proposing permission changes](#proposing-permission-changes)); the full catalog is on [HTTP API](../reference/api).
 
 <Callout type="info">
   **Start read-only (`pages:read` alone).** A token acts as you and can never reach a page you cannot see, but a write scope leaves room for the AI to follow instructions embedded in a page it read and go on to delete or rename something. When you do need writes, issue a separate short-lived token for that job.
@@ -38,6 +38,38 @@ The tools, and the scope each one needs, are listed on [HTTP API](../reference/a
 
 `crowi_update_page` takes the revision the client read along with the update. If someone else saved the page in the meantime the call fails as a conflict, and the AI re-reads the page and tries again.
 
+### Checking what you can do on a page
+
+The results of the tools that read pages state what **the token the client connects with** may do on each page.
+
+| Tool | Where (`structuredContent`) |
+| --- | --- |
+| `crowi_get_page` | `access` |
+| `crowi_list_pages` | `pages[].access`; `portalPage` / `contentPage` carry only `_id`, `path` and `access` |
+| `crowi_list_child_pages` | `children[].pageAccess` / `children[].portalAccess` |
+| `crowi_search_pages` | `data[].page.access` |
+
+`accountLevel` is the account's own level, `effectiveLevel` the level this token's scopes reach, and `operations` what this token may try (`readContent` / `addComment` / `editContent` / `revertRevision` / `writeAttachments` / `changePolicy`). Changing the policy (`changePolicy`) is always `false` for a token.
+
+It tells you what is worth trying, not that the call will succeed: input validation or someone else's change at the same time can still make it fail, so the tool's own response is the final answer. `access: null` means the access could not be evaluated, neither permission nor denial. The results of tools that change things carry no `access`. For the details of each field, see [HTTP API](../reference/api#the-callers-access-access).
+
+The `effectiveLevel` of `crowi_get_page_access` and `crowi_check_page_access` (for yourself) is also the level this token can use; your account's own level is `accountLevel`.
+
+### Checking your own Roles and access
+
+Before writing, use these two tools to check your current credential and access.
+
+| Tool | What it returns | Scope |
+| --- | --- | --- |
+| `crowi_whoami` | The signed-in user, plus the `kind` of this token and the `scopes` it holds | None (a valid token only) |
+| `crowi_get_my_access` | Your Roles, your permission at the wiki default (`root`), and the readable pages whose policy names you or one of your Roles (one page at a time with `after` / `limit`) | `pages:read` |
+
+`bindingLevel` is the level stored in a policy; `accountLevel`, `effectiveLevel` and `operations` mean what they mean in "Checking what you can do on a page" above. `createPage` under `root` is a necessary condition for creating a page under the wiki default, separate from the right to edit any particular page, and it does not guarantee that a create succeeds. Only the anchor pages of policies are listed, not every page that inherits one. Then read the page you intend to write to see its current permissions and its current `revision_id`.
+
+### When a write is refused
+
+When you can read a page but lack edit permission (`edit`), an update or a revision restore returns an `isError` result. The text is `Error (PAGE_NOT_GRANTED): Page is not granted for the user` followed by a line `requiredLevel: edit`, and `structuredContent.error.details.requiredLevel` carries the same value. It states a necessary condition, not a promise that changing a Role will make the write succeed. A page you cannot read or that does not exist still answers "not found" with no `details`.
+
 ### Adding an attachment
 
 MCP tool arguments are text, so a file such as an image cannot be passed to a tool directly. Attaching takes three steps.
@@ -50,7 +82,7 @@ MCP tool arguments are text, so a file such as an image cannot be passed to a to
 curl --fail-with-body -X PUT --data-binary @photo.png '<upload_url>'
 ```
 
-- It needs a personal access token with the `attachments:write` scope. Clients connected over OAuth cannot use it.
+- It needs a personal access token with the `attachments:write` scope, and edit permission (`edit`) on the page. Clients connected over OAuth cannot use it.
 - The PUT body must be the file's raw bytes and nothing else. Wrapping it in multipart or a form, or sending it with `curl -d`, changes the content. Usually the byte count then no longer matches `size_bytes` and the request is rejected with 400 (`SIZE_MISMATCH`), but the server checks only the byte count, so a changed body of the same length is stored corrupted. With curl, use `--data-binary`.
 - `Content-Length` is required and must equal `size_bytes`. A chunked request is rejected. `Content-Type` is ignored; the stored type is the one decided in step 1.
 - The size limit and the allowed file types are the same as for attaching from the browser ([Attachments](./attachments)).
@@ -89,6 +121,44 @@ For a JavaScript syntax error (`MODULE_SPECIFIER_FORBIDDEN`) fix the unclosed pa
 2. Fix the reported HTML issues in the body.
 3. Call `crowi_get_page` without `revision_id` to get the current `revision_id` (the `revision_id` returned in step 1 belongs to the past revision and would return 409).
 4. Save the corrected body with `crowi_update_page`, passing that current `revision_id`.
+
+### Proposing permission changes
+
+An AI can propose a permission change but cannot finalize one. MCP creates and stores a change proposal (plan), and a person approves it on the Web. A change needs approval on the Web only for page policy changes and the proposals described here. Renaming, moving, trashing, restoring and permanently deleting pages with a token, and their previews, still follow their existing strategy and confirmation rules. They can widen who can read a page or leave it without an administrator, and they are the remainder this mechanism does not cover. There is no tool that approves.
+
+| Tool | Purpose | Scope |
+| --- | --- | --- |
+| `crowi_preview_access_change` | Check a change and its impact without storing a proposal | `page-access:propose` and `pages:read` (pages), `roles:propose` and `roles:read` (Roles and membership) |
+| `crowi_propose_access_change` | Store a proposal | Same |
+| `crowi_get_access_change_plan` | Read the state of a proposal | Same |
+| `crowi_apply_access_change_plan` | Request execution of an approved proposal | Same |
+
+The three new scopes (`page-access:propose` / `roles:read` / `roles:propose`) are not part of existing tokens or of the `read` / `write` umbrellas. MCP connects only with a personal access token, so add the scopes you need (`page-access:propose` and `pages:read` for page proposals, `roles:propose` and `roles:read` for Role and membership proposals) to the scopes you already use for MCP, issue a personal access token, and replace the Authorization set in your MCP client with that token. That is how you re-authorize.
+
+`idempotencyKey` of `crowi_propose_access_change` is required: before calling, the AI makes up a URL-safe key of 16 to 128 characters and keeps it. If the response is lost, call again with the same key and the same arguments and the original stored proposal comes back. A response with `replay` true is the proposal stored under that key whatever its state, so track that proposal. If it is waiting, a person approves it; if it is executing, completed or failed, read the result with the get tool or `crowi_apply_access_change_plan`. If it was rejected, a person declined it, so do not submit the same change again. A new proposal is a separate action with a different key.
+
+A person approves a stored proposal at its `reviewUrl` on the Web. Before asking for approval, look at `hasChanges` / `approvable` / `blockers`; a proposal that cannot be approved (`blockers` is not empty) cannot be approved by a person either.
+
+`crowi_apply_access_change_plan` returns without `isError` only when the execution has completed (applied). Pending, failed, or no execution result all come back with `isError`, so they are never read as complete. The same values are in the state and outcome of `structuredContent`. This tool either returns an approval-required response or reads an existing result; it never stands in for approval.
+
+#### Restoring a completed permission change
+
+A page permission change that a proposal's execution completed can be undone with the two tools below. The restore is a new proposal too, and like any other proposal it takes effect only after a person approves it at its `reviewUrl` on the Web.
+
+| Tool | Purpose | Scope |
+| --- | --- | --- |
+| `crowi_preview_policy_restore` | Check what the restore changes and its impact without storing anything | `page-access:propose` and `pages:read` |
+| `crowi_propose_policy_restore` | Store the restore proposal | Same |
+
+Both take the operation ID of the change to undo as `operationId`. It is `execution.operationId` in the `structuredContent` of a completed proposal read with `crowi_get_access_change_plan`. They work only with the token of someone who can manage (MANAGE) the page whose permissions changed.
+
+`idempotencyKey` of `crowi_propose_policy_restore` is required, as with `crowi_propose_access_change`: if the response is lost, call again with the same key and the same `operationId`, and the original stored proposal comes back.
+
+- Only a page policy change completed by a proposal's execution can be restored. A Role or membership proposal, a change made without a proposal, and a change to a page you cannot manage answer the same `OPERATION_NOT_FOUND` as an ID that does not exist.
+- When the pages involved have received another change since the original one, nothing is partly restored: the call is refused with `RESTORE_CONFLICT`. If such a change arrives after approval, the execution fails.
+- A change whose restore record cannot be used is refused with `RESTORE_UNAVAILABLE`.
+
+The reasons for a refusal are in `error.details.blockers` of `structuredContent`. The list of reasons is in [Restoring a completed permission change](./cli#restoring-a-completed-permission-change) in the CLI guide.
 
 ## Things to keep in mind
 

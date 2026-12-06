@@ -8,6 +8,7 @@
  *   DELETE /me/picture                 — clear profile picture
  *   PUT    /me/password                — change password (or set initial)
  *   GET    /me/recently-viewed-pages   — recently viewed page list
+ *   GET    /me/roles                   — the caller's own active Role memberships
  *
  * Personal access token management (RFC-0010, replacing the legacy
  * `GET/POST /me/apiToken`) lives in `./access-token.ts`.
@@ -24,6 +25,7 @@
 import { createRoute, z } from '@hono/zod-openapi';
 
 import {
+  MyRolesResponseSchema,
   PasswordErrorResponseSchema,
   PasswordUpdateSuccessSchema,
   PictureUploadResponseSchema,
@@ -36,7 +38,7 @@ import {
   UpdateThemeRequestSchema,
   UserProfileResponseSchema,
 } from '../schemas/me';
-import { AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../schemas/common';
+import { AuthenticationRequiredErrorSchema, ForbiddenErrorSchema, InternalServerErrorSchema } from '../schemas/common';
 
 export const getProfileRoute = createRoute({
   method: 'get',
@@ -79,6 +81,10 @@ export const updateProfileRoute = createRoute({
     401: {
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+    },
+    403: {
+      description: 'FORBIDDEN: an email change needs a Web session; a PAT or OAuth token may update name and lang only',
+      content: { 'application/json': { schema: ForbiddenErrorSchema } },
     },
   },
 });
@@ -189,6 +195,10 @@ export const updatePasswordRoute = createRoute({
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
     },
+    403: {
+      description: 'FORBIDDEN: setting or changing the password needs a Web session, because it issues a new Web token pair',
+      content: { 'application/json': { schema: ForbiddenErrorSchema } },
+    },
   },
 });
 
@@ -214,6 +224,26 @@ export const recentlyViewedPagesRoute = createRoute({
   },
 });
 
+export const myRolesRoute = createRoute({
+  method: 'get',
+  path: '/me/roles',
+  tags: ['me'],
+  security: [{ bearerAuth: [] }],
+  summary: "List the current user's own Roles",
+  description:
+    'The active Roles the caller is an explicit member of (`roles`), as id and display name, so a page manager can choose a Role by name, and the implicit everyone Role (`implicitRoles`, one entry when an active everyone Role exists, otherwise empty). Never lists Roles the caller is not a member of or inactive Roles. Needs a valid credential but no scope.',
+  responses: {
+    200: {
+      description: "The caller's active Role memberships",
+      content: { 'application/json': { schema: MyRolesResponseSchema } },
+    },
+    401: {
+      description: 'Authentication required',
+      content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+    },
+  },
+});
+
 export const meRoutes = {
   getProfileRoute,
   updateProfileRoute,
@@ -222,4 +252,5 @@ export const meRoutes = {
   deletePictureRoute,
   updatePasswordRoute,
   recentlyViewedPagesRoute,
+  myRolesRoute,
 };

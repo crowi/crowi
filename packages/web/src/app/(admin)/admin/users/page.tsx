@@ -19,7 +19,15 @@ import {
   UpdateEmailDialog,
   userLabel,
 } from '@/components/admin/user-action-dialogs';
-import { useAdminUsers, useDeleteAdminUser, useResetAdminUserPassword, useToggleAdminRole, useToggleAdminStatus } from '@/lib/use-admin-users';
+import {
+  useAdminUsers,
+  useDeleteAdminUser,
+  useResetAdminUserPassword,
+  useRetryUserHome,
+  useToggleAdminRole,
+  useToggleAdminStatus,
+} from '@/lib/use-admin-users';
+import { notify } from '@/lib/notify';
 import { useAuth } from '@/lib/use-auth';
 import { m } from '@paraglide/messages.js';
 
@@ -94,6 +102,7 @@ export default function AdminUsersPage() {
   const toggleStatus = useToggleAdminStatus();
   const resetPassword = useResetAdminUserPassword();
   const deleteUser = useDeleteAdminUser();
+  const retryHome = useRetryUserHome();
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Syncs the input from the URL search term one-way.
@@ -139,6 +148,16 @@ export default function AdminUsersPage() {
       case 'unlink-identity':
         if (!action.provider) return;
         setDialog({ kind: 'unlink-identity', user: action.user, provider: action.provider, providerLabel: action.providerLabel ?? action.provider });
+        return;
+      case 'retry-home':
+        // The result is reported as it is: only a done home says so; pending and blocked keep their own message.
+        retryHome.mutate(
+          { id: action.user._id },
+          {
+            onSuccess: () => notify.info(m['admin.users.home.retry_done']({ name: userLabel(action.user) })),
+            onError: (err) => notify.error(err instanceof Error ? err.message : m['admin.users.home.retry_failed']()),
+          },
+        );
         return;
       case 'make-admin':
       case 'remove-admin':

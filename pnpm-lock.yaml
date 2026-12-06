@@ -641,6 +641,9 @@ importers:
       tsup:
         specifier: 'catalog:'
         version: 8.5.0(jiti@2.7.0)(postcss@8.5.31)(tsx@4.22.3)(typescript@6.0.3)(yaml@2.9.0)
+      tsx:
+        specifier: ^4.19.0
+        version: 4.22.3
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -1389,6 +1392,9 @@ importers:
       '@crowi/api-contract':
         specifier: workspace:^
         version: link:../api-contract
+      '@crowi/svg-sanitize':
+        specifier: workspace:^
+        version: link:../svg-sanitize
       '@hocuspocus/provider':
         specifier: ^4.0.0
         version: 4.0.0(y-protocols@1.0.7(yjs@13.6.30))(yjs@13.6.30)
@@ -1413,6 +1419,12 @@ importers:
       hast-util-raw:
         specifier: ^9.1.0
         version: 9.1.0
+      hast-util-sanitize:
+        specifier: ^5.0.2
+        version: 5.0.2
+      hast-util-to-html:
+        specifier: ^9.0.5
+        version: 9.0.5
       hast-util-to-jsx-runtime:
         specifier: ^2.3.6
         version: 2.3.6
@@ -1428,6 +1440,12 @@ importers:
       next-themes:
         specifier: ^0.4.6
         version: 0.4.6(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
+      postcss:
+        specifier: ^8.5.23
+        version: 8.5.23
+      postcss-value-parser:
+        specifier: ^4.2.0
+        version: 4.2.0
       radix-ui:
         specifier: ^1.6.7
         version: 1.6.7(@types/react-dom@19.2.3(@types/react@19.2.8))(@types/react@19.2.8)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)

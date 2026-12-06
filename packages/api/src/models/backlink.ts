@@ -2,7 +2,10 @@ import Crowi from 'src/crowi';
 import { Types, Document, Model, Schema, model } from 'mongoose';
 import Debug from 'debug';
 import LinkDetector, { decodeLinkPath, stripFragmentAndQuery } from 'src/util/link-detector';
+import { isCanonicalPointerRow } from 'src/service/page-access/revision-reachability';
+import type { PageViewer } from 'src/service/page-authorization-read';
 import { PageDocument } from './page';
+import type { UserDocument } from './user';
 
 export interface BacklinkDocument extends Document {
   _id: Types.ObjectId;
@@ -12,8 +15,16 @@ export interface BacklinkDocument extends Document {
   updatedAt: Date;
 }
 
+/** One backlink whose source Page the viewer may read, joined with the source Revision it was recorded from. */
+export type ReadableBacklinkRow = {
+  _id: Types.ObjectId;
+  fromPage: { _id: Types.ObjectId; path: string };
+  fromRevision: { _id: Types.ObjectId; author: UserDocument | null };
+  updatedAt: Date;
+};
+
 export interface BacklinkModel extends Model<BacklinkDocument> {
-  findByPageId(pageId: Types.ObjectId, limit: any, offset: any): Promise<BacklinkDocument[]>;
+  findByPageId(pageId: Types.ObjectId, fetchLimit: number, offset: number, viewer: PageViewer): Promise<ReadableBacklinkRow[]>;
   removeByPageId(pageId: Types.ObjectId): any;
   removeByPageIdForHardDelete(pageId: Types.ObjectId): Promise<{ deletedCount: number }>;
   removeBySavedPage(savedPage: any);
@@ -62,33 +73,107 @@ export default (crowi: Crowi) => {
     updatedAt: { type: Date, default: Date.now, index: true },
   });
 
-  backlinkSchema.statics.findByPageId = async function (pageId, limit, offset) {
-    limit = limit || 10;
-    offset = offset || 0;
+  // Backs `findByPageId`: the target's backlinks in their listing order, so the match and the sort run on the
+  // index before any source Page is joined.
+  backlinkSchema.index({ page: 1, updatedAt: -1, _id: -1 });
 
-    limit = parseInt(limit, 10);
-    offset = parseInt(offset, 10);
-
-    const conditions = { page: pageId };
-    const projection = { fromPage: 1, fromRevision: 1, updatedAt: 1 };
-    const options = { limit, skip: offset, sort: { updatedAt: -1 } };
-
-    const backlinks = await Backlink.find(conditions, projection, options).populate('fromPage').populate('fromRevision');
-
-    // populate author
-    const populateOptions = {
-      path: 'fromRevision.author',
-      model: 'User',
-      select: {
-        username: 1,
-        name: 1,
-        image: 1,
+  /**
+   * The backlinks of `pageId` whose source Page `viewer` may read, newest first (ties broken by id), with
+   * `offset` and `fetchLimit` applied to the readable rows only. The source Page is joined under the viewer's
+   * read filter and the source Revision must exist, both inside the database before paging, so a hidden or
+   * dangling row never takes a slot a readable one should have had. Only the returned rows have their author
+   * resolved.
+   */
+  /** The reachability rule as an aggregation expression over the `$$sourcePage` / `$$sourceRevision` / `$$sourceCurrent` variables. */
+  const reachableFromSourceExpr = {
+    $and: [
+      { $eq: ['$page', '$$sourcePage'] },
+      {
+        $or: [
+          { $eq: [{ $type: '$authorizationStage' }, 'missing'] },
+          {
+            $and: [
+              { $in: ['$_id', [{ $ifNull: ['$$sourceRevision', null] }, { $ifNull: ['$$sourceCurrent', null] }]] },
+              { $eq: [{ $type: '$authorizationStage.id' }, 'objectId'] },
+              { $eq: ['$authorizationStage.pageId', '$$sourcePage'] },
+              { $eq: [{ $type: '$authorizationStage.accessVectorDigest' }, 'string'] },
+            ],
+          },
+        ],
       },
-    };
+    ],
+  };
 
-    const populatedBacklinks = await Backlink.populate(backlinks, populateOptions);
+  backlinkSchema.statics.findByPageId = async function (
+    pageId: Types.ObjectId,
+    fetchLimit: number,
+    offset: number,
+    viewer: PageViewer,
+  ): Promise<ReadableBacklinkRow[]> {
+    const Page = crowi.model('Page');
+    const Revision = crowi.model('Revision');
+    const User = crowi.model('User');
 
-    return populatedBacklinks;
+    const rows: Array<Omit<ReadableBacklinkRow, 'fromRevision'> & { fromRevision: { _id: Types.ObjectId; author?: unknown } }> = await Backlink.aggregate([
+      { $match: { page: new Types.ObjectId(pageId) } },
+      { $sort: { updatedAt: -1, _id: -1 } },
+      {
+        $lookup: {
+          from: Page.collection.name,
+          localField: 'fromPage',
+          foreignField: '_id',
+          pipeline: [
+            { $match: { $and: [viewer.readFilter, { $expr: { $eq: [{ $type: '$path' }, 'string'] } }] } },
+            { $project: { _id: 1, path: 1, revision: 1, currentRevision: 1 } },
+          ],
+          as: 'fromPage',
+        },
+      },
+      { $unwind: '$fromPage' },
+      {
+        // R-A, bound to the source Page as this same query read it: the recorded Revision must belong to that
+        // Page and be reachable in that snapshot (committed, or the staged row that is its canonical pointer).
+        $lookup: {
+          from: Revision.collection.name,
+          localField: 'fromRevision',
+          foreignField: '_id',
+          let: { sourcePage: '$fromPage._id', sourceRevision: '$fromPage.revision', sourceCurrent: '$fromPage.currentRevision' },
+          pipeline: [{ $match: { $expr: reachableFromSourceExpr } }, { $project: { _id: 1, author: 1 } }],
+          as: 'fromRevision',
+        },
+      },
+      { $unwind: '$fromRevision' },
+      { $project: { 'fromPage.revision': 0, 'fromPage.currentRevision': 0 } },
+      { $skip: offset },
+      { $limit: fetchLimit },
+      { $project: { _id: 1, fromPage: 1, fromRevision: 1, updatedAt: 1 } },
+    ]).exec();
+
+    const authorIds = [
+      ...new Set(
+        rows
+          .map((row) => row.fromRevision.author)
+          .filter((id): id is Types.ObjectId => id instanceof Types.ObjectId)
+          .map(String),
+      ),
+    ];
+    const authors =
+      authorIds.length > 0
+        ? ((await User.find({ _id: { $in: authorIds } })
+            .select({ username: 1, name: 1, image: 1 })
+            .exec()) as UserDocument[])
+        : [];
+    const authorById = new Map(authors.map((author) => [String(author._id), author]));
+
+    return rows.map((row) => ({
+      _id: row._id,
+      fromPage: row.fromPage,
+      fromRevision: {
+        _id: row.fromRevision._id,
+        author: row.fromRevision.author instanceof Types.ObjectId ? (authorById.get(String(row.fromRevision.author)) ?? null) : null,
+      },
+      updatedAt: row.updatedAt,
+    }));
   };
 
   backlinkSchema.statics.removeByPageId = function (pageId) {
@@ -254,16 +339,26 @@ export default (crowi: Crowi) => {
     // no compensating delete, so a Page whose `revision` was never set survives
     // indefinitely. Excluding those here keeps them out of the lookup below —
     // they carry no body, so they can contribute no links either way.
-    const pages = await Page.find({ revision: { $exists: true, $ne: null } }).select('_id revision');
+    const pages = await Page.find({ revision: { $exists: true, $ne: null } })
+      .select('_id revision')
+      .read('primary');
     const latestRevisionIds = pages.map(({ revision }) => revision);
 
     // RFC-0020 §1 — exclude artifact Revisions from full-rebuild candidacy:
     // artifact HTML must never be matched against the link regexes or
     // handed to `linkDetector.search` below. Missing kind (legacy) stays
     // eligible.
-    const revisions = await Revision.find({ _id: { $in: latestRevisionIds }, contentType: { $ne: 'artifact' } }).and({
-      $or: [{ body: linkDetector.getLinkRegexp() }, { body: linkDetector.getPathRegexps()[0] }, { body: linkDetector.getPathRegexps()[1] }],
-    } as any);
+    const candidates = await Revision.find({ _id: { $in: latestRevisionIds }, contentType: { $ne: 'artifact' } })
+      .and({
+        $or: [{ body: linkDetector.getLinkRegexp() }, { body: linkDetector.getPathRegexps()[0] }, { body: linkDetector.getPathRegexps()[1] }],
+      } as any)
+      .read('primary');
+    // R-B: only the Revision a Page's own pointer leads to is rebuilt from, never one naming another Page; a staged one only when its stage names that Page.
+    const revisions = candidates.filter((revision) => {
+      const owner = pages.find(({ revision: pointer }) => pointer?.toString() === revision._id.toString());
+      const raw = revision.toObject({ depopulate: true }) as { _id: Types.ObjectId; page?: unknown; authorizationStage?: unknown };
+      return owner !== undefined && isCanonicalPointerRow(raw, owner._id);
+    });
 
     // Resolve every link BEFORE discarding the existing rows. This is a full
     // drop-and-rebuild, so anything that throws between the delete and the

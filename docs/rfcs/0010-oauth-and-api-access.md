@@ -53,7 +53,7 @@ this RFC. No fallback is kept.
 | Refresh token | DB-stored, hashed, rotatable, revocable |
 | Scope granularity | Per-resource read/write + umbrella `read` / `write` |
 | Clients | v1 is first-party fixed client only. But `OAuthClient` is modelled from the start so admin registration of arbitrary apps (confidential clients) can be added later |
-| Admin API | Out of scope for OAuth in v1 (web session only). `admin:*` scopes are reserved but not issuable |
+| Admin API | Out of scope for OAuth in v1 (web session only). `admin:*` scopes are reserved but not issuable. The one exception is the read-only `/access-roles` surface, which an active admin reads with an explicit `roles:read` token; password setting and email change are Web session only (a token cannot obtain a Web credential) |
 
 ## Scope catalog
 
@@ -69,6 +69,7 @@ Resource category × `read` / `write`. `write` implies the same resource's
 | `attachments:read` / `attachments:write` | attachment |
 | `notifications:read` / `notifications:write` | notification |
 | `profile:read` / `profile:write` | me, user |
+| `page-access:propose` / `roles:read` / `roles:propose` | page access and Role reads / proposals. Explicit-only: never implied by the umbrella `read` / `write` or by another resource scope, never added by refresh, and not pre-selected for a PAT. A trusted client still shows consent when one is requested |
 | (reserved) `admin:read` / `admin:write` | admin/* — not issuable in v1 |
 
 The canonical scope list lives in a single place, the `SCOPES` constant in

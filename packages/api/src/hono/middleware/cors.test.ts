@@ -54,6 +54,7 @@ describe('Hono cors middleware', () => {
       const allowHeaders = res.headers.get('access-control-allow-headers') ?? '';
       expect(allowHeaders).toContain('Authorization');
       expect(allowHeaders).toContain('Content-Type');
+      expect(allowHeaders).toContain('Idempotency-Key');
     });
 
     it('rejects an unknown origin under non-development node_env (no allow-origin header emitted)', async () => {

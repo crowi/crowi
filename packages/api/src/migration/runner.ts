@@ -1,9 +1,10 @@
 import os from 'node:os';
 import Debug from 'debug';
 
+import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { MigrationApplicationModel, MigrationResult } from 'src/models/migration-application';
-import { isArtifactBody } from 'src/service/page-body-write';
+import { commitMaintenancePageRevision } from 'src/service/page-access/maintenance-page-write';
 
 import type {
   DetectReport,
@@ -17,6 +18,23 @@ import type {
 } from './types';
 
 const debug = Debug('crowi:migration:runner');
+
+/**
+ * A body rewrite did not land: the Page moved on since the body was derived, or the write could not be judged. The
+ * message is fixed text plus the closed reason, because it is what the migration log records; the Page id is a
+ * property for a caller that wants to report it.
+ */
+export class PageRewriteNotAppliedError extends Error {
+  readonly pageId: string;
+  readonly reason: string;
+
+  constructor(pageId: string, reason: string) {
+    super(`page body rewrite not applied (${reason})`);
+    this.name = 'PageRewriteNotAppliedError';
+    this.pageId = pageId;
+    this.reason = reason;
+  }
+}
 
 /**
  * RFC-0008 §4.3 — the shared migration runner.
@@ -87,44 +105,27 @@ function buildContext(
 ): MigrationContext {
   const db = crowi.getMongo().connection.db as MigrationDb;
 
-  const rewritePageBody = async (pageId: string, newBody: string, options?: RewritePageBodyOptions): Promise<void> => {
+  const rewritePageBody = async (pageId: string, newBody: string, options: RewritePageBodyOptions): Promise<void> => {
     if (opts.dryRun) return;
-    const Page = crowi.model('Page');
-    const User = crowi.model('User');
-    const page = await Page.findById(pageId).exec();
-    if (!page) {
-      opts.logger.warn(`rewritePageBody: page ${pageId} not found, skipping`);
+    // The event-emitting maintenance rewrite: it lands only on the revision the new body was derived from, runs
+    // `Page.updatePage`'s whole effect set (the Y.Doc is reset in the same write, so the next onLoadDocument rebuilds
+    // from the new body), and keeps `updatedAt` / `lastUpdateUser` so a forward-only fixup neither reorders
+    // recently-updated lists nor replaces "last updated by" with the migration bot.
+    const result = await commitMaintenancePageRevision(crowi, {
+      effects: 'event-emitting',
+      pageId: new Types.ObjectId(pageId),
+      sourceRevisionId: new Types.ObjectId(options.sourceRevisionId),
+      newBody,
+      actorId: options.userId ? new Types.ObjectId(options.userId) : undefined,
+    });
+    if (result.kind === 'committed') return;
+    if (result.kind === 'skipped') {
+      opts.logger.warn(`rewritePageBody: page ${pageId} skipped (${result.reason})`);
       return;
     }
-    // RFC-0020 §1 — a body-rewrite migration only ever produces Markdown, so an
-    // artifact Page (by its current Revision, or by an inconsistent hint) is a
-    // no-op rather than a rewrite that would be rejected mid-run.
-    if (await isArtifactBody(crowi, page)) {
-      opts.logger.warn(`rewritePageBody: page ${pageId} is an artifact page, skipping`);
-      return;
-    }
-    // Route through the updatePage-equivalent path: it repoints
-    // currentRevision and nulls yjsState / yjsCheckpointAt (page.ts), so the
-    // next onLoadDocument rebuilds the Y.Doc from the new body (§4.3.1).
-    const actingUserId = options?.userId ?? page.lastUpdateUser?.toString?.() ?? page.creator?.toString?.();
-    const user = actingUserId ? await User.findById(actingUserId).exec() : null;
-    // preserveTimestamps: a body-rewrite migration is a non-destructive,
-    // forward-only fixup. It must NOT bump the page's `updatedAt` (which would
-    // reorder recently-updated lists) nor overwrite `lastUpdateUser` with the
-    // migration bot. Preserving in place (rather than bumping then restoring)
-    // also keeps the search index consistent: the `update` event fires with the
-    // original `updatedAt`, so `indexPageInSearch` indexes the original value
-    // and never diverges from Mongo (RFC-0008 follow-up — see the migration spec).
-    await Page.updatePage(page, newBody, user, { preserveTimestamps: true, contentType: 'markdown' });
-  };
-
-  const invalidateYjsPersistence = async (pageIds: string[]): Promise<void> => {
-    if (opts.dryRun || pageIds.length === 0) return;
-    const Page = crowi.model('Page');
-    // Persistence-layer only: null the snapshot so the next onLoadDocument
-    // rebuilds from the current revision. No revision is pushed here (this is
-    // the no-body-rewrite case, e.g. after an out-of-band data fix).
-    await Page.updateMany({ _id: { $in: pageIds } }, { $set: { yjsState: null, yjsCheckpointAt: null } }).exec();
+    // A Page that moved on since the body was derived, or a write that could not be judged, fails the stage: the
+    // migration must not be recorded as applied over it. A later `apply` re-derives from the current body.
+    throw new PageRewriteNotAppliedError(pageId, result.kind === 'conflict' ? result.reason : result.code);
   };
 
   return {
@@ -134,7 +135,6 @@ function buildContext(
     dryRun: opts.dryRun,
     progress: opts.progress,
     rewritePageBody,
-    invalidateYjsPersistence,
     broadcastForceReload: opts.broadcastForceReload,
   };
 }

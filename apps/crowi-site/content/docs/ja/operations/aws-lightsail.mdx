@@ -311,13 +311,15 @@ sudo chown -R 1000:0 data/elasticsearch
 する場合は初回 `--build`) で起動します。ブラウザで `https://wiki.example.com`
 を開き、インストーラ画面で最初の管理者を作成すれば Crowi が使えます。
 
+**v1 から移行する場合 (§7) は、この最初の `docker compose up -d` より前に v1 のデータを戻してください。** 空のデータベースで起動した api サーバーは新しいページ権限で新規の Wiki としてインストールし、そのあとデータベースに従来のページが現れると起動を拒否します (§7)。
+
 ## 7. v1 からのデータ移行 (任意)
 
 v1 の既存 Wiki から移行する場合は、[v1 からの移行](./upgrading-from-v1) が
 一次情報です。要点は次のとおりです。
 
 - v1 の MongoDB を `mongodump` / `mongorestore` でこの Lightsail の MongoDB
-  へ移す ([バックアップ](./backup))。
+  へ移す ([バックアップ](./backup))。api を初めて起動する前に行います。`docker compose up -d mongodb` で MongoDB だけを起動して戻してから、残りを起動します。空のデータベースで api をすでに起動していた場合、戻したあとの api は `cutover-unmigrated-data` で起動を拒否します。api を止め、`authorizationactivationstates` コレクションのドキュメント (1 件) を削除し (`docker compose exec mongodb mongosh crowi --eval 'db.authorizationactivationstates.deleteMany({})'`)、そのあと [バージョンアップ](./upgrade) の手順で移行を適用します。
 - `.env` の `PASSWORD_SEED` を **v1 と同じ値** にする (パスワード検証)。
 - 公開ドメインを変えた場合は、ページ本文中の絶対 URL を
   `crowi-admin replace url --from https://old.example --to https://wiki.example.com`

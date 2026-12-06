@@ -325,6 +325,13 @@ gates (repro → fix → type-check/test/lint → commit). Skipping this and jus
 committing an inline Sonnet-authored theory is the failure mode this rule
 exists to prevent.
 
+### CI time budget: make tests cheaper, never raise the limit
+CI is held under 15 minutes by a budget in `.github/ci-budget.json`: every job's `timeout-minutes`, a warning and a failure line for each test step, and a per-file line for api jest files (with allowances for the files already known to be slow). The limits are deliberate. When CI warns or fails on one, the fix is in the tests, not in the budget — `node scripts/ci-budget.mjs guidance` lists what to do, and the job summary of each test job lists its time and the slowest api test files.
+
+- Writing tests: wait for a condition instead of sleeping for a fixed time; build shared fixtures once per file (`beforeAll`) instead of per test; do not repeat a case another test already covers; keep api test files small enough to balance across the jest shards (a shard takes whole files).
+- **Loosening the budget is the user's decision.** That covers raising a limit, adding or raising a file allowance, adding an approver, or raising a job's `timeout-minutes` past the budget. Do not do it to get CI green; stop and ask. The commit that does it needs a `CI-Budget-Approved-By: <approver>` line from the user, and the `CI time budget` job rejects it otherwise. Claude Code's hooks refuse an edit that loosens the file and the usual shell writes to it (`.claude/scripts/validate-ci-budget-write.js`, `validate-bash.js`); the CI job is what enforces it, the hooks only stop the attempt early.
+- Tightening is free and welcome: when a slow file gets faster, lower or remove its allowance in the same commit.
+
 ### Hooks (lefthook)
 - **pre-commit**: Biome format on staged files
 - **pre-push**: `pnpm lint` (errors=0 required) + `pnpm check:openapi` (only when `packages/api-contract/**` changed — the OpenAPI artifacts must be regenerated and committed)

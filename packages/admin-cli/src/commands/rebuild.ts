@@ -17,6 +17,7 @@ import type { Command } from 'commander';
  *   - `rebuild storage copy`                    ← ported from the old top-level `storage copy`
  *   - `rebuild renderer`                        ← new; util/rebuild-renderer.ts skeleton (TODO)
  *   - `rebuild backlink`                        ← new; util/rebuild-backlink.ts skeleton (TODO)
+ *   - `rebuild search-work`                     ← the per-page search work queue: inspect / --retry / --repair
  *   - `rebuild attachment-display-derivatives`  ← feature-image-derivative-optimization Phase 3
  *                                                  (generate / --repair-missing / --gc modes,
  *                                                  see util/rebuild-attachment-display-derivatives.ts)
@@ -54,8 +55,16 @@ interface RebuildAttachmentDisplayDerivativesOptions {
   until?: Date;
   progress?: RebuildProgress;
 }
+/** Structural mirror of the api-side `SearchWorkTaskOptions`. */
+interface RebuildSearchWorkOptions {
+  mode: 'inspect' | 'retry' | 'repair';
+  isolation?: 'drained' | 'isolated-index';
+  pageIds?: string[];
+  progress?: RebuildProgress;
+}
 interface RebuildCliApi {
   rebuildSearch(opts?: { dryRun?: boolean; progress?: RebuildProgress }): Promise<RebuildOutcome>;
+  rebuildSearchWork(opts: RebuildSearchWorkOptions): Promise<RebuildOutcome>;
   rebuildStorageCopy(opts: { from: string; to: string; dryRun?: boolean; progress?: RebuildProgress }): Promise<RebuildOutcome>;
   rebuildRenderer(opts?: { onlyStale?: boolean; dryRun?: boolean; progress?: RebuildProgress }): Promise<RebuildOutcome>;
   rebuildBacklink(opts?: { dryRun?: boolean; progress?: RebuildProgress }): Promise<RebuildOutcome>;
@@ -123,6 +132,28 @@ export function rebuildExitCode(outcome: RebuildOutcome): number {
 export function attachmentDisplayDerivativesExitCode(outcome: RebuildOutcome): number {
   if (outcome.interrupted) return 130;
   return rebuildExitCode(outcome);
+}
+
+/**
+ * Turn the `rebuild search-work` flags into the task options. `--repair` without an isolation flag is passed on as
+ * is: the api side refuses it and writes nothing, so the refusal is the operator's signal, not a silent no-op.
+ */
+export function parseSearchWorkOptions(opts: {
+  retry: boolean;
+  repair: boolean;
+  drained: boolean;
+  isolatedIndex: boolean;
+  pageId?: string[];
+}): RebuildSearchWorkOptions | { error: string } {
+  if (opts.retry && opts.repair) return { error: '--retry and --repair cannot be combined.' };
+  if (opts.drained && opts.isolatedIndex) return { error: '--drained and --isolated-index cannot be combined.' };
+  if (!opts.repair && (opts.drained || opts.isolatedIndex || opts.pageId))
+    return { error: '--drained, --isolated-index and --page-id apply to --repair only.' };
+  if (opts.pageId?.some((id) => !/^[0-9a-f]{24}$/.test(id))) return { error: '--page-id takes 24-character lowercase hex page ids.' };
+  if (opts.retry) return { mode: 'retry' };
+  if (!opts.repair) return { mode: 'inspect' };
+  const isolation = opts.drained ? 'drained' : opts.isolatedIndex ? 'isolated-index' : undefined;
+  return { mode: 'repair', ...(isolation ? { isolation } : {}), ...(opts.pageId ? { pageIds: opts.pageId } : {}) };
 }
 
 /** Parse a `--concurrency`/`--gc-grace-hours`-shaped CLI option into a positive integer, throwing a descriptive error on anything else (including `0`/negative/non-numeric). */
@@ -213,6 +244,29 @@ export function registerRebuild(program: Command): void {
       await withRebuildApi(async (api) => {
         const outcome = await api.rebuildSearch({ dryRun: opts.dryRun, progress: liveProgress() });
         printOutcome('search', outcome);
+      });
+    });
+
+  rebuild
+    .command('search-work')
+    .description(
+      'Inspect the per-page search work queue (default), drive owed work with --retry, or resolve held work during a maintenance stop with --repair and --drained / --isolated-index.',
+    )
+    .option('--retry', 'Process owed (not held) work through the ordinary worker.', false)
+    .option('--repair', 'Resolve held work page by page: rewrite each page fresh and release only the ones that succeeded.', false)
+    .option('--drained', 'With --repair: every api replica is stopped and the search backend has no request in flight.', false)
+    .option('--isolated-index', 'With --repair: a new concrete index was switched in that no earlier request can reach.', false)
+    .option('--page-id <id...>', 'With --repair: only these pages.')
+    .action(async (opts: { retry: boolean; repair: boolean; drained: boolean; isolatedIndex: boolean; pageId?: string[] }) => {
+      const parsed = parseSearchWorkOptions(opts);
+      if ('error' in parsed) {
+        console.error(`crowi-admin: ${parsed.error}`);
+        process.exit(1);
+      }
+      await withRebuildApi(async (api) => {
+        const outcome = await api.rebuildSearchWork({ ...parsed, progress: liveProgress() });
+        printOutcome('search-work', outcome);
+        return rebuildExitCode(outcome);
       });
     });
 

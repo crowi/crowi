@@ -6,6 +6,7 @@ import { allocateContentSequence } from 'src/service/page-history/content-sequen
 import { crowi, Fixture } from 'src/test/setup';
 
 import { assessReplaceSafety, replaceUrlInBody, runReplaceUrl } from './replace-url';
+import { creationFor } from 'src/test/page-write-helpers';
 
 /**
  * feature-url-replace-admin-cli — bulk in-body URL replacement.
@@ -109,8 +110,62 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
     await crowi.model('User').deleteMany({ _id: { $in: [creator._id, operator._id] } });
   });
 
+  describe('W-4 のquiet通知0、author/timestamp維持、live-doc/cache、acceptedのみcleanup', () => {
+    it('rewrites quietly: no page event or notification, the author is the operator, timestamps stay, and only an accepted write invalidates the live document and the cache', async () => {
+      const created = await Page.createPage(`${PATH_PREFIX}/quiet`, `see ${FROM}/p`, creator, { creation: creationFor(creator) });
+      const before = await Page.findById(created._id).lean();
+      const events: unknown[] = [];
+      const listener = (page: unknown) => events.push(page);
+      for (const name of ['update', 'create']) crowi.event('Page').on(name, listener);
+      const invalidatePages = jest.fn(async () => undefined);
+      const previous = crowi.collabAttachment;
+      crowi.collabAttachment = { invalidatePages, shutdown: async () => undefined };
+      const evictions = crowi.renderer ? jest.spyOn(crowi.renderer.cache, 'invalidatePage') : null;
+      const Notification = crowi.model('Notification');
+      const notificationsBefore = await Notification.countDocuments({});
+      try {
+        const summary = await runReplaceUrl(crowi, { from: FROM, to: TO, userEmail: operator.email });
+        expect(summary.pagesRewritten).toBe(1);
+        expect(events).toEqual([]);
+        expect(await Notification.countDocuments({})).toBe(notificationsBefore);
+        const after = await Page.findById(created._id).lean();
+        expect(after?.updatedAt).toEqual(before?.updatedAt);
+        expect(String(after?.lastUpdateUser)).toBe(String(before?.lastUpdateUser));
+        const rewritten = await Revision.findById(after?.revision).lean();
+        expect(String(rewritten?.author)).toBe(String(operator._id));
+        expect(invalidatePages).toHaveBeenCalledTimes(1);
+        if (evictions) expect(evictions).toHaveBeenCalledTimes(1);
+
+        // A write that does not land (the Page moves under it) invalidates and evicts nothing.
+        invalidatePages.mockClear();
+        evictions?.mockClear();
+        const second = await Page.createPage(`${PATH_PREFIX}/quiet-lost`, `see ${FROM}/q`, creator, { creation: creationFor(creator) });
+        const collection = crowi.model('Page').collection;
+        const original = collection.updateOne.bind(collection);
+        jest.spyOn(collection, 'updateOne').mockImplementation((async (
+          filter: Record<string, unknown>,
+          update: { $set?: Record<string, unknown> },
+          ...rest: unknown[]
+        ) => {
+          if (update?.$set && 'revision' in update.$set && String(filter._id) === String(second._id)) {
+            await original({ _id: second._id }, { $set: { collabLifecycleVersion: 77 } });
+          }
+          return (original as (...args: unknown[]) => unknown)(filter, update, ...rest);
+        }) as never);
+        const lost = await runReplaceUrl(crowi, { from: FROM, to: TO, userEmail: operator.email });
+        expect({ rewritten: lost.pagesRewritten, failed: lost.failed }).toEqual({ rewritten: 0, failed: 1 });
+        expect(invalidatePages).not.toHaveBeenCalled();
+        if (evictions) expect(evictions).not.toHaveBeenCalled();
+      } finally {
+        for (const name of ['update', 'create']) crowi.event('Page').off(name, listener);
+        crowi.collabAttachment = previous;
+        jest.restoreAllMocks();
+      }
+    });
+  });
+
   it('rewrites the body via a NEW revision, keeping the old one revertable', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/a`, `see ![s](${FROM}/files/id1) and ${FROM}/p`, creator, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/a`, `see ![s](${FROM}/files/id1) and ${FROM}/p`, creator, { creation: creationFor(creator) });
     // Re-read from the DB: createPage's return value carries the revision as a
     // populated document, so read the raw ObjectId ref instead.
     const before = await Page.findById(created._id).select('revision').lean();
@@ -135,7 +190,7 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
   });
 
   it('records the acting user as the new revision author but leaves page.lastUpdateUser untouched', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/author`, `x ${FROM}/y`, creator, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/author`, `x ${FROM}/y`, creator, { creation: creationFor(creator) });
     const before = await Page.findById(created._id).select('lastUpdateUser').lean();
     expect(String(before?.lastUpdateUser)).toBe(String(creator._id));
 
@@ -151,7 +206,7 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
   // (the only content writer that reaches neither `pushRevision` nor
   // `updatePage`).
   it('assigns the next content sequence to the rewritten revision without touching updatedAt / lastUpdateUser (AC-5)', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/history-sequence`, `x ${FROM}/y`, creator, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/history-sequence`, `x ${FROM}/y`, creator, { creation: creationFor(creator) });
     const pinnedDate = new Date('2020-01-01T00:00:00.000Z');
     await Page.updateOne({ _id: created._id }, { $set: { updatedAt: pinnedDate } });
     const before = await Page.findById(created._id).select('historySequence lastUpdateUser').lean();
@@ -169,7 +224,7 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
   });
 
   it('does not demote a legacy page another path promoted between the read and the save, and sequences the rewrite after it (AC-3)', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/stale-promotion`, `x ${FROM}/y`, creator, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/stale-promotion`, `x ${FROM}/y`, creator, { creation: creationFor(creator) });
     const firstRevisionId = (await Page.findById(created._id).select('revision').lean())?.revision;
     // Legacy shape: neither history field on the page, first Revision unsequenced.
     await Page.collection.updateOne({ _id: created._id }, { $unset: { historyTracking: '', historySequence: '' } });
@@ -198,7 +253,7 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
   });
 
   it('does not bump updatedAt or change grant / grantedUsers', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/quiet`, `x ${FROM}/y`, creator, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/quiet`, `x ${FROM}/y`, creator, { creation: creationFor(creator) });
     const pinnedDate = new Date('2020-01-01T00:00:00.000Z');
     await Page.updateOne({ _id: created._id }, { $set: { updatedAt: pinnedDate } });
     const before = await Page.findById(created._id).select('grant grantedUsers').lean();
@@ -215,7 +270,7 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
   });
 
   it('nulls yjsState / yjsCheckpointAt so collab rebuilds from the new body', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/yjs`, `x ${FROM}/y`, creator, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/yjs`, `x ${FROM}/y`, creator, { creation: creationFor(creator) });
     await Page.updateOne({ _id: created._id }, { $set: { yjsState: Buffer.from([1, 2, 3]), yjsCheckpointAt: new Date() } });
 
     await runReplaceUrl(crowi, { from: FROM, to: TO, userEmail: operator.email });
@@ -226,7 +281,7 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
   });
 
   it('does NOT emit pageEvent("update") (no watcher notification / auto-watch)', async () => {
-    await Page.createPage(`${PATH_PREFIX}/silent`, `x ${FROM}/y`, creator, {});
+    await Page.createPage(`${PATH_PREFIX}/silent`, `x ${FROM}/y`, creator, { creation: creationFor(creator) });
     const pageEvent = crowi.event('Page');
     const emitSpy = jest.spyOn(pageEvent, 'emit');
     try {
@@ -238,7 +293,7 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
   });
 
   it('dry-run reports matches without writing anything', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/dry`, `a ${FROM}/x b ${FROM}/y`, creator, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/dry`, `a ${FROM}/x b ${FROM}/y`, creator, { creation: creationFor(creator) });
     const before = await Page.findById(created._id).select('revision').lean();
     const origRevId = String(before?.revision);
 
@@ -254,8 +309,8 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
   });
 
   it('excludes trashed pages by default and includes them with includeTrash', async () => {
-    await Page.createPage(`${PATH_PREFIX}/live`, `x ${FROM}/y`, creator, {});
-    const trashed = await Page.createPage(`${PATH_PREFIX}/trashed`, `x ${FROM}/z`, creator, {});
+    await Page.createPage(`${PATH_PREFIX}/live`, `x ${FROM}/y`, creator, { creation: creationFor(creator) });
+    const trashed = await Page.createPage(`${PATH_PREFIX}/trashed`, `x ${FROM}/z`, creator, { creation: creationFor(creator) });
     await Page.updateOne({ _id: trashed._id }, { $set: { status: STATUS_DELETED } });
 
     const def = await runReplaceUrl(crowi, { from: FROM, to: TO, dryRun: true });
@@ -266,7 +321,7 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
   });
 
   it('aborts without writing when the confirm hook declines', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/declined`, `x ${FROM}/y`, creator, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/declined`, `x ${FROM}/y`, creator, { creation: creationFor(creator) });
     const before = await Page.findById(created._id).select('revision').lean();
     const origRevId = String(before?.revision);
 
@@ -281,7 +336,7 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
   describe('RFC-0020 §1 — content type discriminator', () => {
     it('AC-SC-12: excludes an artifact Page from dry-run matching, and the Markdown rewrite writes the hint in the same save as the pointer', async () => {
       await seedStoredArtifactPage({ path: `${PATH_PREFIX}/artifact-excluded`, body: `<a href="${FROM}/x">x</a>`, userId: creator._id });
-      const markdownCreated = await Page.createPage(`${PATH_PREFIX}/markdown-rewritten`, `x ${FROM}/y`, creator, {});
+      const markdownCreated = await Page.createPage(`${PATH_PREFIX}/markdown-rewritten`, `x ${FROM}/y`, creator, { creation: creationFor(creator) });
 
       const dryRun = await runReplaceUrl(crowi, { from: FROM, to: TO, dryRun: true });
       expect(dryRun.pagesMatched).toBe(1);
@@ -301,7 +356,7 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
     });
 
     it('AC-SC-12: a quiet re-read that finds the Page turned artifact since the scan is a no-op', async () => {
-      const created = await Page.createPage(`${PATH_PREFIX}/turned-artifact`, `x ${FROM}/y`, creator, {});
+      const created = await Page.createPage(`${PATH_PREFIX}/turned-artifact`, `x ${FROM}/y`, creator, { creation: creationFor(creator) });
       const before = await Page.findById(created._id).select('revision').lean();
       const origRevId = String(before?.revision);
 
@@ -315,7 +370,9 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
         to: TO,
         userEmail: operator.email,
         confirm: async () => {
+          // The kind a write honors is the base Revision's, read by the base pointer; the Page field is only its hint.
           await Page.updateOne({ _id: created._id }, { $set: { contentType: 'artifact' } });
+          await crowi.model('Revision').updateOne({ _id: before?.revision }, { $set: { contentType: 'artifact' } });
           return true;
         },
       });
@@ -347,7 +404,7 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
     });
 
     it('AC-07: a Page whose current Revision turns artifact after the scan (hint unchanged) is a no-op, and the Markdown write declares markdown', async () => {
-      const created = await Page.createPage(`${PATH_PREFIX}/revision-turned-artifact`, `x ${FROM}/y`, creator, {});
+      const created = await Page.createPage(`${PATH_PREFIX}/revision-turned-artifact`, `x ${FROM}/y`, creator, { creation: creationFor(creator) });
       const original = await Page.findById(created._id).select('revision').lean();
 
       const summary = await runReplaceUrl(crowi, {
@@ -364,7 +421,7 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
 
       const prepareSpy = jest.spyOn(Revision, 'prepareRevision');
       try {
-        await Page.createPage(`${PATH_PREFIX}/declares-markdown`, `x ${FROM}/z`, creator, {});
+        await Page.createPage(`${PATH_PREFIX}/declares-markdown`, `x ${FROM}/z`, creator, { creation: creationFor(creator) });
         prepareSpy.mockClear();
         await runReplaceUrl(crowi, { from: FROM, to: TO, userEmail: operator.email });
         const calls = prepareSpy.mock.calls.filter((c) => (c[1] as string).includes(TO));

@@ -1,0 +1,56 @@
+---
+title: 権限モデルの index を修復する
+description: 起動時の index 検査が衝突で止まったときの見分け方と修復手順
+---
+
+Crowi は起動のたびに、ページ権限モデルの collection と `pages` collection の index を作成し、宣言どおりのキーと options を持つ index が存在するかを検査します。宣言した index と **同じキーで options だけが違う index** (たとえば一意でない `path` の index) が別に残っていても、宣言どおりの index が存在すれば起動は止まりません。Crowi が起動を止めるのは、宣言した index を作るときにそうした index と衝突した場合 (`mongoCode` が `85` / `86`) と、宣言どおりの index が存在しない場合です。
+
+止まるのは起動だけです。データは変更されず、権限の判定も変わりません。
+
+## 衝突の見分け方
+
+起動ログに次の形の 1 行が出ます。
+
+```text
+authorization index bootstrap failed: collection=pages step=create-indexes-failed mongoCode=86 indexes=path_1
+```
+
+読み取る項目は 4 つです。
+
+| 項目 | 意味 |
+| ---- | ---- |
+| `collection` | 問題のある collection。`pages` か、`roles` などの権限用 collection |
+| `step` | 止まった段階。下の表を参照 |
+| `mongoCode` | MongoDB のエラーコード。`85` は index の options の不一致、`86` は同じ名前で違うキーの index |
+| `indexes` | 衝突している index の名前。次の手順でそのまま `dropIndex` に渡す |
+
+| `step` | 意味 |
+| ------ | ---- |
+| `create-collection-failed` | collection を作れなかった。`mongoCode` の権限エラーなどを確認する |
+| `create-indexes-failed` | index を作れなかった。`mongoCode` が `85` / `86` なら衝突 |
+| `index-missing` | 作成後の検査で、期待するキーの index が見つからなかった |
+| `index-option-mismatch` | 期待するキーの index はあるが、期待する options (一意性や部分 index の条件) を持つものが 1 つもない |
+
+同時に 2 つの Crowi が初回起動しても、後から collection を作ろうとした側は失敗せず、そのまま index の検査に進みます。
+
+## 修復手順
+
+1. 衝突している index を確認します。
+
+   ```javascript
+   db.pages.getIndexes()
+   ```
+
+2. ログの `indexes` に出た名前の index を削除します。
+
+   ```javascript
+   db.pages.dropIndex("path_1")
+   ```
+
+3. Crowi を再起動します。宣言どおりの options で index が作り直されます。
+
+`path_1` は `path` の一意性を保証する index です。削除してから再作成されるまでの間は、同じ `path` の重複を防げません。書き込みの少ない時間帯に、削除と再起動を続けて行ってください。重複した `path` がある場合は、再作成が一意性の違反で失敗するので、先に重複しているページを解消します。
+
+## 触らなくてよい index
+
+Crowi が宣言していない index は、検査の対象外で、削除もされません。過去のバージョンが作った `liker_1` や `seenUsers_1` が残っていても、起動は止まりません。掃除したい場合は運用者が任意のタイミングで削除できますが、Crowi の動作には影響しません。

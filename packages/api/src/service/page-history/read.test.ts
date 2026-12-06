@@ -1,7 +1,8 @@
 import { Types } from 'mongoose';
 import { STATUS_PUBLISHED } from 'src/models/page';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
 import { crowi, Fixture } from 'src/test/setup';
-import { PageHistoryCorruptionError, decodeCursor, projectPendingEntry, readPageHistory } from './read';
+import { decodeCursor, PageHistoryCorruptionError, projectPendingEntry, readPageHistory } from './read';
 
 /**
  * RFC-0021 Phase 3 — the merged timeline read.
@@ -44,7 +45,7 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       grantedUsers: [user._id],
     });
     const revision = await Revision.prepareRevision(page, 'body', user, { format: 'markdown' });
-    await Page.pushRevision(page, revision, user);
+    await pushRevisionForTest(page, revision, user);
     return Page.findById(page._id);
   }
 
@@ -65,7 +66,7 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
     });
   }
 
-  const read = (page, limit = 50, cursor = null) => readPageHistory(crowi, { pageId: page._id, limit, cursor });
+  const read = (page, limit = 50, cursor = null) => readPageHistory(crowi, { pageId: page._id, viewerId: new Types.ObjectId(), limit, cursor });
 
   describe('AC-1/AC-2: content and events come back as one ordered timeline', () => {
     test('the sequenced region sorts by sequence, then kind, then id', async () => {
@@ -232,7 +233,12 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       await Page.collection.updateOne({ _id: page._id }, { $set: { historySequence: 2, historyTracking: { state: 'ready', trackingStartedAt: new Date(0) } } });
       await Revision.updateOne({ _id: older._id }, { $set: { historySequence: 2 } });
 
-      const second = await readPageHistory(crowi, { pageId: page._id, limit: 1, cursor: decodeCursor(first.nextCursor, String(page._id)) });
+      const second = await readPageHistory(crowi, {
+        pageId: page._id,
+        viewerId: new Types.ObjectId(),
+        limit: 1,
+        cursor: decodeCursor(first.nextCursor, String(page._id)),
+      });
 
       expect(second.tracking.state).toBe('untracked');
       expect(second.entries).toHaveLength(1);
@@ -390,7 +396,7 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       const walked = [];
       let cursor = null;
       do {
-        const result = await readPageHistory(crowi, { pageId: page._id, limit: 1, cursor });
+        const result = await readPageHistory(crowi, { pageId: page._id, viewerId: new Types.ObjectId(), limit: 1, cursor });
         walked.push(...result.entries);
         cursor = result.nextCursor == null ? null : decodeCursor(result.nextCursor, String(page._id));
       } while (cursor != null);
@@ -417,7 +423,7 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       const walked = [...first.entries];
       let cursor = decodeCursor(first.nextCursor, String(page._id));
       while (cursor != null) {
-        const result = await readPageHistory(crowi, { pageId: page._id, limit: 1, cursor });
+        const result = await readPageHistory(crowi, { pageId: page._id, viewerId: new Types.ObjectId(), limit: 1, cursor });
         walked.push(...result.entries);
         cursor = result.nextCursor == null ? null : decodeCursor(result.nextCursor, String(page._id));
       }
@@ -464,7 +470,7 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       const regions = [];
       let cursor = null;
       do {
-        const result = await readPageHistory(crowi, { pageId: page._id, limit: 2, cursor });
+        const result = await readPageHistory(crowi, { pageId: page._id, viewerId: new Types.ObjectId(), limit: 2, cursor });
         ids.push(...result.entries.map((entry) => entry.id));
         if (result.nextCursor != null) {
           cursor = decodeCursor(result.nextCursor, String(page._id));
@@ -492,7 +498,7 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       let eventQueries: Array<{ options?: { limit?: number } }> = [];
       let revisionQueries: Array<{ options?: { limit?: number } }> = [];
       try {
-        await readPageHistory(crowi, { pageId: page._id, limit: 1, cursor: decodeCursor(first.nextCursor, String(page._id)) });
+        await readPageHistory(crowi, { pageId: page._id, viewerId: new Types.ObjectId(), limit: 1, cursor: decodeCursor(first.nextCursor, String(page._id)) });
         eventFilters = eventFind.mock.calls.map((call) => call[0]);
         revisionFilters = revisionFind.mock.calls.map((call) => call[0]);
         eventQueries = eventFind.mock.results.map((result) => result.value);
@@ -655,6 +661,29 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
       ).toString('base64url');
 
       expect(() => decodeCursor(invalid, pageId)).toThrow();
+    });
+  });
+
+  describe('R-C のmerged history/countへorphan stageが混ざらない', () => {
+    it('keeps an orphan staged Revision out of the merged history, its window and its hasMore', async () => {
+      const page = await createReadyPage(`/history-orphan-${new Types.ObjectId()}`);
+      // One sequenced content Revision already exists (the seed); a later orphan staged candidate must not appear.
+      const orphan = await Revision.collection.insertOne({
+        page: page._id,
+        path: page.path,
+        body: 'orphan',
+        author: user._id,
+        createdAt: new Date(Date.now() + 60_000),
+        historySequence: 99,
+        authorizationStage: { id: new Types.ObjectId(), pageId: page._id, accessVectorDigest: 'd' },
+      });
+      const full = await read(page);
+      const ids = JSON.stringify(full.entries);
+      expect(ids).not.toContain(String(orphan.insertedId));
+      const single = await read(page, 1);
+      expect(single.entries).toHaveLength(1);
+      expect(JSON.stringify(single.entries)).not.toContain(String(orphan.insertedId));
+      expect(single.nextCursor).toBeNull();
     });
   });
 });

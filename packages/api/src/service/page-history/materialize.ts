@@ -1,7 +1,14 @@
 import type { Types } from 'mongoose';
+import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 
 import Crowi from 'src/crowi';
 import type { PageDocument, PendingHistoryEntry } from 'src/models/page';
+import { acquirePageWriteSite } from 'src/models/page-write-site';
+import { classifyPendingEventIdentity, isWellFormedPendingEntry, PageHistoryOutboxMalformedError, validatePendingEntryPayload } from './pending-entry-shape';
+
+// The single terminal write on the Page here: clearing the outbox slot. `materializePendingEntry`
+// itself only reads the Page and writes the history event or the Revision it points at.
+const drainWriter = acquirePageWriteSite('service/page-history/materialize.ts#drainPendingHistoryEntry');
 
 /**
  * RFC-0021 §5.5/§6.4 (`feature-page-history-phase1-model`, Phase 1) — the
@@ -33,69 +40,17 @@ export interface MaterializeResult {
 }
 
 /**
- * Materializer-side shape guard (codex review, `feature-page-history-phase1-
- * model` attempt 2) — `pendingHistoryEntrySchema`'s own `pre('validate')`
- * hook (`models/page.ts`) only fires on the `Page.prototype.save()` path.
- * Every REAL outbox claim in this codebase — this suite's `claimOutbox`,
- * `repair.ts`'s `claimAndAssignSequence`, and Phase 2's future command CAS —
- * writes the entry via `Page.updateOne(...{ $set: { pendingHistoryEntry }
- * })`, which Mongoose never runs document validators against. Without this
- * guard a malformed entry (wrong variant fields) would reach the raw
- * `updateOne`/`findById` calls below and fail with an opaque driver error
- * instead of a clear one — or, worse, silently write `undefined` into a
- * required column. Throws with the outbox marker left untouched, so a
- * malformed entry surfaces for operator investigation instead of being
- * silently drained away.
+ * Materializer-side shape guard. `pendingHistoryEntrySchema`'s own `pre('validate')` hook only
+ * fires on the `Page.prototype.save()` path, and every real outbox claim writes the entry with a
+ * raw update that never runs it, so a malformed entry has to be caught here, before the raw
+ * `updateOne`/`findById` calls below fail with an opaque driver error or write `undefined` into a
+ * required column. The rule is the shared one (`pending-entry-shape.ts`); this only turns "not
+ * well formed" into the sanitized error. The outbox marker is left untouched, so the entry
+ * surfaces in the operator's repair report instead of being silently drained away.
  */
 function assertWellFormedPendingEntry(entry: PendingHistoryEntry): void {
-  if (entry.entryId == null) {
-    throw new Error('materializePendingEntry: pendingHistoryEntry is missing entryId');
-  }
-  switch (entry.type) {
-    case 'page_event':
-      if (entry.event == null) {
-        throw new Error('materializePendingEntry: page_event entry is missing `event`');
-      }
-      return;
-    case 'content_revision':
-      if (entry.revisionId == null || entry.sequence == null || entry.operationId == null || entry.occurredAt == null) {
-        throw new Error('materializePendingEntry: content_revision entry is missing revisionId/sequence/operationId/occurredAt');
-      }
-      return;
-    case 'migration_revision':
-      if (entry.revisionId == null || entry.sequence == null || entry.migrationOwner == null) {
-        throw new Error('materializePendingEntry: migration_revision entry is missing revisionId/sequence/migrationOwner');
-      }
-      return;
-    default: {
-      // AC-8b (codex review attempt 5/2): the entry reaching this branch is,
-      // by definition, one this module's own type union does not recognize
-      // — i.e. a native-driver-injected or otherwise corrupt entry, the
-      // exact class of input `redactErrorReason` (repair.ts) exists to
-      // protect operator-facing reports from. The PRIOR version of this
-      // branch `JSON.stringify`'d the whole entry into the message — a
-      // disposable MongoDB repro confirmed an injected email surfaces
-      // verbatim in `failed[].reason` (and therefore `admin-cli` stdout)
-      // through that path, because a plain `Error` falls through
-      // `redactErrorReason`'s generic `err.message` fallback unredacted.
-      // Report only FIELD NAMES (never values) — same "field names stay,
-      // values are redacted" contract `redactErrorReason` applies to
-      // Mongoose validation/cast errors. `entry` here is a live Mongoose
-      // SUBDOCUMENT (`Page.pendingHistoryEntry`, read via `Page.findById`),
-      // NOT a plain object — `Object.keys()` on it directly surfaces
-      // internal Mongoose plumbing (`$__`, `$isNew`, `_doc`, ...), not the
-      // schema fields an operator would recognize, so route through
-      // `.toObject()` first when available (same pattern
-      // `pageHistoryEventSchema`'s own `pre('validate')` hook uses).
-      const exhaustiveCheck: never = entry;
-      const plain =
-        exhaustiveCheck != null && typeof exhaustiveCheck === 'object'
-          ? ((exhaustiveCheck as unknown as { toObject?: () => Record<string, unknown> }).toObject?.() ??
-            (exhaustiveCheck as unknown as Record<string, unknown>))
-          : undefined;
-      const fieldNames = plain != null ? Object.keys(plain) : [];
-      throw new Error(`materializePendingEntry: unrecognized pendingHistoryEntry type (fields present: ${fieldNames.join(', ')})`);
-    }
+  if (!isWellFormedPendingEntry(entry)) {
+    throw new PageHistoryOutboxMalformedError();
   }
 }
 
@@ -221,8 +176,7 @@ export async function drainPendingHistoryEntry(crowi: Crowi, pageId: Types.Objec
   if (entry.entryId == null) {
     throw new Error(`drainPendingHistoryEntry: entry is missing entryId (page ${String(pageId)}) — refusing to drain by an unscoped filter`);
   }
-  const Page = crowi.model('Page');
-  const result = await Page.updateOne({ _id: pageId, 'pendingHistoryEntry.entryId': entry.entryId }, { $unset: { pendingHistoryEntry: '' } }).exec();
+  const result = await drainWriter.updateOne(crowi, { _id: pageId, 'pendingHistoryEntry.entryId': entry.entryId }, { $unset: { pendingHistoryEntry: '' } });
   return { drained: result.modifiedCount === 1 };
 }
 
@@ -272,33 +226,36 @@ export async function materializePendingEntry(crowi: Crowi, pageId: Types.Object
 
   if (entry.type === 'page_event') {
     const PageHistoryEvent = crowi.model('PageHistoryEvent');
-    // AC-5/AC-5b (codex review attempt 2/round 6): check "is this event
-    // already durable" (by the pre-generated `_id`, the idempotency key —
-    // RFC §5.3) BEFORE validating/hydrating `entry.event` at all. A prior
-    // call to this function can have already upserted the event and then
-    // crashed before draining the outbox marker (the AC-6 scenario); on
-    // retry `entry.event` is re-read off the SAME Page document, so ANY
-    // corruption of the outbox's (now-redundant) staged copy — a
-    // native-driver-injected unknown field in particular — used to make
-    // `new PageHistoryEvent(entry.event)` throw a `StrictModeError` on
-    // every subsequent retry, permanently blocking recovery of a target
-    // that was already durably materialized. Once the `_id` is confirmed to
-    // already exist, nothing about `entry.event`'s content matters anymore
-    // — proceed straight to drain, the same "already exists -> no-op"
-    // contract this function's own doc comment describes.
-    const alreadyMaterialized = (await PageHistoryEvent.exists({ _id: entry.event._id })) != null;
-    if (!alreadyMaterialized) {
+    // AC-5/AC-5b (codex review attempt 2/round 6): who owns the event — and whether it is already
+    // durable — is decided BEFORE `entry.event` is validated or hydrated at all. A prior call can
+    // have upserted the event and then crashed before draining (the AC-6 scenario); on retry the
+    // staged copy is re-read off the SAME Page, and any corruption of that (now redundant) copy must
+    // never block recovery of a target that is already durably written. The lookup is a single
+    // primary read shared with `Page.pushRevision` (`classifyPendingEventIdentity`).
+    const identity = await classifyPendingEventIdentity(crowi, pageId, entry);
+    if (identity === 'foreign-page' || identity === 'malformed') {
+      throw new PageHistoryOutboxMalformedError();
+    }
+    if (identity === 'absent') {
+      // Not materialized yet, so the staged copy is all there is to check: it must name this Page.
       if (String(entry.event.page) !== String(pageId)) {
-        throw new Error(
-          `materializePendingEntry: page_event outbox entry claims page ${String(entry.event.page)} but is stored in Page ${String(pageId)}'s outbox slot`,
-        );
+        throw new PageHistoryOutboxMalformedError();
       }
-
-      const candidate = new PageHistoryEvent(entry.event);
-      await candidate.validate();
-      const validated = candidate.toObject() as unknown as Record<string, unknown>;
+      // A payload the schema rejects surfaces as its own validation error: the repair report already
+      // redacts those field by field, and it tells the operator which field is wrong.
+      await validatePendingEntryPayload(crowi, entry);
+      const validated = new PageHistoryEvent(entry.event).toObject() as unknown as Record<string, unknown>;
       delete validated._id;
-      await PageHistoryEvent.updateOne({ _id: entry.event._id }, { $setOnInsert: validated }, { upsert: true }).exec();
+      try {
+        // `page` is always this slot's Page, whatever the staged copy said, and it is part of the
+        // filter: an event that appeared under another Page since the lookup cannot be adopted.
+        await PageHistoryEvent.updateOne({ _id: entry.event._id, page: pageId }, { $setOnInsert: { ...validated, page: pageId } }, { upsert: true }).exec();
+      } catch (err) {
+        if (isDuplicateKeyError(err)) throw new PageHistoryOutboxMalformedError();
+        throw err;
+      }
+      const landed = await PageHistoryEvent.findOne({ _id: entry.event._id, page: pageId }, { _id: 1 }).read('primary').lean().exec();
+      if (landed == null) throw new PageHistoryOutboxMalformedError();
     }
   } else if (entry.type === 'content_revision') {
     await assertRevisionOwnedByPage(crowi, pageId, entry.revisionId);

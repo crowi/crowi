@@ -30,7 +30,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
-import { visiblePageGrantOr, visiblePageStatusOr } from 'src/models/page';
+import { readViewer } from 'src/service/page-authorization-read';
 import { scoreCandidate } from 'src/util/autocomplete-match';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
@@ -163,12 +163,11 @@ export const registerAutocompleteRoutes = <E extends OpenAPIHono<CrowiHonoBindin
         debug('autocompletePages', { q, limit, anchor, userId: user._id.toString() });
 
         const re = buildMatcher(q, anchor);
+        // The same live read filter the page listings use.
+        const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'live' });
         const candidates = (await Page.find({
-          redirectTo: null,
           path: re,
-          // Grant-aware read filter + draft visibility, both shared
-          // with the page listing queries (RFC-0004).
-          $and: [{ $or: visiblePageGrantOr(user._id) }, { $or: visiblePageStatusOr(user._id) }],
+          $and: [viewer.readFilter],
         })
           .select('_id path updatedAt')
           .limit(200)

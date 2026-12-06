@@ -116,6 +116,28 @@ describe('authedFetch error mapping', () => {
     expect(err.exitCode).toBe(exit);
   });
 
+  it('keeps requiredLevel of a page write refusal in details and the message', async () => {
+    const body = { error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user', details: { requiredLevel: 'edit' } } };
+    fetchMock.mockResolvedValueOnce(jsonResponse(403, body));
+    const err = (await authedFetch(PROFILE, 'PUT', '/pages').catch((e: unknown) => e)) as CliError;
+    expect(err.details).toEqual({ requiredLevel: 'edit' });
+    expect(err.message).toBe('Page is not granted for the user\nrequiredLevel: edit');
+    expect(err.exitCode).toBe(EXIT.FORBIDDEN);
+    expect(err.apiCode).toBe('PAGE_NOT_GRANTED');
+  });
+
+  it.each([
+    ['an old server read refusal', 403, { error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user' } }],
+    ['an invalid level', 403, { error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user', details: { requiredLevel: 'manage' } } }],
+    ['a scope refusal', 403, { error: { code: 'INSUFFICIENT_SCOPE', message: 'missing scope', details: { requiredScope: 'pages:write' } } }],
+    ['a validation error with details', 400, { error: { code: 'VALIDATION_ERROR', message: 'bad input', details: { requiredLevel: 'edit' } } }],
+  ])('does not attach details for %s', async (_name, status, body) => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(status, body));
+    const err = (await authedFetch(PROFILE, 'PUT', '/pages').catch((e: unknown) => e)) as CliError;
+    expect(err.details).toBeUndefined();
+    expect(err.message).toBe(body.error.message);
+  });
+
   it('falls back to a raw text body when there is no envelope', async () => {
     fetchMock.mockResolvedValueOnce(textResponse(500, 'upstream exploded'));
     await expect(authedFetch(PROFILE, 'GET', '/x')).rejects.toMatchObject({ message: 'upstream exploded' });

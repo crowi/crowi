@@ -2,18 +2,21 @@ import { createHash } from 'node:crypto';
 import { inspect } from 'node:util';
 import type { SearchableDoc, SearchDriver } from '@crowi/plugin-api';
 import Debug from 'debug';
-import { Types } from 'mongoose';
+import { mongo, Types } from 'mongoose';
 import { ARTIFACT_HARD_MAX_BYTES, ARTIFACT_MIN_MAX_BYTES, ARTIFACT_SCRIPT_DIGEST_META_NAME, DEFAULT_ARTIFACT_MAX_BYTES } from 'src/artifact/constants';
 import * as artifactIngest from 'src/artifact/ingest';
 import * as artifactPolicy from 'src/artifact/policy';
 import { PageContentTypeConflictError } from 'src/models/page';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import * as deletionModule from 'src/service/page-history/deletion';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
+import { deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure, withPointerGateHeld } from 'src/test/authorization-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
-import { app, crowi, Fixture } from 'src/test/setup';
+import { enableArmsForTest, pushRevisionForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
+import { app, crowi, Fixture, responseBarrier } from 'src/test/setup';
 import { authHeaders, createPageViaApi, createTestUser, idempotencyKey } from 'src/test/test-helpers';
 import { waitForModel } from 'src/test/wait-for-model';
 import { createJwtUtil } from 'src/util/jwt';
-import * as pageResponseModule from 'src/util/page-response';
 import * as pageSearchIndex from 'src/util/page-search-index';
 import request from 'supertest';
 
@@ -260,7 +263,7 @@ describe('Routes /api/pages (Hono updatePage)', () => {
       expect(pageDoc.revision.body).toBe('# private');
     });
 
-    it('returns 400 INVALID_GRANT for out-of-range grant values', async () => {
+    it('rejects any grant on a body update with 400 VALIDATION_ERROR and writes nothing', async () => {
       const path = `${PATH_PREFIX}bad-grant`;
       const headers = authHeaders(accessToken);
 
@@ -268,9 +271,14 @@ describe('Routes /api/pages (Hono updatePage)', () => {
       expect(createRes.status).toBe(200);
       const pageId = createRes.body.page._id;
 
-      const res = await request(app).put('/api/pages').set(headers).send({ page_id: pageId, body: '# updated', grant: 99 });
-      expect(res.status).toBe(400);
-      expect(res.body.error.code).toBe('INVALID_GRANT');
+      const revisionBefore = createRes.body.page.revision._id;
+      for (const grant of [99, 1, 4]) {
+        const res = await request(app).put('/api/pages').set(headers).send({ page_id: pageId, body: '# updated', grant });
+        expect({ grant, status: res.status, code: res.body.error?.code }).toEqual({ grant, status: 400, code: 'VALIDATION_ERROR' });
+      }
+      const after = await crowi.model('Page').findById(pageId).lean();
+      expect(String(after.revision)).toBe(revisionBefore);
+      expect(after.grant).toBe(1);
     });
   });
 });
@@ -398,6 +406,228 @@ describe('Routes /api/pages/grant (Hono setPageGrant)', () => {
 
       const pageDoc = await Page.findById(pageId);
       expect(pageDoc.grant).toBe(1);
+    });
+
+    describe('the top page `/`', () => {
+      afterEach(async () => {
+        await Page.deleteMany({ path: '/' });
+      });
+
+      it('refuses every non-public grant with 400 TOP_PAGE_GRANT_PUBLIC_ONLY and keeps `/` public', async () => {
+        const headers = authHeaders(accessToken);
+        const createRes = await request(app).post('/api/pages').set(headers).send({ path: '/', body: '# top', grant: 4 });
+        expect(createRes.status).toBe(200);
+        expect(createRes.body.page.grant).toBe(1);
+        const pageId = createRes.body.page._id;
+
+        for (const grant of [2, 3, 4]) {
+          const res = await request(app).put('/api/pages/grant').set(headers).send({ page_id: pageId, grant });
+          expect(res.status).toBe(400);
+          expect(res.body.error).toEqual({ code: 'TOP_PAGE_GRANT_PUBLIC_ONLY', message: 'The top page is always public.' });
+        }
+        expect((await Page.findById(pageId)).grant).toBe(1);
+
+        const publicRes = await request(app).put('/api/pages/grant').set(headers).send({ page_id: pageId, grant: 1 });
+        expect(publicRes.status).toBe(200);
+        expect(publicRes.body.page.grant).toBe(1);
+      });
+
+      it('answers 404 to a caller who cannot manage `/`, as for any other Page', async () => {
+        const ownerHeaders = authHeaders(accessToken);
+        const createRes = await request(app).post('/api/pages').set(ownerHeaders).send({ path: '/', body: '# top' });
+        expect(createRes.status).toBe(200);
+        // A stored non-public `/` from before the guard: only its owner may manage it.
+        await Page.updateOne({ _id: createRes.body.page._id }, { $set: { grant: 4 } });
+        const res = await request(app).put('/api/pages/grant').set(authHeaders(otherAccessToken)).send({ page_id: createRes.body.page._id, grant: 2 });
+        expect(res.status).toBe(404);
+      });
+    });
+  });
+
+  // feature-page-grant-chip-menu — the header chip drives this exact route, so
+  // who may call it and what it leaves untouched are pinned here.
+  describe('PUT /api/pages/grant — header chip contract', () => {
+    let adminToken: string;
+    let thirdToken: string;
+    let ownerId: string;
+    let otherId: string;
+    let thirdId: string;
+    let adminId: string;
+    let Revision;
+    let PageHistoryEvent;
+
+    beforeAll(async () => {
+      Revision = crowi.model('Revision');
+      PageHistoryEvent = crowi.model('PageHistoryEvent');
+      const [owner, other, third, admin] = await Promise.all([
+        createTestUser({ name: 'Chip Owner', username: 'chipOwner', email: 'chip-owner@example.com' }),
+        createTestUser({ name: 'Chip Other', username: 'chipOther', email: 'chip-other@example.com' }),
+        createTestUser({ name: 'Chip Third', username: 'chipThird', email: 'chip-third@example.com' }),
+        createTestUser({ name: 'Chip Admin', username: 'chipAdmin', email: 'chip-admin@example.com', admin: true }),
+      ]);
+      accessToken = owner.accessToken;
+      otherAccessToken = other.accessToken;
+      thirdToken = third.accessToken;
+      adminToken = admin.accessToken;
+      ownerId = String(owner.user._id);
+      otherId = String(other.user._id);
+      thirdId = String(third.user._id);
+      adminId = String(admin.user._id);
+    });
+
+    const snapshot = async (pageId: string) => {
+      const page = await Page.findById(pageId).lean();
+      const revisions = await Revision.find({ page: pageId }).sort({ _id: 1 }).lean();
+      const events = await PageHistoryEvent.find({ page: pageId }).lean();
+      return { page, revisions, events };
+    };
+    const put = (token: string, pageId: string, grant: number) => request(app).put('/api/pages/grant').set(authHeaders(token)).send({ page_id: pageId, grant });
+    const oauth = (userId: string, scopes: string[]) =>
+      createJwtUtil(crowi).signOauthAccessToken({ user: { _id: userId } as never, scopes, clientId: 'grant-chip-test-client' });
+
+    it('lets a non-creator and an admin who can view a public page change its grant (creator is not required)', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}non-creator`, '# body');
+
+      const byOther = await put(otherAccessToken, page._id, 2);
+      expect(byOther.status).toBe(200);
+      expect(byOther.body.page.grant).toBe(2);
+
+      const second = await createPageViaApi(accessToken, `${PATH_PREFIX}admin-viewer`, '# body');
+      const byAdmin = await put(adminToken, second._id, 4);
+      expect(byAdmin.status).toBe(200);
+      expect(byAdmin.body.page.grant).toBe(4);
+    });
+
+    it('rejects an unauthenticated call (401) and a token with only pages:read (403) without touching the page, and accepts pages:write', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}scopes`, '# body');
+      const before = await snapshot(page._id);
+
+      const anonymous = await request(app).put('/api/pages/grant').send({ page_id: page._id, grant: 4 });
+      expect(anonymous.status).toBe(401);
+
+      const readOnly = await put(oauth(ownerId, ['pages:read']), page._id, 4);
+      expect(readOnly.status).toBe(403);
+      expect(readOnly.body.error.code).toBe('INSUFFICIENT_SCOPE');
+      expect(await snapshot(page._id)).toEqual(before);
+
+      const writable = await put(oauth(ownerId, ['pages:read', 'pages:write']), page._id, 4);
+      expect(writable.status).toBe(200);
+      expect(writable.body.page.grant).toBe(4);
+    });
+
+    it('answers 404 to someone who cannot view the page and changes neither the page nor its history', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}hidden`, '# body', 4);
+      const before = await snapshot(page._id);
+
+      const res = await put(thirdToken, page._id, 1);
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      expect(await snapshot(page._id)).toEqual(before);
+    });
+
+    describe('grantedUsers rebuild', () => {
+      const makeSpecified = async (name: string, grantees: string[]) => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}${name}`, '# body');
+        await Page.updateOne({ _id: page._id }, { $set: { grant: 3, grantedUsers: grantees } });
+        return page;
+      };
+      const grantedUsersOf = async (pageId: string) => ((await Page.findById(pageId).lean()).grantedUsers as unknown[]).map(String).sort();
+
+      it('clears grantedUsers when a specified page becomes public', async () => {
+        const page = await makeSpecified('spec-to-public', [ownerId, otherId, thirdId]);
+        const res = await put(otherAccessToken, page._id, 1);
+        expect(res.status).toBe(200);
+        expect(await grantedUsersOf(page._id)).toEqual([]);
+      });
+
+      it('keeps only the actor and the creator when a specified page becomes non-public, dropping other former grantees', async () => {
+        const page = await makeSpecified('spec-to-owner', [ownerId, otherId, thirdId]);
+        const res = await put(otherAccessToken, page._id, 4);
+        expect(res.status).toBe(200);
+        expect(await grantedUsersOf(page._id)).toEqual([ownerId, otherId].sort());
+      });
+
+      it('lists the creator once when the creator is the actor', async () => {
+        const page = await makeSpecified('spec-dedupe', [ownerId, otherId]);
+        const res = await put(accessToken, page._id, 2);
+        expect(res.status).toBe(200);
+        expect(await grantedUsersOf(page._id)).toEqual([ownerId]);
+        expect(adminId).not.toBe(ownerId);
+      });
+    });
+
+    describe('revisions and artifact payload', () => {
+      it('leaves the Revision set, current revision pointer, body and content type unchanged for a normal page', async () => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}norev`, '# body');
+        const before = await snapshot(page._id);
+
+        const res = await put(accessToken, page._id, 4);
+        expect(res.status).toBe(200);
+
+        const after = await snapshot(page._id);
+        expect(after.revisions).toEqual(before.revisions);
+        expect(String(after.page.revision)).toBe(String(before.page.revision));
+        expect(after.page.contentType).toBe(before.page.contentType);
+      });
+
+      it('leaves an artifact page body and kind untouched', async () => {
+        const user = await crowi.model('User').findById(ownerId);
+        const created = await Page.create({ path: `${PATH_PREFIX}artifact`, creator: ownerId, lastUpdateUser: ownerId, grant: 1, grantedUsers: [] });
+        const html = validArtifactHtml();
+        const revision = await Revision.prepareRevision(created, html, user, { contentType: 'artifact', artifactPreWrite: { ok: true, body: html } });
+        const page = await pushRevisionForTest(created, revision, user);
+        const before = await snapshot(String(page._id));
+        expect(before.page.contentType).toBe('artifact');
+
+        const res = await put(accessToken, String(page._id), 2);
+        expect(res.status).toBe(200);
+        expect(res.body.page.contentType).toBe('artifact');
+
+        const after = await snapshot(String(page._id));
+        expect(after.page.grant).toBe(2);
+        expect(after.revisions).toEqual(before.revisions);
+        expect(String(after.page.revision)).toBe(String(before.page.revision));
+        expect(after.revisions[0].body).toBe(html);
+      });
+    });
+
+    describe('history', () => {
+      it('records exactly one visibility_changed event with from / to / actor / source for a ready page, and no new revision', async () => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}ready-event`, '# body');
+        const before = await snapshot(page._id);
+        expect(before.page.historyTracking?.state).toBe('ready');
+
+        const res = await put(otherAccessToken, page._id, 4);
+        expect(res.status).toBe(200);
+
+        const events = await PageHistoryEvent.find({ page: page._id, kind: 'visibility_changed' }).lean();
+        expect(events).toHaveLength(1);
+        expect(events[0].payload).toEqual({ fromGrant: 1, toGrant: 4 });
+        expect(String(events[0].actor)).toBe(otherId);
+        expect(events[0].source).toBe('web');
+        expect((await snapshot(page._id)).revisions).toEqual(before.revisions);
+
+        const timeline = await request(app).get(`/api/pages/${page._id}/history`).set(authHeaders(accessToken));
+        expect(timeline.status).toBe(200);
+        expect(timeline.body.entries.filter((e: { type: string }) => e.type !== 'content_revision')).toHaveLength(1);
+      });
+
+      it('writes no event for a same-grant call', async () => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}same-event`, '# body');
+        const res = await put(accessToken, page._id, 1);
+        expect(res.status).toBe(200);
+        expect(await PageHistoryEvent.countDocuments({ page: page._id })).toBe(0);
+      });
+
+      it('applies the grant to an untracked page without writing an event', async () => {
+        const created = await createPageViaApi(accessToken, `${PATH_PREFIX}untracked`, '# body');
+        await Page.updateOne({ _id: created._id }, { $unset: { historyTracking: 1 } });
+        const untracked = await Page.findById(created._id).lean();
+        const res = await put(accessToken, String(untracked._id), 4);
+        expect(res.status).toBe(200);
+        expect((await Page.findById(untracked._id).lean()).grant).toBe(4);
+        expect(await PageHistoryEvent.countDocuments({ page: untracked._id })).toBe(0);
+      });
     });
   });
 });
@@ -1507,6 +1737,64 @@ describe('Routes /api/pages/rename (Hono renamePage)', () => {
       expect(await Page.findOne({ path: `${rootTo}/child` })).toBeNull();
     });
   });
+
+  describe('onto the top page `/`', () => {
+    const TOP_PAGE_PUBLIC_ONLY = { code: 'TOP_PAGE_GRANT_PUBLIC_ONLY', message: 'The top page is always public.' };
+    const historyOperationsOf = (pageId: string) => Page.db.collection('pagehistoryoperations').countDocuments({ page: new Types.ObjectId(pageId) });
+
+    beforeEach(async () => {
+      await Page.deleteMany({ path: '/' });
+    });
+    afterEach(async () => {
+      await Page.deleteMany({ path: '/' });
+    });
+
+    it('refuses a page that is not public, alone or with its subtree, as its preview does, and writes nothing', async () => {
+      const headers = authHeaders(accessToken);
+      const rootFrom = `${PATH_PREFIX}top-owned`;
+      const rootRes = await request(app).post('/api/pages').set(headers).send({ path: rootFrom, body: '# owned', grant: 4 });
+      expect(rootRes.body.page.grant).toBe(4);
+      const rootId = rootRes.body.page._id;
+      await request(app)
+        .post('/api/pages')
+        .set(headers)
+        .send({ path: `${rootFrom}/child`, body: '# child' });
+
+      for (const include_descendants of [false, true]) {
+        const preview = await request(app).post('/api/pages/move-preview').set(headers).send({ page_id: rootId, new_path: '/', include_descendants });
+        expect(preview.status).toBe(400);
+        expect(preview.body.error).toEqual(TOP_PAGE_PUBLIC_ONLY);
+
+        const res = await request(app)
+          .post('/api/pages/rename')
+          .set(headers)
+          .set('Idempotency-Key', idempotencyKey())
+          .send({ page_id: rootId, new_path: '/', include_descendants, create_redirect: true });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toEqual(TOP_PAGE_PUBLIC_ONLY);
+      }
+
+      expect(await Page.findById(rootId)).toMatchObject({ path: rootFrom, grant: 4 });
+      expect(await Page.findOne({ path: `${rootFrom}/child`, redirectTo: null })).not.toBeNull();
+      expect(await Page.countDocuments({ path: '/' })).toBe(0);
+      expect(await historyOperationsOf(rootId)).toBe(0);
+    });
+
+    it('still moves a public page onto `/`', async () => {
+      const headers = authHeaders(accessToken);
+      const rootRes = await request(app)
+        .post('/api/pages')
+        .set(headers)
+        .send({ path: `${PATH_PREFIX}top-public`, body: '# public' });
+      const rootId = rootRes.body.page._id;
+
+      const preview = await request(app).post('/api/pages/move-preview').set(headers).send({ page_id: rootId, new_path: '/' });
+      expect(preview.status).toBe(200);
+      const res = await request(app).post('/api/pages/rename').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: rootId, new_path: '/' });
+      expect(res.status).toBe(200);
+      expect(res.body.page).toMatchObject({ path: '/', grant: 1 });
+    });
+  });
 });
 
 describe('Routes /api/pages/rename-subtree (Hono renameSubtree — portal-less folder)', () => {
@@ -2106,11 +2394,15 @@ describe('Routes /api/pages/revert (Hono revertDeletedPage)', () => {
 
       // The redirect stub at the original path is the input the UI would consult,
       // but the revertDeletedPage contract takes the trashed page's id (per planner).
+      // Only the occupant stub is removed (RFC-0026 L-2): not a full permanent delete, which would also take the
+      // redirects that lead to the original path.
       const completelyDeletePageSpy = jest.spyOn(Page, 'completelyDeletePage');
+      const removePageSpy = jest.spyOn(deletionModule, 'deletePageWithMode');
       let stubDeletion: { actor?: unknown; mode?: string } | undefined;
       try {
         const res = await request(app).post('/api/pages/revert').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: pageId });
-        stubDeletion = completelyDeletePageSpy.mock.calls[0]?.[2]?.deletion;
+        expect(completelyDeletePageSpy).not.toHaveBeenCalled();
+        stubDeletion = removePageSpy.mock.calls[0]?.[1];
 
         expect(res.status).toBe(200);
         expect(res.body.page._id).toBe(pageId);
@@ -2118,6 +2410,7 @@ describe('Routes /api/pages/revert (Hono revertDeletedPage)', () => {
         expect(res.body.page.status).toBe('published');
       } finally {
         completelyDeletePageSpy.mockRestore();
+        removePageSpy.mockRestore();
       }
 
       expect(stubDeletion?.mode).toBe('redirect_stub_cleanup');
@@ -2313,6 +2606,57 @@ describe('Routes /api/pages/revert (Hono revertDeletedPage)', () => {
 
         expect(res.status).toBe(409);
         expect(res.body.error.code).toBe('PAGE_TRANSITION_IN_PROGRESS');
+      });
+    });
+
+    describe('back onto the top page `/`', () => {
+      beforeEach(async () => {
+        await Page.deleteMany({ path: { $in: ['/', '/trash/'] } });
+      });
+      afterEach(async () => {
+        await Page.deleteMany({ path: { $in: ['/', '/trash/'] } });
+      });
+
+      /** A trashed `/`, with the redirect stub its trash left at `/`. */
+      const trashTopPage = async (headers: Record<string, string>): Promise<string> => {
+        const createRes = await request(app).post('/api/pages').set(headers).send({ path: '/', body: '# top' });
+        expect(createRes.status).toBe(200);
+        const pageId = createRes.body.page._id;
+        const deleteRes = await request(app).delete('/api/pages').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: pageId });
+        expect(deleteRes.status).toBe(200);
+        expect(deleteRes.body.page.path).toBe('/trash/');
+        return pageId;
+      };
+
+      it('refuses a trashed page that is not public, as its preview does, and leaves the stub at `/` in place', async () => {
+        const headers = authHeaders(accessToken);
+        const pageId = await trashTopPage(headers);
+        await Page.updateOne({ _id: pageId }, { $set: { grant: 4 } });
+        const stub = await Page.findOne({ path: '/' });
+        expect(stub?.redirectTo).toBe('/trash/');
+
+        const preview = await request(app).post('/api/pages/restore-preview').set(headers).send({ page_id: pageId });
+        expect(preview.status).toBe(400);
+        expect(preview.body.error).toEqual({ code: 'TOP_PAGE_GRANT_PUBLIC_ONLY', message: 'The top page is always public.' });
+
+        const res = await request(app).post('/api/pages/revert').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: pageId });
+        expect(res.status).toBe(400);
+        expect(res.body.error).toEqual({ code: 'TOP_PAGE_GRANT_PUBLIC_ONLY', message: 'The top page is always public.' });
+
+        expect(await Page.findById(pageId)).toMatchObject({ path: '/trash/', status: 'deleted', grant: 4 });
+        expect(await Page.findById(stub?._id)).toMatchObject({ path: '/', redirectTo: '/trash/' });
+        expect(await Page.db.collection('pagehistoryoperations').countDocuments({ page: new Types.ObjectId(pageId), command: 'restore' })).toBe(0);
+      });
+
+      it('still restores a public trashed `/`', async () => {
+        const headers = authHeaders(accessToken);
+        const pageId = await trashTopPage(headers);
+
+        const preview = await request(app).post('/api/pages/restore-preview').set(headers).send({ page_id: pageId });
+        expect(preview.status).toBe(200);
+        const res = await request(app).post('/api/pages/revert').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: pageId });
+        expect(res.status).toBe(200);
+        expect(res.body.page).toMatchObject({ path: '/', grant: 1, status: 'published' });
       });
     });
   });
@@ -3939,7 +4283,7 @@ describe('Routes /api/pages/revert-to-revision (Hono revertToRevision)', () => {
       expect(pageDoc.revision.body).toBe('# private v2');
     });
 
-    it('returns 400 when the revision belongs to a different page', async () => {
+    it('returns 404 when the revision belongs to a different page', async () => {
       const { pageId } = await seedWithHistory('target');
       // A revision from an unrelated page.
       const other = await seedWithHistory('source');
@@ -3949,8 +4293,8 @@ describe('Routes /api/pages/revert-to-revision (Hono revertToRevision)', () => {
         .set(authHeaders(accessToken))
         .send({ page_id: pageId, revision_id: other.v1RevisionId });
 
-      expect(res.status).toBe(400);
-      expect(res.body.error.code).toBe('PAGE_REVERT_TO_REVISION_FAILED');
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
     });
 
     it('returns 400 for a malformed revision_id', async () => {
@@ -3965,7 +4309,7 @@ describe('Routes /api/pages/revert-to-revision (Hono revertToRevision)', () => {
       expect(res.body.error.code).toBe('PAGE_REVERT_TO_REVISION_FAILED');
     });
 
-    it('DC-5 (feature-revision-page-ref): returns 400 — not the leaked body — when revision_id belongs to a page whose path was later reused by a different page', async () => {
+    it('DC-5 (feature-revision-page-ref): returns 404 — not the leaked body — when revision_id belongs to a page whose path was later reused by a different page', async () => {
       const path = `${PATH_PREFIX}reused-path`;
       const ownerHeaders = authHeaders(accessToken);
 
@@ -3995,8 +4339,8 @@ describe('Routes /api/pages/revert-to-revision (Hono revertToRevision)', () => {
         .set(authHeaders(otherAccessToken))
         .send({ page_id: pageBId, revision_id: revisionAId });
 
-      expect(res.status).toBe(400);
-      expect(res.body.error.code).toBe('PAGE_REVERT_TO_REVISION_FAILED');
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
 
       // Page B is untouched.
       const pageBDoc = await Page.findById(pageBId).populate<{ revision: { body: string } }>('revision');
@@ -4037,7 +4381,7 @@ describe('RFC-0020 §1 — content type discriminator (Hono page routes)', () =>
     const page = await Page.create({ path, creator: userId, lastUpdateUser: userId });
     const artifactPreWrite = { ok: true as const, body };
     const newRevision = await Revision.prepareRevision(page, body, user, { contentType: 'artifact', artifactPreWrite });
-    return Page.pushRevision(page, newRevision, user, { artifactPreWrite });
+    return pushRevisionForTest(page, newRevision, user);
   };
 
   afterEach(() => cleanupPathPrefix(PATH_PREFIX));
@@ -5106,7 +5450,8 @@ describe('feature-html-artifact-write-path (RFC-0020 phase 2a-2 — Page write i
       expect(snapshotSpy).toHaveBeenCalledTimes(1);
       expect(ingestSpy).toHaveBeenCalledTimes(1);
       const updateBody = updateSpy.mock.calls[0][1] as string;
-      expect(updateSpy.mock.calls[0][3]).toMatchObject({ contentType: 'artifact', artifactPreWrite: { ok: true, body: updateBody } });
+      expect(updateSpy.mock.calls[0][0]).toMatchObject({ contentType: 'artifact' });
+      expect(updateSpy.mock.calls[0][3]).toMatchObject({ artifactPreWrite: { ok: true, body: updateBody } });
 
       const firstRevision = await Revision.findOne({ path }).sort({ createdAt: 1 }).lean();
       snapshotSpy.mockClear();
@@ -5121,7 +5466,8 @@ describe('feature-html-artifact-write-path (RFC-0020 phase 2a-2 — Page write i
       expect(ingestSpy).toHaveBeenCalledTimes(1);
       expect(ingestSpy.mock.calls[0][1]).toMatchObject({ source: 'stored-revision' });
       const revertBody = updateSpy.mock.calls[0][1] as string;
-      expect(updateSpy.mock.calls[0][3]).toMatchObject({ contentType: 'artifact', artifactPreWrite: { ok: true, body: revertBody } });
+      expect(updateSpy.mock.calls[0][0]).toMatchObject({ contentType: 'artifact' });
+      expect(updateSpy.mock.calls[0][3]).toMatchObject({ artifactPreWrite: { ok: true, body: revertBody } });
     });
 
     it('AC-03: a header-omitted PUT keeps the artifact kind and validates; a Markdown declaration is refused (AI-D02) leaving the Page and its Revisions untouched', async () => {
@@ -6415,5 +6761,2039 @@ describe('Routes /api/pages/children (Hono listPageChildren — depth)', () => {
     const res = await request(app).get('/api/pages/children').set(authHeaders(accessToken)).query({ path: MONTH, depth: 5 });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
+  });
+});
+
+describe('Routes /api/pages (a Page that vanishes or a write that loses its answer, RFC-0026)', () => {
+  const PATH_PREFIX = '/hono-page-target-missing-test/';
+  let Page;
+  let Revision;
+  let accessToken: string;
+
+  beforeAll(async () => {
+    Page = crowi.model('Page');
+    Revision = crowi.model('Revision');
+    ({ accessToken } = await createTestUser({ name: 'TargetMissing Test', username: 'targetMissingTester', email: 'target-missing-tester@example.com' }));
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await cleanupPathPrefix(PATH_PREFIX);
+  });
+
+  const expectSanitized = (res: { body: unknown }, ids: string[]) => {
+    const text = JSON.stringify(res.body);
+    for (const secret of [...ids, '_id', '$set', 'filter', 'matchedCount', 'MongoServerError'])
+      expect({ secret, leaked: text.includes(secret) }).toEqual({ secret, leaked: false });
+  };
+
+  it('maps deletion after the base was read to four hundred PAGE_UPDATE_FAILED with the fixed retry message, without exposing ids filters or commands', async () => {
+    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}update`, '# v1');
+    deletePageRowAfterPrepareRevision(crowi, (target) => String(target._id) === page._id);
+
+    const res = await request(app).put('/api/pages').set(authHeaders(accessToken)).send({ page_id: page._id, body: '# v2' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatchObject({
+      code: 'PAGE_UPDATE_FAILED',
+      message: 'The page was changed while this request was being applied. Reload the page and try again.',
+    });
+    expectSanitized(res, [page._id, page.path]);
+    expect(await Page.countDocuments({ path: page.path })).toBe(0);
+  });
+
+  it('judges a driver failure of the pointer update from the primary and maps the unmoved pointer to four hundred PAGE_UPDATE_FAILED without any driver text in the body', async () => {
+    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}driver-failure`, '# v1');
+    const failing = failNativeCalls('pages', 'updateOne', newDriverFailure());
+    const res = await request(app).put('/api/pages').set(authHeaders(accessToken)).send({ page_id: page._id, body: '# v2' });
+    failing.restore();
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatchObject({
+      code: 'PAGE_UPDATE_FAILED',
+      message: 'The page was changed while this request was being applied. Reload the page and try again.',
+    });
+    const text = JSON.stringify(res.body);
+    for (const leaked of ['not authorized', 'crowi_test', '0123456789abcdef', 'MongoServerError', page._id]) {
+      expect({ leaked, present: text.includes(leaked) }).toEqual({ leaked, present: false });
+    }
+  });
+
+  it('maps deletion after the base was read to four hundred PAGE_REVERT_TO_REVISION_FAILED on revert', async () => {
+    const page = await createPageViaApi(accessToken, `${PATH_PREFIX}revert`, '# v1');
+    const created = await Page.findById(page._id).lean();
+    const target = await Revision.create({
+      path: page.path,
+      page: new Types.ObjectId(page._id),
+      body: '# older body',
+      author: created.creator,
+      contentType: 'markdown',
+    });
+    deletePageRowAfterPrepareRevision(crowi, (target) => String(target._id) === page._id);
+
+    const res = await request(app)
+      .post('/api/pages/revert-to-revision')
+      .set(authHeaders(accessToken))
+      .send({ page_id: page._id, revision_id: target._id.toString() });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatchObject({
+      code: 'PAGE_REVERT_TO_REVISION_FAILED',
+      message: 'The page was changed while this request was being applied. Reload the page and try again.',
+    });
+    expectSanitized(res, [page._id, String(target._id), page.path]);
+    expect(await Page.countDocuments({ path: page.path })).toBe(0);
+  });
+
+  it('deletes the Page in the real database after the insert and before the seed, maps the seed conflict to four hundred PAGE_CREATE_FAILED and leaves only the orphan Revision', async () => {
+    const path = `${PATH_PREFIX}create`;
+    deletePageRowAfterPrepareRevision(crowi, (target) => target.path === path);
+
+    const res = await request(app).post('/api/pages').set(authHeaders(accessToken)).send({ path, body: '# created then deleted' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatchObject({ code: 'PAGE_CREATE_FAILED', message: 'page write conflict' });
+    expectSanitized(res, [path]);
+    // The Page is gone, and the Revision that was made durable first is the only trace left.
+    expect(await Page.countDocuments({ path })).toBe(0);
+    expect(await Revision.countDocuments({ path })).toBe(1);
+  });
+});
+
+describe('Routes /api/pages/list — read surfaces (RFC-0026)', () => {
+  const PATH_PREFIX = '/hono-page-read-surfaces/';
+  let Page;
+  let accessToken: string;
+  let userId: Types.ObjectId;
+  let n = 0;
+  const mark = () => ({ operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} });
+
+  beforeAll(async () => {
+    Page = crowi.model('Page');
+    const tester = await createTestUser({ name: 'Read Surfaces', username: 'readSurfacesTester', email: 'read-surfaces-tester@example.com' });
+    accessToken = tester.accessToken;
+    userId = tester.user._id;
+  });
+
+  afterEach(async () => {
+    setRequestAuthorityForTests(crowi, null);
+    jest.restoreAllMocks();
+    await cleanupPathPrefix(PATH_PREFIX);
+  });
+
+  /** A native Page row, owned by the tester unless `fields` says otherwise. */
+  const raw = async (path: string, fields: Record<string, unknown> = {}) => {
+    n += 1;
+    const _id = new Types.ObjectId();
+    await Page.collection.insertOne({
+      _id,
+      path,
+      status: 'published',
+      grant: 1,
+      creator: userId,
+      redirectTo: null,
+      updatedAt: new Date(Date.UTC(2032, 0, 1) + n * 1000),
+      createdAt: new Date(Date.UTC(2032, 0, 1) + n * 1000),
+      ...fields,
+    });
+    return _id;
+  };
+  const list = (query: Record<string, string | number | boolean>) =>
+    request(app)
+      .get('/api/pages/list')
+      .set(authHeaders(accessToken))
+      .query({ limit: 50, ...query });
+  const paths = (res: { body: { pages: { path: string }[] } }) => res.body.pages.map((p) => p.path);
+
+  describe('D-3 の403 / 404 / 500、P-3 のrename / trash / restore / subtree再送', () => {
+    describe('D-3: a single-page read answers 404 for a granted marked Page, 403 for a forbidden one marked or not, and 500 when the decision throws', () => {
+      it('D-3 の403 / 404 / 500、P-3 のrename / trash / restore / subtree再送', async () => {
+        const markedPage = await raw(`${PATH_PREFIX}d3-marked`, { accessPolicyTransition: mark() });
+        const forbidden = await raw(`${PATH_PREFIX}d3-forbidden`, { grant: 4, creator: new Types.ObjectId() });
+        const forbiddenMarked = await raw(`${PATH_PREFIX}d3-forbidden-marked`, { grant: 4, creator: new Types.ObjectId(), accessPolicyTransition: mark() });
+        const readable = await raw(`${PATH_PREFIX}d3-readable`);
+        const get = (query: Record<string, string>) => request(app).get('/api/pages').set(authHeaders(accessToken)).query(query);
+
+        for (const query of [{ page_id: String(markedPage) }, { path: `${PATH_PREFIX}d3-marked` }]) {
+          const res = await get(query);
+          expect({ query, status: res.status, code: res.body.error?.code }).toEqual({ query, status: 404, code: 'PAGE_NOT_FOUND' });
+        }
+        for (const id of [forbidden, forbiddenMarked]) {
+          const res = await get({ page_id: String(id) });
+          expect({ id: String(id), status: res.status, code: res.body.error?.code }).toEqual({ id: String(id), status: 403, code: 'PAGE_NOT_GRANTED' });
+        }
+
+        const readAdapter = await import('src/service/page-authorization-read');
+        jest.spyOn(readAdapter, 'authorizePageRead').mockRejectedValueOnce(new Error('authorization down'));
+        const failing = await get({ page_id: String(readable) });
+        expect(failing.status).toBe(500);
+        expect(failing.body.error.code).toBe('INTERNAL_ERROR');
+      });
+    });
+
+    describe('P-3: a same-key resend sees through the transition it left behind', () => {
+      const PageHistoryOperation = () => crowi.model('PageHistoryOperation');
+      const fingerprint = (body: Record<string, unknown>) => createHash('sha256').update(JSON.stringify(body)).digest('hex');
+      /** Seeds the operation row of a single-page command and leaves the Page mid-transition, as a crash after entering it would. */
+      const crashMidTransition = async (
+        pageId: string,
+        command: 'rename' | 'trash' | 'restore',
+        fields: { fromPath: string; toPath: string; toStatus: string | null; createRedirect: boolean; body: Record<string, unknown> },
+      ) => {
+        const key = idempotencyKey();
+        const operationId = `${command}-p3-${key}`;
+        const before = await Page.findById(pageId);
+        await PageHistoryOperation().create({
+          actor: before.creator,
+          command,
+          idempotencyKey: key,
+          operationId,
+          requestFingerprint: fingerprint(fields.body),
+          page: pageId,
+          fromPath: fields.fromPath,
+          toPath: fields.toPath,
+          fromStatus: before.status ?? null,
+          fromStatusPresent: before.status != null,
+          toStatus: fields.toStatus,
+          createRedirect: fields.createRedirect,
+          source: 'web',
+        });
+        await Page.updateOne({ _id: pageId }, { $set: { path: fields.toPath, status: 'renaming', historyTransition: { operationId, kind: command } } });
+        return key;
+      };
+
+      describe('resumes a rename, a trash and a restore that crashed mid-transition', () => {
+        it('D-3 の403 / 404 / 500、P-3 のrename / trash / restore / subtree再送', async () => {
+          const headers = authHeaders(accessToken);
+
+          const renamed = await createPageViaApi(accessToken, `${PATH_PREFIX}p3-rename`, '# r');
+          const renameTo = `${PATH_PREFIX}p3-rename-moved`;
+          const renameKey = await crashMidTransition(renamed._id, 'rename', {
+            fromPath: renamed.path,
+            toPath: renameTo,
+            toStatus: 'published',
+            createRedirect: false,
+            body: { page_id: renamed._id, new_path: renameTo, create_redirect: false },
+          });
+          const renameRes = await request(app)
+            .post('/api/pages/rename')
+            .set(headers)
+            .set('Idempotency-Key', renameKey)
+            .send({ page_id: renamed._id, new_path: renameTo });
+          expect({ status: renameRes.status, path: renameRes.body.page?.path }).toEqual({ status: 200, path: renameTo });
+
+          const trashed = await createPageViaApi(accessToken, `${PATH_PREFIX}p3-trash`, '# t');
+          const trashTo = Page.getDeletedPageName(trashed.path);
+          const trashKey = await crashMidTransition(trashed._id, 'trash', {
+            fromPath: trashed.path,
+            toPath: trashTo,
+            toStatus: 'deleted',
+            createRedirect: true,
+            body: { page_id: trashed._id, completely: false },
+          });
+          const trashRes = await request(app).delete('/api/pages').set(headers).set('Idempotency-Key', trashKey).send({ page_id: trashed._id });
+          expect({ status: trashRes.status, path: trashRes.body.page?.path }).toEqual({ status: 200, path: trashTo });
+
+          const restored = await createPageViaApi(accessToken, `${PATH_PREFIX}p3-restore`, '# s');
+          const deleted = await request(app).delete('/api/pages').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: restored._id });
+          await Page.deleteOne({ path: restored.path });
+          const restoreKey = await crashMidTransition(restored._id, 'restore', {
+            fromPath: deleted.body.page.path,
+            toPath: restored.path,
+            toStatus: 'published',
+            createRedirect: false,
+            body: { page_id: restored._id },
+          });
+          const restoreRes = await request(app).post('/api/pages/revert').set(headers).set('Idempotency-Key', restoreKey).send({ page_id: restored._id });
+          expect({ status: restoreRes.status, path: restoreRes.body.page?.path }).toEqual({ status: 200, path: restored.path });
+        });
+      });
+
+      describe('replays a sealed subtree rename and still answers 404 once the root is forbidden to the caller', () => {
+        it('D-3 の403 / 404 / 500、P-3 のrename / trash / restore / subtree再送', async () => {
+          const headers = authHeaders(accessToken);
+          const root = await createPageViaApi(accessToken, `${PATH_PREFIX}p3-subtree`, '# root');
+          const movedTo = `${PATH_PREFIX}p3-subtree-moved`;
+          const key = idempotencyKey();
+          const creator = (await Page.findById(root._id)).creator;
+          await PageHistoryOperation().create({
+            actor: creator,
+            command: 'subtree_rename',
+            idempotencyKey: key,
+            operationId: `root-p3-${key}`,
+            requestFingerprint: fingerprint({ page_id: root._id, new_path: movedTo, create_redirect: false }),
+            memberPageIds: [new Types.ObjectId(root._id)],
+            groupOperationId: `group-p3-${key}`,
+          });
+          const send = () =>
+            request(app)
+              .post('/api/pages/rename')
+              .set(headers)
+              .set('Idempotency-Key', key)
+              .send({ page_id: root._id, new_path: movedTo, include_descendants: true });
+
+          const otherOwner = new Types.ObjectId();
+          await Page.updateOne({ _id: root._id }, { $set: { grant: 4, creator: otherOwner, grantedUsers: [otherOwner] } });
+          const denied = await send();
+          expect({ status: denied.status, page: denied.body.page }).toEqual({ status: 404, page: undefined });
+
+          expect(await Page.findById(root._id)).toMatchObject({ path: root.path });
+
+          await Page.updateOne({ _id: root._id }, { $set: { grant: 1, creator, grantedUsers: [] } });
+          const replayed = await send();
+          expect({ status: replayed.status, path: replayed.body.page?.path }).toEqual({ status: 200, path: movedTo });
+        });
+      });
+    });
+  });
+
+  describe('D-4(4): a trash or include_deleted listing keeps own drafts and readable trash and never lists a foreign draft', () => {
+    it('D-4(4) のroot / path省略 / trash / include_deleted', async () => {
+      const base = `${PATH_PREFIX}d44/`;
+      await raw(`${base}own-draft`, { status: 'draft' });
+      await raw(`${base}foreign-draft`, { status: 'draft', creator: new Types.ObjectId() });
+      await raw(`${base}trashed`, { status: 'deleted' });
+      await raw(`${base}renaming`, { status: 'renaming' });
+      await raw(`${base}live`);
+      for (const query of [{ path: base, include_deleted: true }, { include_deleted: true }, { path: '/', include_deleted: true }]) {
+        const listed = paths(await list({ ...query, limit: 100 })).filter((p) => p.startsWith(base));
+        expect({ query, listed: listed.sort() }).toEqual({ query, listed: [`${base}live`, `${base}own-draft`, `${base}trashed`] });
+      }
+      const live = paths(await list({ path: base })).sort();
+      expect(live).toEqual([`${base}live`, `${base}own-draft`]);
+    });
+  });
+
+  describe('D-5 表のcreator / root / path分岐とexcludeIds', () => {
+    describe('D-5: every branch lists and counts the same readable set, leaving out marked and malformed rows', () => {
+      it('D-5 表のcreator / root / path分岐とexcludeIds', async () => {
+        const base = `${PATH_PREFIX}d5/`;
+        await raw(`${base}live`);
+        await raw(`${base}marked`, { accessPolicyTransition: mark() });
+        await raw(`${base}decimal`, { grant: new mongo.Decimal128('1') });
+        await raw(`${base}creatorless`, { grant: 2, creator: null, grantedUsers: [userId] });
+        const byPath = await list({ path: base });
+        expect(paths(byPath)).toEqual([`${base}live`]);
+        expect(byPath.body.total).toBe(1);
+
+        const byCreator = await list({ user: String(userId) });
+        expect(byCreator.body.total).toBe(byCreator.body.pages.length);
+        expect(paths(byCreator)).toContain(`${base}live`);
+        expect(paths(byCreator)).not.toContain(`${base}marked`);
+
+        const all = await list({ limit: 100 });
+        expect(paths(all).filter((p) => p.startsWith(base))).toEqual([`${base}live`]);
+      });
+    });
+
+    describe('D-5: resolves one viewer for the listing and count, and a second only where a portal is shown', () => {
+      it('D-5 表のcreator / root / path分岐とexcludeIds', async () => {
+        const readAdapter = await import('src/service/page-authorization-read');
+        const resolve = jest.spyOn(readAdapter, 'readViewer');
+        const callsFor = async (query: Record<string, string | number | boolean>) => {
+          resolve.mockClear();
+          expect((await list(query)).status).toBe(200);
+          return resolve.mock.calls.map((call) => call[3]);
+        };
+        expect(await callsFor({ path: `${PATH_PREFIX}d5-views/` })).toEqual([{ lifecycle: 'live' }, { lifecycle: 'any' }]);
+        expect(await callsFor({ path: '/' })).toEqual([{ lifecycle: 'live' }, { lifecycle: 'any' }]);
+        expect(await callsFor({ path: `/trash${PATH_PREFIX}` })).toEqual([{ lifecycle: 'any' }]);
+        expect(await callsFor({ user: String(userId) })).toEqual([{ lifecycle: 'live' }]);
+        expect(await callsFor({ include_deleted: true })).toEqual([{ lifecycle: 'any' }]);
+      });
+    });
+
+    describe('D-5: a path listing leaves the portal and content Page out of both the rows and the count', () => {
+      it('D-5 表のcreator / root / path分岐とexcludeIds', async () => {
+        const portal = `${PATH_PREFIX}d5-exclude/`;
+        await createPageViaApi(accessToken, portal, '# portal');
+        await createPageViaApi(accessToken, `${portal}child`, '# child');
+        const withPortal = await list({ path: portal });
+        expect(withPortal.body.portalPage?.path).toBe(portal);
+        expect(paths(withPortal)).toEqual([`${portal}child`]);
+        expect(withPortal.body.total).toBe(1);
+
+        const contentOnly = `${PATH_PREFIX}d5-content`;
+        await createPageViaApi(accessToken, contentOnly, '# content');
+        await createPageViaApi(accessToken, `${contentOnly}/child`, '# child');
+        const withContent = await list({ path: `${contentOnly}/` });
+        expect(withContent.body.contentPage?.path).toBe(contentOnly);
+        expect(paths(withContent)).toEqual([`${contentOnly}/child`]);
+        expect(withContent.body.total).toBe(1);
+      });
+    });
+  });
+
+  describe('L-6: serves a trashed portal with its body and refuses a revision that belongs to another Page', () => {
+    it('L-6 のdeleted portal、revision所有権、body / renderedAstとD-4(6)', async () => {
+      const portal = `${PATH_PREFIX}l6/`;
+      const created = await createPageViaApi(accessToken, portal, '# portal body');
+      await Page.collection.updateOne({ _id: new Types.ObjectId(created._id) }, { $set: { status: 'deleted' } });
+      const res = await list({ path: portal });
+      expect(res.body.portalPage?._id).toBe(created._id);
+      expect(res.body.portalPage?.revision?.body).toBe('# portal body');
+      expect(res.body.portalPage?.revision?.renderedAst).toBeDefined();
+
+      const other = await createPageViaApi(accessToken, `${PATH_PREFIX}l6-other`, '# other');
+      const foreign = await list({ path: portal, revision_id: other.revision._id });
+      expect(foreign.body.portalPage).toBeNull();
+      expect(foreign.body.portalPathOccupied).toBe(false);
+    });
+
+    describe('D-4(6)の不在時false→rename(create_redirect=true)→旧portal一覧200・portalPage=null・occupied=true→POST400 PAGE_EXISTS、root・対象外・実ページ・deny/pending・catchのfalse、L-6のrevision回帰', () => {
+      describe('is true only for a redirect stub the caller may read at the listed path, and false everywhere else', () => {
+        it('D-4(6)の不在時false→rename(create_redirect=true)→旧portal一覧200・portalPage=null・occupied=true→POST400 PAGE_EXISTS、root・対象外・実ページ・deny/pending・catchのfalse、L-6のrevision回帰', async () => {
+          const stubPath = `${PATH_PREFIX}d46-stub/`;
+          await raw(stubPath, { redirectTo: `${PATH_PREFIX}d46-target/` });
+          const readable = await list({ path: stubPath });
+          expect(readable.status).toBe(200);
+          expect(readable.body.portalPage).toBeNull();
+          expect(readable.body.portalPathOccupied).toBe(true);
+
+          await raw(`${PATH_PREFIX}d46-hidden/`, { redirectTo: '/x', grant: 4, creator: new Types.ObjectId() });
+          await raw(`${PATH_PREFIX}d46-marked/`, { redirectTo: '/x', accessPolicyTransition: mark() });
+          await raw(`${PATH_PREFIX}d46-real/`);
+          for (const query of [
+            { path: `${PATH_PREFIX}d46-absent/` },
+            { path: `${PATH_PREFIX}d46-hidden/` },
+            { path: `${PATH_PREFIX}d46-marked/` },
+            { path: `${PATH_PREFIX}d46-real/` },
+            { path: '/' },
+            { path: `/trash${PATH_PREFIX}` },
+            { user: String(userId) },
+            {},
+          ]) {
+            const res = await list(query);
+            expect({ query, occupied: res.body.portalPathOccupied }).toEqual({ query, occupied: false });
+          }
+        });
+      });
+
+      describe('is false when the occupancy check or the whole listing fails', () => {
+        it('D-4(6)の不在時false→rename(create_redirect=true)→旧portal一覧200・portalPage=null・occupied=true→POST400 PAGE_EXISTS、root・対象外・実ページ・deny/pending・catchのfalse、L-6のrevision回帰', async () => {
+          const stubPath = `${PATH_PREFIX}d46-fail/`;
+          await raw(stubPath, { redirectTo: '/x' });
+          const readAdapter = await import('src/service/page-authorization-read');
+          jest.spyOn(readAdapter, 'authorizePageRead').mockRejectedValueOnce(new Error('authorization down'));
+          const occupancyFails = await list({ path: stubPath });
+          expect(occupancyFails.status).toBe(200);
+          expect(occupancyFails.body.portalPathOccupied).toBe(false);
+
+          jest.spyOn(readAdapter, 'readViewer').mockRejectedValueOnce(new Error('authorization down'));
+          // A failure of the whole listing is an internal error, never an empty listing that could read as "free".
+          const listingFails = await list({ path: stubPath });
+          expect(listingFails.status).toBe(500);
+          expect(listingFails.body.error.code).toBe('INTERNAL_ERROR');
+          expect(listingFails.body.portalPathOccupied).toBeUndefined();
+        });
+      });
+
+      describe('reports the stub a rename leaves at the old portal, and a create there is refused without touching it', () => {
+        it('D-4(6)の不在時false→rename(create_redirect=true)→旧portal一覧200・portalPage=null・occupied=true→POST400 PAGE_EXISTS、root・対象外・実ページ・deny/pending・catchのfalse、L-6のrevision回帰', async () => {
+          const oldPortal = `${PATH_PREFIX}d46-old/`;
+          const newPortal = `${PATH_PREFIX}d46-new/`;
+          const created = await createPageViaApi(accessToken, oldPortal, '# portal');
+          expect((await list({ path: oldPortal })).body.portalPathOccupied).toBe(false);
+
+          const renamed = await request(app)
+            .post('/api/pages/rename')
+            .set(authHeaders(accessToken))
+            .set('Idempotency-Key', idempotencyKey())
+            .send({ page_id: created._id, new_path: newPortal, create_redirect: true });
+          expect(renamed.status).toBe(200);
+
+          const afterRename = await list({ path: oldPortal });
+          expect(afterRename.status).toBe(200);
+          expect(afterRename.body.portalPage).toBeNull();
+          expect(afterRename.body.portalPathOccupied).toBe(true);
+
+          const stubBefore = await Page.collection.findOne({ path: oldPortal });
+          const create = await request(app).post('/api/pages').set(authHeaders(accessToken)).send({ path: oldPortal, body: '# over the stub' });
+          expect(create.status).toBe(400);
+          expect(create.body.error.code).toBe('PAGE_EXISTS');
+          expect(await Page.collection.findOne({ path: oldPortal })).toEqual(stubBefore);
+        });
+      });
+    });
+  });
+
+  describe('answers identically whether the Page at the path is absent or hidden, and refuses a create at a hidden one, in both authorities', () => {
+    it('D-4(6)の同一actor/path/可読周辺ページでhidden Page（実ページ・stub）あり/なしを切り替え、HTTP statusとportal/content/pages/件数/occupiedを含む応答全体のdeep equality、hidden時のPOST400 PAGE_EXISTSと非上書き、両authority', async () => {
+      const { publishPolicy, binding, collectionOf, resetNonRootPolicies } = await import('src/test/authorization-fixtures');
+      const everyone = (await collectionOf('roles').findOne({ normalizedName: 'everyone' }))?._id as Types.ObjectId;
+      const manager = await createTestUser({
+        name: 'Read Surfaces Manager',
+        username: `readSurfacesManager${n}`,
+        email: `read-surfaces-manager-${n}@example.com`,
+      });
+      const readable = await publishPolicy(crowi, [binding('role', everyone, 'read'), binding('user', manager.user._id, 'manage')]);
+      const closed = await publishPolicy(crowi, [binding('user', manager.user._id, 'manage')]);
+
+      for (const authority of ['legacy', 'model'] as const) {
+        setRequestAuthorityForTests(crowi, authority === 'model' ? { mode: 'model', version: 1 } : null);
+        const target = `${PATH_PREFIX}d46-eq-${authority}/`;
+        const neighbour = (suffix: string) => raw(`${target}${suffix}`, { effectiveAccessPolicyId: readable._id, accessGeneration: 1 });
+        await neighbour('a');
+        await neighbour('b');
+        const hiddenFields = { grant: 4, creator: manager.user._id, effectiveAccessPolicyId: closed._id, accessGeneration: 1 };
+
+        const absent = await list({ path: target });
+        expect(absent.status).toBe(200);
+        expect(absent.body.total).toBe(2);
+
+        const hiddenReal = await raw(target, hiddenFields);
+        const withHiddenReal = await list({ path: target });
+        const createOverReal = await request(app).post('/api/pages').set(authHeaders(accessToken)).send({ path: target, body: '# over' });
+        expect({ authority, status: createOverReal.status, code: createOverReal.body.error?.code }).toEqual({ authority, status: 400, code: 'PAGE_EXISTS' });
+        expect((await Page.collection.findOne({ _id: hiddenReal }))?.creator).toEqual(manager.user._id);
+        await Page.collection.deleteOne({ _id: hiddenReal });
+
+        await raw(target, { ...hiddenFields, redirectTo: `${PATH_PREFIX}elsewhere` });
+        const withHiddenStub = await list({ path: target });
+
+        expect({ authority, status: withHiddenReal.status, body: withHiddenReal.body }).toEqual({ authority, status: absent.status, body: absent.body });
+        expect({ authority, status: withHiddenStub.status, body: withHiddenStub.body }).toEqual({ authority, status: absent.status, body: absent.body });
+      }
+      await resetNonRootPolicies();
+    });
+  });
+
+  describe('L-3のchild viewer、M-1のrenamePageRoute / renameSubtreeRouteでmarked descendantが列挙されmember failureに現れる', () => {
+    describe('L-3: the sidebar children count only the readable live Pages', () => {
+      it('L-3のchild viewer、M-1のrenamePageRoute / renameSubtreeRouteでmarked descendantが列挙されmember failureに現れる', async () => {
+        const base = `${PATH_PREFIX}l3/`;
+        await raw(`${base}seg/live`);
+        await raw(`${base}seg/marked`, { accessPolicyTransition: mark() });
+        await raw(`${base}seg/trashed`, { status: 'deleted' });
+        await raw(`${base}only-hidden/x`, { grant: 4, creator: new Types.ObjectId() });
+        const res = await request(app).get('/api/pages/children').set(authHeaders(accessToken)).query({ path: base });
+        expect(res.status).toBe(200);
+        expect(res.body.children.map((c: { segment: string; count: number }) => [c.segment, c.count])).toEqual([['seg', 1]]);
+      });
+    });
+
+    describe('M-1: a path-moving command still enumerates marked descendants as members', () => {
+      describe('reports a marked descendant as a member failure of a subtree rename, by id and by path, while the rest moves', () => {
+        it('L-3のchild viewer、M-1のrenamePageRoute / renameSubtreeRouteでmarked descendantが列挙されmember failureに現れる', async () => {
+          const headers = authHeaders(accessToken);
+          const byIdFrom = `${PATH_PREFIX}m1-id`;
+          const byPathFrom = `${PATH_PREFIX}m1-path/`;
+          const { _id: byIdRoot } = await createPageViaApi(accessToken, byIdFrom, '# root');
+          const { _id: byIdMarked } = await createPageViaApi(accessToken, `${byIdFrom}/marked`, '# marked');
+          await createPageViaApi(accessToken, `${byIdFrom}/sibling`, '# sibling');
+          const { _id: byPathMarked } = await createPageViaApi(accessToken, `${byPathFrom}marked`, '# marked');
+          await createPageViaApi(accessToken, `${byPathFrom}sibling`, '# sibling');
+          await Page.collection.updateMany(
+            { _id: { $in: [new Types.ObjectId(byIdMarked), new Types.ObjectId(byPathMarked)] } },
+            { $set: { accessPolicyTransition: mark() } },
+          );
+
+          const byId = await request(app)
+            .post('/api/pages/rename')
+            .set(headers)
+            .set('Idempotency-Key', idempotencyKey())
+            .send({ page_id: byIdRoot, new_path: `${PATH_PREFIX}m1-id-moved`, include_descendants: true });
+          const byPath = await request(app)
+            .post('/api/pages/rename-subtree')
+            .set(headers)
+            .set('Idempotency-Key', idempotencyKey())
+            .send({ old_path: byPathFrom, new_path: `${PATH_PREFIX}m1-path-moved/` });
+
+          for (const [label, res, markedPath] of [
+            ['by id', byId, `${byIdFrom}/marked`],
+            ['by path', byPath, `${byPathFrom}marked`],
+          ] as const) {
+            expect({ label, status: res.status, code: res.body.error?.code, partial: res.body.error?.partial }).toEqual({
+              label,
+              status: 400,
+              code: 'PAGE_RENAME_TREE_FAILED',
+              partial: true,
+            });
+            expect(res.body.error.message).toContain(markedPath);
+            expect(await Page.findOne({ path: markedPath })).not.toBeNull();
+          }
+          expect(await Page.findOne({ path: `${PATH_PREFIX}m1-id-moved/sibling`, redirectTo: null })).not.toBeNull();
+          expect(await Page.findOne({ path: `${PATH_PREFIX}m1-path-moved/sibling`, redirectTo: null })).not.toBeNull();
+        });
+      });
+    });
+  });
+});
+
+describe('Routes /api/pages — mutation levels (RFC-0026 mutation leaf)', () => {
+  const PATH_PREFIX = '/hono-page-mutation-levels/';
+  let Page;
+  let Revision;
+  let PageHistoryEvent;
+  let owner: { _id: Types.ObjectId };
+  let ownerToken: string;
+  let other: { _id: Types.ObjectId };
+  let otherToken: string;
+  let n = 0;
+  const nextPath = (label: string) => `${PATH_PREFIX}${label}-${(n += 1)}`;
+  const pages = () => crowi.model('Page').collection;
+  const operationsCollection = () => crowi.model('Page').db.collection('authorizationoperations');
+
+  beforeAll(async () => {
+    Page = crowi.model('Page');
+    Revision = crowi.model('Revision');
+    PageHistoryEvent = crowi.model('PageHistoryEvent');
+    const a = await createTestUser({ name: 'Levels Owner', username: 'levelsOwner', email: 'levels-owner@example.com' });
+    const b = await createTestUser({ name: 'Levels Other', username: 'levelsOther', email: 'levels-other@example.com' });
+    owner = a.user;
+    ownerToken = a.accessToken;
+    other = b.user;
+    otherToken = b.accessToken;
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await resetArmsForTest();
+    await cleanupPathPrefix(PATH_PREFIX);
+  });
+
+  const put = (token: string, payload: Record<string, unknown>, headers: Record<string, string> = {}) =>
+    request(app).put('/api/pages').set(authHeaders(token)).set(headers).send(payload);
+  const putGrant = (token: string, pageId: string, grant: number) =>
+    request(app).put('/api/pages/grant').set(authHeaders(token)).send({ page_id: pageId, grant });
+  const claim = (token: string, pageId: string) => request(app).post('/api/pages/link-access').set(authHeaders(token)).send({ page_id: pageId });
+  const rowOf = (id: string | Types.ObjectId) => pages().findOne({ _id: new Types.ObjectId(String(id)) });
+  const revisionCount = (id: string | Types.ObjectId) => Revision.countDocuments({ page: new Types.ObjectId(String(id)) });
+
+  describe('M-1〜M-4/M-7/M-9 の route 宣言、権限拒否時 writeゼロ、read-only reentryとmatching operation再開', () => {
+    it('refuses every mutation route to an actor without the level and writes nothing, keeps read routes at read, and replays a matching operation', async () => {
+      const created = await createPageViaApi(ownerToken, nextPath('denied'), '# private', 4);
+      const before = await rowOf(created._id);
+      const revisions = await revisionCount(created._id);
+      const revisionId = String(before?.revision);
+      const attempts = [
+        ['update (M-1)', () => put(otherToken, { page_id: created._id, body: '# stolen' })],
+        [
+          'revert (M-1)',
+          () => request(app).post('/api/pages/revert-to-revision').set(authHeaders(otherToken)).send({ page_id: created._id, revision_id: revisionId }),
+        ],
+        ['grant (M-3)', () => putGrant(otherToken, created._id, 1)],
+        [
+          'delete (M-4)',
+          () => request(app).delete('/api/pages').set(authHeaders(otherToken)).set('Idempotency-Key', idempotencyKey()).send({ page_id: created._id }),
+        ],
+        [
+          'rename (M-4)',
+          () =>
+            request(app)
+              .post('/api/pages/rename')
+              .set(authHeaders(otherToken))
+              .set('Idempotency-Key', idempotencyKey())
+              .send({ page_id: created._id, new_path: nextPath('stolen') }),
+        ],
+        ['seen (M-7)', () => request(app).post('/api/pages/seen').set(authHeaders(otherToken)).send({ page_id: created._id })],
+        ['like (M-7)', () => request(app).post('/api/pages/like').set(authHeaders(otherToken)).send({ page_id: created._id })],
+        ['link-access (M-9)', () => claim(otherToken, created._id)],
+      ] as const;
+      for (const [label, attempt] of attempts) {
+        const res = await attempt();
+        expect({ label, refused: res.status === 404 || res.status === 403 }).toEqual({ label, refused: true });
+      }
+      const after = await rowOf(created._id);
+      expect({
+        grant: after?.grant,
+        grantedUsers: after?.grantedUsers?.map(String),
+        revision: String(after?.revision),
+        path: after?.path,
+        status: after?.status,
+      }).toEqual({
+        grant: before?.grant,
+        grantedUsers: before?.grantedUsers?.map(String),
+        revision: revisionId,
+        path: before?.path,
+        status: before?.status,
+      });
+      expect(await revisionCount(created._id)).toBe(revisions);
+
+      // The owner's rename replays under the same key: the accepted operation is continued, not decided again.
+      const key = idempotencyKey();
+      const target = nextPath('renamed');
+      const send = () =>
+        request(app).post('/api/pages/rename').set(authHeaders(ownerToken)).set('Idempotency-Key', key).send({ page_id: created._id, new_path: target });
+      const first = await send();
+      expect(first.status).toBe(200);
+      const replay = await send();
+      expect(replay.status).toBe(200);
+      expect(replay.body.page.path).toBe(target);
+    });
+  });
+
+  describe('W-1a: handler が R0 を読んだ後に別 writer が R1 commit→begin が R1 を固定→revision_id=R0 は409かつ write/effectゼロ、header不正よりconflict優先、revision_id省略の base CAS', () => {
+    it('answers a stale revision_id with 409 before anything else, writes nothing, and pins the base when revision_id is omitted', async () => {
+      const created = await createPageViaApi(ownerToken, nextPath('lock'), '# r0');
+      const r0 = String((await rowOf(created._id))?.revision);
+      expect((await put(ownerToken, { page_id: created._id, body: '# r1' })).status).toBe(200);
+      const r1 = String((await rowOf(created._id))?.revision);
+      const revisions = await revisionCount(created._id);
+      const emitted: unknown[] = [];
+      const listener = (page: unknown) => emitted.push(page);
+      crowi.event('Page').on('update', listener);
+      try {
+        const stale = await put(ownerToken, { page_id: created._id, body: '# from r0', revision_id: r0 });
+        expect(stale.status).toBe(409);
+        expect(stale.body.error.code).toBe('PAGE_REVISION_ERROR');
+        // The lock is compared before the content-type header is even validated.
+        const both = await put(ownerToken, { page_id: created._id, body: '# from r0', revision_id: r0 }, { 'X-Crowi-Page-Content-Type': 'Markdown' });
+        expect(both.status).toBe(409);
+      } finally {
+        crowi.event('Page').off('update', listener);
+      }
+      expect(emitted).toEqual([]);
+      expect(String((await rowOf(created._id))?.revision)).toBe(r1);
+      expect(await revisionCount(created._id)).toBe(revisions);
+
+      // Without revision_id the write is still pinned to the base the attempt began from.
+      const writes: Record<string, unknown>[] = [];
+      const collection = crowi.model('Page').collection;
+      const original = collection.updateOne.bind(collection);
+      jest.spyOn(collection, 'updateOne').mockImplementation(((
+        filter: Record<string, unknown>,
+        update: { $set?: Record<string, unknown> },
+        ...rest: unknown[]
+      ) => {
+        if (update?.$set && 'revision' in update.$set) writes.push(filter);
+        return (original as (...args: unknown[]) => unknown)(filter, update, ...rest);
+      }) as never);
+      expect((await put(ownerToken, { page_id: created._id, body: '# r2' })).status).toBe(200);
+      expect(String(writes[0]?.revision)).toBe(r1);
+    });
+  });
+
+  describe('W-1b: markdown/artifact 各ページで header省略の kind保持、明示不一致、pointerless、missing/foreign/corrupt base Revision、handler先行readとbaseが異なるkindでもbaseだけを採用', () => {
+    it('takes the kind from the base Revision: header omission keeps it, a mismatch is AI-D02, a pointerless Page adopts the header, and a broken base is a fixed 500', async () => {
+      jest.spyOn(crowi, 'getArtifactDeliveryEnv').mockReturnValue({ artifactOrigin: 'https://artifacts.test', crowiOrigin: 'http://localhost:13001' });
+      const markdown = await createPageViaApi(ownerToken, nextPath('kind-md'), '# md');
+      const omitted = await put(ownerToken, { page_id: markdown._id, body: '# md 2' });
+      expect(omitted.status).toBe(200);
+      expect(omitted.body.page.contentType).toBe('markdown');
+      const mismatch = await put(ownerToken, { page_id: markdown._id, body: VALID_ARTIFACT_HTML }, { 'X-Crowi-Page-Content-Type': 'artifact' });
+      expect(mismatch.status).toBe(400);
+      expect(mismatch.body.error.ruleId).toBe('AI-D02');
+
+      // The Page hint says artifact but the base Revision is Markdown: the base decides.
+      await pages().updateOne({ _id: new Types.ObjectId(markdown._id) }, { $set: { contentType: 'artifact' } });
+      const hinted = await put(ownerToken, { page_id: markdown._id, body: '# still markdown' });
+      expect(hinted.status).toBe(200);
+      expect(hinted.body.page.contentType).toBe('markdown');
+
+      // A pointerless Page takes the declared kind.
+      const pointerless = await Page.create({
+        path: nextPath('kind-pointerless'),
+        creator: owner._id,
+        grant: 1,
+        grantedUsers: [owner._id],
+        status: 'published',
+      });
+      const adopted = await put(ownerToken, { page_id: String(pointerless._id), body: '# first' }, { 'X-Crowi-Page-Content-Type': 'markdown' });
+      expect(adopted.status).toBe(200);
+
+      // A base pointer whose Revision belongs to another Page, or carries a corrupt kind, refuses the write.
+      const foreign = await createPageViaApi(ownerToken, nextPath('kind-foreign'), '# foreign');
+      const victim = await createPageViaApi(ownerToken, nextPath('kind-victim'), '# victim');
+      await pages().updateOne({ _id: new Types.ObjectId(victim._id) }, { $set: { revision: (await rowOf(foreign._id))?.revision } });
+      expect((await put(ownerToken, { page_id: victim._id, body: '# x' })).status).toBe(500);
+      const corrupt = await createPageViaApi(ownerToken, nextPath('kind-corrupt'), '# corrupt');
+      await Revision.collection.updateOne({ _id: (await rowOf(corrupt._id))?.revision }, { $set: { contentType: 'pdf' } });
+      expect((await put(ownerToken, { page_id: corrupt._id, body: '# x' })).status).toBe(500);
+    });
+  });
+
+  describe('W-5 の全 arm=false: D-1 の edit拒否、R0表示→別要求R1保存→revision_id=R0で409かつwrite/effectゼロ、W-1b のheader省略/不一致、D-5 のunknown/update grant拒否とW-3aの初回insert非公開grant保持、delete/renameの既存isUpdatable回帰', () => {
+    it('applies the arm-independent rules with every arm off', async () => {
+      const { getActivationSnapshot } = await import('src/service/page-access/activation-arm');
+      expect(getActivationSnapshot(crowi).arms).toEqual({ 'revision-staging': false, 'page-marker-producers': false, 'model-authority': false });
+      const created = await createPageViaApi(ownerToken, nextPath('arms-off'), '# r0', 4);
+      // W-3a: the private grant is on the very first insert row.
+      const inserted: Record<string, unknown>[] = [];
+      const collection = crowi.model('Page').collection;
+      const originalInsert = collection.insertOne.bind(collection);
+      jest.spyOn(collection, 'insertOne').mockImplementation(((doc: Record<string, unknown>, ...rest: unknown[]) => {
+        inserted.push(doc);
+        return (originalInsert as (...args: unknown[]) => unknown)(doc, ...rest);
+      }) as never);
+      const privateCreate = await request(app)
+        .post('/api/pages')
+        .set(authHeaders(ownerToken))
+        .send({ path: nextPath('arms-off-private'), body: '# p', grant: 4 });
+      jest.restoreAllMocks();
+      expect(privateCreate.status).toBe(200);
+      expect(inserted[0]).toMatchObject({ grant: 4 });
+      expect((inserted[0].grantedUsers as Types.ObjectId[]).map(String)).toEqual([String(owner._id)]);
+
+      // D-1: no edit, nothing written.
+      expect((await put(otherToken, { page_id: created._id, body: '# x' })).status).toBe(404);
+      // W-1a: the stale lock.
+      const r0 = String((await rowOf(created._id))?.revision);
+      expect((await put(ownerToken, { page_id: created._id, body: '# r1' })).status).toBe(200);
+      expect((await put(ownerToken, { page_id: created._id, body: '# r0 again', revision_id: r0 })).status).toBe(409);
+      // W-1b: omission keeps markdown, a mismatch is refused.
+      expect((await put(ownerToken, { page_id: created._id, body: '# r2' })).body.page.contentType).toBe('markdown');
+      expect((await put(ownerToken, { page_id: created._id, body: VALID_ARTIFACT_HTML }, { 'X-Crowi-Page-Content-Type': 'artifact' })).status).toBe(400);
+      // D-5: an unknown key or a grant on update is a validation error.
+      for (const extra of [{ grant: 1 }, { unknown: true }]) {
+        const res = await put(ownerToken, { page_id: created._id, body: '# r3', ...extra });
+        expect({ extra, status: res.status, code: res.body.error?.code }).toEqual({ extra, status: 400, code: 'VALIDATION_ERROR' });
+      }
+      expect((await rowOf(created._id))?.grant).toBe(4);
+      // delete / rename keep their own revision_id check.
+      const r = String((await rowOf(created._id))?.revision);
+      const staleDelete = await request(app)
+        .delete('/api/pages')
+        .set(authHeaders(ownerToken))
+        .set('Idempotency-Key', idempotencyKey())
+        .send({ page_id: created._id, revision_id: r0 });
+      expect(staleDelete.status).toBe(409);
+      const staleRename = await request(app)
+        .post('/api/pages/rename')
+        .set(authHeaders(ownerToken))
+        .set('Idempotency-Key', idempotencyKey())
+        .send({ page_id: created._id, new_path: nextPath('arms-off-moved'), revision_id: r0 });
+      expect(staleRename.status).toBe(409);
+      expect(String((await rowOf(created._id))?.revision)).toBe(r);
+    });
+  });
+
+  describe('W-1c: AのCAS成功直後にBが保存し、Aのresponse/enrichmentとeventはAの固定base+commandSet+candidate、DBはBの値となることをrevision-staging=false/trueで検証', () => {
+    it("answers and announces A's own committed snapshot even when B saves right after A's compare-and-set", async () => {
+      const contentSequence = await import('src/service/page-history/content-sequence');
+      for (const staging of [false, true]) {
+        if (staging) await enableArmsForTest('revision-staging');
+        const created = await createPageViaApi(ownerToken, nextPath(`w1c-${staging}`), '# base');
+        const real = contentSequence.allocateContentSequence;
+        let bRevision: string | null = null;
+        jest.spyOn(contentSequence, 'allocateContentSequence').mockImplementationOnce(async (c, pageId, revisionId) => {
+          const result = await real(c, pageId, revisionId);
+          // B saves right after A's write was accepted.
+          const b = await updatePageForTest(new Types.ObjectId(created._id), '# by B', owner);
+          bRevision = String((b.revision as unknown as { _id: Types.ObjectId })._id);
+          return result;
+        });
+        const announced: { revision: unknown; grant: unknown }[] = [];
+        const listener = (page: { revision: unknown; grant: unknown }) => announced.push({ revision: page.revision, grant: page.grant });
+        crowi.event('Page').on('update', listener);
+        let res;
+        try {
+          res = await put(ownerToken, { page_id: created._id, body: '# by A' });
+        } finally {
+          crowi.event('Page').off('update', listener);
+          jest.restoreAllMocks();
+        }
+        expect(res.status).toBe(200);
+        expect(res.body.page.revision.body).toBe('# by A');
+        const aRevision = String(res.body.page.revision._id);
+        expect(aRevision).not.toBe(bRevision);
+        // A's own event carries A's candidate; the database holds B's.
+        const aEvent = announced.find((entry) => String((entry.revision as { _id?: unknown })?._id ?? entry.revision) === aRevision);
+        expect(aEvent).toBeDefined();
+        expect(String((await rowOf(created._id))?.revision)).toBe(bRevision);
+        expect(Object.hasOwn(res.body.page.revision, 'authorizationStage')).toBe(false);
+        await resetArmsForTest();
+      }
+    });
+  });
+
+  describe('D-5/W-3a の grant付きcreate成功・初期grant/grantedUsersとseedの同一CAS・非公開createのevent/search/通知でpublic露出ゼロ、update grantは400でwriteゼロ、正常更新と専用grant成功', () => {
+    it('creates a private Page private from its first write, with the seed and the initial visibility in one compare-and-set', async () => {
+      const seeds: Record<string, unknown>[] = [];
+      const collection = crowi.model('Page').collection;
+      const original = collection.updateOne.bind(collection);
+      jest.spyOn(collection, 'updateOne').mockImplementation(((
+        filter: Record<string, unknown>,
+        update: { $set?: Record<string, unknown> },
+        ...rest: unknown[]
+      ) => {
+        if (update?.$set && 'revision' in update.$set && 'grant' in update.$set) seeds.push(update.$set);
+        return (original as (...args: unknown[]) => unknown)(filter, update, ...rest);
+      }) as never);
+      const driver = buildMockSearchDriver();
+      const created: Record<string, unknown>[] = [];
+      const listener = (page: { grant: unknown }) => created.push({ grant: page.grant });
+      crowi.event('Page').on('create', listener);
+      let res;
+      try {
+        await withMockSearchDriver(driver, async () => {
+          res = await request(app)
+            .post('/api/pages')
+            .set(authHeaders(ownerToken))
+            .send({ path: nextPath('private-create'), body: '# private', grant: 4 });
+          await crowi.drainSideEffects();
+        });
+      } finally {
+        crowi.event('Page').off('create', listener);
+        jest.restoreAllMocks();
+      }
+      expect(res.status).toBe(200);
+      expect(res.body.page.grant).toBe(4);
+      expect(seeds).toHaveLength(1);
+      expect(seeds[0]).toMatchObject({ grant: 4 });
+      expect((seeds[0].grantedUsers as Types.ObjectId[]).map(String)).toEqual([String(owner._id)]);
+      // Nothing announced or indexed the Page as public.
+      expect(created.every((page) => page.grant === 4)).toBe(true);
+      expect(driver.indexed.every((doc) => (doc as { grant?: number }).grant !== 1)).toBe(true);
+
+      const pageId = res.body.page._id;
+      const revisions = await revisionCount(pageId);
+      expect((await put(ownerToken, { page_id: pageId, body: '# x', grant: 1 })).status).toBe(400);
+      expect(await revisionCount(pageId)).toBe(revisions);
+      expect((await put(ownerToken, { page_id: pageId, body: '# updated' })).status).toBe(200);
+      const granted = await putGrant(ownerToken, pageId, 1);
+      expect(granted.status).toBe(200);
+      expect(granted.body.page.grant).toBe(1);
+    });
+  });
+
+  describe('W-3b: createのPage insert直後/seed Revision保存後かつseed CAS前で停止しclaimとvisibilityを並行要求。revision missing/nullで404/400・ACL/operation/予約/marker不変、再開したseed成功と本文/初期ACL保持、seed後の新要求成功をarm off/onで検証', () => {
+    it('refuses claims and visibility changes on a Page whose seed has not landed, and lets the seed finish with its own ACL', async () => {
+      const protectedWrite = await import('src/service/page-access/protected-page-write');
+      for (const markerArm of [false, true]) {
+        if (markerArm) await enableArmsForTest('page-marker-producers');
+        const path = nextPath(`w3b-${markerArm}`);
+        let during: { claim: number; grant: number; pageId: string } | null = null;
+        // Arm off: the insert is at the requested path and the seed is the marker-null seed. Arm on: the insert is the
+        // hierarchy creation at its internal path under its own creation marker, published by the creation publication.
+        const rowQuery = () => (markerArm ? { 'creationReceipt.requestedPath': path } : { path });
+        const observe = async () => {
+          const row = await pages().findOne(rowQuery());
+          const pageId = String(row?._id);
+          const [claimed, granted] = await Promise.all([claim(otherToken, pageId), putGrant(ownerToken, pageId, 1)]);
+          during = { claim: claimed.status, grant: granted.status, pageId };
+          const untouched = await pages().findOne(rowQuery());
+          expect({
+            grant: untouched?.grant,
+            listed: untouched?.grantedUsers?.map(String),
+            marker: untouched?.accessPolicyTransition?.kind ?? null,
+            revision: untouched?.revision ?? null,
+          }).toEqual({
+            grant: 2,
+            listed: [String(owner._id)],
+            marker: markerArm ? 'creation' : null,
+            revision: null,
+          });
+        };
+        if (markerArm) {
+          const real = protectedWrite.commitCreationPublication;
+          jest.spyOn(protectedWrite, 'commitCreationPublication').mockImplementationOnce(async (c, input) => {
+            await observe();
+            return real(c, input);
+          });
+        } else {
+          const real = protectedWrite.commitCreationPageSeed;
+          jest.spyOn(protectedWrite, 'commitCreationPageSeed').mockImplementationOnce(async (c, input) => {
+            await observe();
+            return real(c, input);
+          });
+        }
+        const res = await request(app).post('/api/pages').set(authHeaders(ownerToken)).send({ path, body: '# seeded', grant: 2 });
+        jest.restoreAllMocks();
+        expect(res.status).toBe(200);
+        // A creation still at its internal path is hidden by its own marker: neither request learns it exists.
+        expect(during).toMatchObject(markerArm ? { claim: 404, grant: 404 } : { claim: 404, grant: 400 });
+        const pageId = (during as unknown as { pageId: string }).pageId;
+        expect(await operationsCollection().countDocuments({ 'intent.pageId': pageId })).toBe(0);
+        const seeded = await rowOf(pageId);
+        expect({ grant: seeded?.grant, listed: seeded?.grantedUsers?.map(String) }).toEqual({ grant: 2, listed: [String(owner._id)] });
+        expect(res.body.page.revision.body).toBe('# seeded');
+        // After the seed, a new request goes through.
+        expect((await claim(otherToken, pageId)).status).toBe(200);
+        expect((await putGrant(ownerToken, pageId, 4)).status).toBe(200);
+        await resetArmsForTest();
+      }
+    });
+  });
+
+  describe('V-1 の ready/different-valid grantでevent1件、same/untracked/invalidで0件、marker off互換分岐', () => {
+    it('records one visibility event only for a tracked Page moving to a different valid grant', async () => {
+      const events = (pageId: string) => PageHistoryEvent.countDocuments({ page: new Types.ObjectId(pageId), kind: 'visibility_changed' });
+      const ready = await createPageViaApi(ownerToken, nextPath('v1-ready'), '# ready');
+      expect((await putGrant(ownerToken, ready._id, 4)).status).toBe(200);
+      expect(await events(ready._id)).toBe(1);
+      expect((await putGrant(ownerToken, ready._id, 4)).status).toBe(200);
+      expect(await events(ready._id)).toBe(1);
+
+      const untracked = await Page.create({
+        path: nextPath('v1-untracked'),
+        creator: owner._id,
+        grant: 1,
+        grantedUsers: [owner._id],
+        status: 'published',
+        revision: new Types.ObjectId(),
+      });
+      expect((await putGrant(ownerToken, String(untracked._id), 4)).status).toBe(200);
+      expect(await events(String(untracked._id))).toBe(0);
+
+      const invalid = await createPageViaApi(ownerToken, nextPath('v1-invalid'), '# invalid');
+      // A stored grant that is no valid grant value (a legacy null): the change applies, and no event is made up for it.
+      await pages().updateOne({ _id: new Types.ObjectId(invalid._id) }, { $set: { grant: null } });
+      const res = await putGrant(ownerToken, invalid._id, 4);
+      expect(res.status).toBe(200);
+      expect(await events(invalid._id)).toBe(0);
+      // The compatibility branch placed no marker and started no operation.
+      expect(await operationsCollection().countDocuments({ 'intent.pageId': ready._id })).toBe(0);
+    });
+  });
+
+  describe('W-3b/D-4cを除くlegacyで許可されるactor集合と M-7、compatibility分岐の応答比較。D-6 の marker on/port未登録・一時失敗でもvisibility適用後200とtarget ACL、claim初回追加/掲載済み補完のPage・actor/relation反映後200、未達obligationはpending、domain未達は既存拒否', () => {
+    it('keeps the legacy actor set and responses, and with the marker arm answers 200 once the domain change applied even when obligations are left pending', async () => {
+      const restricted = await createPageViaApi(ownerToken, nextPath('d6-legacy'), '# r', 2);
+      // Legacy: the link claimant is added and can read; the creator manages; others cannot change visibility.
+      const off = await claim(otherToken, restricted._id);
+      expect(off.status).toBe(200);
+      expect(off.body.granted).toBe(true);
+      expect((await request(app).post('/api/pages/seen').set(authHeaders(otherToken)).send({ page_id: restricted._id })).status).toBe(200);
+      expect((await putGrant(otherToken, restricted._id, 1)).status).toBe(200);
+
+      await enableArmsForTest('page-marker-producers');
+      // Visibility with no invalidation port registered: applied (200) with the target ACL, the operation still pending.
+      const marked = await createPageViaApi(ownerToken, nextPath('d6-marked'), '# m', 2);
+      const changed = await putGrant(ownerToken, marked._id, 4);
+      expect(changed.status).toBe(200);
+      expect(changed.body.page.grant).toBe(4);
+      expect((await rowOf(marked._id))?.accessPolicyTransition ?? null).toBeNull();
+      const operation = await operationsCollection().findOne({ 'intent.pageId': marked._id });
+      expect(operation?.state).toBe('pending');
+
+      // A first claim and a listed actor missing its claim both answer 200 once the actor side holds the claim.
+      const listed = await createPageViaApi(ownerToken, nextPath('d6-claim'), '# c', 2);
+      const firstClaim = await claim(otherToken, listed._id);
+      expect(firstClaim.status).toBe(200);
+      expect(firstClaim.body.granted).toBe(true);
+      const third = await createTestUser({ name: 'Levels Listed', username: 'levelsListed', email: 'levels-listed@example.com' });
+      await pages().updateOne({ _id: new Types.ObjectId(listed._id) }, { $push: { grantedUsers: third.user._id } } as never);
+      const completed = await claim(third.accessToken, listed._id);
+      expect(completed.status).toBe(200);
+      expect(completed.body.granted).toBe(false);
+      const { readUserAuthorizationState } = await import('src/models/user-authorization-state');
+      expect((await readUserAuthorizationState(crowi, third.user._id)).claims.map((entry) => String(entry.pageId))).toContain(listed._id);
+      // A change that never reached its domain is refused as before.
+      expect((await putGrant(otherToken, marked._id, 1)).status).toBe(404);
+    });
+  });
+
+  describe('D-6: latch後のobligation進捗保存失敗・publisher無応答でもPUT /pages/grant と link-access は200、operationはpendingのままsweepで完了', () => {
+    it('answers 200 with the applied Page when the obligations after the latch fail to save or never return, and the sweep completes them', async () => {
+      const operations = await import('src/service/page-access/authorization-operations');
+      const operationModel = await import('src/models/authorization-operation');
+      const { createRecordingPorts } = await import('src/test/authorization-operation-fixtures');
+      const { createAdminAuthorizationDispatcher } = await import('src/service/page-access/admin-operations');
+      const { runAdminAuthorizationSweep } = await import('src/service/page-access/admin-sweep');
+      const { readUserAuthorizationState } = await import('src/models/user-authorization-state');
+      const Operation = operationsCollection();
+      const latest = async (filter: Record<string, unknown>) => Operation.find(filter).sort({ _id: -1 }).limit(1).next();
+      const sweep = async () => {
+        await Operation.updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(Date.now() - 1000) } });
+        await runAdminAuthorizationSweep(crowi, createAdminAuthorizationDispatcher(crowi, createRecordingPorts().ports), { batchSize: 100 });
+      };
+      const claimsOf = async (userId: Types.ObjectId) => (await readUserAuthorizationState(crowi, userId)).claims.map((entry) => String(entry.pageId));
+      await enableArmsForTest('page-marker-producers');
+
+      for (const failure of ['unsaved', 'hung'] as const) {
+        let release: () => void = () => undefined;
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        // A failed assertion must not leave the hung publisher holding the harness's final drain.
+        const releaseLater = setTimeout(() => release(), 15000);
+        const arrange = () => {
+          const recording = createRecordingPorts().ports;
+          jest
+            .spyOn(operations, 'createDefaultAuthorizationPorts')
+            .mockReturnValue(failure === 'hung' ? { ...recording, invalidationPublisher: async () => released } : recording);
+          if (failure === 'unsaved') {
+            const realRecord = operationModel.recordProgress;
+            jest.spyOn(operationModel, 'recordProgress').mockImplementation(async (c, input) => {
+              if (typeof input.progress === 'object' && input.progress !== null && 'invalidation' in input.progress) throw newDriverFailure();
+              return realRecord(c, input);
+            });
+          }
+        };
+
+        // The harness otherwise holds every response until the request's tracked work settles — the very wait under test.
+        const answer = async <T>(send: () => Promise<T>): Promise<T> => {
+          responseBarrier.enabled = false;
+          try {
+            return await send();
+          } finally {
+            responseBarrier.enabled = true;
+            jest.restoreAllMocks();
+          }
+        };
+
+        // Every fixture is made first: a later request would otherwise wait on the hung work through the harness's drain.
+        const created = await createPageViaApi(ownerToken, nextPath(`d6-follow-up-${failure}`), '# f', 2);
+        const shared = await createPageViaApi(ownerToken, nextPath(`d6-follow-up-claim-${failure}`), '# c', 2);
+        const claimer = await createTestUser({
+          name: `Levels Follow ${failure}`,
+          username: `levelsFollow${failure}`,
+          email: `levels-follow-${failure}@example.com`,
+        });
+
+        // Visibility: 200 with the target grant; the operation is left pending and the sweep completes it.
+        arrange();
+        const changed = await answer(() => putGrant(ownerToken, created._id, 4));
+        expect({ failure, status: changed.status, grant: changed.body.page?.grant }).toEqual({ failure, status: 200, grant: 4 });
+        expect((await latest({ 'intent.pageId': created._id }))?.state).toBe('pending');
+
+        // A first claim: 200 once the actor holds the claim, the operation left to the sweep.
+        arrange();
+        const claimed = await answer(() => claim(claimer.accessToken, shared._id));
+        expect({ failure, status: claimed.status, granted: claimed.body.granted }).toEqual({ failure, status: 200, granted: true });
+        expect(await claimsOf(claimer.user._id)).toEqual([shared._id]);
+        expect((await latest({ command: 'link-claim-add', actorKey: String(claimer.user._id) }))?.state).toBe('pending');
+
+        await sweep();
+        expect((await latest({ 'intent.pageId': created._id }))?.state).toBe('succeeded');
+        expect((await rowOf(created._id))?.accessPolicyTransition ?? null).toBeNull();
+        expect((await latest({ command: 'link-claim-add', actorKey: String(claimer.user._id) }))?.state).toBe('succeeded');
+        release();
+        clearTimeout(releaseLater);
+        await crowi.drainSideEffects();
+        expect((await latest({ 'intent.pageId': created._id }))?.state).toBe('succeeded');
+        expect((await rowOf(created._id))?.grant).toBe(4);
+      }
+    });
+  });
+
+  describe('E-1: Aのgrant=4がlatch/marker解放済みpending→Bのgrant=1成功→Aのgrant=4は新keyで再適用して200時restricted、旧opはobligationだけ進める。latch前は同入力resume・異入力400で新op/writeゼロ、latch後は異入力も新key', () => {
+    it('starts a new visibility operation after a latched one and resumes or refuses an unlatched one by its input', async () => {
+      await enableArmsForTest('page-marker-producers');
+      const Operation = operationsCollection();
+      const created = await createPageViaApi(ownerToken, nextPath('e1'), '# e1', 2);
+      // A: grant=4 latches and releases its marker; its invalidation is left pending.
+      expect((await putGrant(ownerToken, created._id, 4)).status).toBe(200);
+      const a = await Operation.find({ 'intent.pageId': created._id }).sort({ _id: -1 }).limit(1).next();
+      expect(a?.state).toBe('pending');
+      // B: grant=1 is a new operation.
+      expect((await putGrant(ownerToken, created._id, 1)).status).toBe(200);
+      // A again: a new key, and the Page ends restricted.
+      const again = await putGrant(ownerToken, created._id, 4);
+      expect(again.status).toBe(200);
+      expect((await rowOf(created._id))?.grant).toBe(4);
+      const keys = (await Operation.find({ 'intent.pageId': created._id }).toArray()).map((op) => op.idempotencyKey);
+      expect(new Set(keys).size).toBe(3);
+
+      // An unlatched attempt: a different input is refused (400) with no new operation or write; the same input resumes it.
+      const visibility = await import('src/service/page-history/commands/visibility');
+      jest.spyOn(visibility, 'changePageVisibility').mockRejectedValueOnce(new Error('simulated crash'));
+      const crashed = await putGrant(ownerToken, created._id, 1);
+      jest.restoreAllMocks();
+      expect(crashed.status).toBe(400);
+      const unlatched = await Operation.find({ 'intent.pageId': created._id }).sort({ _id: -1 }).limit(1).next();
+      await Operation.updateOne({ _id: unlatched?._id }, { $set: { 'lease.until': new Date(Date.now() - 1000) } });
+      const count = await Operation.countDocuments({ 'intent.pageId': created._id });
+      const different = await putGrant(ownerToken, created._id, 2);
+      expect(different.status).toBe(400);
+      expect(different.body.error.code).toBe('PAGE_GRANT_UPDATE_FAILED');
+      expect(await Operation.countDocuments({ 'intent.pageId': created._id })).toBe(count);
+      expect((await rowOf(created._id))?.grant).toBe(4);
+      const same = await putGrant(ownerToken, created._id, 1);
+      expect(same.status).toBe(200);
+      expect((await rowOf(created._id))?.grant).toBe(1);
+      expect(await Operation.countDocuments({ 'intent.pageId': created._id })).toBe(count);
+      // After that latch, a different input is a new operation again.
+      expect((await putGrant(ownerToken, created._id, 2)).status).toBe(200);
+      expect(await Operation.countDocuments({ 'intent.pageId': created._id })).toBe(count + 1);
+    });
+  });
+});
+
+describe('POST /api/pages lease-less creation outcomes (RFC-0026 C-4 / C-4a, AC-22 / AC-12)', () => {
+  const PREFIX = '/hono-page-creation-c4/';
+  let aliceToken: string;
+  let bobToken: string;
+
+  beforeAll(async () => {
+    aliceToken = (await createTestUser({ name: 'Creation Alice', username: 'creationAlice', email: 'creation-alice@example.com' })).accessToken;
+    bobToken = (await createTestUser({ name: 'Creation Bob', username: 'creationBob', email: 'creation-bob@example.com' })).accessToken;
+  });
+
+  beforeEach(async () => {
+    await enableArmsForTest('page-marker-producers');
+  });
+
+  afterEach(async () => {
+    await resetArmsForTest();
+    const Page = crowi.model('Page');
+    await Page.deleteMany({ $or: [{ path: { $regex: `^${PREFIX}` } }, { 'creationReceipt.requestedPath': { $regex: `^${PREFIX}` } }] });
+  });
+
+  const create = (token: string, path: string, body = '# body') => request(app).post('/api/pages').set(authHeaders(token)).send({ path, body });
+  const resume = (token: string, pageId: string) => request(app).post(`/api/pages/${pageId}/creation/resume`).set(authHeaders(token));
+  const cancel = (token: string, pageId: string) => request(app).delete(`/api/pages/${pageId}/creation`).set(authHeaders(token));
+
+  it('401 AUTHENTICATION_REQUIRED for resume and cancel without a bearer token; the pending creation is untouched', async () => {
+    const path = `${PREFIX}unauthenticated`;
+    const accepted = await withPointerGateHeld(crowi, () => create(aliceToken, path));
+    expect(accepted.status).toBe(202);
+    const pageId = accepted.body.pageId as string;
+    const resumed = await request(app).post(`/api/pages/${pageId}/creation/resume`);
+    const cancelled = await request(app).delete(`/api/pages/${pageId}/creation`);
+    expect([resumed.status, resumed.body.error?.code]).toEqual([401, 'AUTHENTICATION_REQUIRED']);
+    expect([cancelled.status, cancelled.body.error?.code]).toEqual([401, 'AUTHENTICATION_REQUIRED']);
+    const Page = crowi.model('Page');
+    expect(await Page.countDocuments({ path })).toBe(0);
+    expect(await Page.countDocuments({ 'creationReceipt.requestedPath': path })).toBe(1);
+  });
+
+  it('200 returns the page; the published row carries no internal path and no event names one', async () => {
+    const emitted: unknown[] = [];
+    const listener = (page: unknown) => emitted.push(page);
+    crowi.event('Page').on('create', listener);
+    try {
+      const res = await create(aliceToken, `${PREFIX}ok`);
+      expect(res.status).toBe(200);
+      expect(res.body.page.path).toBe(`${PREFIX}ok`);
+      expect(JSON.stringify(res.body)).not.toContain('_crowi-internal');
+      expect(JSON.stringify(res.body)).not.toContain('creationReceipt');
+    } finally {
+      crowi.event('Page').off('create', listener);
+    }
+    expect(JSON.stringify(emitted.map((page) => (page as { path?: string }).path))).not.toContain('_crowi-internal');
+  });
+
+  it('202 for an accepted creation; a resend of the same request is the same creation; resume by id returns an id-only receipt', async () => {
+    const path = `${PREFIX}pending`;
+    const first = await withPointerGateHeld(crowi, () => create(aliceToken, path));
+    expect(first.status).toBe(202);
+    expect(first.body).toEqual({ outcome: 'pending', pageId: expect.stringMatching(/^[0-9a-f]{24}$/) });
+    const pageId = first.body.pageId as string;
+    const [a, b] = await withPointerGateHeld(crowi, () => Promise.all([create(aliceToken, path), create(aliceToken, path)]));
+    expect([a.body, b.body]).toEqual([
+      { outcome: 'pending', pageId },
+      { outcome: 'pending', pageId },
+    ]);
+    expect(await crowi.model('Page').countDocuments({ 'creationReceipt.requestedPath': path })).toBe(1);
+
+    // Another user's id lookup is not found; the author's resume publishes once and replays as created.
+    expect((await resume(bobToken, pageId)).status).toBe(404);
+    expect((await resume(aliceToken, pageId)).body).toEqual({ outcome: 'created', pageId });
+    // An edit after publication does not make the receipt seed again.
+    const Page = crowi.model('Page');
+    const published = await Page.findById(pageId);
+    expect(published?.path).toBe(path);
+    expect((await resume(aliceToken, pageId)).body).toEqual({ outcome: 'created', pageId });
+    expect(String((await Page.findById(pageId))?.revision)).toBe(String(published?.revision));
+
+    // Resending the body after the ACK was lost is a new request, refused by the path rule, never the old receipt.
+    const resent = await create(aliceToken, path);
+    expect([200, 202]).not.toContain(resent.status);
+    expect(JSON.stringify(resent.body)).not.toContain(pageId);
+  });
+
+  it('409 PATH_CONFLICT when the path was taken while the creation waited; cancel then frees it for a new id', async () => {
+    const path = `${PREFIX}conflict`;
+    const pending = await withPointerGateHeld(crowi, () => create(aliceToken, path));
+    const pageId = pending.body.pageId as string;
+    expect((await create(bobToken, path)).status).toBe(200);
+    const conflict = await resume(aliceToken, pageId);
+    expect(conflict.status).toBe(409);
+    expect(conflict.body).toEqual({ error: { code: 'PATH_CONFLICT', message: expect.any(String), details: { pageId } } });
+    expect((await cancel(aliceToken, pageId)).body).toEqual({ outcome: 'cancelled', pageId });
+    const late = await resume(aliceToken, pageId);
+    expect(late.status).toBe(409);
+    expect(late.body.error.code).toBe('CREATION_CANCELLED');
+  });
+
+  it('a published creation cannot be cancelled', async () => {
+    const pending = await withPointerGateHeld(crowi, () => create(aliceToken, `${PREFIX}published`));
+    const pageId = pending.body.pageId as string;
+    await resume(aliceToken, pageId);
+    const refused = await cancel(aliceToken, pageId);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('CREATION_NOT_CANCELLABLE');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 row 8b: moves, trash, restore and permanent delete through the routes
+// ---------------------------------------------------------------------------------------------
+
+describe('Routes /api/pages — path operations (RFC-0026 row 8b)', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const operationsModule = require('src/service/page-access/authorization-operations') as typeof import('src/service/page-access/authorization-operations');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { binding, clearCollections, collectionOf, newId, publishPolicy, resetNonRootPolicies } = fixtures;
+  const { armOff, armOn, randomTag, rawStub, readyPage } = hierarchy;
+
+  let alice: { user: { _id: Types.ObjectId }; accessToken: string };
+  let bob: { user: { _id: Types.ObjectId }; accessToken: string };
+  let seq = 0;
+
+  beforeAll(async () => {
+    alice = (await createTestUser({ name: 'Hier Alice', username: 'hier-alice', email: 'hier-alice@example.com' })) as never;
+    bob = (await createTestUser({ name: 'Hier Bob', username: 'hier-bob', email: 'hier-bob@example.com' })) as never;
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await armOff();
+    await clearCollections('authorizationoperations', 'pagehistoryoperations', 'pointeroperationgates' as never);
+    await collectionOf('pages').deleteMany({ path: { $regex: '^(/trash)?/hroute-' } });
+    await resetNonRootPolicies();
+  });
+
+  /** The realtime leaf registers the invalidation port in production; here it accepts so an operation can finish in the request. */
+  const acceptInvalidation = () => {
+    const defaults = operationsModule.createDefaultAuthorizationPorts;
+    jest.spyOn(operationsModule, 'createDefaultAuthorizationPorts').mockImplementation(() => ({ ...defaults(), invalidationPublisher: async () => undefined }));
+  };
+  const key = () => `hroute-key-${Date.now().toString(36)}-${String(seq++).padStart(6, '0')}`;
+  const as = (who: { accessToken: string }, k = key()) => ({ ...authHeaders(who.accessToken), 'Idempotency-Key': k });
+  const post = (route: string, body: object, headers: Record<string, string>) => request(app).post(`/api${route}`).set(headers).send(body);
+  const del = (body: object, headers: Record<string, string>) => request(app).delete('/api/pages').set(headers).send(body);
+  const markersAndOperations = async () => ({
+    markers: await collectionOf('pages').countDocuments({ accessPolicyTransition: { $nin: [null, undefined] } }),
+    operations: await collectionOf('authorizationoperations').countDocuments({}),
+  });
+
+  describe('AC-11: legacy authority keeps its operations and answers', () => {
+    it.each([
+      'off',
+      'on',
+    ] as const)('arm %s: the preview is informational, the execute answers the existing 200 shape and a same-key resend answers it again', async (arm) => {
+      const path = `/hroute-${randomTag()}/a`;
+      const page = await readyPage(path, alice.user);
+      if (arm === 'on') {
+        await armOn('legacy');
+        acceptInvalidation();
+      }
+      const preview = await post('/pages/move-preview', { page_id: String(page._id), new_path: `${path}-b` }, as(alice));
+      expect(preview.status).toBe(200);
+      expect(preview.body).toMatchObject({ mode: 'legacy', previewToken: null, canExecute: true, confirmation: {} });
+      expect(preview.body.confirmation).toEqual({});
+
+      const headers = as(alice);
+      const renamed = await post('/pages/rename', { page_id: String(page._id), new_path: `${path}-b`, create_redirect: true }, headers);
+      expect(renamed.status).toBe(200);
+      expect(renamed.body.page).toMatchObject({ _id: String(page._id), path: `${path}-b` });
+      const resent = await post('/pages/rename', { page_id: String(page._id), new_path: `${path}-b`, create_redirect: true }, headers);
+      expect(resent.status).toBe(200);
+      expect(resent.body.page).toMatchObject({ _id: String(page._id), path: `${path}-b` });
+      expect(await collectionOf('pages').countDocuments({ path })).toBe(1);
+
+      // Trash and restore answer as before, and the restore leaves the redirect /a → /a-b in place.
+      const trashed = await del({ page_id: String(page._id) }, as(alice));
+      expect(trashed.status).toBe(200);
+      const restored = await post('/pages/revert', { page_id: String(page._id) }, as(alice));
+      expect(restored.status).toBe(200);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `${path}-b`, status: 'published' });
+      expect(await collectionOf('pages').findOne({ path })).toMatchObject({ redirectTo: `${path}-b` });
+
+      // A permanent delete takes no key and ignores a stale revision_id.
+      const { 'Idempotency-Key': _omitted, ...withoutKey } = authHeaders(alice.accessToken) as Record<string, string>;
+      expect(withoutKey['Idempotency-Key']).toBeUndefined();
+      const hard = await request(app)
+        .delete('/api/pages')
+        .set(withoutKey)
+        .send({ page_id: String(page._id), completely: true, revision_id: String(newId()) });
+      expect(hard.status).toBe(200);
+      expect(await collectionOf('pages').countDocuments({ _id: page._id })).toBe(0);
+      if (arm === 'on') expect(await markersAndOperations()).toMatchObject({ markers: 0 });
+    });
+
+    it.each([
+      'off',
+      'on',
+    ] as const)('arm %s: a Page the caller cannot read answers 404 from every preview and every execute, with nothing about it', async (arm) => {
+      const path = `/hroute-${randomTag()}/private`;
+      const page = await readyPage(path, alice.user, { grant: 4, grantedUsers: [alice.user._id] });
+      if (arm === 'on') await armOn('legacy');
+      for (const [route, body] of [
+        ['/pages/move-preview', { page_id: String(page._id), new_path: `${path}-x` }],
+        ['/pages/trash-preview', { page_id: String(page._id) }],
+        ['/pages/restore-preview', { page_id: String(page._id) }],
+      ] as const) {
+        const answer = await post(route, body, as(bob));
+        expect({ route, status: answer.status }).toEqual({ route, status: 404 });
+        expect(JSON.stringify(answer.body)).not.toContain(path);
+      }
+      // A folder holding only that Page answers exactly as a folder holding nothing at all.
+      const folder = await post('/pages/move-preview', { old_path: path, new_path: `${path}-y` }, as(bob));
+      const empty = await post('/pages/move-preview', { old_path: `${path}-never-used`, new_path: `${path}-y` }, as(bob));
+      expect({ status: folder.status, body: folder.body }).toEqual({ status: empty.status, body: empty.body });
+      expect(JSON.stringify(folder.body)).not.toContain(path);
+      const executes = [
+        ['rename', () => post('/pages/rename', { page_id: String(page._id), new_path: `${path}-x` }, as(bob))],
+        ['subtree rename', () => post('/pages/rename', { page_id: String(page._id), new_path: `${path}-x`, include_descendants: true }, as(bob))],
+        ['trash', () => del({ page_id: String(page._id) }, as(bob))],
+        ['permanent delete', () => del({ page_id: String(page._id), completely: true }, as(bob))],
+        ['restore', () => post('/pages/revert', { page_id: String(page._id) }, as(bob))],
+      ] as const;
+      for (const [label, send] of executes) {
+        const answer = await send();
+        expect({ label, status: answer.status, body: answer.body }).toEqual({
+          label,
+          status: 404,
+          body: { error: { code: 'PAGE_NOT_FOUND', message: 'Page not found' } },
+        });
+      }
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path });
+      expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+    });
+
+    describe('a key an old history operation owns keeps its own answer after the arm is switched on', () => {
+      const historyFingerprint = (body: { page_id: string; new_path: string; create_redirect: boolean }) =>
+        createHash('sha256').update(JSON.stringify(body)).digest('hex');
+      const authorizationOperations = () => collectionOf('authorizationoperations').countDocuments({});
+
+      it('replays a rename accepted with the arm off from its history operation, creating no authorization operation', async () => {
+        const path = `/hroute-${randomTag()}/a`;
+        const page = await readyPage(path, alice.user);
+        const headers = as(alice);
+        const body = { page_id: String(page._id), new_path: `${path}-b`, create_redirect: true };
+        const first = await post('/pages/rename', body, headers);
+        expect(first.status).toBe(200);
+
+        await armOn('legacy');
+        acceptInvalidation();
+        const resent = await post('/pages/rename', body, headers);
+        expect(resent.status).toBe(200);
+        expect(resent.headers['idempotency-replayed']).toBe('true');
+        expect(resent.body.page).toMatchObject({ _id: String(page._id), path: `${path}-b` });
+        expect(await authorizationOperations()).toBe(0);
+        expect(await collectionOf('pages').countDocuments({ path: `${path}-b`, redirectTo: null })).toBe(1);
+      });
+
+      it('refuses a key both owners match with 409 OPERATION_IDENTITY_CONFLICT, writing nothing', async () => {
+        const path = `/hroute-${randomTag()}/a`;
+        const page = await readyPage(path, alice.user);
+        await armOn('legacy');
+        acceptInvalidation();
+        const k = key();
+        const headers = as(alice, k);
+        const body = { page_id: String(page._id), new_path: `${path}-b`, create_redirect: true };
+        expect((await post('/pages/rename', body, headers)).status).toBe(200);
+        expect(await authorizationOperations()).toBe(1);
+
+        // A settled public history operation under the same actor, command and key, matching the HEAD fingerprint.
+        await crowi.model('PageHistoryOperation').create({
+          actor: alice.user._id,
+          command: 'rename',
+          idempotencyKey: k,
+          operationId: `hroute-conflict-${k}`,
+          requestFingerprint: historyFingerprint(body),
+          page: page._id,
+          fromPath: path,
+          toPath: `${path}-b`,
+          fromStatus: 'published',
+          fromStatusPresent: true,
+          toStatus: 'published',
+          createRedirect: true,
+          source: 'web',
+          result: { status: 'succeeded', completedAt: new Date() },
+        });
+        const before = await collectionOf('pages').findOne({ _id: page._id });
+
+        const resent = await post('/pages/rename', body, headers);
+        expect(resent.status).toBe(409);
+        expect(resent.body).toEqual({ error: { code: 'OPERATION_IDENTITY_CONFLICT', message: 'Operation identity is ambiguous' } });
+        expect(await collectionOf('pages').findOne({ _id: page._id })).toEqual(before);
+        expect(await authorizationOperations()).toBe(1);
+      });
+
+      it.each(['failed', 'moot'] as const)('answers the HEAD failure, not a success, for an old subtree rename whose member ended %s', async (memberResult) => {
+        const tag = randomTag();
+        const root = await readyPage(`/hroute-${tag}/tree`, alice.user);
+        const marked = await readyPage(`/hroute-${tag}/tree/marked`, alice.user);
+        await readyPage(`/hroute-${tag}/tree/sibling`, alice.user);
+        await collectionOf('pages').updateOne(
+          { _id: marked._id },
+          { $set: { accessPolicyTransition: { operationId: newId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } } },
+        );
+        const headers = as(alice);
+        const body = { page_id: String(root._id), new_path: `/hroute-${tag}/moved`, include_descendants: true };
+        const first = await post('/pages/rename', body, headers);
+        expect({ status: first.status, code: first.body.error?.code }).toEqual({ status: 400, code: 'PAGE_RENAME_TREE_FAILED' });
+
+        const PageHistoryOperation = crowi.model('PageHistoryOperation');
+        // The blocked member ends terminal (as the repair sweep leaves it), and with every member finished the root does too.
+        const member = await PageHistoryOperation.findOne({ command: 'subtree_rename_member', page: marked._id });
+        expect(member).not.toBeNull();
+        const completedAt = new Date();
+        await PageHistoryOperation.updateOne({ _id: member?._id }, { $set: { result: { status: memberResult, completedAt } } });
+        await PageHistoryOperation.updateOne(
+          { command: 'subtree_rename', page: { $exists: false }, memberPageIds: marked._id },
+          { $set: { result: { status: 'succeeded', completedAt } } },
+        );
+        expect(await PageHistoryOperation.countDocuments({ memberPageIds: marked._id, 'result.status': 'succeeded' })).toBe(1);
+        // The marker is gone by now: what the resend answers comes from the terminal member alone.
+        await collectionOf('pages').updateOne({ _id: marked._id }, { $set: { accessPolicyTransition: null } });
+
+        await armOn('legacy');
+        acceptInvalidation();
+        const resent = await post('/pages/rename', body, headers);
+        expect({ status: resent.status, code: resent.body.error?.code, page: resent.body.page }).toEqual({
+          status: 400,
+          code: 'PAGE_RENAME_TREE_FAILED',
+          page: undefined,
+        });
+        expect(resent.body.error.message).toContain(`/hroute-${tag}/tree/marked`);
+        expect(await collectionOf('pages').findOne({ _id: marked._id })).toMatchObject({ path: `/hroute-${tag}/tree/marked` });
+        expect(await authorizationOperations()).toBe(0);
+      });
+    });
+
+    it('answers 404 to a same-key resend of a finished rename once the caller has lost READ', async () => {
+      const path = `/hroute-${randomTag()}/a`;
+      const page = await readyPage(path, alice.user);
+      await armOn('legacy');
+      acceptInvalidation();
+      const headers = as(alice);
+      const body = { page_id: String(page._id), new_path: `${path}-b`, create_redirect: true };
+      expect((await post('/pages/rename', body, headers)).status).toBe(200);
+
+      const other = newId();
+      await collectionOf('pages').updateOne({ _id: page._id }, { $set: { grant: 4, creator: other, grantedUsers: [other] } });
+      const resent = await post('/pages/rename', body, headers);
+      expect({ status: resent.status, body: resent.body }).toEqual({ status: 404, body: { error: { code: 'PAGE_NOT_FOUND', message: 'Page not found' } } });
+      expect(JSON.stringify(resent.body)).not.toContain(path);
+    });
+
+    it('answers the deleted Page only to the request that deleted it: a same-key resend answers 404 with no snapshot', async () => {
+      const path = `/hroute-${randomTag()}/a`;
+      const page = await readyPage(path, alice.user);
+      await armOn('legacy');
+      acceptInvalidation();
+      const headers = as(alice);
+      const first = await del({ page_id: String(page._id), completely: true }, headers);
+      expect(first.status).toBe(200);
+      expect(first.body.page).toMatchObject({ _id: String(page._id), path });
+      expect(await collectionOf('pages').countDocuments({ _id: page._id })).toBe(0);
+
+      const resent = await del({ page_id: String(page._id), completely: true }, headers);
+      expect({ status: resent.status, body: resent.body }).toEqual({ status: 404, body: { error: { code: 'PAGE_NOT_FOUND', message: 'Page not found' } } });
+      expect(await collectionOf('pages').countDocuments({ _id: page._id })).toBe(0);
+    });
+
+    it('answers 401 to a preview without a session', async () => {
+      const answer = await request(app)
+        .post('/api/pages/trash-preview')
+        .send({ page_id: String(newId()) });
+      expect(answer.status).toBe(401);
+    });
+  });
+
+  describe('AC-7: restore removes only its own trash stub', () => {
+    it.each(['off', 'on'] as const)('arm %s: after A → B and a trash of B, restoring B keeps the redirect at A', async (arm) => {
+      const tag = randomTag();
+      const page = await readyPage(`/hroute-${tag}/a`, alice.user);
+      if (arm === 'on') {
+        await armOn('legacy');
+        acceptInvalidation();
+      }
+      expect((await post('/pages/rename', { page_id: String(page._id), new_path: `/hroute-${tag}/b`, create_redirect: true }, as(alice))).status).toBe(200);
+      expect((await del({ page_id: String(page._id) }, as(alice))).status).toBe(200);
+      expect((await post('/pages/revert', { page_id: String(page._id) }, as(alice))).status).toBe(200);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/hroute-${tag}/b`, status: 'published' });
+      expect(await collectionOf('pages').findOne({ path: `/hroute-${tag}/a` })).toMatchObject({ redirectTo: `/hroute-${tag}/b` });
+    });
+
+    it('refuses a restore onto a real Page at the original path, writing nothing', async () => {
+      const tag = randomTag();
+      const page = await readyPage(`/hroute-${tag}/a`, alice.user);
+      await armOn('legacy');
+      acceptInvalidation();
+      expect((await del({ page_id: String(page._id) }, as(alice))).status).toBe(200);
+      await collectionOf('pages').deleteOne({ path: `/hroute-${tag}/a`, redirectTo: { $ne: null } });
+      const occupant = await readyPage(`/hroute-${tag}/a`, alice.user);
+      // The existing answer for an occupied original path.
+      const answer = await post('/pages/revert', { page_id: String(page._id) }, as(alice));
+      expect(answer.status).toBe(400);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({
+        path: `/trash/hroute-${tag}/a`,
+        status: 'deleted',
+        accessPolicyTransition: null,
+      });
+      expect(await collectionOf('pages').findOne({ _id: occupant._id })).toMatchObject({ path: `/hroute-${tag}/a` });
+    });
+
+    it('model: a rename replaces a stub the actor can manage at the destination even when it redirects elsewhere', async () => {
+      const tag = randomTag();
+      const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+      const page = await readyPage(`/hroute-${tag}/a`, alice.user, { head: root as never });
+      const stub = await rawStub(`/hroute-${tag}/b`, `/hroute-${tag}/elsewhere`, { head: root as never, creator: alice.user._id });
+      await armOn('model');
+      acceptInvalidation();
+      const preview = await post('/pages/move-preview', { page_id: String(page._id), new_path: `/hroute-${tag}/b` }, as(alice));
+      expect(preview.status).toBe(200);
+      const executed = await post(
+        '/pages/rename',
+        {
+          page_id: String(page._id),
+          new_path: `/hroute-${tag}/b`,
+          previewToken: preview.body.previewToken,
+          scopeConfirmationDigest: preview.body.confirmation.scopeEffect?.digest,
+        },
+        as(alice),
+      );
+      expect(executed.status).toBe(200);
+      expect(await collectionOf('pages').countDocuments({ _id: stub })).toBe(0);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/hroute-${tag}/b` });
+    });
+  });
+
+  describe('AC-13: model authority — the order of refusals, and the pending answer', () => {
+    it('refuses an execute without the previewed token (409 PREVIEW_STALE) and one whose token no longer matches, with no operation or marker', async () => {
+      const tag = randomTag();
+      const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+      const page = await readyPage(`/hroute-${tag}/a`, alice.user, { head: root as never });
+      await armOn('model');
+      const missing = await post('/pages/rename', { page_id: String(page._id), new_path: `/hroute-${tag}/b` }, as(alice));
+      expect(missing.status).toBe(409);
+      expect(missing.body.error.code).toBe('PREVIEW_STALE');
+      const forged = await post('/pages/rename', { page_id: String(page._id), new_path: `/hroute-${tag}/b`, previewToken: 'v1.AAAA' }, as(alice));
+      expect(forged.status).toBe(409);
+      expect(forged.body.error.code).toBe('PREVIEW_STALE');
+      expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+    });
+
+    it('asks for the strategy, then the scope confirmation, returning only the digest — and accepts the confirmed execute', async () => {
+      const tag = randomTag();
+      const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+      const page = await readyPage(`/hroute-${tag}/a`, alice.user, { head: root as never });
+      const anchorId = newId();
+      const target = await publishPolicy(crowi, [binding('user', alice.user._id, 'manage')], { kind: 'page', anchorPageId: anchorId });
+      await collectionOf('pages').insertOne({
+        _id: anchorId,
+        path: `/hroute-${tag}/dest`,
+        status: 'published',
+        grant: 1,
+        redirectTo: null,
+        effectiveAccessPolicyId: target._id,
+        accessGeneration: 1,
+        creator: alice.user._id,
+      });
+      await armOn('model');
+      acceptInvalidation();
+      const body = { page_id: String(page._id), new_path: `/hroute-${tag}/dest/a` };
+
+      const unchosen = await post('/pages/move-preview', body, as(alice));
+      expect(unchosen.body).toMatchObject({ mode: 'model', sameScope: false, canExecute: false });
+      const noStrategy = await post('/pages/rename', { ...body, previewToken: unchosen.body.previewToken ?? 'v1.x' }, as(alice));
+      expect(noStrategy.status).toBe(409);
+      expect(noStrategy.body.error.code).toBe('POLICY_CHOICE_REQUIRED');
+
+      const chosen = await post('/pages/move-preview', { ...body, strategy: 'adopt-destination' }, as(alice));
+      expect(chosen.body).toMatchObject({ canExecute: true });
+      const digest = chosen.body.confirmation.scopeEffect.digest as string;
+      const unconfirmed = await post('/pages/rename', { ...body, strategy: 'adopt-destination', previewToken: chosen.body.previewToken }, as(alice));
+      expect(unconfirmed.status).toBe(409);
+      expect(unconfirmed.body).toEqual({ error: { code: 'HIERARCHY_CONFIRMATION_REQUIRED', message: expect.any(String), details: { digest } } });
+      expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+
+      const confirmed = await post(
+        '/pages/rename',
+        { ...body, strategy: 'adopt-destination', previewToken: chosen.body.previewToken, scopeConfirmationDigest: digest },
+        as(alice),
+      );
+      expect(confirmed.status).toBe(200);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/hroute-${tag}/dest/a`, effectiveAccessPolicyId: target._id });
+    });
+
+    it('a folder move by path follows the same order: no token is PREVIEW_STALE, then it executes with the reviewed token', async () => {
+      const tag = randomTag();
+      const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+      const child = await readyPage(`/hroute-${tag}/folder/a`, alice.user, { head: root as never });
+      await armOn('model');
+      acceptInvalidation();
+      const body = { old_path: `/hroute-${tag}/folder`, new_path: `/hroute-${tag}/moved`, create_redirect: true };
+      const missing = await post('/pages/rename-subtree', body, as(alice));
+      expect(missing.status).toBe(409);
+      expect(missing.body.error.code).toBe('PREVIEW_STALE');
+      expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+
+      const preview = await post('/pages/move-preview', body, as(alice));
+      expect(preview.status).toBe(200);
+      expect(preview.body).toMatchObject({ mode: 'model', visiblePageCount: 1 });
+      const executed = await post(
+        '/pages/rename-subtree',
+        { ...body, previewToken: preview.body.previewToken, scopeConfirmationDigest: preview.body.confirmation.scopeEffect?.digest },
+        as(alice),
+      );
+      expect(executed.status).toBe(200);
+      expect(executed.body).toMatchObject({ renamed_count: 1 });
+      expect(await collectionOf('pages').findOne({ _id: child._id })).toMatchObject({ path: `/hroute-${tag}/moved/a` });
+    });
+
+    it('a restore the caller may read but not land answers 403 from the execute, with nothing written', async () => {
+      const tag = randomTag();
+      const page = await readyPage(`/hroute-${tag}/landing/a`, alice.user);
+      const anchorId = newId();
+      const parent = await publishPolicy(crowi, [binding('user', alice.user._id, 'manage'), binding('user', bob.user._id, 'read')], {
+        kind: 'page',
+        anchorPageId: anchorId,
+      });
+      await collectionOf('pages').insertOne({
+        _id: anchorId,
+        path: `/hroute-${tag}/landing`,
+        status: 'published',
+        grant: 1,
+        redirectTo: null,
+        effectiveAccessPolicyId: parent._id,
+        accessGeneration: 1,
+        creator: alice.user._id,
+      });
+      await collectionOf('pages').updateOne(
+        { _id: page._id },
+        { $set: { path: `/trash/hroute-${tag}/landing/a`, status: 'deleted', effectiveAccessPolicyId: parent._id } },
+      );
+      await armOn('model');
+      const answer = await post('/pages/revert', { page_id: String(page._id) }, as(bob));
+      expect(answer.status).toBe(403);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/trash/hroute-${tag}/landing/a`, status: 'deleted' });
+      expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+    });
+
+    describe('a preview refuses with 403 instead of a canExecute=false success', () => {
+      const notGranted = { error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user' } };
+      /** A Page that is its own anchor, under a policy that gives each listed user the listed level. */
+      const anchoredPage = async (path: string, bindings: ReturnType<typeof binding>[]) => {
+        const anchorId = newId();
+        const policy = await publishPolicy(crowi, bindings, { kind: 'page', anchorPageId: anchorId });
+        await collectionOf('pages').insertOne({
+          _id: anchorId,
+          path,
+          status: 'published',
+          grant: 1,
+          redirectTo: null,
+          effectiveAccessPolicyId: policy._id,
+          accessGeneration: 1,
+          creator: alice.user._id,
+        });
+        return { anchorId, policy };
+      };
+
+      it('a source the caller can read but not manage: move-preview and trash-preview answer 403 with no detail', async () => {
+        const tag = randomTag();
+        const path = `/hroute-${tag}/readonly`;
+        const { anchorId } = await anchoredPage(path, [binding('user', alice.user._id, 'manage'), binding('user', bob.user._id, 'read')]);
+        await armOn('model');
+        for (const [route, body] of [
+          ['/pages/move-preview', { page_id: String(anchorId), new_path: `/hroute-${tag}/elsewhere` }],
+          ['/pages/trash-preview', { page_id: String(anchorId) }],
+        ] as const) {
+          const answer = await post(route, body, as(bob));
+          expect({ route, status: answer.status, body: answer.body }).toEqual({ route, status: 403, body: notGranted });
+          expect(JSON.stringify(answer.body)).not.toContain(String(anchorId));
+        }
+        expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+      });
+
+      it('a folder by path the caller can edit but not manage: move-preview and the execute answer 403, while a manager moves it', async () => {
+        const tag = randomTag();
+        const { policy } = await anchoredPage(`/hroute-${tag}`, [binding('user', alice.user._id, 'manage'), binding('user', bob.user._id, 'edit')]);
+        await readyPage(`/hroute-${tag}/folder`, alice.user, { head: policy });
+        const child = await readyPage(`/hroute-${tag}/folder/a`, alice.user, { head: policy });
+        await armOn('model');
+        acceptInvalidation();
+        const body = { old_path: `/hroute-${tag}/folder`, new_path: `/hroute-${tag}/moved` };
+        const refused = await post('/pages/move-preview', body, as(bob));
+        expect({ status: refused.status, body: refused.body }).toEqual({ status: 403, body: notGranted });
+        const execute = await post('/pages/rename-subtree', { ...body, previewToken: 'v1.x' }, as(bob));
+        expect({ status: execute.status, body: execute.body }).toEqual({ status: 403, body: notGranted });
+        expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+
+        const preview = await post('/pages/move-preview', body, as(alice));
+        expect(preview.status).toBe(200);
+        expect(preview.body).toMatchObject({ mode: 'model', canExecute: true, visiblePageCount: 2 });
+        const executed = await post(
+          '/pages/rename-subtree',
+          { ...body, previewToken: preview.body.previewToken, scopeConfirmationDigest: preview.body.confirmation.scopeEffect?.digest },
+          as(alice),
+        );
+        expect(executed.status).toBe(200);
+        expect(await collectionOf('pages').findOne({ _id: child._id })).toMatchObject({ path: `/hroute-${tag}/moved/a` });
+      });
+
+      it('a folder by path moved onto itself names none of its hidden Pages: 404 when nothing is readable, 403 when some is', async () => {
+        const tag = randomTag();
+        const { policy } = await anchoredPage(`/hroute-${tag}/secret`, [binding('user', alice.user._id, 'manage')]);
+        await readyPage(`/hroute-${tag}/secret/confidential`, alice.user, { head: policy });
+        await armOn('model');
+        const body = { old_path: `/hroute-${tag}/secret`, new_path: `/hroute-${tag}/secret` };
+        const hidden = await post('/pages/move-preview', body, as(bob));
+        expect({ status: hidden.status, body: hidden.body }).toEqual({ status: 404, body: { error: { code: 'PAGE_NOT_FOUND', message: 'Page not found' } } });
+        const hiddenExecute = await post('/pages/rename-subtree', { ...body, previewToken: 'v1.x' }, as(bob));
+        expect(hiddenExecute.status).toBe(404);
+        expect(JSON.stringify(hiddenExecute.body)).not.toContain('confidential');
+
+        const readable = await publishPolicy(crowi, [binding('user', alice.user._id, 'manage'), binding('user', bob.user._id, 'read')]);
+        await readyPage(`/hroute-${tag}/secret/open`, alice.user, { head: readable });
+        const partly = await post('/pages/move-preview', body, as(bob));
+        expect({ status: partly.status, body: partly.body }).toEqual({ status: 403, body: notGranted });
+        const partlyExecute = await post('/pages/rename-subtree', { ...body, previewToken: 'v1.x' }, as(bob));
+        expect(partlyExecute.status).toBe(403);
+        expect(JSON.stringify(partlyExecute.body)).not.toContain('confidential');
+        expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+      });
+
+      it('a destination scope the caller cannot edit: move-preview answers 403', async () => {
+        const tag = randomTag();
+        const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+        const page = await readyPage(`/hroute-${tag}/a`, alice.user, { head: root as never });
+        await anchoredPage(`/hroute-${tag}/dest`, [binding('user', bob.user._id, 'manage'), binding('user', alice.user._id, 'read')]);
+        await armOn('model');
+        const answer = await post('/pages/move-preview', { page_id: String(page._id), new_path: `/hroute-${tag}/dest/a` }, as(alice));
+        expect({ status: answer.status, body: answer.body }).toEqual({ status: 403, body: notGranted });
+        expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+      });
+
+      it('a restore the caller may read but not land: restore-preview answers 403', async () => {
+        const tag = randomTag();
+        const page = await readyPage(`/hroute-${tag}/landing/a`, alice.user);
+        const { policy } = await anchoredPage(`/hroute-${tag}/landing`, [binding('user', alice.user._id, 'manage'), binding('user', bob.user._id, 'read')]);
+        await collectionOf('pages').updateOne(
+          { _id: page._id },
+          { $set: { path: `/trash/hroute-${tag}/landing/a`, status: 'deleted', effectiveAccessPolicyId: policy._id } },
+        );
+        await armOn('model');
+        const answer = await post('/pages/restore-preview', { page_id: String(page._id) }, as(bob));
+        expect({ status: answer.status, body: answer.body }).toEqual({ status: 403, body: notGranted });
+        expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+      });
+
+      it.each(['legacy', 'model'] as const)('%s: a pages:read-only OAuth token gets 403 INSUFFICIENT_SCOPE from every preview', async (authority) => {
+        const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+        const path = `/hroute-${randomTag()}/a`;
+        const page = await readyPage(path, alice.user, { head: root as never });
+        await armOn(authority);
+        const user = await crowi.model('User').findById(alice.user._id);
+        const token = createJwtUtil(crowi).signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+        for (const [route, body] of [
+          ['/pages/move-preview', { page_id: String(page._id), new_path: `${path}-b` }],
+          ['/pages/trash-preview', { page_id: String(page._id) }],
+          ['/pages/restore-preview', { page_id: String(page._id) }],
+        ] as const) {
+          const answer = await post(route, body, authHeaders(token));
+          expect({ route, status: answer.status, code: answer.body.error?.code }).toEqual({ route, status: 403, code: 'INSUFFICIENT_SCOPE' });
+        }
+      });
+    });
+
+    it('a folder by path with no member the caller can read answers 404 from move-preview, with nothing about it', async () => {
+      const tag = randomTag();
+      const aliceOnly = await publishPolicy(crowi, [binding('user', alice.user._id, 'manage')], { kind: 'page', anchorPageId: newId() });
+      await readyPage(`/hroute-${tag}/folder/secret`, alice.user, { head: aliceOnly });
+      await armOn('model');
+      const answer = await post('/pages/move-preview', { old_path: `/hroute-${tag}/folder`, new_path: `/hroute-${tag}/moved` }, as(bob));
+      expect({ status: answer.status, body: answer.body }).toEqual({ status: 404, body: { error: { code: 'PAGE_NOT_FOUND', message: 'Page not found' } } });
+      expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+    });
+
+    it('a busy gate answers 409 AUTHORIZATION_OPERATION_IN_PROGRESS without an operation of its own', async () => {
+      const tag = randomTag();
+      const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+      const page = await readyPage(`/hroute-${tag}/a`, alice.user, { head: root as never });
+      await armOn('model');
+      const preview = await post('/pages/trash-preview', { page_id: String(page._id) }, as(alice));
+      await withPointerGateHeld(crowi, async () => {
+        const answer = await del(
+          { page_id: String(page._id), previewToken: preview.body.previewToken, scopeConfirmationDigest: preview.body.confirmation.scopeEffect?.digest },
+          as(alice),
+        );
+        expect(answer.status).toBe(409);
+        expect(answer.body.error.code).toBe('AUTHORIZATION_OPERATION_IN_PROGRESS');
+      });
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/hroute-${tag}/a` });
+      expect(await markersAndOperations()).toEqual({ markers: 0, operations: 0 });
+    });
+
+    it('answers 202 with the operation id when the operation was accepted but did not finish, and the same key continues it to the 200', async () => {
+      const tag = randomTag();
+      const root = await collectionOf('pageaccesspolicies').findOne({ scopeKey: 'root' });
+      const page = await readyPage(`/hroute-${tag}/a`, alice.user, { head: root as never });
+      await armOn('model');
+      const preview = await post('/pages/trash-preview', { page_id: String(page._id) }, as(alice));
+      const body = {
+        page_id: String(page._id),
+        previewToken: preview.body.previewToken,
+        scopeConfirmationDigest: preview.body.confirmation.scopeEffect?.digest,
+      };
+      const headers = as(alice);
+      // No invalidation port registered: the domain is applied, the operation stays pending.
+      const pending = await del(body, headers);
+      expect(pending.status).toBe(202);
+      expect(pending.body).toEqual({ outcome: 'pending', operationId: expect.any(String) });
+
+      acceptInvalidation();
+      await collectionOf('authorizationoperations').updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(0) } });
+      const finished = await del(body, headers);
+      expect(finished.status).toBe(200);
+      expect(await collectionOf('pages').findOne({ _id: page._id })).toMatchObject({ path: `/trash/hroute-${tag}/a`, status: 'deleted' });
+    });
+  });
+});
+
+describe('pages/list?user=のdata/totalはOWNERのままmodel READ追加で含みPUBLICのままREAD拒否で除外、pagination count一致とlegacy/compare回帰', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const reconcile = require('src/service/page-access/cutover-reconcile') as typeof import('src/service/page-access/cutover-reconcile');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const PATH_PREFIX = '/hono-ac12-creator-list/';
+  let owner: Awaited<ReturnType<typeof createTestUser>>;
+  let third: Awaited<ReturnType<typeof createTestUser>>;
+  let shared: Types.ObjectId;
+  let hidden: Types.ObjectId;
+
+  beforeAll(async () => {
+    owner = await createTestUser({ name: 'Ac12 List Owner', username: 'ac12ListOwner', email: 'ac12-list-owner@example.com' });
+    third = await createTestUser({ name: 'Ac12 List Third', username: 'ac12ListThird', email: 'ac12-list-third@example.com' });
+    const everyone = new Types.ObjectId(await reconcile.readEveryoneHex(crowi));
+    const anchored = async (path: string, grant: number, bindings: ReturnType<typeof fixtures.binding>[]) => {
+      const page = await hierarchy.readyPage(path, owner.user, { grant });
+      const head = await fixtures.publishPolicy(crowi, bindings, { kind: 'page', anchorPageId: page._id });
+      await fixtures.collectionOf('pages').updateOne({ _id: page._id }, { $set: { effectiveAccessPolicyId: head._id, authorizationPath: path } });
+      return page._id;
+    };
+    shared = await anchored(`${PATH_PREFIX}shared`, 4, [fixtures.binding('role', everyone, 'read'), fixtures.binding('user', owner.user._id, 'manage')]);
+    hidden = await anchored(`${PATH_PREFIX}hidden`, 1, [fixtures.binding('user', owner.user._id, 'manage')]);
+  });
+
+  afterAll(async () => {
+    setRequestAuthorityForTests(crowi, null);
+    await cleanupPathPrefix(PATH_PREFIX);
+    await fixtures.resetNonRootPolicies();
+  });
+
+  const listOf = async (limit: number, offset: number) => {
+    const res = await request(app)
+      .get('/api/pages/list')
+      .set(authHeaders(third.accessToken))
+      .query({ user: String(owner.user._id), limit, offset });
+    expect(res.status).toBe(200);
+    return { ids: (res.body.pages as { _id: string }[]).map((p) => p._id), total: res.body.total as number };
+  };
+
+  it('lists by the model READ of each Page with a total that matches the pages it can return, and keeps the legacy grant rule in legacy and compare', async () => {
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    const model = await listOf(50, 0);
+    expect(model.ids).toContain(String(shared));
+    expect(model.ids).not.toContain(String(hidden));
+    expect(model.total).toBe(model.ids.length);
+    // Paging through one at a time reaches exactly `total` Pages.
+    const paged: string[] = [];
+    for (let offset = 0; offset < model.total + 1; offset++) paged.push(...(await listOf(1, offset)).ids);
+    expect(paged.sort()).toEqual([...model.ids].sort());
+    setRequestAuthorityForTests(crowi, null);
+
+    for (const mode of ['legacy', 'compare'] as const) {
+      const legacy = await cutover.withCutoverSnapshot(crowi, { mode }, () => listOf(50, 0));
+      expect({ mode, shared: legacy.ids.includes(String(shared)), hidden: legacy.ids.includes(String(hidden)), total: legacy.total }).toEqual({
+        mode,
+        shared: false,
+        hidden: true,
+        total: legacy.ids.length,
+      });
+    }
+  });
+});
+
+describe('frozenのvisibility/claim-addがoperation・予約・Page mutation前409、認証/scope/hidden優先、書込不要allow read、token/plugin command bypass拒否、frozen新規create拒否、model非PUBLIC初期ACLはportal正規化/seed前409、public/省略は親継承、token/plugin/background/system共通', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const policies = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const PATH_PREFIX = '/hono-ac13-frozen/';
+  const FROZEN = { error: { code: 'AUTHORIZATION_FROZEN', message: 'Authorization changes are frozen' } };
+  let owner: Awaited<ReturnType<typeof createTestUser>>;
+  let claimant: Awaited<ReturnType<typeof createTestUser>>;
+  let stranger: Awaited<ReturnType<typeof createTestUser>>;
+
+  beforeAll(async () => {
+    owner = await createTestUser({ name: 'Ac13 Owner', username: 'ac13FrozenOwner', email: 'ac13-frozen-owner@example.com' });
+    claimant = await createTestUser({ name: 'Ac13 Claimant', username: 'ac13FrozenClaimant', email: 'ac13-frozen-claimant@example.com' });
+    stranger = await createTestUser({ name: 'Ac13 Stranger', username: 'ac13FrozenStranger', email: 'ac13-frozen-stranger@example.com' });
+  });
+
+  afterEach(async () => {
+    setRequestAuthorityForTests(crowi, null);
+    await cutover.resetCutover(crowi);
+    await cleanupPathPrefix(PATH_PREFIX);
+  });
+
+  const frozen = <T>(fn: () => Promise<T>) => cutover.withCutoverSnapshot(crowi, { mode: 'frozen' }, fn);
+  const operations = () => fixtures.collectionOf('authorizationoperations').countDocuments({});
+
+  it('refuses a visibility change and a new link claim with 409 before any operation, reservation or Page write, after authentication and hiding', async () => {
+    const restricted = await createPageViaApi(owner.accessToken, `${PATH_PREFIX}restricted`, '# r', 2);
+    const ownerOnly = await createPageViaApi(owner.accessToken, `${PATH_PREFIX}owner-only`, '# o', 4);
+    const before = await fixtures.collectionOf('pages').findOne({ _id: new Types.ObjectId(restricted._id) });
+    const operationsBefore = await operations();
+    await frozen(async () => {
+      const grant = await request(app).put('/api/pages/grant').set(authHeaders(owner.accessToken)).send({ page_id: restricted._id, grant: 4 });
+      expect({ status: grant.status, body: grant.body }).toEqual({ status: 409, body: FROZEN });
+      const claim = await request(app).post('/api/pages/link-access').set(authHeaders(claimant.accessToken)).send({ page_id: restricted._id });
+      expect({ status: claim.status, body: claim.body }).toEqual({ status: 409, body: FROZEN });
+
+      // Authentication and the hiding of a Page the caller cannot read come first.
+      expect((await request(app).put('/api/pages/grant').send({ page_id: restricted._id, grant: 4 })).status).toBe(401);
+      const hiddenGrant = await request(app).put('/api/pages/grant').set(authHeaders(stranger.accessToken)).send({ page_id: ownerOnly._id, grant: 1 });
+      expect(hiddenGrant.status).not.toBe(409);
+      expect(hiddenGrant.body.error?.code).not.toBe('AUTHORIZATION_FROZEN');
+      const hiddenClaim = await request(app).post('/api/pages/link-access').set(authHeaders(stranger.accessToken)).send({ page_id: ownerOnly._id });
+      expect(hiddenClaim.body.error?.code).not.toBe('AUTHORIZATION_FROZEN');
+
+      // A read that needs no write is still answered: the owner's own claim and the plain page read.
+      expect((await request(app).post('/api/pages/link-access').set(authHeaders(owner.accessToken)).send({ page_id: restricted._id })).status).toBe(200);
+      expect((await request(app).get('/api/pages').query({ page_id: restricted._id }).set(authHeaders(owner.accessToken))).status).toBe(200);
+    });
+    expect(await operations()).toBe(operationsBefore);
+    expect(await fixtures.collectionOf('userauthorizationstates').countDocuments({ userId: claimant.user._id })).toBe(0);
+    expect(await fixtures.collectionOf('pages').findOne({ _id: new Types.ObjectId(restricted._id) })).toEqual(before);
+  });
+
+  it('refuses every new Page while frozen, through HTTP and through a direct command, and writes nothing', async () => {
+    await frozen(async () => {
+      const res = await request(app)
+        .post('/api/pages')
+        .set(authHeaders(owner.accessToken))
+        .send({ path: `${PATH_PREFIX}new`, body: 'x' });
+      expect({ status: res.status, body: res.body }).toEqual({ status: 409, body: FROZEN });
+      // A plugin or a background job reaches the same command and is refused the same way.
+      await expect(
+        crowi.model('Page').createPage(`${PATH_PREFIX}plugin`, 'x', owner.user, { creation: { kind: 'user', actorId: owner.user._id } }),
+      ).rejects.toMatchObject({ code: 'authorization-frozen' });
+    });
+    expect(await fixtures.collectionOf('pages').countDocuments({ path: { $regex: `^${PATH_PREFIX}` } })).toBe(0);
+  });
+
+  it('under the model authority refuses a private initial ACL before the portal rewrite or the seed, and inherits the parent for a public or omitted one', async () => {
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    await cutover
+      .withCutoverSnapshot(crowi, { mode: 'model' }, async () => {
+        for (const [path, grant] of [
+          [`${PATH_PREFIX}owner`, 4],
+          [`${PATH_PREFIX}specified`, 3],
+          [`${PATH_PREFIX}restricted`, 2],
+          [`${PATH_PREFIX}portal/`, 4],
+        ] as const) {
+          const res = await request(app).post('/api/pages').set(authHeaders(owner.accessToken)).send({ path, body: 'x', grant });
+          expect({ path, status: res.status, body: res.body }).toEqual({ path, status: 409, body: FROZEN });
+        }
+        expect(await fixtures.collectionOf('pages').countDocuments({ path: { $regex: `^${PATH_PREFIX}` } })).toBe(0);
+        expect(await crowi.model('Revision').countDocuments({ path: { $regex: `^${PATH_PREFIX}` } })).toBe(0);
+
+        const root = await policies.readPolicyByScope(crowi, { kind: 'root' });
+        for (const [path, grant] of [
+          [`${PATH_PREFIX}public`, 1],
+          [`${PATH_PREFIX}omitted`, undefined],
+        ] as const) {
+          const res = await request(app)
+            .post('/api/pages')
+            .set(authHeaders(owner.accessToken))
+            .send(grant === undefined ? { path, body: 'x' } : { path, body: 'x', grant });
+          expect({ path, status: res.status }).toEqual({ path, status: 200 });
+          const row = await fixtures.collectionOf('pages').findOne({ path });
+          expect(String(row?.effectiveAccessPolicyId)).toBe(String(root?._id));
+        }
+      })
+      .finally(() => resetArmsForTest());
   });
 });

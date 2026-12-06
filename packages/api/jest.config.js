@@ -29,6 +29,16 @@
 // `engines` moving to >= 25). Verify with the flag dropped before deleting:
 // the bug is probabilistic, roughly 0.5 crashes/day under continuous
 // parallel use here.
+//
+// `--max-old-space-size=8192` rides the same invocation for the same reason
+// (workers inherit it). The Page write / Revision read completeness gates
+// (`page-write-registry.test.ts`, `page-write-boundary.test.ts`) each build a
+// TypeScript program over every first-party source root with a live type
+// checker; that alone is ~4 GB of heap, against V8's default ~4.2 GB limit on
+// a 16 GB+ machine. On a fresh worker they pass with ~300 MB to spare; after
+// any earlier file on the same worker they die with "Jest worker ran out of
+// memory". The flag only lifts the ceiling — files that need little heap keep
+// using little.
 // ---------------------------------------------------------------------------
 
 module.exports = {

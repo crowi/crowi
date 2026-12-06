@@ -117,6 +117,43 @@ export const ERROR_MESSAGE_KEYS = {
   // (plugin-config-form.tsx's confirmation dialog) renders its own
   // count-bearing message instead of this parameterless one.
   LINKED_IDENTITIES_EXIST: m['errors.linked_identities_exist'],
+  // page authorization administration (RFC-0026)
+  ROLE_NAME_TAKEN: m['errors.role_name_taken'],
+  ROLE_LIMIT_EXCEEDED: m['errors.role_limit_exceeded'],
+  ROLE_IDENTITY_STALE: m['errors.role_identity_stale'],
+  ROLE_PROTECTED: m['errors.role_protected'],
+  ROLE_INACTIVE: m['errors.role_inactive'],
+  ROLE_IN_USE: m['errors.role_in_use'],
+  ROLE_IMPLICIT: m['errors.role_implicit'],
+  ACTOR_GENERATION_STALE: m['errors.actor_generation_stale'],
+  NOT_A_MEMBER: m['errors.not_a_member'],
+  ALREADY_A_MEMBER: m['errors.already_a_member'],
+  DESTRUCTIVE_CONFIRMATION_REQUIRED: m['errors.destructive_confirmation_required'],
+  POLICY_REVISION_STALE: m['errors.policy_revision_stale'],
+  POLICY_SNAPSHOT_CONFLICT: m['errors.policy_snapshot_conflict'],
+  POLICY_SNAPSHOT_INVALID: m['errors.policy_snapshot_invalid'],
+  POLICY_UNUSABLE: m['errors.policy_unusable'],
+  POLICY_SCOPE_MISMATCH: m['errors.policy_scope_mismatch'],
+  AUTHORIZATION_OPERATION_IN_PROGRESS: m['errors.authorization_operation_in_progress'],
+  EXTERNAL_KEY_STALE: m['errors.external_key_stale'],
+  EXTERNAL_KEY_TAKEN: m['errors.external_key_taken'],
+  // page hierarchy operations and creation (RFC-0026)
+  POLICY_MODEL_REQUIRED: m['errors.policy_model_required'],
+  POINTER_OPERATION_BUSY: m['errors.pointer_operation_busy'],
+  PREVIEW_STALE: m['errors.preview_stale'],
+  POLICY_CHOICE_REQUIRED: m['errors.policy_choice_required'],
+  HIERARCHY_CONFIRMATION_REQUIRED: m['errors.hierarchy_confirmation_required'],
+  POLICY_IN_USE: m['errors.policy_in_use'],
+  OPERATION_IDENTITY_CONFLICT: m['errors.operation_identity_conflict'],
+  CREATION_SCOPE_CHANGED: m['errors.creation_scope_changed'],
+  CREATION_CANCELLED: m['errors.creation_cancelled'],
+  CREATION_NOT_CANCELLABLE: m['errors.creation_not_cancellable'],
+  PATH_CONFLICT: m['errors.path_conflict'],
+  HOME_PATH_OCCUPIED: m['errors.home_path_occupied'],
+  ROOT_PAGE_FOLLOWS_DEFAULT: m['edit.page_access.root_refused'],
+  TOP_PAGE_GRANT_PUBLIC_ONLY: m['errors.top_page_move_public_only'],
+  // authority cutover (RFC-0026 §14)
+  AUTHORIZATION_FROZEN: m['errors.authorization_frozen'],
   // artifact (RFC-0020) — the primary UI path (`use-admin-artifact.ts`'s
   // `mapValidationError`) already localizes the single known `reason` via
   // its own message key; this is the fallback for any other caller.

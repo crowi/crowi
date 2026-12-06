@@ -18,6 +18,8 @@ database and Mailpit inbox (`src/global-setup.ts`), then runs
 the browser. `pnpm e2e:headed` / `pnpm e2e:debug` run the same flow with a
 visible browser / the Playwright inspector.
 
+The reset database is made to look like an upgraded wiki (the all-off authorization activation row), so the server boots under the legacy authority as an existing deployment does. A server started on a truly empty database is installed under the model authority instead. `pnpm e2e:model` starts from the same row and applies the operator migration procedure before the servers start.
+
 `src/preflight.ts` checks MongoDB / Redis / Mailpit are reachable before
 touching the database, and fails fast with a `docker compose up -d` hint if
 not.

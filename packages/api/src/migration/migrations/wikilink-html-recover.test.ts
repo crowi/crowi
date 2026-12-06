@@ -13,6 +13,7 @@ import {
   shouldRecoverSegment,
   wikilinkHtmlRecover,
 } from './wikilink-html-recover';
+import { creationFor } from 'src/test/page-write-helpers';
 
 /**
  * `wikilink-html-recover` preflight migration.
@@ -242,7 +243,7 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
   });
 
   it('isPending detects a corrupted [[/font]], clears after apply', async () => {
-    await Page.createPage(`${PATH_PREFIX}/a`, 'see [[/font]] here', admin, {});
+    await Page.createPage(`${PATH_PREFIX}/a`, 'see [[/font]] here', admin, { creation: creationFor(admin) });
 
     const runner = new MigrationRunner(crowi);
     expect(await runner.isPending(wikilinkHtmlRecover)).toBe(true);
@@ -252,7 +253,7 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
   });
 
   it('isPending is false when only genuine wikilinks are present', async () => {
-    await Page.createPage(`${PATH_PREFIX}/b`, '[[/foo/bar]] and [[/font|alias]]', admin, {});
+    await Page.createPage(`${PATH_PREFIX}/b`, '[[/foo/bar]] and [[/font|alias]]', admin, { creation: creationFor(admin) });
     const runner = new MigrationRunner(crowi);
     expect(await runner.isPending(wikilinkHtmlRecover)).toBe(false);
   });
@@ -261,7 +262,7 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
     // `section` was always in KNOWN_HTML_ELEMENTS, so wikilink-format never
     // produced `[[/section]]`. A `[[/section]]` in real data is a genuine
     // (possibly dangling) wikilink and must not be reverted, even with no page.
-    const created = await Page.createPage(`${PATH_PREFIX}/sec`, 'see [[/section]] here', admin, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/sec`, 'see [[/section]] here', admin, { creation: creationFor(admin) });
     const runner = new MigrationRunner(crowi);
 
     expect(await runner.isPending(wikilinkHtmlRecover)).toBe(false);
@@ -275,8 +276,8 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
     // Deleting /font leaves a published `redirect ...` stub at /font with
     // redirectTo set. The collision probe restricts to live pages
     // (redirectTo: null), so the stub does NOT shadow a real corrupted [[/font]].
-    await Page.createPage('/font', 'redirect /trash/font', admin, { redirectTo: '/trash/font', allowNonExistentUserPage: true });
-    const created = await Page.createPage(`${PATH_PREFIX}/stub`, 'see [[/font]] here', admin, {});
+    await Page.createPage('/font', 'redirect /trash/font', admin, { creation: creationFor(admin), redirectTo: '/trash/font', allowNonExistentUserPage: true });
+    const created = await Page.createPage(`${PATH_PREFIX}/stub`, 'see [[/font]] here', admin, { creation: creationFor(admin) });
     const runner = new MigrationRunner(crowi);
 
     expect(await runner.isPending(wikilinkHtmlRecover)).toBe(true);
@@ -287,7 +288,7 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
   });
 
   it('reverts the body via the updatePage path and records the application', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/c`, '### [[/font]]Workspace[[/font]]', admin, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/c`, '### [[/font]]Workspace[[/font]]', admin, { creation: creationFor(admin) });
     const pageId = created._id;
 
     const runner = new MigrationRunner(crowi);
@@ -304,7 +305,7 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
   });
 
   it('nulls yjsState / yjsCheckpointAt on the reverted page (Yjs invalidation)', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/yjs`, 'has [[/font]] tag', admin, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/yjs`, 'has [[/font]] tag', admin, { creation: creationFor(admin) });
     const pageId = created._id;
     await Page.updateOne({ _id: pageId }, { $set: { yjsState: Buffer.from([1, 2, 3]), yjsCheckpointAt: new Date() } });
 
@@ -318,8 +319,8 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
   it('skips an occurrence that collides with a same-named real page and reports it in detect', async () => {
     // A real page literally at /font exists, so [[/font]] is ambiguous and
     // must NOT be auto-reverted; it is reported for manual review instead.
-    await Page.createPage('/font', 'this is a genuine page about fonts', admin, {});
-    const corrupted = await Page.createPage(`${PATH_PREFIX}/coll`, 'link to [[/font]] page', admin, {});
+    await Page.createPage('/font', 'this is a genuine page about fonts', admin, { creation: creationFor(admin) });
+    const corrupted = await Page.createPage(`${PATH_PREFIX}/coll`, 'link to [[/font]] page', admin, { creation: creationFor(admin) });
 
     const runner = new MigrationRunner(crowi);
 
@@ -341,8 +342,8 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
   it('detect names the holding page path of a collision (section F)', async () => {
     // The report must be actionable: it has to tell the operator WHICH page
     // holds the ambiguous `[[/font]]`, not just the element name.
-    await Page.createPage('/font', 'this is a genuine page about fonts', admin, {});
-    await Page.createPage(`${PATH_PREFIX}/holds-it`, 'link to [[/font]] page', admin, {});
+    await Page.createPage('/font', 'this is a genuine page about fonts', admin, { creation: creationFor(admin) });
+    await Page.createPage(`${PATH_PREFIX}/holds-it`, 'link to [[/font]] page', admin, { creation: creationFor(admin) });
 
     const runner = new MigrationRunner(crowi);
     const report = await runner.detect(wikilinkHtmlRecover);
@@ -358,9 +359,9 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
     // mirrors the walk (`status: published` OR `null`), so the ambiguous
     // [[/font]] must be detected as a collision and left untouched — NOT
     // destroyed by a revert.
-    const live = await Page.createPage('/font', 'genuine legacy font page', admin, {});
+    const live = await Page.createPage('/font', 'genuine legacy font page', admin, { creation: creationFor(admin) });
     await Page.updateOne({ _id: live._id }, { $set: { status: null } });
-    const corrupted = await Page.createPage(`${PATH_PREFIX}/legacy-coll`, 'see [[/font]] here', admin, {});
+    const corrupted = await Page.createPage(`${PATH_PREFIX}/legacy-coll`, 'see [[/font]] here', admin, { creation: creationFor(admin) });
 
     const runner = new MigrationRunner(crowi);
 
@@ -377,8 +378,8 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
   });
 
   it('detect reports affected page + occurrence counts', async () => {
-    await Page.createPage(`${PATH_PREFIX}/d1`, 'a [[/font]] b [[/center]]', admin, {});
-    await Page.createPage(`${PATH_PREFIX}/d2`, 'just [[/foo/bar]]', admin, {});
+    await Page.createPage(`${PATH_PREFIX}/d1`, 'a [[/font]] b [[/center]]', admin, { creation: creationFor(admin) });
+    await Page.createPage(`${PATH_PREFIX}/d2`, 'just [[/foo/bar]]', admin, { creation: creationFor(admin) });
 
     const runner = new MigrationRunner(crowi);
     const report = await runner.detect(wikilinkHtmlRecover);
@@ -389,7 +390,7 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
 
   it('AC-SC-10 (RFC-0020 §1): an artifact Page with a [[/tag]] candidate is excluded from isPending / detect / apply, and a co-existing Markdown page is still recovered', async () => {
     await seedStoredArtifactPage({ path: `${PATH_PREFIX}/artifact-with-candidate`, body: 'see [[/font]] here', userId: admin._id });
-    const markdownPage = await Page.createPage(`${PATH_PREFIX}/markdown-with-candidate`, 'see [[/font]] here', admin, {});
+    const markdownPage = await Page.createPage(`${PATH_PREFIX}/markdown-with-candidate`, 'see [[/font]] here', admin, { creation: creationFor(admin) });
     // A legacy row that predates the contentType field (missing-kind, not
     // explicit 'markdown') — the walker must still treat it as Markdown.
     await Revision.updateOne({ _id: markdownPage.revision._id }, { $unset: { contentType: '' } });
@@ -412,7 +413,7 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
   });
 
   it('apply is idempotent — a second run is a no-op (not pending)', async () => {
-    await Page.createPage(`${PATH_PREFIX}/idem`, 'has [[/marquee]] tag', admin, {});
+    await Page.createPage(`${PATH_PREFIX}/idem`, 'has [[/marquee]] tag', admin, { creation: creationFor(admin) });
     const runner = new MigrationRunner(crowi);
 
     await runner.apply(wikilinkHtmlRecover);
@@ -424,7 +425,7 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
   });
 
   it('dry-run reverts nothing and records nothing', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/dry`, 'see [[/font]] here', admin, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/dry`, 'see [[/font]] here', admin, { creation: creationFor(admin) });
     const pageId = created._id;
 
     const runner = new MigrationRunner(crowi, { dryRun: true });
@@ -437,7 +438,7 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
 
   describe('code-region exclusion (Mongo wiring)', () => {
     it('a page whose only [[/font]] is inside a fenced block is NOT pending and applies clean', async () => {
-      await Page.createPage(`${PATH_PREFIX}/fence-only`, 'reverts:\n```\n[[/font]]\n```\n', admin, {});
+      await Page.createPage(`${PATH_PREFIX}/fence-only`, 'reverts:\n```\n[[/font]]\n```\n', admin, { creation: creationFor(admin) });
       const runner = new MigrationRunner(crowi);
       expect(await runner.isPending(wikilinkHtmlRecover)).toBe(false);
 
@@ -446,14 +447,14 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
     });
 
     it('a page whose only [[/font]] is inside an inline span is NOT pending', async () => {
-      await Page.createPage(`${PATH_PREFIX}/inline-only`, 'the token `[[/font]]` is recovered', admin, {});
+      await Page.createPage(`${PATH_PREFIX}/inline-only`, 'the token `[[/font]]` is recovered', admin, { creation: creationFor(admin) });
       const runner = new MigrationRunner(crowi);
       expect(await runner.isPending(wikilinkHtmlRecover)).toBe(false);
     });
 
     it('apply leaves a fenced-only [[/font]] page byte-identical', async () => {
       const body = '```\n[[/font]]\n```\n';
-      const created = await Page.createPage(`${PATH_PREFIX}/fence-noop`, body, admin, {});
+      const created = await Page.createPage(`${PATH_PREFIX}/fence-noop`, body, admin, { creation: creationFor(admin) });
       await new MigrationRunner(crowi).apply(wikilinkHtmlRecover);
       const page = await Page.findById(created._id).populate('revision');
       expect(page.revision.body).toBe(body);
@@ -462,7 +463,7 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
     it('reverts only the out-of-code [[/font]] and keeps the fence byte-identical (mixed page)', async () => {
       const fence = '```\n[[/font]]\n```';
       const body = `see [[/font]] then\n${fence}\n`;
-      const created = await Page.createPage(`${PATH_PREFIX}/mixed-code`, body, admin, {});
+      const created = await Page.createPage(`${PATH_PREFIX}/mixed-code`, body, admin, { creation: creationFor(admin) });
 
       const runner = new MigrationRunner(crowi);
       expect(await runner.isPending(wikilinkHtmlRecover)).toBe(true);
@@ -476,7 +477,7 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
     it('does NOT call the pageExists probe for a fenced-only [[/font]] (detect skips code regions)', async () => {
       // The collision probe is `Page.exists`. A [[/font]] confined to a fence
       // must never reach detect → so `Page.exists` is never queried for it.
-      await Page.createPage(`${PATH_PREFIX}/no-probe`, 'doc:\n```\n[[/font]]\n```\n', admin, {});
+      await Page.createPage(`${PATH_PREFIX}/no-probe`, 'doc:\n```\n[[/font]]\n```\n', admin, { creation: creationFor(admin) });
 
       const existsSpy = jest.spyOn(Page, 'exists');
       try {
@@ -492,27 +493,27 @@ describe('migration/wikilink-html-recover — framework wiring', () => {
 
   describe('isPending collision × code-region matrix', () => {
     it('genuine [[/font]] + no /font page → pending', async () => {
-      await Page.createPage(`${PATH_PREFIX}/m1`, 'see [[/font]] here', admin, {});
+      await Page.createPage(`${PATH_PREFIX}/m1`, 'see [[/font]] here', admin, { creation: creationFor(admin) });
       const runner = new MigrationRunner(crowi);
       expect(await runner.isPending(wikilinkHtmlRecover)).toBe(true);
     });
 
     it('genuine [[/font]] + live /font page → not pending (collision)', async () => {
-      await Page.createPage('/font', 'genuine font page', admin, {});
-      await Page.createPage(`${PATH_PREFIX}/m2`, 'see [[/font]] here', admin, {});
+      await Page.createPage('/font', 'genuine font page', admin, { creation: creationFor(admin) });
+      await Page.createPage(`${PATH_PREFIX}/m2`, 'see [[/font]] here', admin, { creation: creationFor(admin) });
       const runner = new MigrationRunner(crowi);
       expect(await runner.isPending(wikilinkHtmlRecover)).toBe(false);
     });
 
     it('code-only [[/font]] + no /font page → not pending (code excluded)', async () => {
-      await Page.createPage(`${PATH_PREFIX}/m3`, '```\n[[/font]]\n```\n', admin, {});
+      await Page.createPage(`${PATH_PREFIX}/m3`, '```\n[[/font]]\n```\n', admin, { creation: creationFor(admin) });
       const runner = new MigrationRunner(crowi);
       expect(await runner.isPending(wikilinkHtmlRecover)).toBe(false);
     });
 
     it('code-only [[/font]] + live /font page → not pending (code excluded; collision irrelevant)', async () => {
-      await Page.createPage('/font', 'genuine font page', admin, {});
-      await Page.createPage(`${PATH_PREFIX}/m4`, '```\n[[/font]]\n```\n', admin, {});
+      await Page.createPage('/font', 'genuine font page', admin, { creation: creationFor(admin) });
+      await Page.createPage(`${PATH_PREFIX}/m4`, '```\n[[/font]]\n```\n', admin, { creation: creationFor(admin) });
       const runner = new MigrationRunner(crowi);
       expect(await runner.isPending(wikilinkHtmlRecover)).toBe(false);
     });

@@ -23,6 +23,14 @@ const { REDIS_SMOKE_CATEGORIES, listMarkedCategories, removeAllMarkersAndSentine
 function checkRedisSmokeCategoryCoverage() {
   if (process.env.CI !== 'true') return;
   const ran = listMarkedCategories();
+  // A sharded CI run sees only its own shard's categories, so it hands them
+  // to `scripts/check-redis-smoke-coverage.mjs`, which checks the union of
+  // every shard once they have all finished.
+  const coverageFile = process.env.CROWI_TEST_REDIS_SMOKE_COVERAGE_FILE;
+  if (coverageFile) {
+    fs.writeFileSync(coverageFile, JSON.stringify({ categories: ran }));
+    return;
+  }
   if (ran.length >= REDIS_SMOKE_CATEGORIES.length) return;
   const missing = REDIS_SMOKE_CATEGORIES.filter((category) => !ran.includes(category));
   throw new Error(

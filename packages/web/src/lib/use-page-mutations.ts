@@ -2,6 +2,12 @@
 
 import {
   ArtifactWriteRejectionSchema,
+  type GetPageRequest,
+  type HierarchyExecuteFields,
+  type MovePagePreviewRequest,
+  type MovePreview,
+  type MoveStrategy,
+  type PageIdPreviewRequest,
   type PageWithRevision,
   type RenamePageRequest,
   type RenameSubtreeRequest,
@@ -10,10 +16,13 @@ import {
 } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { type QueryClient, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMemo, useRef } from 'react';
 import { apiClient } from './api-client';
 import { errorMessage } from './error-message';
-import { invalidateUserSubpagesQueries, PAGE_LIST_FAMILY_ROOT, pageHistoryKeys, pageKeys, userPageKeys } from './page-query-keys';
+import { invalidateUserSubpagesQueries, PAGE_LIST_FAMILY_ROOT, pageAccessKeys, pageHistoryKeys, pageKeys, userPageKeys } from './page-query-keys';
+import { pageWriteErrorMessage } from './page-write-error';
 import { draftsKeys } from './use-drafts';
+import type { PageState } from './use-page';
 
 /**
  * Invalidate every query family that reflects a page's content after a
@@ -27,6 +36,7 @@ import { draftsKeys } from './use-drafts';
  *   - `pageHistoryKeys.all`   — the merged timeline, which shows those revisions
  *                               alongside metadata events
  *   - `draftsKeys.all`        — the "creating pages" list (a first save publishes a draft)
+ *   - `pageAccessKeys.all`    — the access summary / policy, which an access change moves for descendants too
  *
  * Both save paths route through here — the realtime `crowi:save` flow
  * (which bypasses react-query entirely; see `handleAfterSave`) and the HTTP
@@ -43,6 +53,7 @@ export function invalidatePageContentQueries(queryClient: QueryClient): void {
   queryClient.invalidateQueries({ queryKey: PAGE_LIST_FAMILY_ROOT });
   queryClient.invalidateQueries({ queryKey: pageHistoryKeys.all });
   queryClient.invalidateQueries({ queryKey: draftsKeys.all });
+  queryClient.invalidateQueries({ queryKey: pageAccessKeys.all });
 }
 
 /**
@@ -58,14 +69,186 @@ export function invalidatePageContentQueries(queryClient: QueryClient): void {
  * thrown explicitly on 409 so callers can match on it.
  */
 
-interface DeletePageRequest {
+interface DeletePageRequest extends HierarchyExecuteFields {
   page_id: string;
   revision_id?: string;
   completely?: boolean;
 }
 
-interface RevertDeletedPageRequest {
+interface RevertDeletedPageRequest extends HierarchyExecuteFields {
   page_id: string;
+}
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 path operations: an accepted-but-unfinished answer, the confirmations a review asks for, and the key of
+// an attempt that did not settle.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * 202: the operation was accepted and has not finished. Not a success: nothing navigates, notifies or drops a row.
+ * Sending the same request again continues it (the hook resends with the same key).
+ */
+export class HierarchyPendingError extends Error {
+  readonly code = 'HIERARCHY_PENDING' as const;
+  readonly operationId: string;
+
+  constructor(operationId: string) {
+    super(m['page.hierarchy.pending']());
+    this.name = 'HierarchyPendingError';
+    this.operationId = operationId;
+  }
+}
+
+/** The 409s that mean "review again": the review is stale, or a choice / confirmation it asked for is missing. */
+export const HIERARCHY_REVIEW_CODES = [
+  'PREVIEW_STALE',
+  'HIERARCHY_CONFIRMATION_REQUIRED',
+  'POLICY_CHOICE_REQUIRED',
+  'DESTRUCTIVE_CONFIRMATION_REQUIRED',
+] as const;
+export type HierarchyReviewCode = (typeof HIERARCHY_REVIEW_CODES)[number];
+
+export class HierarchyReviewRequiredError extends Error {
+  readonly code: HierarchyReviewCode;
+
+  constructor(code: HierarchyReviewCode) {
+    super(errorMessage(code));
+    this.name = 'HierarchyReviewRequiredError';
+    this.code = code;
+  }
+}
+
+const isReviewCode = (code: unknown): code is HierarchyReviewCode => (HIERARCHY_REVIEW_CODES as readonly unknown[]).includes(code);
+
+/** A new Idempotency-Key: 32 URL-safe characters. */
+export const newIdempotencyKey = (): string => crypto.randomUUID().replaceAll('-', '');
+
+const stableJson = (value: Record<string, unknown>): string =>
+  JSON.stringify(
+    Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, value[key] ?? null]),
+    ),
+  );
+
+/**
+ * E-4: the key of the attempt a hook is sending. The same body sent again while its last answer was a 202, or never
+ * came back, reuses that key, so the server continues the same operation; a different body (a changed confirmation
+ * included) is a new attempt with a new key; a settled answer forgets the key. Memory only: nothing survives a reload.
+ */
+function useAttemptKeys() {
+  const last = useRef<{ body: string; key: string } | null>(null);
+  return useMemo(
+    () => ({
+      keyFor(body: Record<string, unknown>): string {
+        const canonical = stableJson(body);
+        if (last.current?.body === canonical) return last.current.key;
+        const key = newIdempotencyKey();
+        last.current = { body: canonical, key };
+        return key;
+      },
+      settle(): void {
+        last.current = null;
+      },
+    }),
+    [],
+  );
+}
+
+type ResponseLike = { status: number; ok: boolean; json(): Promise<unknown> };
+
+/**
+ * Send one attempt and sort its answer. A 202 throws `HierarchyPendingError` and keeps the key; a transport failure
+ * or a 5xx keeps it too (the answer is unknown); anything else settles it. Returns the response of a settled answer.
+ */
+async function sendAttempt<R extends ResponseLike>(
+  attempts: ReturnType<typeof useAttemptKeys>,
+  body: Record<string, unknown>,
+  send: (key: string) => Promise<R>,
+): Promise<R> {
+  const response = await send(attempts.keyFor(body));
+  if (response.status === 202) {
+    const pending = (await response.json().catch(() => null)) as { operationId?: unknown } | null;
+    throw new HierarchyPendingError(typeof pending?.operationId === 'string' ? pending.operationId : '');
+  }
+  if (response.status < 500) attempts.settle();
+  return response;
+}
+
+const errorCodeOf = (body: unknown): string | undefined => (body as { error?: { code?: unknown } } | null)?.error?.code as string | undefined;
+
+/** The 409 / 403 answers every path operation shares, from the body already read, after the route's own were handled. */
+function throwHierarchyConflictOf(status: number, body: unknown, fallback: () => string): never {
+  const code = errorCodeOf(body);
+  if (isReviewCode(code)) throw new HierarchyReviewRequiredError(code);
+  if (status === 403) throw new Error(errorMessage('PAGE_NOT_GRANTED'));
+  throw new Error(code ? errorMessage(code) : fallback());
+}
+
+async function throwHierarchyConflict(response: ResponseLike, fallback: () => string): Promise<never> {
+  return throwHierarchyConflictOf(response.status, await response.json().catch(() => null), fallback);
+}
+
+/**
+ * The execute fields a model-authority review asks for: its token, the strategy chosen, the scope confirmation and —
+ * only when the caller acknowledged it — the destructive confirmation. A legacy review asks for none.
+ */
+export function confirmationFieldsOf(preview: MovePreview, choice: { strategy?: MoveStrategy | null; destructiveAcknowledged?: boolean } = {}) {
+  if (preview.mode === 'legacy') return {};
+  const destructive = preview.confirmation.destructive;
+  return {
+    previewToken: preview.previewToken ?? undefined,
+    scopeConfirmationDigest: preview.confirmation.scopeEffect?.digest,
+    ...(choice.strategy ? { strategy: choice.strategy } : {}),
+    ...(destructive && choice.destructiveAcknowledged
+      ? { confirmDestructive: true, confirmationDigest: destructive.digest, confirmationReason: destructive.reason }
+      : {}),
+  };
+}
+
+/** Whether a review needs the user's attention before executing: a model review that changes something or asks for a choice. */
+export const reviewNeedsConfirmation = (preview: MovePreview): boolean =>
+  preview.mode === 'model' &&
+  (preview.allowedStrategies.length > 0 ||
+    preview.confirmation.scopeEffect !== undefined ||
+    preview.confirmation.destructive !== undefined ||
+    preview.effects.some((effect) => effect.visiblePageCount > 0));
+
+async function readPreview(response: ResponseLike, fallback: () => string): Promise<MovePreview> {
+  if (response.ok) return (await response.json()) as MovePreview;
+  if (response.status === 404) throw new Error(m['errors.page_not_found']());
+  if (response.status === 400) {
+    const body = await response.json().catch(() => null);
+    throwIfRenameTreeConflict(body);
+    const code = (body as { error?: { code?: string; message?: string } } | null)?.error;
+    throw new Error(code?.code ? errorMessage(code.code, code.message) : fallback());
+  }
+  return throwHierarchyConflict(response, fallback);
+}
+
+/** M-1: what a move (by page id or by folder path) would do. Writes nothing. */
+export function useMovePreview() {
+  return useMutation({
+    mutationFn: async (data: MovePagePreviewRequest): Promise<MovePreview> =>
+      readPreview(await apiClient.pages['move-preview'].$post({ json: data }), () => m['errors.rename_failed']()),
+  });
+}
+
+/** M-1: what moving a page to the trash would do. Writes nothing. */
+export function useTrashPreview() {
+  return useMutation({
+    mutationFn: async (data: PageIdPreviewRequest): Promise<MovePreview> =>
+      readPreview(await apiClient.pages['trash-preview'].$post({ json: data }), () => m['errors.delete_failed']()),
+  });
+}
+
+/** M-1: what restoring a trashed page would do. Writes nothing. */
+export function useRestorePreview() {
+  return useMutation({
+    mutationFn: async (data: PageIdPreviewRequest): Promise<MovePreview> =>
+      readPreview(await apiClient.pages['restore-preview'].$post({ json: data }), () => m['errors.revert_failed']()),
+  });
 }
 
 interface RevertToRevisionRequest {
@@ -165,35 +348,76 @@ export function useUpdatePage() {
       }
       throw new Error(m['errors.update_failed']());
     },
-    onSuccess: (_data, variables) => {
+    onSuccess: () => {
       // Refresh the page detail AND the list/portal family — editing a
       // portal returns to its `usePageList` view, which would otherwise
       // keep serving the pre-edit revision. Also covers page history
-      // (new revision) + drafts (a first save publishes a draft).
+      // (new revision) + drafts (a first save publishes a draft). A body
+      // save never changes visibility (that is `useSetPageGrant`), so the
+      // /user/<username>/ subpages listing is left alone.
       invalidatePageContentQueries(queryClient);
-      // A body-only save never changes /user/<username>/ subpages
-      // membership — but `useUpdatePage` doubles as the `grant` change
-      // path too (`variables.grant !== undefined`), and grant DOES change
-      // subpages visibility. Only invalidate in that case so an ordinary
-      // body save doesn't pay for a refetch it doesn't need.
-      if (variables.grant !== undefined) {
-        invalidateUserSubpagesQueries(queryClient);
-      }
     },
   });
 }
 
+/** Shared by the mutation and by controllers that watch for an in-flight grant write. */
+export const PAGE_GRANT_MUTATION_KEY = ['page-grant'] as const;
+
+type PageDetailData = Pick<PageState, 'page' | 'notFound' | 'notGranted'>;
+
 /**
- * Update only a page's grant (visibility). Unlike `useUpdatePage` this
- * does not push a new revision — it powers the editor's visibility
- * selector, where a grant change must not land in the page history.
+ * Reflect a successful grant write into the current detail entries of the
+ * same page (response-driven, not optimistic), then re-read everything that
+ * lists or summarizes the page. Revision-pinned entries are a different view
+ * of the page and keep their data; only the grant fields are replaced so the
+ * body / revision / status of the cached entry are never overwritten.
+ */
+async function syncPageGrantQueries(queryClient: QueryClient, pageId: string, updated: PageWithRevision): Promise<void> {
+  const targets = queryClient
+    .getQueriesData<PageDetailData>({ queryKey: pageKeys.all })
+    .filter(([key, data]) => {
+      const params = key[1] as GetPageRequest | undefined;
+      return params?.revision_id == null && data?.page?._id === pageId;
+    })
+    .map(([key]) => key);
+
+  for (const queryKey of targets) {
+    await queryClient.cancelQueries({ queryKey, exact: true });
+    queryClient.setQueryData<PageDetailData>(queryKey, (old) => {
+      if (old?.page == null || old.page._id !== pageId) return old;
+      return { ...old, page: { ...old.page, grant: updated.grant, grantedUsers: updated.grantedUsers } };
+    });
+  }
+
+  queryClient.invalidateQueries({ queryKey: pageKeys.all });
+  queryClient.invalidateQueries({ queryKey: PAGE_LIST_FAMILY_ROOT });
+  queryClient.invalidateQueries({ queryKey: pageHistoryKeys.all });
+  invalidateUserSubpagesQueries(queryClient);
+  queryClient.invalidateQueries({ predicate: (query) => userPageKeys.isPagesQuery(query.queryKey) || userPageKeys.isBookmarksQuery(query.queryKey) });
+}
+
+/**
+ * Update only a page's grant (visibility) through the dedicated endpoint.
+ * It never pushes a body revision; a real change on a history-tracked page is
+ * recorded server-side as a `visibility_changed` meta event.
+ *
+ * A failure only surfaces one of two fixed messages and triggers no
+ * invalidation / refetch / retry, so the caller's screen and unsent work stay
+ * as they are. Only success updates the caches (see `syncPageGrantQueries`).
  */
 export function useSetPageGrant() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    mutationKey: PAGE_GRANT_MUTATION_KEY,
+    retry: false,
     mutationFn: async (data: SetPageGrantRequest): Promise<PageWithRevision> => {
-      const response = await apiClient.pages.grant.$put({ json: data });
+      let response: Awaited<ReturnType<typeof apiClient.pages.grant.$put>>;
+      try {
+        response = await apiClient.pages.grant.$put({ json: data });
+      } catch {
+        throw new Error(m['edit.grant_update_failed']());
+      }
       if (response.ok) {
         const body = await response.json();
         return body.page as PageWithRevision;
@@ -203,13 +427,7 @@ export function useSetPageGrant() {
       }
       throw new Error(m['edit.grant_update_failed']());
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: pageKeys.all });
-      queryClient.invalidateQueries({ queryKey: pageHistoryKeys.all });
-      // A grant change directly changes who can see the page in the
-      // /user/<username>/ subpages listing.
-      invalidateUserSubpagesQueries(queryClient);
-    },
+    onSuccess: (updated, variables) => syncPageGrantQueries(queryClient, variables.page_id, updated),
   });
 }
 
@@ -220,36 +438,29 @@ export function useSetPageGrant() {
  *  - completely=true: the page is gone from the DB; the body still echoes the
  *    original page object for client-side feedback, but a refetch will 404.
  */
-/**
- * A delete request plus the key identifying this attempt. Required for the same
- * reason as {@link RenamePageVariables} — and required even for a hard delete,
- * which ignores it, so a caller never has to know which branch it is taking.
- */
-export type DeletePageVariables = DeletePageRequest & { idempotencyKey: string };
+/** A delete request. The hook owns its Idempotency-Key (see `useAttemptKeys`); a hard delete sends one too. */
+export type DeletePageVariables = DeletePageRequest;
 
 export function useDeletePage() {
   const queryClient = useQueryClient();
+  const attempts = useAttemptKeys();
 
   return useMutation({
-    mutationFn: async ({ idempotencyKey, ...data }: DeletePageVariables): Promise<PageWithRevision> => {
-      const response = await apiClient.pages.$delete({ json: data, header: { 'idempotency-key': idempotencyKey } });
+    mutationFn: async (data: DeletePageVariables): Promise<PageWithRevision> => {
+      const response = await sendAttempt(attempts, { ...data }, (key) => apiClient.pages.$delete({ json: data, header: { 'idempotency-key': key } }));
       if (response.ok) {
         const body = await response.json();
-        return body.page as PageWithRevision;
-      }
-      if (response.status === 409) {
-        // Same three-way split as rename: only the stale-revision case is an
-        // edit conflict. See `useRenamePage`.
-        const body = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
-        const code = body?.error?.code;
-        if (code === 'PAGE_TRANSITION_IN_PROGRESS' || code === 'IDEMPOTENCY_KEY_CONFLICT') {
-          throw new Error(errorMessage(code));
-        }
-        throw new PageRevisionConflictError(m['errors.revision_conflict_edit']());
+        return (body as { page: PageWithRevision }).page;
       }
       if (response.status === 404) {
         // 404 covers grant-denied as well (existence-leak guard).
         throw new Error(m['errors.page_not_found']());
+      }
+      if (response.status === 409 || response.status === 403) {
+        // Only the stale-revision 409 is an edit conflict. See `useRenamePage`.
+        const body = await response.json().catch(() => null);
+        if (response.status === 409 && errorCodeOf(body) === 'PAGE_REVISION_ERROR') throw new PageRevisionConflictError(m['errors.revision_conflict_edit']());
+        return throwHierarchyConflictOf(response.status, body, () => m['errors.delete_failed']());
       }
       throw new Error(m['errors.delete_failed']());
     },
@@ -275,28 +486,27 @@ export function useDeletePage() {
  * The page document's path/status are restored and the redirect stub at the
  * original path is removed.
  */
-/** A restore request plus the key identifying this attempt. See {@link RenamePageVariables}. */
-export type RevertDeletedPageVariables = RevertDeletedPageRequest & { idempotencyKey: string };
+/** A restore request. The hook owns its Idempotency-Key (see `useAttemptKeys`). */
+export type RevertDeletedPageVariables = RevertDeletedPageRequest;
 
 export function useRevertDeletedPage() {
   const queryClient = useQueryClient();
+  const attempts = useAttemptKeys();
 
   return useMutation({
-    mutationFn: async ({ idempotencyKey, ...data }: RevertDeletedPageVariables): Promise<PageWithRevision> => {
-      const response = await apiClient.pages.revert.$post({ json: data, header: { 'idempotency-key': idempotencyKey } });
+    mutationFn: async (data: RevertDeletedPageVariables): Promise<PageWithRevision> => {
+      const response = await sendAttempt(attempts, { ...data }, (key) => apiClient.pages.revert.$post({ json: data, header: { 'idempotency-key': key } }));
       if (response.ok) {
         const body = await response.json();
-        return body.page as PageWithRevision;
-      }
-      if (response.status === 409) {
-        // Restore has no revision check, so every 409 here is a transition or
-        // key condition — none of them is an edit conflict.
-        const body = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
-        throw new Error(errorMessage(body?.error?.code));
+        return (body as { page: PageWithRevision }).page;
       }
       if (response.status === 404) {
         // 404 covers grant-denied as well (existence-leak guard).
         throw new Error(m['errors.page_not_found']());
+      }
+      if (response.status === 409 || response.status === 403) {
+        // Restore has no revision check, so no 409 here is an edit conflict.
+        return throwHierarchyConflict(response, () => m['errors.revert_failed']());
       }
       throw new Error(m['errors.revert_failed']());
     },
@@ -336,6 +546,10 @@ export function useRevertToRevision() {
         // 404 covers grant-denied as well (existence-leak guard).
         throw new Error(m['errors.page_not_found']());
       }
+      if (response.status === 403) {
+        const reason = pageWriteErrorMessage(403, await response.json().catch(() => undefined));
+        if (reason !== undefined) throw new Error(reason);
+      }
       if (response.status === 400) {
         // A stored artifact revision can carry a link the save-time check now refuses. Show the fixed reason together
         // with the recovery path (fix the body through MCP / CLI), not the generic failure.
@@ -359,15 +573,11 @@ export function useRevertToRevision() {
 }
 
 /**
- * A rename request plus the key that identifies this attempt.
- *
- * The key belongs to the caller, not to this hook: a retry of the *same*
- * intent has to reuse it to be recognised as a replay, while a fresh attempt
- * has to bring a new one. Minting it here would make every call a new
- * operation and defeat the point.
+ * A rename request. The hook owns its Idempotency-Key: the same request sent again after an answer that did not settle
+ * it (a 202, or none at all) continues the same operation; a changed request is a new one.
  */
-export type RenamePageVariables = RenamePageRequest & { idempotencyKey: string };
-export type RenameSubtreeVariables = RenameSubtreeRequest & { idempotencyKey: string };
+export type RenamePageVariables = RenamePageRequest;
+export type RenameSubtreeVariables = RenameSubtreeRequest;
 
 /**
  * Rename (move) a page to a new path. May also unlink an existing redirect
@@ -375,28 +585,26 @@ export type RenameSubtreeVariables = RenameSubtreeRequest & { idempotencyKey: st
  */
 export function useRenamePage() {
   const queryClient = useQueryClient();
+  const attempts = useAttemptKeys();
 
   return useMutation({
-    mutationFn: async ({ idempotencyKey, ...data }: RenamePageVariables): Promise<RenamePageResult> => {
-      const response = await apiClient.pages.rename.$post({ json: data, header: { 'idempotency-key': idempotencyKey } });
+    mutationFn: async (data: RenamePageVariables): Promise<RenamePageResult> => {
+      const response = await sendAttempt(attempts, { ...data }, (key) => apiClient.pages.rename.$post({ json: data, header: { 'idempotency-key': key } }));
       if (response.ok) {
-        const body = await response.json();
+        const body = (await response.json()) as { page: PageWithRevision; renamed_count?: number };
         return {
-          page: body.page as PageWithRevision,
-          renamedCount: 'renamed_count' in body ? body.renamed_count : 1,
+          page: body.page,
+          renamedCount: typeof body.renamed_count === 'number' ? body.renamed_count : 1,
         };
       }
-      if (response.status === 409) {
-        // Three different things arrive as 409 here. Only the stale-revision
+      if (response.status === 409 || response.status === 403) {
+        // Several different things arrive as 409 here. Only the stale-revision
         // one means "someone edited underneath you" — reporting a page that is
         // merely mid-move, or a reused key, with that message would send the
         // user off to reconcile an edit conflict that does not exist.
-        const body = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
-        const code = body?.error?.code;
-        if (code === 'PAGE_TRANSITION_IN_PROGRESS' || code === 'IDEMPOTENCY_KEY_CONFLICT') {
-          throw new Error(errorMessage(code));
-        }
-        throw new PageRevisionConflictError(m['errors.revision_conflict_update']());
+        const body = await response.json().catch(() => null);
+        if (response.status === 409 && errorCodeOf(body) === 'PAGE_REVISION_ERROR') throw new PageRevisionConflictError(m['errors.revision_conflict_update']());
+        return throwHierarchyConflictOf(response.status, body, () => m['errors.rename_failed']());
       }
       if (response.status === 404) {
         // 404 covers grant-denied as well (existence-leak guard).
@@ -435,12 +643,15 @@ export function useRenamePage() {
  */
 export function useRenameSubtree() {
   const queryClient = useQueryClient();
+  const attempts = useAttemptKeys();
 
   return useMutation({
-    mutationFn: async ({ idempotencyKey, ...data }: RenameSubtreeVariables): Promise<number> => {
-      const response = await apiClient.pages['rename-subtree'].$post({ json: data, header: { 'idempotency-key': idempotencyKey } });
+    mutationFn: async (data: RenameSubtreeVariables): Promise<number> => {
+      const response = await sendAttempt(attempts, { ...data }, (key) =>
+        apiClient.pages['rename-subtree'].$post({ json: data, header: { 'idempotency-key': key } }),
+      );
       if (response.ok) {
-        const body = await response.json();
+        const body = (await response.json()) as { renamed_count: number };
         return body.renamed_count;
       }
       if (response.status === 400) {
@@ -448,6 +659,8 @@ export function useRenameSubtree() {
         // partial), or a generic 400 → fall through to the generic error.
         throwIfRenameTreeConflict(await response.json().catch(() => null));
       }
+      if (response.status === 409 || response.status === 403) return throwHierarchyConflict(response, () => m['errors.rename_failed']());
+      if (response.status === 404) throw new Error(m['errors.page_not_found']());
       throw new Error(m['errors.rename_failed']());
     },
     onSuccess: () => {

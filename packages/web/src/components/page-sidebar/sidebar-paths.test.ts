@@ -147,6 +147,8 @@ describe('resolveSidebarSelfLinks', () => {
     isPage: false,
     hasPortal: false,
     count: 0,
+    pageAccess: null,
+    portalAccess: null,
     ...over,
   });
 
@@ -258,6 +260,8 @@ describe('deepChildRowsOf', () => {
     path,
     isPage: true,
     hasPortal: false,
+    pageAccess: null,
+    portalAccess: null,
     count: 0,
   });
 

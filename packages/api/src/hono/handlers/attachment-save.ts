@@ -17,6 +17,7 @@ import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
+import { PAGE_OPERATION_REQUIREMENTS } from '@crowi/api-contract';
 import Debug from 'debug';
 import type { Types } from 'mongoose';
 
@@ -24,9 +25,10 @@ import type Crowi from 'src/crowi';
 import type { AttachmentDocument, AttachmentModel } from 'src/models/attachment';
 import type { PageDocument } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
+import { authorizePageMutation } from 'src/service/page-authorization-write';
 import type { FileUploader } from 'src/util/file-uploader';
 import { generateDisplayDerivativeForUpload } from 'src/util/image-display-derivative';
-import { type LoadedGrantedPage, loadGrantedPage } from 'src/util/ts-rest-helpers';
+import { type LoadedGrantedPage, loadGrantedPage, pageNotFoundResponse } from 'src/util/ts-rest-helpers';
 
 const debug = Debug('crowi:hono:handlers:attachment-save');
 
@@ -57,14 +59,26 @@ export const runDisplayDerivativeGeneration = async (crowi: Crowi, attachmentId:
   });
 };
 
+/** M-6: adding, uploading and removing an attachment need `edit` on its Page, over every lifecycle a reader reaches. */
+const canWriteAttachments = async (crowi: Crowi, page: PageDocument, user: UserDocument): Promise<boolean> =>
+  (await authorizePageMutation(crowi, page, user._id, PAGE_OPERATION_REQUIREMENTS.writeAttachments.level, { lifecycle: 'any' })) === 'allow';
+
 /**
- * The single "may this user attach files to this page" decision shared by
- * the begin and PUT routes of the signed-URL upload. Today it is the same
- * view-grant check `addAttachmentRoute` uses; the write-permission (`edit`)
- * check lands by replacing this body, which then covers both routes at once.
+ * The single "may this user write attachments on this page" decision, shared by every attachment write route (add,
+ * upload, remove, and the signed-URL begin and PUT). A Page the caller can read but not edit is refused the same way
+ * as one they cannot read.
  */
-export const loadAttachableGrantedPage = (Page: Parameters<typeof loadGrantedPage>[0], pageId: string, user: UserDocument): Promise<LoadedGrantedPage> =>
-  loadGrantedPage(Page, pageId, user);
+export const loadAttachableGrantedPage = async (
+  crowi: Crowi,
+  Page: Parameters<typeof loadGrantedPage>[0],
+  pageId: string,
+  user: UserDocument,
+): Promise<LoadedGrantedPage> => {
+  const grant = await loadGrantedPage(Page, pageId, user);
+  if ('error' in grant) return grant;
+  if (!(await canWriteAttachments(crowi, grant.page, user))) return { error: pageNotFoundResponse };
+  return grant;
+};
 
 export interface SaveAttachmentFromTmpInput {
   crowi: Crowi;

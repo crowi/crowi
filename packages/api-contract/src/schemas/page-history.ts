@@ -1,6 +1,8 @@
 import { z } from '@hono/zod-openapi';
 
+import { PageAccessBindingSchema, PrincipalNamesSchema } from './admin/access';
 import { PageUserSchema } from './page';
+import { PageAccessInheritedFromSchema } from './page-access';
 
 /** Kind-specific payloads shared by event writers and history readers. */
 export interface PageHistoryPayloadByKind {
@@ -10,7 +12,23 @@ export interface PageHistoryPayloadByKind {
   page_trashed: { fromPath: string; toPath: string };
   page_restored: { fromPath: string; toPath: string };
   draft_published: { fromStatus: 'draft'; toStatus: 'published' };
+  /**
+   * RFC-0026 S-3: the anchor's own policy was installed, replaced or removed (`install` / `replace` / `remove`), or the
+   * Page came to follow another policy because of an operation elsewhere (`follow`, with the `cause` that moved it). The
+   * payload never names a principal, a binding or a Page; who held which level before and after reaches the reader as
+   * the row's `accessPolicyChange`, and the Page whose operation caused a `follow` as `accessPolicyTrigger`.
+   */
+  access_policy_changed:
+    | { action: 'install' | 'replace' | 'remove'; operationId: string }
+    | { action: 'follow'; operationId: string; cause: PageAccessFollowCause };
 }
+
+/**
+ * Why a Page came to follow another policy: an anchor above it installed or removed its own policy, a move (rename,
+ * subtree move, trash, restore) changed which anchor governs it, or an administrator repaired its broken pointer.
+ */
+export const PAGE_ACCESS_FOLLOW_CAUSES = ['install', 'remove', 'move', 'trash', 'restore', 'recovery'] as const;
+export type PageAccessFollowCause = (typeof PAGE_ACCESS_FOLLOW_CAUSES)[number];
 
 /**
  * RFC-0021 Phase 3 — the merged page timeline.
@@ -53,11 +71,34 @@ export const PageHistoryContentRowSchema = z
   })
   .openapi('PageHistoryContentRow');
 
+/** One side of a policy change as a reader sees it: `inheritedFrom` is `null` for the Page's own policy. */
+export const PageHistoryAccessPolicySideSchema = z
+  .object({
+    inheritedFrom: PageAccessInheritedFromSchema.nullable(),
+    bindings: z.array(PageAccessBindingSchema),
+  })
+  .openapi('PageHistoryAccessPolicySide');
+
+export const PageHistoryAccessPolicyChangeSchema = z
+  .object({
+    before: PageHistoryAccessPolicySideSchema,
+    after: PageHistoryAccessPolicySideSchema,
+  })
+  .openapi('PageHistoryAccessPolicyChange');
+
+/**
+ * The Page whose operation made this Page follow another policy: this Page itself, or another Page named by a path the
+ * reader may read now (`path: null` when it may not, or the Page is gone), never by its id.
+ */
+export const PageHistoryAccessPolicyTriggerSchema = z
+  .discriminatedUnion('kind', [z.object({ kind: z.literal('self') }), z.object({ kind: z.literal('page'), path: z.string().nullable() })])
+  .openapi('PageHistoryAccessPolicyTrigger');
+
 export const PageHistoryEventRowSchema = z
   .object({
     ...rowBase,
     type: z.literal('page_event'),
-    kind: z.enum(['page_created', 'page_renamed', 'visibility_changed', 'page_trashed', 'page_restored', 'draft_published']),
+    kind: z.enum(['page_created', 'page_renamed', 'visibility_changed', 'page_trashed', 'page_restored', 'draft_published', 'access_policy_changed']),
     /** Kind-specific detail. Its shape is fixed per kind by the server's own event schema. */
     payload: z.record(z.string(), z.unknown()),
     /** Groups rows produced by one command. Only ever rows of THIS page — never a lookup across pages. */
@@ -65,6 +106,13 @@ export const PageHistoryEventRowSchema = z
     /** True when the owning operation moved a subtree. The client shows a badge; it never resolves the other pages. */
     subtree: z.boolean().optional(),
     pending: z.boolean().optional(),
+    /**
+     * `access_policy_changed` only, when the entry recorded its bindings: who held which level before and after. An
+     * ancestor is named by a path the reader may read (`path: null` otherwise), never by its id.
+     */
+    accessPolicyChange: PageHistoryAccessPolicyChangeSchema.optional(),
+    /** `access_policy_changed` with `action: 'follow'` only, when the entry recorded the Page whose operation caused it. */
+    accessPolicyTrigger: PageHistoryAccessPolicyTriggerSchema.optional(),
   })
   .openapi('PageHistoryEventRow');
 
@@ -87,6 +135,8 @@ export const PageHistoryResponseSchema = z
     /** Opaque continuation token. Absent when the timeline is exhausted. */
     nextCursor: z.string().nullable(),
     tracking: PageHistoryTrackingSchema,
+    /** Present when an entry in `entries` carries an `accessPolicyChange`. */
+    principalNames: PrincipalNamesSchema.optional(),
   })
   .openapi('PageHistoryResponse');
 
@@ -102,6 +152,9 @@ export const PageHistoryPageIdParamSchema = z.object({
     .openapi({ param: { name: 'pageId', in: 'path' }, example: '66a1f2c3d4e5f60718293a4b' }),
 });
 
+export type PageHistoryAccessPolicySide = z.infer<typeof PageHistoryAccessPolicySideSchema>;
+export type PageHistoryAccessPolicyChange = z.infer<typeof PageHistoryAccessPolicyChangeSchema>;
+export type PageHistoryAccessPolicyTrigger = z.infer<typeof PageHistoryAccessPolicyTriggerSchema>;
 export type PageHistoryRowId = z.infer<typeof PageHistoryRowIdSchema>;
 export type PageHistoryContentRow = z.infer<typeof PageHistoryContentRowSchema>;
 export type PageHistoryEventRow = z.infer<typeof PageHistoryEventRowSchema>;

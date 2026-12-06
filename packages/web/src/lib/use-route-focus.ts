@@ -1,19 +1,25 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { type RefObject, useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { decodePagePathFromUrl } from './page-path';
 
-/**
- * id of the `<main>` landmark that route-level focus management targets.
- * Shared here (rather than duplicated as a string literal in each shell
- * layout and the skip-link `href`) so the three call sites can never drift.
- */
-export const MAIN_CONTENT_ID = 'main-content';
+// The shell layout that owns the landmark registers its ref here (see
+// `useRouteFocus`); module-level for the same reason as `skipTarget` below —
+// the reading-width controls that hand focus back sit far below the layout.
+let mainLandmark: RefObject<HTMLElement | null> | null = null;
 
-/** Moves focus to the `<main>` landmark without scrolling. */
+/** Makes `ref` the landmark `focusMainContent` moves to; returns the undo. */
+export function registerMainLandmark(ref: RefObject<HTMLElement | null>): () => void {
+  mainLandmark = ref;
+  return () => {
+    if (mainLandmark === ref) mainLandmark = null;
+  };
+}
+
+/** Moves focus to the shell's `<main>` landmark without scrolling. */
 export function focusMainContent(): void {
-  document.getElementById(MAIN_CONTENT_ID)?.focus({ preventScroll: true });
+  mainLandmark?.current?.focus({ preventScroll: true });
 }
 
 /** Connected, not inert, and rendered: a control focus can legitimately rest on. */
@@ -23,7 +29,7 @@ export function isFocusTarget(el: Element | null): el is HTMLElement {
   return el.checkVisibility?.({ visibilityProperty: true }) ?? true;
 }
 
-/** The focus frame both shell layouts draw on that landmark: inset and faint, see the (auth) layout. */
+/** The focus frame both shell layouts draw on their `<main>` landmark: inset and faint, see the (auth) layout. */
 export const MAIN_FOCUS_FRAME_CLASSNAME = 'focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/40';
 
 // Module-level rather than context: the redirecting page sits below the
@@ -49,16 +55,20 @@ export function skipRouteFocusFor(pagePath: string): void {
 }
 
 /**
- * Moves focus to `#main-content` whenever a client-side route transition
- * completes.
+ * Moves focus to the shell's `<main>` landmark whenever a client-side route
+ * transition completes.
  *
  * The authenticated app shell ((auth)/(admin) layouts) is a client-rendered
  * SPA: a Next `<Link>` navigation swaps `children` in place without a full
  * page load, so neither focus nor an accessibility announcement moves on
  * its own — a keyboard/screen-reader user stays wherever they were (often
  * back up in the header) after every route change. This hook restores that
- * signal by focusing the `<main id="main-content" tabIndex={-1}>` landmark
- * each time `usePathname()` reports a new pathname.
+ * signal by focusing the `<main tabIndex={-1}>` landmark each time
+ * `usePathname()` reports a new pathname.
+ *
+ * The landmark is reached through the layout's own ref, never a document
+ * id lookup: a page body may contain an element with any id it likes, and
+ * the focus move must land on the application's `<main>` regardless.
  *
  * **First mount is deliberately skipped.** Stealing focus on the very
  * first paint would fight the browser's own initial-load focus behaviour
@@ -68,7 +78,7 @@ export function skipRouteFocusFor(pagePath: string): void {
  * React StrictMode (dev default) double-invokes the mount effect, and a
  * boolean latch consumed by the first invoke would let the second invoke
  * steal focus on initial load — surfacing a spurious focus-visible ring on
- * `#main-content` right after a page load. The comparison is idempotent under
+ * the landmark right after a page load. The comparison is idempotent under
  * such a double-invoke (the second run sees the ref already equal to
  * `pathname`).
  *
@@ -76,13 +86,15 @@ export function skipRouteFocusFor(pagePath: string): void {
  * `useStickyHeader`: mounted once per shell layout, adds no node to the
  * component tree.
  */
-export function useRouteFocus(): void {
+export function useRouteFocus(mainRef: RefObject<HTMLElement | null>): void {
   const pathname = usePathname();
   // Seeded with the initial pathname so the first render focuses nothing; only
   // an actual pathname change moves focus. See the doc comment above for why
   // this is a previous-value comparison rather than a first-render boolean
   // latch (StrictMode double-invoke safety).
   const previousPathnameRef = useRef(pathname);
+
+  useEffect(() => registerMainLandmark(mainRef), [mainRef]);
 
   useEffect(() => {
     if (previousPathnameRef.current === pathname) {
@@ -96,6 +108,6 @@ export function useRouteFocus(): void {
     const isSkipped = skipTarget !== null && decodePagePathFromUrl(pathname) === skipTarget;
     skipTarget = null;
     if (isSkipped) return;
-    document.getElementById(MAIN_CONTENT_ID)?.focus();
-  }, [pathname]);
+    mainRef.current?.focus();
+  }, [pathname, mainRef]);
 }

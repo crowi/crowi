@@ -20,4 +20,13 @@ describe('resolveNotificationHref', () => {
     const href = resolveNotificationHref({ action: NotificationActionEnum.MENTION, target });
     expect(href).toBe('/foo/bar');
   });
+
+  it('returns null for a redacted target and the page href otherwise', () => {
+    const redacted = { _id: '', path: '' };
+    expect(resolveNotificationHref({ action: NotificationActionEnum.COMMENT, target: redacted })).toBeNull();
+    expect(resolveNotificationHref({ action: NotificationActionEnum.LIKE, target: redacted })).toBeNull();
+    expect(resolveNotificationHref({ action: NotificationActionEnum.MENTION, target: redacted })).toBeNull();
+    // A real target keeps producing its href, so `null` is not a general fallback.
+    expect(resolveNotificationHref({ action: NotificationActionEnum.LIKE, target })).toBe('/foo/bar');
+  });
 });

@@ -33,6 +33,7 @@ import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { BookmarkDocument } from 'src/models/bookmark';
 import { creatorPageListMatch, type PageDocument } from 'src/models/page';
+import { readViewer } from 'src/service/page-authorization-read';
 import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
 import { type EnrichedPage, pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
 import { escapeRegExp } from 'src/util/regex';
@@ -117,17 +118,18 @@ export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         // exists (existence-filtered aggregate), not a raw row count: a
         // best-effort post-delete Like cleanup failure must not inflate
         // this number with an orphaned row.
+        const viewer = await readViewer(crowi, currentUser._id, 'read', { lifecycle: 'live' });
         const [createdPagesCount, bookmarksCount, likesCount, commentsCount] = await Promise.all([
-          Page.countDocuments(creatorPageListMatch(targetUser._id, currentUser._id)),
+          Page.countDocuments(creatorPageListMatch(targetUser._id, viewer)),
           Bookmark.countDocuments({ user: targetUser._id }),
           Like.countByUserId(targetUser._id),
           Comment.countDocuments({ creator: targetUser._id }),
         ]);
 
-        const recentPagesRaw = await Page.findListByCreator(targetUser, { limit: 10, offset: 0, select: PAGE_LIST_PAGE_SELECT }, currentUser);
+        const recentPagesRaw = await Page.findListByCreator(targetUser, { limit: 10, offset: 0, select: PAGE_LIST_PAGE_SELECT }, viewer);
         const recentPages = (await Page.populate(recentPagesRaw, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
 
-        const bookmarkResult = await Bookmark.findByUserId(targetUser._id, { limit: 10, offset: 0 });
+        const bookmarkResult = await Bookmark.findByUserId(targetUser._id, { limit: 10, offset: 0 }, currentUser);
         const recentBookmarks = (bookmarkResult.data as BookmarkDocument[]).filter((bookmark) => bookmark.page);
 
         // D-2/F-2 — `recentPages` and `recentBookmarks[].page` can each
@@ -174,7 +176,7 @@ export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           return c.json(USER_NOT_FOUND_BODY, 404);
         }
 
-        const bookmarkResult = await Bookmark.findByUserId(targetUser._id, { limit, offset });
+        const bookmarkResult = await Bookmark.findByUserId(targetUser._id, { limit, offset }, currentUser);
         const bookmarks = (bookmarkResult.data as BookmarkDocument[]).filter((bookmark) => bookmark.page);
         const total = bookmarkResult.meta.total;
 
@@ -210,9 +212,10 @@ export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
         // find + count share `creatorPageListMatch` and run in parallel —
         // same convention as the creator branch in listPages (page.ts).
+        const viewer = await readViewer(crowi, currentUser._id, 'read', { lifecycle: 'live' });
         const [rawPages, total] = await Promise.all([
-          Page.findListByCreator(targetUser, { limit, offset, select: PAGE_LIST_PAGE_SELECT }, currentUser),
-          Page.countDocuments(creatorPageListMatch(targetUser._id, currentUser._id)),
+          Page.findListByCreator(targetUser, { limit, offset, select: PAGE_LIST_PAGE_SELECT }, viewer),
+          Page.countDocuments(creatorPageListMatch(targetUser._id, viewer)),
         ]);
         const pages = (await Page.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
 
@@ -252,7 +255,8 @@ export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         // not the raw route param, so casing/normalization quirks in the
         // URL never diverge from the stored path prefix.
         const prefix = `/user/${targetUser.username}/`;
-        const { rawPages, total } = await Page.findSubpagesByUserNamespace(prefix, currentUser._id, { limit, offset });
+        const viewer = await readViewer(crowi, currentUser._id, 'read', { lifecycle: 'live' });
+        const { rawPages, total } = await Page.findSubpagesByUserNamespace(prefix, viewer, { limit, offset });
         const pages = (await Page.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
 
         const prev = offset > 0 ? Math.max(0, offset - limit) : null;

@@ -1,9 +1,11 @@
-import { ISSUABLE_SCOPES } from '@crowi/api-contract';
+import { ISSUABLE_SCOPES, isExplicitPermissionScope } from '@crowi/api-contract';
 import { describe, expect, it } from 'vitest';
 
 import { isScopeImplied, minimalScopes, uncheckScope } from './access-token-scopes';
 
-const RESOURCE_READS = ISSUABLE_SCOPES.filter((s) => s.endsWith(':read'));
+// Explicit permission scopes (`roles:read`, `roles:propose`, `page-access:propose`) are covered by neither umbrella.
+const EXPLICIT = ISSUABLE_SCOPES.filter(isExplicitPermissionScope);
+const RESOURCE_READS = ISSUABLE_SCOPES.filter((s) => s.endsWith(':read') && !isExplicitPermissionScope(s));
 const RESOURCE_WRITES = ISSUABLE_SCOPES.filter((s) => s.endsWith(':write'));
 
 describe('isScopeImplied (AC-9)', () => {
@@ -11,6 +13,7 @@ describe('isScopeImplied (AC-9)', () => {
     const selected = new Set(['read']);
     for (const s of RESOURCE_READS) expect(isScopeImplied(s, selected)).toBe(true);
     for (const s of RESOURCE_WRITES) expect(isScopeImplied(s, selected)).toBe(false);
+    for (const s of EXPLICIT) expect(isScopeImplied(s, selected)).toBe(false);
     expect(isScopeImplied('write', selected)).toBe(false);
   });
 
@@ -19,10 +22,10 @@ describe('isScopeImplied (AC-9)', () => {
     expect(isScopeImplied('pages:write', new Set(['pages:write']))).toBe(false);
   });
 
-  it('umbrella write covers every other issuable scope, including umbrella read', () => {
+  it('umbrella write covers every other issuable scope apart from the explicit ones, including umbrella read', () => {
     const selected = new Set(['write']);
     for (const s of ISSUABLE_SCOPES) {
-      expect(isScopeImplied(s, selected)).toBe(s !== 'write');
+      expect(isScopeImplied(s, selected)).toBe(s !== 'write' && !isExplicitPermissionScope(s));
     }
   });
 
@@ -37,7 +40,7 @@ describe('isScopeImplied (AC-9)', () => {
 describe('uncheckScope (AC-9)', () => {
   it('unchecking write keeps everything it covered as explicit selections', () => {
     const next = uncheckScope('write', new Set(['read', 'write']));
-    expect([...next].sort()).toEqual(ISSUABLE_SCOPES.filter((s) => s !== 'write').sort());
+    expect([...next].sort()).toEqual(ISSUABLE_SCOPES.filter((s) => s !== 'write' && !isExplicitPermissionScope(s)).sort());
   });
 
   it('unchecking read promotes the resource reads', () => {

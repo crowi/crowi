@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import { E2E_ARTIFACTS_DIR, E2E_AUTH_DIR, E2E_DB_NAME, E2E_MONGO_URI } from './config';
-import { assertE2eDatabaseName, dropE2eDatabase } from './db';
+import { assertE2eDatabaseName, dropE2eDatabase, seedLegacyActivationRow } from './db';
 import { preflightDockerServices } from './preflight';
 import { clearMailpitMessages } from './mailpit';
 
@@ -16,6 +16,7 @@ export async function globalSetup(): Promise<void> {
   await fs.mkdir(E2E_ARTIFACTS_DIR, { recursive: true });
 
   await dropE2eDatabase();
+  await seedLegacyActivationRow();
   await clearMailpitMessages();
 
   console.log(`[e2e] reset MongoDB database '${E2E_DB_NAME}' via hard-coded URI ${E2E_MONGO_URI}`);

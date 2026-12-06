@@ -46,6 +46,11 @@ export interface AttachmentModel extends Model<AttachmentDocument> {
   guessExtByFileType(fileType: string): string;
   createAttachmentFilePath(pageId: Types.ObjectId, fileName: string, fileType: string): string;
   removeAttachmentsByPageId(pageId: Types.ObjectId): any;
+  /**
+   * The removal a joint hard delete drives after its Page delete was adopted: storage first, then the row, in batches,
+   * so a row whose files could not all be removed stays for the next attempt. Resolves to how many rows remain.
+   */
+  removeAttachmentsDurablyByPageId(pageId: Types.ObjectId): Promise<number>;
   findDeliveryFile(attachment: AttachmentDocument, forceUpdate?: boolean): any;
   removeAttachment(attachment: AttachmentDocument): any;
 }
@@ -154,6 +159,34 @@ export default (crowi: Crowi) => {
     await Promise.all(attachments.map((attachment) => Attachment.removeAttachment(attachment)));
 
     return attachments;
+  };
+
+  const DURABLE_REMOVAL_BATCH = 100;
+
+  attachmentSchema.statics.removeAttachmentsDurablyByPageId = async function (pageId: Types.ObjectId): Promise<number> {
+    let remaining = 0;
+    let after: Types.ObjectId | null = null;
+    for (;;) {
+      const filter: Record<string, unknown> = { page: pageId };
+      if (after) filter._id = { $gt: after };
+      const batch = (await Attachment.find(filter).sort({ _id: 1 }).limit(DURABLE_REMOVAL_BATCH).exec()) as AttachmentDocument[];
+      for (const attachment of batch) {
+        // The original, the published display key and every deterministic derivative candidate, each acknowledged
+        // (a file already gone counts as removed) before the row goes — a row is never dropped over a file still stored.
+        const keys = new Set<string>([attachment.filePath, ...displayDerivativeKeyCandidates(attachment.page, attachment._id)]);
+        const publishedKey = attachment.derivatives?.display?.filePath;
+        if (publishedKey) keys.add(publishedKey);
+        const results = await Promise.allSettled([...keys].map((key) => fileUploader.deleteFile(attachment._id, key)));
+        if (results.some((result) => result.status === 'rejected')) {
+          debug('durable attachment removal kept row %s: a storage delete failed', String(attachment._id));
+          remaining += 1;
+          continue;
+        }
+        await Attachment.deleteOne({ _id: attachment._id }).exec();
+      }
+      if (batch.length < DURABLE_REMOVAL_BATCH) return remaining;
+      after = batch[batch.length - 1]._id;
+    }
   };
 
   attachmentSchema.statics.findDeliveryFile = function (attachment, forceUpdate) {

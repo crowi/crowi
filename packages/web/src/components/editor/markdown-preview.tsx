@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { RendererPresentation, isDiagramPresentationReady, pickRendererPresentationAttrs } from '@/components/page-view/renderer-presentation';
 import { m } from '@paraglide/messages.js';
 import { replaceLinkCardPreviewPlaceholders } from './link-card-preview-placeholder';
+import { PageContentBoundary } from '@/components/page-view/page-content-boundary';
 
 const DEBOUNCE_MS = 250;
 
@@ -140,10 +141,6 @@ export function MarkdownPreview({ source, className, active = true, linkCardEnab
     return <div className={className ?? 'text-muted-foreground'}>{m['edit.preview_placeholder']()}</div>;
   }
 
-  if (errored) {
-    return <div className={className ?? 'text-destructive text-sm'}>{m['edit.preview_failed']()}</div>;
-  }
-
   if (renderResult.status === 'failed') {
     // The body could not be turned into a safe tree. Say so (an empty pane
     // would look like "nothing to preview") and let the author re-run the
@@ -159,12 +156,29 @@ export function MarkdownPreview({ source, className, active = true, linkCardEnab
   }
 
   if (renderResult.status === 'missing') {
-    // First render after a non-empty source change — keep the pane
+    // No successful preview yet: a failure shows only its message, and
+    // the first render after a non-empty source change keeps the pane
     // calm rather than flashing a loading spinner mid-typing.
+    if (errored) return <div className={className ?? 'text-destructive text-sm'}>{m['edit.preview_failed']()}</div>;
     return <div className={className ?? 'text-muted-foreground'}>{m['edit.preview_placeholder']()}</div>;
   }
 
-  return <div className={className ?? 'crowi-prose min-w-0'}>{renderResult.node}</div>;
+  // The last successful preview stays visible (through the same policy as
+  // every other render) next to the failure message, so a transient
+  // network error does not blank the pane. The boundary class is applied
+  // whatever `className` the caller passes.
+  return (
+    <>
+      {errored && (
+        <p role="status" className="text-destructive text-sm">
+          {m['edit.preview_failed']()}
+        </p>
+      )}
+      <PageContentBoundary kind="preview" className={className ?? 'crowi-prose min-w-0'}>
+        {renderResult.node}
+      </PageContentBoundary>
+    </>
+  );
 }
 
 // Preview-specific component overrides. We intentionally omit the show
@@ -311,7 +325,7 @@ export const previewComponents = {
   // GFM task-list checkbox — controlled + non-interactive, see
   // `page-content.tsx` for the React warning this resolves.
   input: ({ type, checked, ...props }: { type?: string; checked?: unknown; [key: string]: unknown }) =>
-    type === 'checkbox' ? <input type="checkbox" checked={Boolean(checked)} readOnly {...props} /> : <input type={type} {...props} />,
+    type === 'checkbox' ? <input type="checkbox" checked={Boolean(checked)} readOnly {...props} /> : null,
   img: ({
     src,
     alt,
@@ -345,7 +359,7 @@ export const previewComponents = {
       return (
         <RendererPresentation className={typeof className === 'string' ? className : undefined} presentationAttrs={pickRendererPresentationAttrs(rest)}>
           {/* biome-ignore lint/performance/noImgElement: rich-text rendered as plain markdown */}
-          <img src={srcString} alt={alt || ''} className="max-w-full h-auto" loading="lazy" width={width} height={height} />
+          <img src={srcString} alt={alt || ''} className="max-w-full h-auto" loading="lazy" referrerPolicy="no-referrer" width={width} height={height} />
         </RendererPresentation>
       );
     }
@@ -361,7 +375,7 @@ export const previewComponents = {
     const restProps = stripImageDisplayTransportProps(rest);
     return (
       // biome-ignore lint/performance/noImgElement: rich-text rendered as plain markdown
-      <img src={srcString} alt={alt || ''} className={imgClassName} loading="lazy" style={mergedStyle} {...restProps} />
+      <img src={srcString} alt={alt || ''} className={imgClassName} loading="lazy" style={mergedStyle} {...restProps} referrerPolicy="no-referrer" />
     );
   },
   // RFC-0015 image display attributes — see `page-content.tsx`'s

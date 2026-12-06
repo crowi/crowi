@@ -13,7 +13,7 @@
  *     era. Per-email `inviteUsers` row disambiguation (created / exists /
  *     failed) uses the same `$in` follow-up over null-row emails.
  */
-import { type InvitedUserResult, adminUsersRoutes } from '@crowi/api-contract';
+import { adminUsersRoutes, type InvitedUserResult } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
@@ -21,7 +21,8 @@ import { hasLinkedFederatedIdentity, removeIdentityAndJournal } from 'src/auth/a
 import type Crowi from 'src/crowi';
 import { isDisabledPasswordAuth } from 'src/models/config';
 import type { UserDocument, UserModel } from 'src/models/user';
-import { MAX_PAGE_LIST, createPager } from 'src/util/admin-pager';
+import { drainUserActivation } from 'src/services/auth-registration';
+import { createPager, MAX_PAGE_LIST } from 'src/util/admin-pager';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import { isValidObjectId, toUserPublic } from 'src/util/ts-rest-helpers';
 
@@ -153,11 +154,28 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           else providersByUserId.set(key, [row.provider]);
         }
 
+        // One query for the page's activation records too: the home Page state shown beside each account.
+        const activations = (await crowi
+          .model('UserActivation')
+          .find({ userId: { $in: userIds } })
+          .select('userId status homeState homeCode')
+          .lean()) as { userId: { toString(): string }; status: string; homeState?: string; homeCode?: string | null }[];
+        const homeByUserId = new Map(
+          activations.map((row) => [
+            row.userId.toString(),
+            {
+              state: (row.status === 'done' ? 'done' : (row.homeState ?? 'pending')) as 'pending' | 'done' | 'blocked',
+              code: row.status === 'done' ? null : (row.homeCode ?? null),
+            },
+          ]),
+        );
+
         return c.json(
           {
             users: result.docs.map((doc) => ({
               ...toUserPublic(doc),
               linkedProviders: providersByUserId.get(doc._id.toString()) ?? [],
+              home: homeByUserId.get(doc._id.toString()) ?? { state: 'none' as const, code: null },
             })),
             pager,
           },
@@ -165,6 +183,25 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         );
       } catch (err) {
         debug('listUsers error: %s', (err as Error).message);
+        return c.json(INTERNAL_ERROR_BODY, 500);
+      }
+    })
+    .openapi(adminUsersRoutes.retryUserHomeRoute, async (c) => {
+      const { id } = c.req.valid('param');
+      if (!isValidObjectId(id)) return c.json(invalidIdBody(id), 400);
+      try {
+        const user = (await User.findById(id)) as UserDocument | null;
+        if (!user || user.status !== User.STATUS_ACTIVE) return c.json(userNotFoundBody, 404);
+        // The activation's own drain, run on an administrator's request: the home Page is decided under the user's
+        // activation exactly as on sign-in, and the account itself is left as it is.
+        await crowi.model('UserActivation').ensurePendingMarker(user._id);
+        const outcome = await drainUserActivation(crowi, user._id);
+        if (outcome.state === 'done') return c.json({ state: 'done' as const, code: null }, 200);
+        if (outcome.state === 'blocked')
+          return c.json({ error: { code: outcome.code, message: 'The home Page path is held by a Page this user cannot use' } }, 409);
+        return c.json({ state: 'pending' as const, code: outcome.state === 'holding' ? 'activation-busy' : outcome.code }, 202);
+      } catch (err) {
+        debug('retryUserHome error: %s', (err as Error).message);
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })

@@ -17,11 +17,15 @@
  *     route path (e.g. `/pages/{page_id}/revisions`) and the remainder
  *     becomes the query / body.
  */
+import { randomUUID } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { ZodRawShape } from 'zod';
+import type { ZodObject, ZodRawShape } from 'zod';
 
-import type { Dispatch, DispatchInit } from './dispatch';
+import type { ApiToolError, Dispatch, DispatchInit } from './dispatch';
 import { type McpToolResult, okResult, runTool } from './result';
+import { accessTools } from './tools/access';
+import { accessPlanTools, PLAN_TOOL_SENTENCE } from './tools/access-plans';
+import { accessRestoreTools } from './tools/access-restore';
 import { attachmentTools } from './tools/attachment';
 import { pageTools } from './tools/page';
 import { searchTools } from './tools/search';
@@ -74,9 +78,13 @@ Linking to a page:
 Editing:
 - Before crowi_update_page, call crowi_get_page to read the current revision_id
   (optimistic lock). A stale revision_id returns a 409 conflict — refetch and retry.
+- Before writing, call crowi_whoami and crowi_get_my_access to check your current credentials and access, then read the target page for its current permissions and revision.
+- crowi_update_page changes the body only. It accepts no \`grant\`, and any
+  argument it does not know is rejected rather than ignored.
 
 Visibility (\`grant\` on create): 1 = public, 2 = restricted, 3 = specified users,
-4 = owner only. Omit to default to public.`;
+4 = owner only. Omit to default to public. The grant is the new page's initial
+visibility, set when it is created. ${PLAN_TOOL_SENTENCE}`;
 
 /** How a tool's validated input is turned into a dispatch request. */
 export type ToolKind = 'query' | 'body';
@@ -99,8 +107,12 @@ export interface ToolDescriptor {
    * removed from the query / body after substitution.
    */
   path: string;
-  /** Input schema shape passed to `registerTool` for boundary validation. */
-  schema: ZodRawShape;
+  /**
+   * Input schema passed to `registerTool` for boundary validation: a raw shape, or a whole object schema when
+   * the tool must refuse unknown keys. A `.strict()` object is handed to the SDK as is, so the SDK parses the
+   * original `tools/call` arguments against it; a shape would let the SDK drop unknown keys before the tool sees them.
+   */
+  schema: ZodRawShape | ZodObject;
   /**
    * Whether the non-path input becomes the query string (GET) or the
    * JSON body (POST/PUT/DELETE).
@@ -108,8 +120,16 @@ export interface ToolDescriptor {
   kind: ToolKind;
   /** Scope the dispatched route requires (documentation only). */
   scope: string;
-  /** Map the dispatched route's JSON result into an MCP tool result. */
-  resultMapper: (body: unknown) => McpToolResult;
+  /** Map the dispatched route's JSON result into an MCP tool result. Also handed the validated input it was called with. */
+  resultMapper: (body: unknown, args: Record<string, unknown>) => McpToolResult;
+  /** Shapes a non-2xx result; handed the validated input (idempotencyKey included) so a failure can still return the caller's key. */
+  errorMapper?: (err: ApiToolError, args: Record<string, unknown>) => McpToolResult;
+  /**
+   * RFC-0026 E-5 — a tool whose route takes an `Idempotency-Key`: an input `idempotencyKey` is sent as that header,
+   * and when the caller gave none one is made up here before anything else reads the input, so `requestFrom` sends
+   * it and `resultMapper` can tell the caller which key to resend with.
+   */
+  idempotencyKey?: 'optional';
   /**
    * RFC-0020 §M-2 — derive dispatch headers from the tool's validated input.
    * Returns `undefined` when the input carries nothing header-worthy (the
@@ -121,6 +141,14 @@ export interface ToolDescriptor {
    * correspondence.
    */
   requestFrom?: (args: Record<string, unknown>) => Readonly<{ headers: Record<string, string>; omitFromBody: readonly string[] }> | undefined;
+  /**
+   * A tool with request variants (a create that may instead resume or cancel an accepted creation by id, a move that
+   * may instead be previewed) picks the route from its validated input. `undefined` keeps `method` / `path`; a
+   * variant's `path` may carry `{param}` placeholders, filled from the input like `path`. A variant sends no body
+   * unless it names the input fields its body carries (`body`). A variant that the input does not form throws an
+   * `ApiToolError`.
+   */
+  routeFrom?: (args: Record<string, unknown>) => Readonly<{ method: ToolDescriptor['method']; path: string; body?: readonly string[] }> | undefined;
 }
 
 /** Names of `{param}` placeholders in a path template. */
@@ -156,7 +184,7 @@ export interface McpServerContext {
  */
 export const buildMcpServer = (ctx: McpServerContext): McpServer => {
   const server = new McpServer(SERVER_INFO, { instructions: SERVER_INSTRUCTIONS });
-  const descriptors: ToolDescriptor[] = [...pageTools, ...searchTools, ...attachmentTools];
+  const descriptors: ToolDescriptor[] = [...pageTools, ...searchTools, ...attachmentTools, ...accessTools, ...accessPlanTools, ...accessRestoreTools];
 
   for (const tool of descriptors) {
     // The SDK validates `args` against `tool.schema` before invoking the
@@ -165,22 +193,40 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
     // RFC §6). The handler return type (`McpToolResult`) is structurally
     // a `CallToolResult` but lacks the SDK type's `[x: string]: unknown`
     // index signature, so we cast at the registration boundary.
-    const handler = async (args: Record<string, unknown>): Promise<McpToolResult> =>
-      runTool(async () => {
-        const { path, rest } = splicePathParams(tool.path, args ?? {});
-        const requestInfo = tool.requestFrom?.(args ?? {});
-        if (requestInfo) {
-          for (const key of requestInfo.omitFromBody) {
-            delete rest[key];
+    const handler = async (input: Record<string, unknown>): Promise<McpToolResult> => {
+      const args: Record<string, unknown> = { ...(input ?? {}) };
+      if (tool.idempotencyKey === 'optional' && args.idempotencyKey === undefined) args.idempotencyKey = `mcp-${randomUUID()}`;
+      const { errorMapper } = tool;
+      return runTool(
+        async () => {
+          const route = tool.routeFrom?.(args);
+          // A copy: the body fields removed below must stay in `args` for `resultMapper`.
+          const { path, rest } = splicePathParams(route?.path ?? tool.path, { ...args });
+          const requestInfo = tool.requestFrom?.(args);
+          if (requestInfo) {
+            for (const key of requestInfo.omitFromBody) {
+              delete rest[key];
+            }
           }
-        }
-        const init: DispatchInit = tool.kind === 'query' ? { query: rest as Record<string, string | number | boolean | undefined | null> } : { json: rest };
-        if (requestInfo) {
-          init.headers = requestInfo.headers;
-        }
-        const body = await ctx.dispatch(tool.method, path, init);
-        return tool.resultMapper(body);
-      });
+          const init: DispatchInit = tool.kind === 'query' ? { query: rest as Record<string, string | number | boolean | undefined | null> } : { json: rest };
+          if (requestInfo) {
+            init.headers = requestInfo.headers;
+          }
+          let sent = init;
+          if (route && tool.kind !== 'query') {
+            // A variant's body carries only the fields it names; a variant that names none sends no body.
+            const fields = route.body;
+            sent = {
+              ...init,
+              json: fields ? Object.fromEntries(fields.filter((field) => rest[field] !== undefined).map((field) => [field, rest[field]])) : undefined,
+            };
+          }
+          const body = await ctx.dispatch(route?.method ?? tool.method, path, sent);
+          return tool.resultMapper(body, args);
+        },
+        errorMapper ? (err) => errorMapper(err, args) : undefined,
+      );
+    };
 
     server.registerTool(
       tool.name,

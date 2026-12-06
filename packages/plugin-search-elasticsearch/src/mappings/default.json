@@ -80,6 +80,15 @@
       "updated_at": {
         "type": "date",
         "format": "strict_date_optional_time"
+      },
+      "effective_policy_id": {
+        "type": "keyword"
+      },
+      "access_generation": {
+        "type": "long"
+      },
+      "access_claim_key": {
+        "type": "keyword"
       }
     }
   }

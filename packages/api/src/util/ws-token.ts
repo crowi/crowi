@@ -1,4 +1,4 @@
-import { type WsTokenPayload, WsTokenPayloadSchema } from '@crowi/api-contract';
+import { type SerializedAccessVectorV1, type WsTokenPayload, WsTokenPayloadSchema } from '@crowi/api-contract';
 
 import { createSignedTokenUtil } from './signed-token-factory';
 
@@ -37,6 +37,11 @@ export interface WsTokenClaims {
    * `docs/rfcs/0017-collab-invalidate-on-rename-delete.md` §0.1.
    */
   epoch: number;
+  /**
+   * RFC-0026 — the whole serialized access vector the mint decision was made under. Its actor and Page are the
+   * token's own; `onAuthenticate` re-probes and refuses a token whose vector no longer matches in every component.
+   */
+  av: SerializedAccessVectorV1;
 }
 
 export interface SignWsTokenResult {

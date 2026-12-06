@@ -1,9 +1,10 @@
 'use client';
 
-import type { PageWithRevision } from '@crowi/api-contract';
+import { PageStatusEnum, type PageWithRevision } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { Compass, Edit2 } from 'lucide-react';
 import Link from 'next/link';
+import { PageAccessEntry, usePageAccessEntry } from '@/components/editor/page-access-entry';
 import { GrantChip } from '@/components/grant-chip';
 import { KindTag } from '@/components/kind-tag';
 import { PageDisplayUserBadge } from '@/components/page-display-user-badge';
@@ -49,6 +50,7 @@ export function PortalHeader({ page, onEdit }: PortalHeaderProps) {
   usePageGrantAccent(page.grant);
 
   const isLiked = page.isLiked;
+  const { showLegacyGrant } = usePageAccessEntry();
 
   const displayUser = resolveDisplayUser(page);
 
@@ -62,10 +64,11 @@ export function PortalHeader({ page, onEdit }: PortalHeaderProps) {
           {/* Sharing posture (lock / link chip) for a non-public portal —
               restored from the shared page header so a restricted portal
               still signals it is not public. */}
-          {page.grant != null && <GrantChip grant={page.grant} />}
+          {showLegacyGrant && page.grant != null && <GrantChip grant={page.grant} />}
 
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {isAuthenticated && <BookmarkButton pageId={page._id} />}
+            <PageAccessEntry kind="page" pageId={page._id} pagePath={page.path} deleted={page.status === PageStatusEnum.DELETED} />
             {onEdit && (
               <Button variant="ghost" size="sm" onClick={onEdit} className="text-muted-foreground hover:text-foreground">
                 <Edit2 className="mr-1 h-4 w-4" />

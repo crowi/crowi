@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { CheckCircle2, Copy, Loader2 } from 'lucide-react';
 import type { AdminUserListItem, InvitedUserResult, UserPublic } from '@crowi/api-contract';
 import { Button } from '@/components/ui/button';
@@ -38,6 +38,7 @@ interface InviteUsersDialogProps {
 }
 
 export function InviteUsersDialog({ open, onOpenChange }: InviteUsersDialogProps) {
+  const emailsFieldId = useId();
   const invite = useInviteAdminUsers();
   const [text, setText] = useState('');
   const [sendEmail, setSendEmail] = useState(false);
@@ -135,9 +136,9 @@ export function InviteUsersDialog({ open, onOpenChange }: InviteUsersDialogProps
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4" noValidate>
             <div className="space-y-1.5">
-              <Label htmlFor="invite-emails">{m['admin.users.action.invite_emails_label']()}</Label>
+              <Label htmlFor={emailsFieldId}>{m['admin.users.action.invite_emails_label']()}</Label>
               <Textarea
-                id="invite-emails"
+                id={emailsFieldId}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 placeholder={m['admin.users.action.invite_emails_placeholder']()}
@@ -218,6 +219,7 @@ interface EditUserDialogProps {
  * exactly one email-writing route.
  */
 export function EditUserDialog({ user, onOpenChange }: EditUserDialogProps) {
+  const nameFieldId = useId();
   const edit = useEditAdminUser();
   const [name, setName] = useState('');
 
@@ -250,8 +252,8 @@ export function EditUserDialog({ user, onOpenChange }: EditUserDialogProps) {
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           <div className="space-y-1.5">
-            <Label htmlFor="edit-user-name">{m['admin.users.action.edit_field_name']()}</Label>
-            <Input id="edit-user-name" value={name} onChange={(e) => setName(e.target.value)} required />
+            <Label htmlFor={nameFieldId}>{m['admin.users.action.edit_field_name']()}</Label>
+            <Input id={nameFieldId} value={name} onChange={(e) => setName(e.target.value)} required />
           </div>
           {edit.isError && edit.error instanceof Error && (
             <p className="text-xs text-destructive" role="alert">
@@ -285,6 +287,7 @@ interface UpdateEmailDialogProps {
 }
 
 export function UpdateEmailDialog({ user, onOpenChange }: UpdateEmailDialogProps) {
+  const emailFieldId = useId();
   const update = useUpdateAdminUserEmail();
   const [email, setEmail] = useState('');
   const [emailFieldError, setEmailFieldError] = useState<string | null>(null);
@@ -322,15 +325,8 @@ export function UpdateEmailDialog({ user, onOpenChange }: UpdateEmailDialogProps
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
           <div className="space-y-1.5">
-            <Label htmlFor="update-email-input">{m['admin.users.action.edit_field_email']()}</Label>
-            <Input
-              id="update-email-input"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              aria-invalid={Boolean(emailFieldError)}
-              required
-            />
+            <Label htmlFor={emailFieldId}>{m['admin.users.action.edit_field_email']()}</Label>
+            <Input id={emailFieldId} type="email" value={email} onChange={(e) => setEmail(e.target.value)} aria-invalid={Boolean(emailFieldError)} required />
             {emailFieldError && (
               <p className="text-xs text-destructive" role="alert">
                 {emailFieldError}
@@ -385,6 +381,7 @@ interface UnlinkIdentityDialogProps {
  * (spec: "パスワードは変更していません" / "このパスワードを本人に伝えてください").
  */
 export function UnlinkIdentityDialog({ target, onOpenChange }: UnlinkIdentityDialogProps) {
+  const newPasswordFieldId = useId();
   const unlink = useUnlinkAdminUserIdentity();
 
   // Keyed on primitives, not the `target` object itself: `page.tsx` passes a
@@ -426,8 +423,8 @@ export function UnlinkIdentityDialog({ target, onOpenChange }: UnlinkIdentityDia
             </AlertDialogHeader>
             {unlink.data.passwordIssued && unlink.data.newPassword && (
               <div className="space-y-1.5">
-                <Label htmlFor="unlink-identity-new-password">{m['admin.users.action.reset_password_result_label']()}</Label>
-                <Input id="unlink-identity-new-password" readOnly value={unlink.data.newPassword} className="font-mono" />
+                <Label htmlFor={newPasswordFieldId}>{m['admin.users.action.reset_password_result_label']()}</Label>
+                <Input id={newPasswordFieldId} readOnly value={unlink.data.newPassword} className="font-mono" />
               </div>
             )}
             <AlertDialogFooter>
@@ -487,6 +484,7 @@ interface ResetPasswordResultDialogProps {
 }
 
 export function ResetPasswordResultDialog({ newPassword, pending, errorMessage, onOpenChange }: ResetPasswordResultDialogProps) {
+  const resultFieldId = useId();
   const open = pending || newPassword !== null || errorMessage !== null;
   // Derive "copied" by remembering which password we last wrote to the
   // clipboard. Using a useEffect-based reset would require chasing the
@@ -531,9 +529,9 @@ export function ResetPasswordResultDialog({ newPassword, pending, errorMessage, 
         ) : (
           <div className="space-y-3">
             <div className="space-y-1.5">
-              <Label htmlFor="reset-password-result">{m['admin.users.action.reset_password_result_label']()}</Label>
+              <Label htmlFor={resultFieldId}>{m['admin.users.action.reset_password_result_label']()}</Label>
               <div className="flex gap-2">
-                <Input id="reset-password-result" readOnly value={newPassword ?? ''} className="font-mono" />
+                <Input id={resultFieldId} readOnly value={newPassword ?? ''} className="font-mono" />
                 <Button type="button" variant="outline" onClick={handleCopy}>
                   {copied ? (
                     <>

@@ -3,7 +3,21 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose, { type Model } from 'mongoose';
-import type { CollabModels, CollabRenderer } from '../models';
+import type { CollabRenderer } from '../models';
+
+/** The api-dist models the collab suites seed and inspect directly. Production collab never holds them. */
+export interface TestModels {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  Page: Model<any>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  Revision: Model<any>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  PageYjsUpdate: Model<any>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  User: Model<any>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  PluginRenderCache: Model<any>;
+}
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
 const { getSentinelPath } = require('./mongo-sentinel') as { getSentinelPath: () => string };
@@ -221,7 +235,7 @@ const makeCrowiStub = (): CrowiStub => {
 };
 
 export interface RegisterTestModelsResult {
-  models: CollabModels;
+  models: TestModels;
   renderer: CollabRenderer;
 }
 

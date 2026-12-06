@@ -19,12 +19,14 @@ test('the focused main landmark encloses the page column it frames', async ({ us
   await userAPage.goto(base);
   await userAPage.getByRole('link', { name: 'go to target' }).click();
   await expect(userAPage).toHaveURL(new RegExp(`${target}$`));
-  await expect.poll(() => userAPage.evaluate(() => document.activeElement?.id)).toBe('main-content');
+  // The landmark carries a generated id, so it is located as the layout's
+  // focusable `<main>` rather than by a fixed id a page body could also claim.
+  await expect.poll(() => userAPage.evaluate(() => document.activeElement === document.querySelector('main[tabindex="-1"]'))).toBe(true);
 
   await expect(userAPage.locator('[data-toc-columns]')).toBeVisible();
   await userAPage.keyboard.press('PageDown');
   const geometry = await userAPage.evaluate(() => {
-    const main = document.getElementById('main-content') as HTMLElement;
+    const main = document.querySelector('main[tabindex="-1"]') as HTMLElement;
     const column = document.querySelector('[data-toc-columns] > :nth-child(2)') as HTMLElement;
     const m = main.getBoundingClientRect();
     const c = column.getBoundingClientRect();

@@ -6,6 +6,10 @@ import Debug from 'debug';
 import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
+import { Types } from 'mongoose';
+import type { RecheckTarget } from 'src/service/page-access/realtime-invalidation';
+import { readActiveUserPrimary } from 'src/service/page-authorization-evaluator';
+import { authorizePageRead } from 'src/service/page-authorization-read';
 import { type CommentChangedPayload, getPresenceService, type PageUpdatedPayload, type PresenceService } from 'src/service/presence';
 import { createPresenceTokenUtil } from 'src/util/presence-token';
 import { attachWsNamespace, politeCloseWithReason, splitUrl } from 'src/ws/attach-namespace';
@@ -53,11 +57,17 @@ const PERMISSION_CACHE_TTL_MS = 60_000;
 export interface AttachedPresence {
   /** Detach + tear down. Idempotent; safe to call from a SIGINT handler. */
   shutdown(): Promise<void>;
+  /**
+   * Re-check the read access of the live presence connections a target names. A definite loss (an inactive actor, a
+   * lost read) closes with NO_ACCESS and leaves; an uncertain answer (a pending transition, a failed read) keeps the
+   * last definite decision. Resolves when every selected connection was decided for this round.
+   */
+  recheckConnections(target: RecheckTarget): Promise<void>;
 }
 
 /** Minimal Page-model surface the handler touches (grant re-check). */
 interface PresencePageModel {
-  findById(id: string): { exec(): Promise<PageDocument | null> };
+  findById(id: string): { read(pref: 'primary'): { exec(): Promise<PageDocument | null> } };
 }
 
 /** Denormalised viewer identity resolved once during `authenticate`. */
@@ -80,6 +90,11 @@ interface PresenceConnection {
   /** epoch-ms after which the read-grant must be re-verified. */
   permittedUntil: number;
   identity: ViewerIdentity;
+  /** False once this connection was closed by a definite loss or its socket went away; nothing is sent to it then. */
+  open: boolean;
+  /** The re-check in flight, if any; a request during it is folded into one follow-up. */
+  checking: Promise<void> | null;
+  dirty: boolean;
   /**
    * Unique per WebSocket connection (one browser tab), minted once in
    * `authenticate` via `crypto.randomUUID()`. Identifies this
@@ -241,8 +256,13 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
   // viewer list to exactly its connected clients.
   const connections = new Map<WsWebSocket, PresenceConnection>();
 
-  /** Send a JSON message to one socket; ignore a dead socket. */
+  /**
+   * Send a JSON message to one socket. Every feed goes through here, so a connection that lost its read access (or
+   * whose socket went away) receives nothing more, whichever feed produced the message.
+   */
   const sendJson = (ws: WsWebSocket, payload: unknown): void => {
+    const conn = connections.get(ws);
+    if (!conn || !conn.open) return;
     if (ws.readyState !== ws.OPEN) return;
     try {
       ws.send(JSON.stringify(payload));
@@ -298,23 +318,52 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
   const feedUnsubscribers: Array<() => void> = (Object.keys(feedHandlers) as PresenceFeed[]).map((feed) => presence.subscribe(feed, feedHandlers[feed]));
 
   /**
-   * Re-verify that `userId` still has read grant on `pageId`. Returns
-   * `false` when the page vanished or the grant was revoked. A throw
-   * is treated as "no permission" (fail-closed).
+   * Decide whether `userId` may read `pageId` now: an active actor (read from the primary), the Page read from the
+   * primary and decided as an ordinary read entry — another user's draft is hidden, a deleted Page refused, an artifact
+   * Page allowed when readable. `unknown` is an answer that is not definite (a pending transition, a failed read): it
+   * never counts as a loss for a live connection, and never admits a new one.
    */
-  const hasReadPermission = async (pageId: string, userId: string): Promise<boolean> => {
+  const decideRead = async (pageId: string, userId: string): Promise<'allow' | 'deny' | 'unknown'> => {
+    if (!Types.ObjectId.isValid(pageId) || !Types.ObjectId.isValid(userId)) return 'deny';
     try {
-      const page = await Page.findById(pageId).exec();
-      if (!page) return false;
-      // `isGrantedFor` takes a user-like object; load the connecting
-      // user so OWNER / GROUP grants resolve against the real record.
-      const userDoc = (await User.findById(userId).exec()) as UserDocument | null;
-      if (!userDoc) return false;
-      return page.isGrantedFor(userDoc);
+      const actorId = new Types.ObjectId(userId);
+      if (!(await readActiveUserPrimary(crowi, actorId))) return 'deny';
+      const page = await Page.findById(pageId).read('primary').exec();
+      if (!page || page.status === 'deleted') return 'deny';
+      const decision = await authorizePageRead(crowi, page, actorId, 'read', { lifecycle: 'any' });
+      if (decision === 'allow') return 'allow';
+      return decision === 'pending' ? 'unknown' : 'deny';
     } catch (err) {
-      debug('permission re-check threw for page=%s user=%s: %s', pageId, userId, (err as Error).message);
-      return false;
+      debug('read decision failed for page=%s user=%s: %s', pageId, userId, (err as Error).message);
+      return 'unknown';
     }
+  };
+
+  /** Close a connection that lost its access: nothing more is sent, the socket closes, its close handler leaves. */
+  const revoke = (conn: PresenceConnection): void => {
+    conn.open = false;
+    conn.ws.close(NO_ACCESS, 'no access');
+  };
+
+  /** One re-check of one connection; a definite loss revokes it, an uncertain answer keeps its last decision. */
+  const recheckOne = (conn: PresenceConnection): Promise<void> => {
+    if (conn.checking) {
+      conn.dirty = true;
+      return conn.checking;
+    }
+    const run = async (): Promise<void> => {
+      do {
+        conn.dirty = false;
+        const decision = await decideRead(conn.pageId, conn.userId);
+        if (!conn.open) return;
+        if (decision === 'deny') revoke(conn);
+        else if (decision === 'allow') conn.permittedUntil = Date.now() + PERMISSION_CACHE_TTL_MS;
+      } while (conn.dirty && conn.open);
+    };
+    conn.checking = run().finally(() => {
+      conn.checking = null;
+    });
+    return conn.checking;
   };
 
   /** Load the connecting user's denormalised identity for the hash. */
@@ -358,10 +407,11 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
       return null;
     }
 
-    // 3. re-check read permission (token was minted up to 5 min ago).
-    const permitted = await hasReadPermission(claims.pageId, claims.userId);
-    if (!permitted) {
-      debug('reject: user %s lost read grant on page %s', claims.userId, claims.pageId);
+    // 3. re-check read permission (token was minted up to 5 min ago). A new connection starts only on a definite
+    //    allow; an uncertain answer (a pending transition, a failed read) refuses it just the same.
+    const decision = await decideRead(claims.pageId, claims.userId);
+    if (decision !== 'allow') {
+      debug('reject: user %s may not read page %s now (%s)', claims.userId, claims.pageId, decision);
       ws.close(NO_ACCESS, 'no access');
       return null;
     }
@@ -379,6 +429,9 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
       pageId: claims.pageId,
       permittedUntil: Date.now() + PERMISSION_CACHE_TTL_MS,
       identity,
+      open: true,
+      checking: null,
+      dirty: false,
       // feature-presence-consistency-fixes defect 1 — one id per
       // connection, distinct from every sibling tab/replica connection
       // the same user may hold concurrently. See `notifications-token.ts`
@@ -438,16 +491,14 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
       return;
     }
 
-    // Heartbeat: re-verify read grant if the cache window lapsed, then
-    // refresh the Redis TTL.
+    // Heartbeat: re-verify read access if the cache window lapsed (a definite loss closes, an uncertain answer keeps
+    // the last decision), then refresh the Redis TTL.
     if (Date.now() >= conn.permittedUntil) {
-      const stillPermitted = await hasReadPermission(conn.pageId, conn.userId);
-      if (!stillPermitted) {
-        debug('heartbeat: user %s lost grant on page %s — disconnecting', conn.userId, conn.pageId);
-        conn.ws.close(NO_ACCESS, 'no access');
+      await recheckOne(conn);
+      if (!conn.open) {
+        debug('heartbeat: user %s lost read access on page %s — disconnected', conn.userId, conn.pageId);
         return;
       }
-      conn.permittedUntil = Date.now() + PERMISSION_CACHE_TTL_MS;
     }
 
     try {
@@ -489,6 +540,7 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
    * connected to a DIFFERENT replica).
    */
   const handleClose = async (conn: PresenceConnection): Promise<void> => {
+    conn.open = false;
     connections.delete(conn.ws);
     // Once this was the last locally-connected socket on `conn.pageId`,
     // drop its generation counter too — see `pageGenerations`'s doc
@@ -551,8 +603,17 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
 
   debug('presence attached to http.Server (path=%s)', PRESENCE_PATH);
 
+  const recheckConnections = async (target: RecheckTarget): Promise<void> => {
+    const selected = [...connections.values()].filter(
+      (conn) => conn.open && (target === 'all' || ('pageId' in target ? conn.pageId === target.pageId : conn.userId === target.userId)),
+    );
+    // At most 32 decisions at once, the same bound the collab registry uses.
+    for (let i = 0; i < selected.length; i += 32) await Promise.all(selected.slice(i, i + 32).map((conn) => recheckOne(conn)));
+  };
+
   let didShutdown = false;
   return {
+    recheckConnections,
     async shutdown() {
       if (didShutdown) return;
       didShutdown = true;

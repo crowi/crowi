@@ -105,10 +105,15 @@ async function scrollInstantly(page: Page, top: number): Promise<void> {
   await page.evaluate((y) => window.scrollTo({ top: y, behavior: 'instant' }), top);
 }
 
-async function activeElementInfo(page: Page): Promise<{ id: string; toggle: boolean; label: string | null }> {
+async function activeElementInfo(page: Page): Promise<{ id: string; tag: string; toggle: boolean; label: string | null }> {
   return page.evaluate(() => {
     const el = document.activeElement as HTMLElement | null;
-    return { id: el?.id ?? '', toggle: el?.hasAttribute('data-reading-width-toggle') ?? false, label: el?.getAttribute('aria-label') ?? null };
+    return {
+      id: el?.id ?? '',
+      tag: el?.tagName.toLowerCase() ?? '',
+      toggle: el?.hasAttribute('data-reading-width-toggle') ?? false,
+      label: el?.getAttribute('aria-label') ?? null,
+    };
   });
 }
 
@@ -362,7 +367,7 @@ test.describe('full width reading mode', () => {
     // Becoming a small screen while the toggle holds focus hands focus to <main>.
     await userAPage.setViewportSize({ width: 700, height: VIEWPORT_HEIGHT });
     await expect(toggle).toBeHidden();
-    await expect.poll(() => activeElementInfo(userAPage).then((i) => i.id)).toBe('main-content');
+    await expect.poll(() => activeElementInfo(userAPage).then((i) => i.tag)).toBe('main');
     await userAPage.setViewportSize({ width: 1440, height: VIEWPORT_HEIGHT });
     // The reflow can move the scroll position; wait until the normal header is back on screen.
     await expect

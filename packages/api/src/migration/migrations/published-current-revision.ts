@@ -1,4 +1,6 @@
+import type { Types } from 'mongoose';
 import { type PageDocument, STATUS_PUBLISHED } from 'src/models/page';
+import { isCanonicalPointerRow } from 'src/service/page-access/revision-reachability';
 import type { MigrationContext } from '../types';
 
 /**
@@ -33,6 +35,8 @@ export interface RevisionVisit {
   revision: Record<string, unknown>;
   /** The owning page's `_id`, as a string. */
   pageId: string;
+  /** The visited revision's `_id`: the source a rewrite derived from it must name. */
+  revisionId: string;
 }
 
 export interface WalkOptions {
@@ -64,6 +68,7 @@ export async function forEachPublishedCurrentRevision(
 
   const cursor = Page.find({ $or: [{ status: STATUS_PUBLISHED }, { status: null }] })
     .select('_id revision')
+    .read('primary')
     .lean()
     .cursor();
 
@@ -78,8 +83,13 @@ export async function forEachPublishedCurrentRevision(
     // RFC-0020 §1 — `contentType` rides along on every caller's projection
     // (not opt-in) so artifact Revisions can be excluded from `visit`
     // unconditionally, regardless of what each migration itself projects.
+    // `page` and `authorizationStage` ride along too: a Revision naming another
+    // Page is never visited, and a staged one only when its stage names the Page
+    // whose pointer led to it. The ids come from the
+    // Pages' own pointers, read from the primary.
     const revisions = await Revision.find({ _id: { $in: ids } })
-      .select(`${projection} contentType`)
+      .select(`${projection} contentType page authorizationStage`)
+      .read('primary')
       .lean()
       .exec();
     const byId = new Map<string, Record<string, unknown>>();
@@ -91,10 +101,11 @@ export async function forEachPublishedCurrentRevision(
     for (const page of pages) {
       const revision = byId.get(String(page.revision));
       if (!revision) continue;
+      if (!isCanonicalPointerRow(revision as { _id: unknown }, page._id as Types.ObjectId)) continue;
       // Missing kind is legacy Markdown; artifact bodies must never reach
       // a migration's pending/detect/apply logic (RFC-0020 §1).
       if (revision.contentType === 'artifact') continue;
-      const result = await visit({ revision, pageId: String(page._id) });
+      const result = await visit({ revision, pageId: String(page._id), revisionId: String(revision._id) });
       if (result === STOP) return STOP;
     }
   };

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { KeyRound, Loader2, Mail } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -34,6 +34,8 @@ import { m } from '@paraglide/messages.js';
  * the provider's `storage` listener — no interaction needed here.
  */
 export function SessionReauthModal() {
+  const emailId = useId();
+  const passwordId = useId();
   const router = useRouter();
   const { isReauthing, reauthEmail, resolveReauth } = useSessionReauthRequired();
 
@@ -100,11 +102,11 @@ export function SessionReauthModal() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="reauth-email">{m['edit.reauth_email_label']()}</Label>
+            <Label htmlFor={emailId}>{m['edit.reauth_email_label']()}</Label>
             <div className="relative">
               <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
-                id="reauth-email"
+                id={emailId}
                 name="email"
                 type="email"
                 placeholder="E-mail"
@@ -118,11 +120,11 @@ export function SessionReauthModal() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="reauth-password">{m['edit.reauth_password_label']()}</Label>
+            <Label htmlFor={passwordId}>{m['edit.reauth_password_label']()}</Label>
             <div className="relative">
               <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
-                id="reauth-password"
+                id={passwordId}
                 name="password"
                 type="password"
                 placeholder="Password"

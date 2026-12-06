@@ -1,6 +1,6 @@
 'use client';
 
-import type { PageWithRevision } from '@crowi/api-contract';
+import type { PageAccessSummary, PageWithRevision } from '@crowi/api-contract';
 import { PageStatusEnum } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { AlertCircle, Check, Copy, Link2 } from 'lucide-react';
@@ -14,38 +14,45 @@ import { copyFailureMessage, useCopyFeedback } from '@/lib/use-copy-feedback';
 interface ShowRestrictedShareBannerOptions {
   isStaleRevision: boolean;
   isDraft: boolean;
+  /** The authority the server reported; `null` while unknown. */
+  authorityMode: 'legacy' | 'model' | null;
+  /** The Page's access summary under model authority; `null` while unread, failed, or not asked for. */
+  summary: PageAccessSummary | null;
 }
 
 /**
- * Whether `PageView` should render `RestrictedShareBanner` for the given
- * page. Mirrors the claim endpoint's eligibility (`POST /pages/link-access`,
- * `Page.findPageByIdForSharedLinkAccess`): only a GRANT_RESTRICTED page whose
- * status is published (or missing) can actually be claimed, so a wip /
- * deprecated page must not advertise a share URL that would 403 for the
- * recipient. `isDeleted` isn't checked here — `PageView`'s deleted branch
- * returns before this ever gets called. Co-located with the component (not
- * `lib/page-grant.ts`) since it's the banner's own display rule, not a
- * general-purpose grant predicate.
+ * Whether `PageView` should render `RestrictedShareBanner` for the given page, mirroring who the claim endpoint
+ * (`POST /pages/link-access`) would let in. Under legacy authority that is a GRANT_RESTRICTED page; under model
+ * authority it is a page whose policy gives anyone with the link at least read, as the summary reports — the
+ * legacy grant plays no part there. Either way only a published (or status-less), current, non-draft page
+ * advertises a share URL, and nothing is shown while the authority or the summary is unknown. `isDeleted` isn't
+ * checked here — `PageView`'s deleted branch returns before this ever gets called.
  */
 export function shouldShowRestrictedShareBanner(
   page: Pick<PageWithRevision, 'grant' | 'status'>,
-  { isStaleRevision, isDraft }: ShowRestrictedShareBannerOptions,
+  { isStaleRevision, isDraft, authorityMode, summary }: ShowRestrictedShareBannerOptions,
 ): boolean {
-  return isLinkOnlyGrant(page.grant) && !isStaleRevision && !isDraft && (page.status == null || page.status === PageStatusEnum.PUBLISHED);
+  if (isStaleRevision || isDraft || !(page.status == null || page.status === PageStatusEnum.PUBLISHED)) return false;
+  if (authorityMode === 'legacy') return isLinkOnlyGrant(page.grant);
+  if (authorityMode === 'model') return summary?.authorityMode === 'model' && summary.linkClaimantEnabled;
+  return false;
 }
 
 interface RestrictedShareBannerProps {
   pageId: string;
+  /** Which rule put the banner up: the legacy RESTRICTED grant, or a policy that gives the link holder access. */
+  variant?: 'legacy' | 'model';
 }
 
 /**
  * Standalone, self-contained banner (same shape as `StaleRevisionBanner`)
- * that `PageView` conditionally renders for GRANT_RESTRICTED pages. Tells
- * the reader — honestly — that sharing the URL below invites the recipient
- * as an editor (not read-only access), and lets them copy it. No dismiss UI
- * (out of scope — see spec).
+ * that `PageView` renders when the Page can be claimed through its link.
+ * Tells the reader honestly what the recipient gets — under legacy
+ * authority they become an editor, under model authority they get what the
+ * policy gives anyone with the link — and lets them copy the URL. No dismiss
+ * UI.
  */
-export function RestrictedShareBanner({ pageId }: RestrictedShareBannerProps) {
+export function RestrictedShareBanner({ pageId, variant = 'legacy' }: RestrictedShareBannerProps) {
   const shareUrl = buildPageShareUrl(pageId);
   const { copied, failed, copy } = useCopyFeedback();
 
@@ -54,9 +61,9 @@ export function RestrictedShareBanner({ pageId }: RestrictedShareBannerProps) {
   return (
     <Alert>
       <Link2 className="h-4 w-4" />
-      <AlertTitle>{m['page.share.restricted_banner_title']()}</AlertTitle>
+      <AlertTitle>{variant === 'model' ? m['page.share.policy_banner_title']() : m['page.share.restricted_banner_title']()}</AlertTitle>
       <AlertDescription className="w-full">
-        <p>{m['page.share.restricted_banner_body']()}</p>
+        <p>{variant === 'model' ? m['page.share.policy_banner_body']() : m['page.share.restricted_banner_body']()}</p>
         <div className="flex w-full items-center gap-2">
           <Input value={shareUrl} readOnly className="font-mono text-xs h-8 bg-muted/40" onFocus={(e) => e.currentTarget.select()} />
           <Button type="button" variant="outline" size="icon-sm" onClick={() => copy(shareUrl)} aria-label={label} title={label}>

@@ -111,7 +111,7 @@ describe('MarkdownPreview — diagram embed gets the same DiagramEmbed wrapper a
     expect(screen.getByRole('button', { name: m['page.diagram_zoom']() })).toBeTruthy();
   });
 
-  it('does NOT wrap a diagram error placeholder (no diagram-embed marker) — renders the status text with no zoom button', async () => {
+  it('does NOT wrap a diagram error placeholder (presentation="diagram" state="error") — renders the status text with no zoom button', async () => {
     const ast = {
       type: 'root',
       children: [
@@ -586,6 +586,120 @@ describe('MarkdownPreview — preview-policy', () => {
     const img = screen.getByRole('img', { name: 'pic' }) as HTMLElement;
     expect(img.style.border).toBe('1px solid red');
     expect(img.style.width).toBe('40px');
+  });
+});
+
+/** Resolve the debounced preview request with `ast` and let React commit. */
+async function showPreviewOf(source: string, ast: unknown, props: { className?: string } = {}) {
+  mutateAsync.mockResolvedValueOnce(ast);
+  const view = render(<MarkdownPreview source={source} {...props} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+  });
+  return view;
+}
+
+/**
+ * RFC-0026 §13 — the preview runs the same body policy and boundary as the
+ * saved page: an author cannot use the preview pane to run code or dress up
+ * as editor chrome while typing.
+ */
+describe('MarkdownPreview — body policy and boundary (RFC-0026 §13)', () => {
+  it('renders hostile raw HTML inert inside the preview boundary', async () => {
+    const { container } = await showPreviewOf('x', {
+      type: 'root',
+      children: [
+        {
+          type: 'html',
+          value:
+            '<script>window.__pwned=1</script><form action="/api/pages/grant"><button>権限を変更</button></form><img src=x onerror="window.__pwned=1"><div style="position:fixed;inset:0;z-index:9999" class="fixed inset-0">cover</div><p id="_r_3_" autofocus tabindex="1">p</p>',
+        },
+      ],
+    });
+    const boundary = container.querySelector('[data-crowi-content-boundary="preview"]') as HTMLElement;
+    expect(boundary).not.toBeNull();
+    expect(boundary.classList.contains('crowi-content-boundary')).toBe(true);
+    expect(container.querySelector('script, form, button')).toBeNull();
+    expect(container.querySelector('[onerror], [autofocus], [tabindex], #_r_3_')).toBeNull();
+    const cover = screen.getByText('cover');
+    expect(cover.getAttribute('style')).toBeNull();
+    expect(cover.className).toBe('');
+  });
+
+  it('keeps the boundary class when the caller overrides className', async () => {
+    const { container } = await showPreviewOf(
+      'x',
+      { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: 'hi' }] }] },
+      { className: 'custom-pane' },
+    );
+    const boundary = container.querySelector('[data-crowi-content-boundary="preview"]') as HTMLElement;
+    expect(boundary.className.split(' ')).toEqual(expect.arrayContaining(['crowi-content-boundary', 'custom-pane']));
+  });
+});
+
+describe('MarkdownPreview — request failure display (RFC-0026 §13 H-1)', () => {
+  it('a failure after a successful preview keeps the last safe preview and shows the failure message beside it', async () => {
+    mutateAsync.mockResolvedValueOnce({ type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: 'first body' }] }] });
+    mutateAsync.mockRejectedValueOnce(new Error('network'));
+    const { rerender } = render(<MarkdownPreview source="first" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    });
+    expect(screen.getByText('first body')).toBeTruthy();
+
+    rerender(<MarkdownPreview source="second" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    });
+    expect(screen.getByText('first body')).toBeTruthy();
+    expect(screen.getByText(m['edit.preview_failed']())).toBeTruthy();
+  });
+
+  it('a first failure with no earlier preview shows only the failure message', async () => {
+    mutateAsync.mockRejectedValueOnce(new Error('network'));
+    const { container } = render(<MarkdownPreview source="first" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    });
+    expect(screen.getByText(m['edit.preview_failed']())).toBeTruthy();
+    expect(container.querySelector('[data-crowi-content-boundary]')).toBeNull();
+  });
+
+  it('an empty source goes back to the placeholder', async () => {
+    const { rerender } = await showPreviewOf('x', { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: 'body' }] }] });
+    rerender(<MarkdownPreview source="" />);
+    expect(screen.getByText(m['edit.preview_placeholder']())).toBeTruthy();
+    expect(screen.queryByText('body')).toBeNull();
+  });
+
+  it('a late success or failure from a superseded request changes nothing', async () => {
+    let resolveFirst: ((value: unknown) => void) | undefined;
+    let rejectSecond: ((reason?: unknown) => void) | undefined;
+    mutateAsync.mockReturnValueOnce(new Promise((resolve) => (resolveFirst = resolve)));
+    mutateAsync.mockReturnValueOnce(new Promise((_resolve, reject) => (rejectSecond = reject)));
+    mutateAsync.mockResolvedValueOnce({ type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: 'third body' }] }] });
+
+    const { rerender } = render(<MarkdownPreview source="first" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    });
+    rerender(<MarkdownPreview source="second" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    });
+    rerender(<MarkdownPreview source="third" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    });
+    expect(screen.getByText('third body')).toBeTruthy();
+
+    await act(async () => {
+      resolveFirst?.({ type: 'root', children: [{ type: 'html', value: '<p>first body<script>x()</script></p>' }] });
+      rejectSecond?.(new Error('late'));
+    });
+    expect(screen.getByText('third body')).toBeTruthy();
+    expect(screen.queryByText('first body')).toBeNull();
+    expect(screen.queryByText(m['edit.preview_failed']())).toBeNull();
   });
 });
 

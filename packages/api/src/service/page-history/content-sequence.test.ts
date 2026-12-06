@@ -12,6 +12,7 @@ import * as sink from 'src/util/logger-sink';
 import { runReplaceUrl } from 'src/util/replace-url';
 import { allocateContentSequence, isPromotableTrackingShape, PROMOTABLE_TRACKING_FILTER, readHistoryTrackingState } from './content-sequence';
 import * as materializeModule from './materialize';
+import { creationFor, pushRevisionForTest, updatePageForTest } from 'src/test/page-write-helpers';
 
 afterAll(() => {
   if (ORIGINAL_LOG_LEVEL === undefined) {
@@ -611,7 +612,7 @@ describe('service/page-history/content-sequence — allocateContentSequence (RFC
     // must hold at the writer boundary, not just inside the allocator.
     test('across all five §D-8 content-writer routes', async () => {
       // Route 1: normal page create (Page.createPage -> pushRevision, create mode).
-      const created = await Page.createPage('/content-sequence/ac7-route1-create', 'v1', user, {});
+      const created = await Page.createPage('/content-sequence/ac7-route1-create', 'v1', user, { creation: creationFor(user) });
 
       // Route 2: draft create — same Page.create + Revision.prepareRevision +
       // Page.pushRevision shape as hono/handlers/draft.ts.
@@ -627,15 +628,15 @@ describe('service/page-history/content-sequence — allocateContentSequence (RFC
         grantedUsers: [user._id],
       });
       const draftRevision = await Revision.prepareRevision(draftPage, 'draft body', user, { format: 'markdown' });
-      await Page.pushRevision(draftPage, draftRevision, user);
+      await pushRevisionForTest(draftPage, draftRevision, user);
 
       // Route 3: HTTP save (Page.updatePage -> pushRevision, update mode).
-      await Page.updatePage(created, 'v2', user, {});
+      await updatePageForTest(created, 'v2', user, {});
 
       // Route 4: crowi-admin replace url (quietRewrite, via its own public entry point).
       const FROM = 'https://ac7.example';
       const TO = 'https://ac7-new.example';
-      await Page.createPage('/content-sequence/ac7-route4-replace-url', `see ${FROM}/x`, user, {});
+      await Page.createPage('/content-sequence/ac7-route4-replace-url', `see ${FROM}/x`, user, { creation: creationFor(user) });
       await runReplaceUrl(crowi, { from: FROM, to: TO, userEmail: user.email });
 
       // Route 5: collab save — the pointer write is simulated as the exact

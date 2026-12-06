@@ -67,18 +67,20 @@ function SpyHarness({ toc }: { toc: TocEntryResponse[] }) {
   return (
     <div data-reading-content>
       <span data-testid="active">{activeId ?? 'none'}</span>
-      {toc.map((entry) => (
-        <h2 key={entry.anchorId} id={entry.anchorId}>
-          {entry.text}
-        </h2>
-      ))}
+      <div data-crowi-content-boundary="document">
+        {toc.map((entry) => (
+          <h2 key={entry.anchorId} id={entry.anchorId}>
+            {entry.text}
+          </h2>
+        ))}
+      </div>
     </div>
   );
 }
 
 describe('useTocScrollSpy — column width observation', () => {
   let tops: Record<string, number>;
-  let offsetTopReads: number;
+  let headingReads: number;
   let frames: Map<number, FrameRequestCallback>;
   let nextFrame: number;
   let observers: Array<{ callback: ResizeObserverCallback; observed: Element[]; disconnect: ReturnType<typeof vi.fn> }>;
@@ -100,14 +102,14 @@ describe('useTocScrollSpy — column width observation', () => {
 
   beforeEach(() => {
     tops = { a: 0, b: 300, c: 600 };
-    offsetTopReads = 0;
+    headingReads = 0;
     frames = new Map();
     nextFrame = 1;
     observers = [];
     scrollTo(250);
-    vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
-      offsetTopReads += 1;
-      return tops[this.id] ?? 0;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      headingReads += 1;
+      return { top: (tops[this.id] ?? 0) - window.scrollY } as DOMRect;
     });
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
       const id = nextFrame++;
@@ -162,19 +164,19 @@ describe('useTocScrollSpy — column width observation', () => {
     render(<SpyHarness toc={SPY_TOC} />);
     notify(800);
     flushFrames();
-    const reads = offsetTopReads;
+    const reads = headingReads;
 
     notify(800, 4000);
 
     expect(frames.size).toBe(0);
-    expect(offsetTopReads).toBe(reads);
+    expect(headingReads).toBe(reads);
   });
 
   it('folds scroll, resize and width notifications into one frame and one re-measure', () => {
     render(<SpyHarness toc={SPY_TOC} />);
     notify(800);
     flushFrames();
-    const reads = offsetTopReads;
+    const reads = headingReads;
 
     act(() => {
       window.dispatchEvent(new Event('scroll'));
@@ -186,15 +188,15 @@ describe('useTocScrollSpy — column width observation', () => {
     expect(frames.size).toBe(1);
     flushFrames();
     // One measure pass reads every heading once.
-    expect(offsetTopReads - reads).toBe(SPY_TOC.length);
+    expect(headingReads - reads).toBe(SPY_TOC.length);
 
     // A plain scroll afterwards only compares; it does not re-read offsets.
-    const afterMeasure = offsetTopReads;
+    const afterMeasure = headingReads;
     act(() => {
       window.dispatchEvent(new Event('scroll'));
     });
     flushFrames();
-    expect(offsetTopReads).toBe(afterMeasure);
+    expect(headingReads).toBe(afterMeasure);
   });
 
   it('releases the observer, both listeners and a pending frame when the toc changes or the host unmounts', () => {

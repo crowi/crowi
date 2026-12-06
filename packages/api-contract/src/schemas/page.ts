@@ -1,6 +1,8 @@
 import { z } from '@hono/zod-openapi';
+import { PAGE_OPERATION_REQUIREMENTS } from '../util/page-operation-requirements';
 import { RevisionTypeSchema } from './collab';
 import { ApiErrorSchema } from './common';
+import { PageCallerAccessSchema } from './page-caller-access';
 import { RenderedAstArtifactKeySchema, RenderedAstValueSchema } from './rendered-ast';
 import { UserPublicSchema } from './user-public';
 
@@ -159,6 +161,9 @@ export type RevisionListRow = z.infer<typeof RevisionListRowSchema>;
 // Page extended data schema
 export const PageExtendedSchema = z.record(z.string(), z.any()).optional();
 
+const CALLER_ACCESS_DESCRIPTION =
+  "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it.";
+
 // Base page schema - matches PageDocument
 export const PageSchema = z.object({
   _id: z.string(),
@@ -199,8 +204,15 @@ export const PageSchema = z.object({
   // independent authority: nested `revision.contentType` (when populated)
   // is what determines render behavior for that specific Revision.
   contentType: PageContentTypeSchema,
+  // The caller's own access to this Page. Absent on responses that do not
+  // evaluate it (mutations, bookmark/recent/profile lists). The read
+  // responses (get / list / search) override this to required-nullable.
+  access: PageCallerAccessSchema.nullable().optional().describe(CALLER_ACCESS_DESCRIPTION),
 });
 export type Page = z.infer<typeof PageSchema>;
+
+// Read surfaces always carry the field; `null` is "could not be evaluated".
+const requiredCallerAccess = { access: PageCallerAccessSchema.nullable().describe(CALLER_ACCESS_DESCRIPTION) };
 
 // Page as it appears in list rows (page lists, search hits, bookmarks,
 // recently viewed, profile): the latest revision carries no body.
@@ -209,6 +221,12 @@ export const PageListRowSchema = PageSchema.extend({
 });
 export type PageListRow = z.infer<typeof PageListRowSchema>;
 
+// Read-only variants: the response always states the caller's access (or null).
+export const PageWithCallerAccessSchema = PageSchema.extend(requiredCallerAccess);
+export type PageWithCallerAccess = z.infer<typeof PageWithCallerAccessSchema>;
+export const PageListRowWithCallerAccessSchema = PageListRowSchema.extend(requiredCallerAccess);
+export type PageListRowWithCallerAccess = z.infer<typeof PageListRowWithCallerAccessSchema>;
+
 // Page with populated revision - for detailed page responses
 export const PageWithRevisionSchema = PageSchema.extend({
   revision: RevisionSchema,
@@ -216,6 +234,8 @@ export const PageWithRevisionSchema = PageSchema.extend({
   lastUpdateUser: PageUserSchema.nullable().optional(),
 });
 export type PageWithRevision = z.infer<typeof PageWithRevisionSchema>;
+export const PageWithRevisionAndCallerAccessSchema = PageWithRevisionSchema.extend(requiredCallerAccess);
+export type PageWithRevisionAndCallerAccess = z.infer<typeof PageWithRevisionAndCallerAccessSchema>;
 
 // Get page request schema - using query parameters
 export const GetPageRequestSchema = z.object({
@@ -227,19 +247,19 @@ export type GetPageRequest = z.infer<typeof GetPageRequestSchema>;
 
 // Get page response schema
 export const GetPageResponseSchema = z.object({
-  page: PageWithRevisionSchema,
+  page: PageWithRevisionAndCallerAccessSchema,
 });
 export type GetPageResponse = z.infer<typeof GetPageResponseSchema>;
 
 // feature-restricted-grant-share-banner Phase 1 — response for
 // `claimPageLinkAccessRoute` (`POST /pages/link-access`). Reuses
-// `GetPageResponseSchema` (not the bare `PageResponseSchema` in
+// `PageWithRevisionSchema` (not the bare `PageResponseSchema` in
 // `contracts/page.ts`) because the web hook returns the same
 // `PageWithRevision` shape as `usePage`, and adds `granted`: whether *this*
 // call just wrote the caller into `grantedUsers` (as opposed to a
 // pass-through 200 for a page the caller already had access to — public /
 // creator / already-granted).
-export const ClaimPageLinkAccessResponseSchema = GetPageResponseSchema.extend({ granted: z.boolean() });
+export const ClaimPageLinkAccessResponseSchema = z.object({ page: PageWithRevisionSchema, granted: z.boolean() });
 export type ClaimPageLinkAccessResponse = z.infer<typeof ClaimPageLinkAccessResponseSchema>;
 
 // The page list enforces these on `limit` / `offset` only when `path_prefix`
@@ -297,9 +317,9 @@ export type Pager = z.infer<typeof PagerSchema>;
 
 // List pages response schema
 export const ListPagesResponseSchema = z.object({
-  pages: z.array(PageListRowSchema),
+  pages: z.array(PageListRowWithCallerAccessSchema),
   pager: PagerSchema,
-  portalPage: PageSchema.nullable().optional(),
+  portalPage: PageWithCallerAccessSchema.nullable().optional(),
   // When listing a portal path (`/foo/`) that has NO portal document of
   // its own but a content page DOES live at the stripped path (`/foo`),
   // this carries that content page. The list view uses it to suppress the
@@ -307,7 +327,7 @@ export const ListPagesResponseSchema = z.object({
   // (feature-update-pages-list-ux §4). Mutually exclusive with `portalPage`
   // — only set when `portalPage` is null. Absent / null for ordinary
   // listings.
-  contentPage: PageSchema.nullable().optional(),
+  contentPage: PageWithCallerAccessSchema.nullable().optional(),
   // feature-profile-stats-and-page-total — the exact count of the viewer-
   // visible set `pages` pages from (i.e. matching `pages`' visibility
   // conditions, independent of `limit`/`offset`, and excluding whichever
@@ -315,6 +335,13 @@ export const ListPagesResponseSchema = z.object({
   // of `PagerSchema` — mirrors `ListUsersResponseSchema.total`, a sibling
   // top-level field alongside `pager`.
   total: z.number(),
+  // Whether the listed path itself holds a redirect stub the caller may
+  // follow. A stub is never returned as `portalPage` / `contentPage`, so
+  // this is what tells the list view the path is taken and must not offer
+  // to create (or portalize into) it. Always a boolean: false for an absent
+  // Page, a real Page, one the caller cannot read, and for listings that
+  // have no portal (by creator, trash, no path).
+  portalPathOccupied: z.boolean(),
   appliedPathPrefix: z
     .string()
     .optional()
@@ -360,6 +387,12 @@ export const PageChildSegmentSchema = z.object({
   // above). `null` when the updater can't be resolved (e.g. a deleted
   // user, or legacy rows predating `lastUpdateUser`).
   updater: PageUserSchema.nullable().optional(),
+  // The caller's access to the page saved at the segment path itself, and to
+  // the portal saved at `path`. null when there is no such page (a directory
+  // inferred from descendants) or access could not be evaluated: unknown,
+  // neither permission nor denial. A descendant's level is never reused.
+  pageAccess: PageCallerAccessSchema.nullable().describe(CALLER_ACCESS_DESCRIPTION),
+  portalAccess: PageCallerAccessSchema.nullable().describe(CALLER_ACCESS_DESCRIPTION),
 });
 export type PageChildSegment = z.infer<typeof PageChildSegmentSchema>;
 
@@ -388,21 +421,26 @@ export const ListPageChildrenResponseSchema = z.object({
 });
 export type ListPageChildrenResponse = z.infer<typeof ListPageChildrenResponseSchema>;
 
-// Create page request schema
-export const CreatePageRequestSchema = z.object({
-  path: z.string(),
-  body: z.string(),
-  grant: z.number().optional(),
-});
+// Create page request schema. `grant` is the new Page's initial visibility, written together with the
+// first insert; an unknown key is refused rather than dropped.
+export const CreatePageRequestSchema = z
+  .object({
+    path: z.string(),
+    body: z.string(),
+    grant: z.number().optional(),
+  })
+  .strict();
 export type CreatePageRequest = z.infer<typeof CreatePageRequestSchema>;
 
-// Update page request schema
-export const UpdatePageRequestSchema = z.object({
-  page_id: z.string(),
-  body: z.string(),
-  revision_id: z.string().optional(),
-  grant: z.number().optional(),
-});
+// Update page request schema. A body update never changes visibility: an existing Page's grant changes
+// only through `PUT /pages/grant`, so `grant` (or any other unknown key) here is refused.
+export const UpdatePageRequestSchema = z
+  .object({
+    page_id: z.string(),
+    body: z.string(),
+    revision_id: z.string().optional(),
+  })
+  .strict();
 export type UpdatePageRequest = z.infer<typeof UpdatePageRequestSchema>;
 
 // Revert-to-revision request schema
@@ -422,7 +460,7 @@ export type RevertToRevisionRequest = z.infer<typeof RevertToRevisionRequestSche
 //
 // A lightweight grant-only update. Unlike `updatePage` this does NOT
 // push a new revision — it only mutates `page.grant` / `grantedUsers`
-// (see Page.updateGrant). Used by the editor's grant (visibility)
+// (the visibility command). Used by the editor's grant (visibility)
 // selector so changing a page's visibility never produces a no-op
 // revision in the history.
 export const SetPageGrantRequestSchema = z.object({
@@ -430,6 +468,35 @@ export const SetPageGrantRequestSchema = z.object({
   grant: z.number().int(),
 });
 export type SetPageGrantRequest = z.infer<typeof SetPageGrantRequestSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 path operations: preview, the move strategy and the confirmations an execute carries.
+// ---------------------------------------------------------------------------------------------
+
+/** How a move that changes its permission scope treats the moved Pages: follow the destination, or keep the root's own grants. */
+export const MoveStrategySchema = z.enum(['adopt-destination', 'keep-original']).openapi('MoveStrategy');
+export type MoveStrategy = z.infer<typeof MoveStrategySchema>;
+
+/** Why a policy change needs a destructive confirmation. Shared with the page policy commands. */
+export const HierarchyDestructiveReasonSchema = z.enum(['no-actionable-manager', 'predecessor-unreadable', 'root-everyone-lowered']);
+export type HierarchyDestructiveReason = z.infer<typeof HierarchyDestructiveReasonSchema>;
+
+/**
+ * The optional inputs every path-operation execute accepts. Under model authority they carry what the preview
+ * returned (its token, the strategy chosen, the scope and destructive confirmations); under legacy authority they
+ * are ignored and the request behaves as it always did. A changed value is a different request: send it with a new
+ * Idempotency-Key.
+ */
+const hierarchyExecuteFields = {
+  previewToken: z.string().max(512).optional(),
+  scopeConfirmationDigest: z.string().max(512).optional(),
+  confirmDestructive: z.boolean().optional(),
+  confirmationDigest: z.string().max(512).optional(),
+  confirmationReason: HierarchyDestructiveReasonSchema.optional(),
+};
+
+export const HierarchyExecuteFieldsSchema = z.object(hierarchyExecuteFields);
+export type HierarchyExecuteFields = z.infer<typeof HierarchyExecuteFieldsSchema>;
 
 // Rename page request schema
 export const RenamePageRequestSchema = z.object({
@@ -441,6 +508,8 @@ export const RenamePageRequestSchema = z.object({
   // descendant subtree (renameTree) instead of just the single page.
   // Defaults to false — the single-page rename behaviour.
   include_descendants: z.boolean().optional(),
+  strategy: MoveStrategySchema.optional(),
+  ...hierarchyExecuteFields,
 });
 export type RenamePageRequest = z.infer<typeof RenamePageRequestSchema>;
 
@@ -490,8 +559,167 @@ export const RenameSubtreeRequestSchema = z.object({
   old_path: z.string(),
   new_path: z.string(),
   create_redirect: z.boolean().optional(),
+  strategy: MoveStrategySchema.optional(),
+  ...hierarchyExecuteFields,
 });
 export type RenameSubtreeRequest = z.infer<typeof RenameSubtreeRequestSchema>;
+
+/**
+ * `POST /pages/move-preview`: exactly one of the two move forms — a Page by id, or a portal-less folder by path.
+ * Both forms are strict, so a body naming both (or neither) source fails validation. `create_redirect` and
+ * `include_descendants` are normalised the same way the execute does: an omitted `create_redirect` is false, an
+ * omitted `include_descendants` is false for the id form, and the path form always moves the whole subtree.
+ */
+export const MovePagePreviewRequestSchema = z.union([
+  z
+    .object({
+      page_id: z.string(),
+      new_path: z.string(),
+      include_descendants: z.boolean().optional(),
+      create_redirect: z.boolean().optional(),
+      strategy: MoveStrategySchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      old_path: z.string(),
+      new_path: z.string(),
+      create_redirect: z.boolean().optional(),
+      strategy: MoveStrategySchema.optional(),
+    })
+    .strict(),
+]);
+export type MovePagePreviewRequest = z.infer<typeof MovePagePreviewRequestSchema>;
+
+/** `POST /pages/trash-preview` and `POST /pages/restore-preview`: the Page alone. A restore goes back to the path it was trashed from. */
+export const PageIdPreviewRequestSchema = z.object({ page_id: z.string() }).strict();
+export type PageIdPreviewRequest = z.infer<typeof PageIdPreviewRequestSchema>;
+
+const nonNegativeCount = z.number().int().nonnegative();
+
+/**
+ * What a path operation would do, as far as the caller may see. Counts cover only Pages the caller can read;
+ * a hidden Page never contributes an id, a path or a count. `previewToken` binds an execute to exactly what was
+ * previewed (model authority only). Under legacy authority the preview is informational and nothing is required.
+ */
+export const MovePreviewSchema = z
+  .object({
+    mode: z.enum(['legacy', 'model']),
+    sameScope: z.boolean(),
+    visiblePageCount: nonNegativeCount,
+    visibleAnchorCount: nonNegativeCount,
+    canExecute: z.boolean(),
+    allowedStrategies: z.array(
+      z
+        .object({
+          strategy: MoveStrategySchema,
+          allowed: z.boolean(),
+          reason: z.enum(['root-page-required']).nullable(),
+        })
+        .strict(),
+    ),
+    previewToken: z.string().nullable(),
+    effects: z.array(
+      z
+        .object({
+          kind: z.enum(['source-remainder', 'destination-absorption', 'restore-self', 'flatten']),
+          visiblePageCount: nonNegativeCount,
+        })
+        .strict(),
+    ),
+    confirmation: z
+      .object({
+        scopeEffect: z.object({ digest: z.string() }).strict().optional(),
+        destructive: z.object({ digest: z.string(), reason: HierarchyDestructiveReasonSchema }).strict().optional(),
+      })
+      .strict(),
+  })
+  .strict()
+  .openapi('MovePreview');
+export type MovePreview = z.infer<typeof MovePreviewSchema>;
+
+/** 202: an accepted path operation that did not finish in this request. Resend the same body with the same key to continue. Not a success. */
+export const HierarchyPendingResponseSchema = z
+  .object({
+    outcome: z.literal('pending'),
+    operationId: z.string(),
+  })
+  .strict()
+  .openapi('HierarchyPending');
+export type HierarchyPendingResponse = z.infer<typeof HierarchyPendingResponseSchema>;
+
+const fixedConflict = <C extends string, M extends string>(code: C, message: M) =>
+  z.object({ error: z.object({ code: z.literal(code), message: z.literal(message) }).strict() }).strict();
+
+export const HierarchyBusyErrorSchema = fixedConflict('AUTHORIZATION_OPERATION_IN_PROGRESS', 'Another authorization operation is in progress');
+export const HierarchyPolicyUnusableErrorSchema = fixedConflict('POLICY_UNUSABLE', 'Hierarchy policy is unavailable');
+export const PreviewStaleErrorSchema = fixedConflict('PREVIEW_STALE', 'Move preview is stale');
+export const PolicyChoiceRequiredErrorSchema = fixedConflict('POLICY_CHOICE_REQUIRED', 'A permitted move strategy is required');
+export const HierarchyPolicyInUseErrorSchema = fixedConflict('POLICY_IN_USE', 'Page policy is still in use');
+/** A Page would land at the top page `/` keeping (or being given) a policy of its own; `/` always follows the root policy. */
+export const RootPageFollowsDefaultErrorSchema = fixedConflict(
+  'ROOT_PAGE_FOLLOWS_DEFAULT',
+  'The top page follows the wiki-wide default and cannot hold its own policy',
+);
+export const OperationIdentityConflictErrorSchema = fixedConflict('OPERATION_IDENTITY_CONFLICT', 'Operation identity is ambiguous');
+
+export const HierarchyConfirmationRequiredErrorSchema = z
+  .object({
+    error: z
+      .object({
+        code: z.literal('HIERARCHY_CONFIRMATION_REQUIRED'),
+        message: z.literal('Hierarchy confirmation is required'),
+        details: z.object({ digest: z.string() }).strict(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export const HierarchyDestructiveConfirmationRequiredErrorSchema = z
+  .object({
+    error: z
+      .object({
+        code: z.literal('DESTRUCTIVE_CONFIRMATION_REQUIRED'),
+        message: z.literal('Destructive confirmation is required'),
+        details: z.object({ digest: z.string(), reason: HierarchyDestructiveReasonSchema }).strict(),
+      })
+      .strict(),
+  })
+  .strict();
+
+export type HierarchyConfirmationRequiredError = z.infer<typeof HierarchyConfirmationRequiredErrorSchema>;
+export type HierarchyDestructiveConfirmationRequiredError = z.infer<typeof HierarchyDestructiveConfirmationRequiredErrorSchema>;
+
+/** The fixed messages of the path-operation conflicts, by code. Clients branch on the code, never on the message. */
+export const HIERARCHY_CONFLICT_MESSAGES = {
+  AUTHORIZATION_OPERATION_IN_PROGRESS: 'Another authorization operation is in progress',
+  POLICY_UNUSABLE: 'Hierarchy policy is unavailable',
+  PREVIEW_STALE: 'Move preview is stale',
+  POLICY_CHOICE_REQUIRED: 'A permitted move strategy is required',
+  HIERARCHY_CONFIRMATION_REQUIRED: 'Hierarchy confirmation is required',
+  DESTRUCTIVE_CONFIRMATION_REQUIRED: 'Destructive confirmation is required',
+  POLICY_IN_USE: 'Page policy is still in use',
+  OPERATION_IDENTITY_CONFLICT: 'Operation identity is ambiguous',
+  ROOT_PAGE_FOLLOWS_DEFAULT: 'The top page follows the wiki-wide default and cannot hold its own policy',
+} as const;
+export type HierarchyConflictCode = keyof typeof HIERARCHY_CONFLICT_MESSAGES;
+
+/** B: refusals before any operation exists. */
+export const HierarchyBeforeOperationConflictSchema = z.union([
+  HierarchyBusyErrorSchema,
+  HierarchyPolicyUnusableErrorSchema,
+  RootPageFollowsDefaultErrorSchema,
+]);
+/** X: B, or a key that names both an old history operation and an authorization operation. */
+export const HierarchyIdentityConflictSchema = z.union([HierarchyBeforeOperationConflictSchema, OperationIdentityConflictErrorSchema]);
+/** L: X, or a stale preview or a missing scope confirmation. */
+export const HierarchyPreviewConflictSchema = z.union([HierarchyIdentityConflictSchema, PreviewStaleErrorSchema, HierarchyConfirmationRequiredErrorSchema]);
+/** M: L, or a missing strategy choice or a missing destructive confirmation. */
+export const HierarchyMoveConflictSchema = z.union([
+  HierarchyPreviewConflictSchema,
+  PolicyChoiceRequiredErrorSchema,
+  HierarchyDestructiveConfirmationRequiredErrorSchema,
+]);
 
 // Rename-subtree response — how many pages were rewritten. There is no root
 // page to return (the folder had none), so the client navigates to the new
@@ -513,6 +741,23 @@ export const PageNotGrantedErrorSchema = z.object({
   error: z.object({
     code: z.literal('PAGE_NOT_GRANTED'),
     message: z.literal('Page is not granted for the user'),
+  }),
+});
+
+/**
+ * What a readable-but-not-writable refusal tells the caller: the level the write needs. Taken from the same table the
+ * route guards read, so the advertised level and the enforced level cannot drift.
+ */
+export const PageWriteRefusalDetailsSchema = z.object({
+  requiredLevel: z.literal(PAGE_OPERATION_REQUIREMENTS.editContent.level),
+});
+
+/** 403 of a content write by a caller who can already read the Page. A distinct schema: the read refusal above stays code/message-only. */
+export const PageWriteNotGrantedErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('PAGE_NOT_GRANTED'),
+    message: z.literal('Page is not granted for the user'),
+    details: PageWriteRefusalDetailsSchema,
   }),
 });
 
@@ -659,6 +904,8 @@ export const PageTransitionIncompleteErrorSchema = z.object({
 
 export type PageNotFoundError = z.infer<typeof PageNotFoundErrorSchema>;
 export type PageNotGrantedError = z.infer<typeof PageNotGrantedErrorSchema>;
+export type PageWriteRefusalDetails = Readonly<z.infer<typeof PageWriteRefusalDetailsSchema>>;
+export type PageWriteNotGrantedError = z.infer<typeof PageWriteNotGrantedErrorSchema>;
 export type PageRevisionError = z.infer<typeof PageRevisionErrorSchema>;
 export type IdempotencyKeyRequiredError = z.infer<typeof IdempotencyKeyRequiredErrorSchema>;
 export type IdempotencyKeyConflictError = z.infer<typeof IdempotencyKeyConflictErrorSchema>;
@@ -700,3 +947,75 @@ export const SetWatchStatusRequestSchema = z.object({
   watching: z.boolean(),
 });
 export type SetWatchStatusRequest = z.infer<typeof SetWatchStatusRequestSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 hierarchy creation (C-4): a creation is accepted, then published; the two can be separate requests.
+// ---------------------------------------------------------------------------------------------
+
+/** 202: the creation was accepted and did not publish in this request. Resume or cancel it by `pageId`. Not a success. */
+export const PageCreationPendingResponseSchema = z
+  .object({
+    outcome: z.literal('pending'),
+    pageId: z.string(),
+  })
+  .openapi('PageCreationPending');
+export type PageCreationPendingResponse = z.infer<typeof PageCreationPendingResponseSchema>;
+
+/**
+ * 200 / 201: the creation published. Only the id: a caller that needs the Page reads it through the ordinary
+ * authorized GET, which may refuse when the Page is no longer readable to it.
+ */
+export const PageCreationReceiptResponseSchema = z
+  .object({
+    outcome: z.literal('created'),
+    pageId: z.string(),
+  })
+  .openapi('PageCreationReceipt');
+export type PageCreationReceiptResponse = z.infer<typeof PageCreationReceiptResponseSchema>;
+
+export const PageCreationCancelledResponseSchema = z
+  .object({
+    outcome: z.literal('cancelled'),
+    pageId: z.string(),
+  })
+  .openapi('PageCreationCancelled');
+export type PageCreationCancelledResponse = z.infer<typeof PageCreationCancelledResponseSchema>;
+
+/**
+ * 409 of a creation that cannot publish as requested: the parent scope it was accepted under changed
+ * (`CREATION_SCOPE_CHANGED`), it was cancelled (`CREATION_CANCELLED`), its requested path is taken
+ * (`PATH_CONFLICT`), or — for a cancel — it already published or its publication cannot be ruled out
+ * (`CREATION_NOT_CANCELLABLE`). The Page id lets its author resume or cancel; nothing about the scope is returned.
+ */
+/**
+ * A legacy page access change refused because the authority cutover froze them: a visibility change or a link claim
+ * while frozen, a visibility change after the cutover, and a creation that would set a private legacy ACL (any creation
+ * while frozen). A fixed code and message; clients branch on the code.
+ */
+export const AuthorizationFrozenErrorSchema = z
+  .object({
+    error: z.object({
+      code: z.literal('AUTHORIZATION_FROZEN'),
+      message: z.literal('Authorization changes are frozen'),
+    }),
+  })
+  .openapi('AuthorizationFrozenError');
+export type AuthorizationFrozenError = z.infer<typeof AuthorizationFrozenErrorSchema>;
+
+export const PageCreationConflictErrorSchema = z
+  .object({
+    error: z.object({
+      code: z.enum(['CREATION_SCOPE_CHANGED', 'CREATION_CANCELLED', 'PATH_CONFLICT', 'CREATION_NOT_CANCELLABLE', 'AUTHORIZATION_FROZEN']),
+      message: z.string(),
+      details: z.object({ pageId: z.string() }).optional(),
+    }),
+  })
+  .openapi('PageCreationConflictError');
+export type PageCreationConflictError = z.infer<typeof PageCreationConflictErrorSchema>;
+
+export const PageCreationIdParamSchema = z.object({
+  pageId: z
+    .string()
+    .regex(/^[0-9a-f]{24}$/)
+    .openapi({ param: { name: 'pageId', in: 'path' }, example: '66a1f2c3d4e5f60718293a4b' }),
+});

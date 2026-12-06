@@ -8,7 +8,10 @@
 
 import { Types } from 'mongoose';
 
-import type { RevisionDocument, RevisionModel } from 'src/models/revision';
+import type Crowi from 'src/crowi';
+import type { RevisionDocument } from 'src/models/revision';
+import { findReachableRevision } from 'src/service/page-access/revision-reachability';
+import type { PageVersionEvidence } from 'src/service/page-authorization-evaluator';
 import { isValidObjectId } from 'src/util/ts-rest-helpers';
 
 export type ResolveTargetRevisionResult =
@@ -17,22 +20,29 @@ export type ResolveTargetRevisionResult =
   | { ok: false; reason: 'not-found' }
   | { ok: false; reason: 'pointerless' };
 
-/** Given an optional explicit revision id and the Page's populated current revision, resolves which Revision the request targets. */
+/**
+ * Resolve the target under the authorization the caller already holds: `authorized` is the allow (and the very
+ * evidence) R-A1 returned for `normalizedPageId`. An explicit id is shape-checked first; no id means the evidence's
+ * own pointer. The body is read once, by the reachability query bound to that evidence — a Revision of another
+ * Page, a missing one, or a staged one this snapshot does not make canonical are all `not-found`. Nothing here
+ * reads the Page again.
+ */
 export async function resolveTargetRevision(
-  Revision: RevisionModel,
+  crowi: Crowi,
   explicitRevisionId: string | undefined,
-  currentRevision: RevisionDocument | undefined,
+  authorized: { decision: 'allow'; evidence: Readonly<PageVersionEvidence> },
   normalizedPageId: string,
 ): Promise<ResolveTargetRevisionResult> {
+  const evidence = authorized.evidence;
+  if (evidence.pageId.toHexString() !== normalizedPageId) return { ok: false, reason: 'not-found' };
+  let targetId: Types.ObjectId;
   if (explicitRevisionId !== undefined) {
     if (!isValidObjectId(explicitRevisionId)) return { ok: false, reason: 'invalid-id' };
-    const revision = (await Revision.findRevision(new Types.ObjectId(explicitRevisionId))) as RevisionDocument | null;
-    // Don't distinguish "missing" from "belongs to another page" — both
-    // report as 'not-found' — to avoid leaking information about other
-    // pages' revisions.
-    if (!revision || revision.page == null || revision.page.toString() !== normalizedPageId) return { ok: false, reason: 'not-found' };
-    return { ok: true, revision };
+    targetId = new Types.ObjectId(explicitRevisionId);
+  } else {
+    if (evidence.revision === null) return { ok: false, reason: 'pointerless' };
+    targetId = evidence.revision;
   }
-  if (!currentRevision) return { ok: false, reason: 'pointerless' };
-  return { ok: true, revision: currentRevision };
+  const revision = await findReachableRevision(crowi, targetId, evidence);
+  return revision ? { ok: true, revision } : { ok: false, reason: 'not-found' };
 }

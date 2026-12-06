@@ -3,11 +3,11 @@
 import type { PageWithRevision } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { Eye, Loader2, MessageSquare, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { COMMENT_HIGHLIGHT_MS, diffNewCommentIds } from '@/lib/comment-highlight';
-import { SCROLL_TARGETS } from '@/lib/scroll-to-section';
+import { SCROLL_TARGETS, scrollTargetRef } from '@/lib/scroll-to-section';
 import { useAuth } from '@/lib/use-auth';
 import { useAddComment, useDeleteComment, usePageCommentsList } from '@/lib/use-page-comments';
 import { useToggleWatch } from '@/lib/use-watch';
@@ -36,6 +36,11 @@ export function PageComments({ page }: PageCommentsProps) {
   const { toggle: toggleWatch } = useToggleWatch(pageId);
 
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  // Generated id + registered ref: the comment shortcut and notification
+  // links reach this heading through the ref, never a fixed document id
+  // that a page body heading could also carry.
+  const headingId = useId();
+  const headingRef = useMemo(() => scrollTargetRef(SCROLL_TARGETS.COMMENTS), []);
   // Shown once after a comment auto-creates a fresh WATCH row. Hidden again
   // when the user dismisses it or chooses to stop watching from here.
   const [showWatchHint, setShowWatchHint] = useState(false);
@@ -146,10 +151,10 @@ export function PageComments({ page }: PageCommentsProps) {
   };
 
   return (
-    <section id="comments" className="mt-8 border-t pt-6 scroll-mt-4" aria-label={m['page_comments.heading']()}>
+    <section className="mt-8 border-t pt-6 scroll-mt-4" aria-labelledby={headingId}>
       <div className="flex items-center gap-2 mb-4">
         <MessageSquare className="h-5 w-5 text-muted-foreground" />
-        <h2 id={SCROLL_TARGETS.COMMENTS} className="text-lg font-semibold scroll-mt-4 outline-none">
+        <h2 id={headingId} ref={headingRef} className="text-lg font-semibold scroll-mt-4 outline-none">
           {m['page_comments.heading']()} {comments.length > 0 ? `(${comments.length})` : ''}
         </h2>
       </div>

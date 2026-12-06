@@ -12,19 +12,24 @@ const { useToggleBookmark } = vi.hoisted(() => ({ useToggleBookmark: vi.fn() }))
 const { useToggleWatch } = vi.hoisted(() => ({ useToggleWatch: vi.fn() }));
 const { useAppInfo } = vi.hoisted(() => ({ useAppInfo: vi.fn() }));
 const { useDeletePage } = vi.hoisted(() => ({ useDeletePage: vi.fn() }));
+const { usePageAccessSummary } = vi.hoisted(() => ({ usePageAccessSummary: vi.fn(() => ({ data: undefined })) }));
 
 vi.mock('@/lib/use-auth', () => ({ useAuth }));
 vi.mock('@/lib/use-like', () => ({ useToggleLike }));
 vi.mock('@/lib/use-bookmark', () => ({ useToggleBookmark }));
 vi.mock('@/lib/use-watch', () => ({ useToggleWatch, useWatchStatus: vi.fn() }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
+vi.mock('@/lib/use-page-access', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/use-page-access')>('@/lib/use-page-access');
+  return { ...actual, usePageAccessSummary };
+});
 // `DeletePageDialog` (always mounted inside `PageActionsMenu`, gated only on
 // its own Radix `open` prop) calls `useDeletePage()` unconditionally — same
 // mock as `page-actions-menu.test.tsx` so mounting it doesn't need a real
 // `QueryClientProvider`.
 vi.mock('@/lib/use-page-mutations', async () => {
   const actual = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
-  return { ...actual, useDeletePage };
+  return { ...actual, useDeletePage, useTrashPreview: () => ({ mutateAsync: vi.fn(), isPending: false }) };
 });
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }) }));
 
@@ -114,5 +119,31 @@ describe('PortalHeader', () => {
   it('drives the folded like menu item from page.isLiked (true: "liked" state)', () => {
     openFoldedMenu(makePage({ isLiked: true }));
     expect(screen.getByRole('menuitem', { name: m['page.like_label_done']() })).toBeInTheDocument();
+  });
+
+  describe('access', () => {
+    const accessButton = () => screen.queryByRole('button', { name: m['edit.page_access.open']() });
+
+    it('offers the access sheet in the header row under model authority, as the page header does', () => {
+      useAppInfo.mockReturnValue({ data: { title: 'Crowi', authorityMode: 'model' } });
+      const { container } = render(<PortalHeader page={makePage({ grant: 2 })} onEdit={vi.fn()} />);
+      expect(accessButton()).toBeInTheDocument();
+      // The legacy grant describes nothing true under model authority.
+      expect(container.querySelector('[data-page-grant]')).toBeNull();
+    });
+
+    it('offers no access sheet under legacy authority, where the grant chip still shows', () => {
+      useAppInfo.mockReturnValue({ data: { title: 'Crowi', authorityMode: 'legacy' } });
+      const { container } = render(<PortalHeader page={makePage({ grant: 2 })} onEdit={vi.fn()} />);
+      expect(accessButton()).toBeNull();
+      expect(container.querySelector('[data-page-grant="2"]')).not.toBeNull();
+    });
+
+    it('offers no access sheet to an anonymous reader', () => {
+      useAuth.mockReturnValue({ user: null, isAuthenticated: false });
+      useAppInfo.mockReturnValue({ data: { title: 'Crowi', authorityMode: 'model' } });
+      render(<PortalHeader page={makePage()} onEdit={vi.fn()} />);
+      expect(accessButton()).toBeNull();
+    });
   });
 });

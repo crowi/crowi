@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { captureQueries, makeUser, newId, readPreferenceMode } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
+
+import { findActiveUserIdsPrimary } from './user';
 
 describe('User', () => {
   let Page;
@@ -54,6 +57,39 @@ describe('User', () => {
         expect(found).toBeInstanceOf(User);
         expect(found.email).toBe(email);
       });
+    });
+  });
+
+  describe('findActiveUserIdsPrimary (feature-rbac-phase1-model-and-service)', () => {
+    test('queries numeric User STATUS_ACTIVE fixtures through the typed helper pins reads to primary and rejects a candidate suspended on primary even when a secondary snapshot is stale', async () => {
+      const active = await makeUser(crowi);
+      const suspendedOnPrimary = await makeUser(crowi, { status: User.STATUS_SUSPENDED });
+      const excluded = await makeUser(crowi);
+
+      const recorded = captureQueries();
+      const byIds = await findActiveUserIdsPrimary(crowi, {
+        ids: [active._id, suspendedOnPrimary._id, excluded._id, newId()],
+        excludeIds: [excluded._id],
+        limit: 10,
+      });
+      const scan = await findActiveUserIdsPrimary(crowi, { excludeIds: [active._id], limit: 1 });
+      recorded.restore();
+
+      // A suspended user is never returned, and the numeric status (never the string 'active') is what is queried.
+      expect(byIds.map(String)).toEqual([String(active._id)]);
+      expect(scan).toHaveLength(1);
+      expect(String(scan[0])).not.toBe(String(active._id));
+      const [idsQuery, scanQuery] = recorded.records;
+      expect(idsQuery.filter).toMatchObject({ status: User.STATUS_ACTIVE, _id: { $in: expect.any(Array), $nin: [excluded._id] } });
+      expect(scanQuery.filter).toMatchObject({ status: User.STATUS_ACTIVE, _id: { $nin: [active._id] } });
+      expect(typeof (idsQuery.filter as { status: unknown }).status).toBe('number');
+      expect(idsQuery.options).toMatchObject({ limit: 10 });
+      expect(scanQuery.options).toMatchObject({ limit: 1 });
+      // Only the id comes back, and every read is pinned to the primary: no secondary fallback.
+      for (const record of recorded.records) {
+        expect(readPreferenceMode(record)).toBe('primary');
+        expect(record.fields).toEqual({ _id: 1 });
+      }
     });
   });
 

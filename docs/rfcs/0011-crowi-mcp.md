@@ -120,6 +120,20 @@ not new infrastructure.
   Revisited in the OAuth-for-MCP phase (§5.3).
 - **Admin operations** as tools — `admin:*` scopes are never issuable to PAT /
   OAuth clients (RFC-0010), so admin is intentionally unreachable.
+  Permission changes are the one admin-adjacent exception, and only as
+  *proposals*: four tools (`crowi_preview_access_change`,
+  `crowi_propose_access_change`, `crowi_get_access_change_plan`,
+  `crowi_apply_access_change_plan`) preview, store and read a change plan and
+  request its execution. Approval is never an MCP tool: a person approves on
+  the Web with a session. Page-kind plans need `page-access:propose` (plus
+  `pages:read`); Role and membership plans need `roles:propose` (plus
+  `roles:read`). These scopes are explicit and outside the `read` / `write`
+  umbrellas. MCP stays PAT-only, so re-authorizing means issuing a new PAT
+  with the extra scopes; the OAuth token the CLI stores cannot connect.
+  Two more tools (`crowi_preview_policy_restore`,
+  `crowi_propose_policy_restore`) preview and store a plan that undoes a page
+  policy change a completed plan made, under the same `page-access:propose`
+  (plus `pages:read`) scopes and the same Web approval.
 - Changing the existing API contracts. The MCP layer adapts to them.
 
 ## §3 Architecture

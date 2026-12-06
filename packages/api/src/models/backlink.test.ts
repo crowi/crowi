@@ -2,6 +2,7 @@ import { faker } from '@faker-js/faker';
 import mongoose from 'mongoose';
 import { seedStoredArtifactPage } from 'src/test/artifact-fixtures';
 import { crowi, Fixture, randomUsername } from 'src/test/setup';
+import { creationFor, updatePageForTest } from 'src/test/page-write-helpers';
 
 // pageEvent.on('create' | 'update') schedules Backlink.createBySavedPage
 // in a microtask; await a few event-loop turns so assertions read the
@@ -91,7 +92,7 @@ describe('Backlink', () => {
       await Revision.deleteMany({});
       const createPath = () => '/' + faker.lorem.slug();
       const createPaths = () => [...Array(3)].map(createPath);
-      const createPage = (path, body = 'test') => Page.createPage(path, body, user, {});
+      const createPage = (path, body = 'test') => Page.createPage(path, body, user, { creation: creationFor(user) });
       const destPaths = createPaths();
       const srcPaths = createPaths();
       const appUrl = crowi.baseUrl;
@@ -131,8 +132,8 @@ describe('Backlink', () => {
       });
 
       const targetPath = '/' + faker.lorem.slug() + '-target';
-      await Page.createPage(targetPath, '# target', user, {});
-      await Page.createPage('/' + faker.lorem.slug() + '-source', `link: <${targetPath}>`, user, {});
+      await Page.createPage(targetPath, '# target', user, { creation: creationFor(user) });
+      await Page.createPage('/' + faker.lorem.slug() + '-source', `link: <${targetPath}>`, user, { creation: creationFor(user) });
 
       // `Page.createPage` only emits the create event; the backlink write it
       // schedules is fire-and-forget (events/page.ts registerBacklinks). Without
@@ -221,7 +222,7 @@ describe('Backlink', () => {
 
     test('AC-SC-11: createByAllPages excludes artifact Revisions from full-rebuild candidacy', async () => {
       const targetPath = '/' + faker.lorem.slug() + '-artifact-target';
-      await Page.createPage(targetPath, '# target', user, {});
+      await Page.createPage(targetPath, '# target', user, { creation: creationFor(user) });
 
       const artifactSourcePath = '/' + faker.lorem.slug() + '-artifact-source';
       const seeded = await seedStoredArtifactPage({ path: artifactSourcePath, body: `<a href="${crowi.baseUrl}${targetPath}">link</a>`, userId: user._id });
@@ -229,7 +230,7 @@ describe('Backlink', () => {
       expect(artifactPage.contentType).toBe('artifact');
 
       const markdownSourcePath = '/' + faker.lorem.slug() + '-markdown-source';
-      const markdownPage = await Page.createPage(markdownSourcePath, `link: <${targetPath}>`, user, {});
+      const markdownPage = await Page.createPage(markdownSourcePath, `link: <${targetPath}>`, user, { creation: creationFor(user) });
       // A legacy row that predates the contentType field (missing-kind, not
       // explicit 'markdown') — createByAllPages must still treat it as Markdown.
       await Revision.updateOne({ _id: markdownPage.revision._id }, { $unset: { contentType: '' } });
@@ -264,11 +265,11 @@ describe('Backlink', () => {
       const targetPath = `${PREFIX}target-create`;
       const sourcePath = `${PREFIX}source-create`;
 
-      const target = await Page.createPage(targetPath, '# target', user, {});
+      const target = await Page.createPage(targetPath, '# target', user, { creation: creationFor(user) });
       // Source body contains a <path> link to target. The pageEvent.on('create')
       // hook in events/page.ts should call Backlink.createBySavedPage which
       // detects the link and registers a Backlink document.
-      const source = await Page.createPage(sourcePath, `link: <${targetPath}>`, user, {});
+      const source = await Page.createPage(sourcePath, `link: <${targetPath}>`, user, { creation: creationFor(user) });
 
       const backlinks = await waitForBacklinks(Backlink, { page: target._id }, 1);
       expect(backlinks).toHaveLength(1);
@@ -280,11 +281,11 @@ describe('Backlink', () => {
       const t2Path = `${PREFIX}target2-update`;
       const sourcePath = `${PREFIX}source-update`;
 
-      const t1 = await Page.createPage(t1Path, '# t1', user, {});
-      const t2 = await Page.createPage(t2Path, '# t2', user, {});
+      const t1 = await Page.createPage(t1Path, '# t1', user, { creation: creationFor(user) });
+      const t2 = await Page.createPage(t2Path, '# t2', user, { creation: creationFor(user) });
 
       // Source initially links only to t1.
-      const source = await Page.createPage(sourcePath, `<${t1Path}>`, user, {});
+      const source = await Page.createPage(sourcePath, `<${t1Path}>`, user, { creation: creationFor(user) });
 
       const initial = await waitForBacklinks(Backlink, { fromPage: source._id }, 1);
       expect(initial).toHaveLength(1);
@@ -294,7 +295,7 @@ describe('Backlink', () => {
       // Page.updatePage emits 'update' -> events/page.ts -> createBySavedPage
       // (which removes existing fromPage backlinks then re-creates them).
       const updated = await Page.findById(source._id);
-      await Page.updatePage(updated, `<${t2Path}>`, user, {});
+      await updatePageForTest(updated, `<${t2Path}>`, user, {});
 
       // Deterministically wait for the tracked update->createBySavedPage chain
       // (stale-backlink removal then re-create) to settle, same posture as
@@ -325,8 +326,8 @@ describe('Backlink', () => {
       const targetPath = `${PREFIX}target-nodupes`;
       const sourcePath = `${PREFIX}source-nodupes`;
 
-      await Page.createPage(targetPath, '# target', user, {});
-      const source = await Page.createPage(sourcePath, `<${targetPath}>`, user, {});
+      await Page.createPage(targetPath, '# target', user, { creation: creationFor(user) });
+      const source = await Page.createPage(sourcePath, `<${targetPath}>`, user, { creation: creationFor(user) });
 
       const before = await waitForBacklinks(Backlink, { fromPage: source._id }, 1);
       expect(before).toHaveLength(1);
@@ -359,8 +360,8 @@ describe('Backlink', () => {
       const targetPath = `${PREFIX}target-malformed`;
       const sourcePath = `${PREFIX}source-malformed`;
 
-      const target = await Page.createPage(targetPath, '# target', user, {});
-      const source = await Page.createPage(sourcePath, `bad link [bad](/a%) and good link <${targetPath}>`, user, {});
+      const target = await Page.createPage(targetPath, '# target', user, { creation: creationFor(user) });
+      const source = await Page.createPage(sourcePath, `bad link [bad](/a%) and good link <${targetPath}>`, user, { creation: creationFor(user) });
 
       const backlinks = await waitForBacklinks(Backlink, { page: target._id }, 1);
       expect(backlinks).toHaveLength(1);
@@ -378,8 +379,8 @@ describe('Backlink', () => {
       const targetPath = `${PREFIX}target-order`;
       const sourcePath = `${PREFIX}source-order`;
 
-      const target = await Page.createPage(targetPath, '# target', user, {});
-      const source = await Page.createPage(sourcePath, `<${targetPath}>`, user, {});
+      const target = await Page.createPage(targetPath, '# target', user, { creation: creationFor(user) });
+      const source = await Page.createPage(sourcePath, `<${targetPath}>`, user, { creation: creationFor(user) });
 
       const before = await waitForBacklinks(Backlink, { fromPage: source._id }, 1);
       expect(before).toHaveLength(1);
@@ -415,8 +416,8 @@ describe('Backlink', () => {
       const target3Path = `${PREFIX}a b c`;
       const sourcePath = `${PREFIX}source-rawspace`;
 
-      const target1 = await Page.createPage(target1Path, '# t1', user, {});
-      const target3 = await Page.createPage(target3Path, '# t3', user, {});
+      const target1 = await Page.createPage(target1Path, '# t1', user, { creation: creationFor(user) });
+      const target3 = await Page.createPage(target3Path, '# t3', user, { creation: creationFor(user) });
 
       const body = [
         // Plain raw-space recovery -> backlink to target1.
@@ -437,7 +438,7 @@ describe('Backlink', () => {
         // and must NOT take the other two recovered backlinks down with it.
         `[bad](${PREFIX}a% b)`,
       ].join('\n\n');
-      const source = await Page.createPage(sourcePath, body, user, {});
+      const source = await Page.createPage(sourcePath, body, user, { creation: creationFor(user) });
 
       const backlinks = await waitForBacklinks(Backlink, { fromPage: source._id }, 2);
       expect(backlinks).toHaveLength(2);
@@ -455,13 +456,132 @@ describe('Backlink', () => {
       const targetPath = `${PREFIX}target codefence raw space`;
       const sourcePath = `${PREFIX}source-codefence-rawspace`;
 
-      await Page.createPage(targetPath, '# target', user, {});
+      await Page.createPage(targetPath, '# target', user, { creation: creationFor(user) });
       const body = ['```', `[x](${targetPath})`, '```', '', `Inline ${'`'}[y](${targetPath})${'`'} skipped.`].join('\n');
-      const source = await Page.createPage(sourcePath, body, user, {});
+      const source = await Page.createPage(sourcePath, body, user, { creation: creationFor(user) });
 
       await crowi.drainSideEffects();
       const backlinks = await Backlink.find({ fromPage: source._id });
       expect(backlinks).toHaveLength(0);
+    });
+  });
+
+  describe('B-1の実DB join・updatedAt同値の_id降順・可読offsetの重複欠落なし、10,001件以上が全hiddenでも空、hidden後のreadable・可読offset>10,000・終端超過、複合索引とlookup先_id索引', () => {
+    const { ObjectId } = mongoose.Types;
+    const pages = () => mongoose.connection.collection('pages');
+    const revisions = () => mongoose.connection.collection('revisions');
+    const backlinks = () => mongoose.connection.collection('backlinks');
+    let target;
+    let viewer;
+
+    beforeEach(async () => {
+      target = new ObjectId();
+      const { readViewer } = await import('src/service/page-authorization-read');
+      viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+    });
+
+    afterEach(async () => {
+      await backlinks().deleteMany({ page: target });
+      await pages().deleteMany({ path: { $regex: '^/bl-join/' } });
+      await revisions().deleteMany({ path: { $regex: '^/bl-join/' } });
+    });
+
+    let n = 0;
+    /** One backlink to `target` from a new source Page shaped by `fields`, recorded at `updatedAt`. */
+    const source = async (fields: Record<string, unknown>, updatedAt: Date, opts: { revision?: boolean; page?: boolean } = {}) => {
+      n += 1;
+      const pageId = new ObjectId();
+      const revisionId = new ObjectId();
+      if (opts.page !== false)
+        await pages().insertOne({ _id: pageId, path: `/bl-join/${n}`, status: 'published', grant: 1, creator: user._id, redirectTo: null, ...fields });
+      if (opts.revision !== false) await revisions().insertOne({ _id: revisionId, path: `/bl-join/${n}`, body: 'secret body', author: user._id, page: pageId });
+      const _id = new ObjectId();
+      return { _id, page: target, fromPage: pageId, fromRevision: revisionId, updatedAt };
+    };
+
+    const ids = (rows) => rows.map((row) => String(row._id));
+
+    describe('joins readable sources only, newest first with ties by id, and never returns the revision body', () => {
+      it('B-1の実DB join・updatedAt同値の_id降順・可読offsetの重複欠落なし、10,001件以上が全hiddenでも空、hidden後のreadable・可読offset>10,000・終端超過、複合索引とlookup先_id索引', async () => {
+        const t = new Date('2026-01-01T00:00:00Z');
+        const rows = [
+          await source({}, t),
+          await source({}, t),
+          await source({ status: 'draft', creator: new ObjectId() }, new Date(t.getTime() + 1000)),
+          await source({ redirectTo: '/elsewhere' }, new Date(t.getTime() + 2000)),
+          await source(
+            { accessPolicyTransition: { operationId: new ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } },
+            new Date(t.getTime() + 3000),
+          ),
+          await source({ path: 42 }, new Date(t.getTime() + 4000)),
+          await source({}, new Date(t.getTime() + 5000), { page: false }),
+          await source({}, new Date(t.getTime() + 6000), { revision: false }),
+          await source({ status: 'deleted' }, new Date(t.getTime() - 1000)),
+        ];
+        await backlinks().insertMany(rows);
+        const found = await Backlink.findByPageId(target, 10, 0, viewer);
+        const tied = [rows[0], rows[1]].sort((a, b) => (String(a._id) < String(b._id) ? 1 : -1));
+        expect(ids(found)).toEqual([...ids(tied), String(rows[8]._id)]);
+        expect(found[0].fromPage).toEqual({ _id: tied[0].fromPage, path: expect.any(String) });
+        expect(Object.keys(found[0].fromRevision).sort()).toEqual(['_id', 'author']);
+        expect(found[0].fromRevision.author?.username).toBe(user.username);
+        expect(JSON.stringify(found)).not.toContain('secret body');
+      });
+    });
+
+    describe('pages over readable rows only, without duplicates or gaps, and returns nothing past the end', () => {
+      it('B-1の実DB join・updatedAt同値の_id降順・可読offsetの重複欠落なし、10,001件以上が全hiddenでも空、hidden後のreadable・可読offset>10,000・終端超過、複合索引とlookup先_id索引', async () => {
+        const t = Date.parse('2026-02-01T00:00:00Z');
+        const rows = [];
+        for (let i = 0; i < 9; i += 1) rows.push(await source(i % 3 === 0 ? { grant: 4, creator: new ObjectId() } : {}, new Date(t - i * 1000)));
+        await backlinks().insertMany(rows);
+        const readable = rows.filter((_, i) => i % 3 !== 0).map((row) => String(row._id));
+        const seen = [];
+        for (let offset = 0; offset < readable.length; offset += 2) seen.push(...ids(await Backlink.findByPageId(target, 2, offset, viewer)));
+        expect(seen).toEqual(readable);
+        expect(await Backlink.findByPageId(target, 2, readable.length, viewer)).toEqual([]);
+      });
+    });
+
+    describe('scans past more than 10,000 hidden rows and serves a readable offset beyond 10,000 without a cap', () => {
+      it('B-1の実DB join・updatedAt同値の_id降順・可読offsetの重複欠落なし、10,001件以上が全hiddenでも空、hidden後のreadable・可読offset>10,000・終端超過、複合索引とlookup先_id索引', async () => {
+        const hiddenPage = new ObjectId();
+        await pages().insertOne({ _id: hiddenPage, path: '/bl-join/hidden', status: 'published', grant: 4, creator: new ObjectId(), redirectTo: null });
+        const readablePage = new ObjectId();
+        const revision = new ObjectId();
+        await pages().insertOne({ _id: readablePage, path: '/bl-join/readable', status: 'published', grant: 1, redirectTo: null });
+        await revisions().insertOne({ _id: revision, path: '/bl-join/readable', body: 'b', author: user._id, page: readablePage });
+        const t = Date.parse('2026-03-01T00:00:00Z');
+        const hidden = Array.from({ length: 10001 }, (_, i) => ({
+          page: target,
+          fromPage: hiddenPage,
+          fromRevision: revision,
+          updatedAt: new Date(t + 100000 + i),
+        }));
+        await backlinks().insertMany(hidden);
+        expect(await Backlink.findByPageId(target, 3, 0, viewer)).toEqual([]);
+
+        const readable = Array.from({ length: 10003 }, (_, i) => ({
+          page: target,
+          fromPage: readablePage,
+          fromRevision: revision,
+          updatedAt: new Date(t - i),
+        }));
+        await backlinks().insertMany(readable);
+        expect((await Backlink.findByPageId(target, 3, 0, viewer)).map((row) => row.updatedAt.getTime())).toEqual([t, t - 1, t - 2]);
+        expect((await Backlink.findByPageId(target, 3, 10001, viewer)).map((row) => row.updatedAt.getTime())).toEqual([t - 10001, t - 10002]);
+        expect(await Backlink.findByPageId(target, 3, 10003, viewer)).toEqual([]);
+      }, 120000);
+    });
+
+    describe('has the listing index behind the match and sort, and joins on the _id index of Pages and Revisions', () => {
+      it('B-1の実DB join・updatedAt同値の_id降順・可読offsetの重複欠落なし、10,001件以上が全hiddenでも空、hidden後のreadable・可読offset>10,000・終端超過、複合索引とlookup先_id索引', async () => {
+        await Backlink.createIndexes();
+        const keys = (await Backlink.collection.indexes()).map((index) => index.key);
+        expect(keys).toContainEqual({ page: 1, updatedAt: -1, _id: -1 });
+        expect((await pages().indexes()).map((index) => index.name)).toContain('_id_');
+        expect((await revisions().indexes()).map((index) => index.name)).toContain('_id_');
+      });
     });
   });
 });

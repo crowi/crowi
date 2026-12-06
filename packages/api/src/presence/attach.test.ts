@@ -6,6 +6,7 @@
 process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secret-base64-32bytes-=';
 
 import { EventEmitter } from 'node:events';
+import { Types } from 'mongoose';
 import http from 'node:http';
 import { AddressInfo } from 'node:net';
 import type { PresenceViewer } from '@crowi/api-contract';
@@ -255,6 +256,246 @@ describe('attachPresenceServer (feature-presence-consistency-fixes)', () => {
 
         tab.ws.close();
         await waitUntil(() => tab.closeCode !== null);
+      } finally {
+        await stopTestServer(testServer);
+      }
+    });
+  });
+
+  describe('D-7の失権 / User不在 / marker / throw、cache期限直前は再認可なし・期限到達後の受信で再認可、D-4(11)', () => {
+    const Page = () => crowi.model('Page');
+    const mark = () => ({ operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} });
+    let n = 0;
+    const rawPage = async (fields: Record<string, unknown>) => {
+      n += 1;
+      const _id = new Types.ObjectId();
+      await Page().collection.insertOne({
+        _id,
+        path: `${PATH_PREFIX}d7-${n}`,
+        status: 'published',
+        grant: 1,
+        creator: new Types.ObjectId(userId),
+        redirectTo: null,
+        ...fields,
+      });
+      return _id.toString();
+    };
+    const open = (port: number, forPage: string, forUser = userId) => {
+      const token = createPresenceTokenUtil().signPresenceToken({ userId: forUser, pageId: forPage }).token;
+      return connectWs(`ws://127.0.0.1:${port}/presence/${encodeURIComponent(forPage)}?token=${encodeURIComponent(token)}`);
+    };
+
+    afterEach(() => jest.restoreAllMocks());
+
+    describe('D-4(11) のpublic foreign draft→falseと既存切断、own draft回帰、D-7のserver再認可条件維持', () => {
+      describe('refuses a foreign draft, a marked, a revoked or a creator-less private Page, an unknown user and a failing check, and admits the own draft', () => {
+        const run = async () => {
+          const testServer = await startTestServer();
+          try {
+            const refused: [string, string, string?][] = [
+              ['foreign draft', await rawPage({ status: 'draft', creator: new Types.ObjectId() })],
+              ['marked', await rawPage({ accessPolicyTransition: mark() })],
+              ['revoked', await rawPage({ grant: 4, creator: new Types.ObjectId() })],
+              ['creator-less private', await rawPage({ grant: 2, creator: null, grantedUsers: [new Types.ObjectId(userId)] })],
+              ['unknown user', await rawPage({}), new Types.ObjectId().toString()],
+            ];
+            for (const [label, forPage, forUser] of refused) {
+              const tab = open(testServer.port, forPage, forUser);
+              await waitUntil(() => tab.closeCode !== null);
+              expect({ label, code: tab.closeCode }).toEqual({ label, code: WS_CLOSE_CODES.FORBIDDEN });
+            }
+
+            const readAdapter = await import('src/service/page-authorization-read');
+            jest.spyOn(readAdapter, 'authorizePageRead').mockRejectedValueOnce(new Error('authorization down'));
+            const failing = open(testServer.port, await rawPage({}));
+            await waitUntil(() => failing.closeCode !== null);
+            expect(failing.closeCode).toBe(WS_CLOSE_CODES.FORBIDDEN);
+
+            const own = open(testServer.port, await rawPage({ status: 'draft' }));
+            await waitUntil(() => own.messages.some((m) => m.type === 'viewers'));
+            own.ws.close();
+            await waitUntil(() => own.closeCode !== null);
+          } finally {
+            await stopTestServer(testServer);
+          }
+        };
+        it('D-4(11) のpublic foreign draft→falseと既存切断、own draft回帰、D-7のserver再認可条件維持', run);
+        it('D-7の失権 / User不在 / marker / throw、cache期限直前は再認可なし・期限到達後の受信で再認可、D-4(11)', run);
+      });
+
+      describe('keeps the decision for the cache window and re-decides on the first heartbeat received once it has lapsed', () => {
+        const run = async () => {
+          const testServer = await startTestServer();
+          try {
+            const forPage = await rawPage({});
+            const tab = open(testServer.port, forPage);
+            await waitUntil(() => tab.messages.some((m) => m.type === 'viewers'));
+            await Page().collection.updateOne({ _id: new Types.ObjectId(forPage) }, { $set: { status: 'draft', creator: new Types.ObjectId() } });
+
+            const readAdapter = await import('src/service/page-authorization-read');
+            const decide = jest.spyOn(readAdapter, 'authorizePageRead');
+            const start = Date.now();
+            const now = jest.spyOn(Date, 'now').mockReturnValue(start + 59_000);
+            tab.ws.send(JSON.stringify({ type: 'heartbeat' }));
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            expect(decide).not.toHaveBeenCalled();
+            expect(tab.closeCode).toBeNull();
+
+            now.mockReturnValue(start + 61_000);
+            tab.ws.send(JSON.stringify({ type: 'heartbeat' }));
+            await waitUntil(() => tab.closeCode !== null);
+            expect(decide).toHaveBeenCalledTimes(1);
+            expect(tab.closeCode).toBe(WS_CLOSE_CODES.FORBIDDEN);
+          } finally {
+            await stopTestServer(testServer);
+          }
+        };
+        it('D-4(11) のpublic foreign draft→falseと既存切断、own draft回帰、D-7のserver再認可条件維持', run);
+        it('D-7の失権 / User不在 / marker / throw、cache期限直前は再認可なし・期限到達後の受信で再認可、D-4(11)', run);
+      });
+    });
+  });
+
+  describe('D-4: inactive/READ喪失、malformed read-entry、artifact allow、pending/failed復帰、join-close補償、全feed', () => {
+    const Page = () => crowi.model('Page');
+    let n = 0;
+    const rawPage = async (fields: Record<string, unknown>) => {
+      n += 1;
+      const _id = new Types.ObjectId();
+      await Page().collection.insertOne({
+        _id,
+        path: `${PATH_PREFIX}d4-${n}`,
+        status: 'published',
+        grant: 1,
+        creator: new Types.ObjectId(userId),
+        redirectTo: null,
+        ...fields,
+      });
+      return _id.toString();
+    };
+    const open = (port: number, forPage: string, forUser = userId) => {
+      const token = createPresenceTokenUtil().signPresenceToken({ userId: forUser, pageId: forPage }).token;
+      return connectWs(`ws://127.0.0.1:${port}/presence/${encodeURIComponent(forPage)}?token=${encodeURIComponent(token)}`);
+    };
+    const joined = (tab: CapturedWs) => waitUntil(() => tab.messages.some((m) => m.type === 'viewers'));
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('admits an artifact Page the actor can read, refuses a malformed read entry and a deleted Page', async () => {
+      const testServer = await startTestServer();
+      try {
+        const artifact = open(testServer.port, await rawPage({ contentType: 'artifact' }));
+        await joined(artifact);
+        artifact.ws.close();
+        for (const fields of [{ creator: new Types.ObjectId().toHexString() }, { status: 'deleted' }]) {
+          const tab = open(testServer.port, await rawPage(fields));
+          await waitUntil(() => tab.closeCode !== null);
+          expect(tab.closeCode).toBe(WS_CLOSE_CODES.FORBIDDEN);
+        }
+      } finally {
+        await stopTestServer(testServer);
+      }
+    });
+
+    it('a pending or failing re-check keeps the connection and its feeds; the next definite answer decides', async () => {
+      const testServer = await startTestServer();
+      try {
+        const forPage = await rawPage({});
+        const tab = open(testServer.port, forPage);
+        await joined(tab);
+        // A transition holds the Page: pending, never a loss.
+        await Page().collection.updateOne(
+          { _id: new Types.ObjectId(forPage) },
+          { $set: { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } } },
+        );
+        await testServer.attachment.recheckConnections({ pageId: forPage });
+        expect(tab.closeCode).toBeNull();
+        // A failing read: kept as well.
+        const readAdapter = await import('src/service/page-authorization-read');
+        jest.spyOn(readAdapter, 'authorizePageRead').mockRejectedValueOnce(new Error('down'));
+        await Page().collection.updateOne({ _id: new Types.ObjectId(forPage) }, { $set: { accessPolicyTransition: null } });
+        await testServer.attachment.recheckConnections('all');
+        expect(tab.closeCode).toBeNull();
+        // Recovered: still allowed, still open, a feed still arrives.
+        await testServer.attachment.recheckConnections({ userId });
+        expect(tab.closeCode).toBeNull();
+        const presence = (await import('src/service/presence')).getPresenceService;
+        const before = tab.messages.length;
+        (await presence(crowi)).publish('page-updated', forPage, { pageId: forPage, revisionId: 'r', editorUserId: userId, editorDisplayName: 'x' });
+        await waitUntil(() => tab.messages.length > before);
+      } finally {
+        await stopTestServer(testServer);
+      }
+    });
+
+    it('a definite loss on a notification closes with NO_ACCESS at once, bypassing the heartbeat cache, and nothing more is sent', async () => {
+      const testServer = await startTestServer();
+      try {
+        const forPage = await rawPage({});
+        const tab = open(testServer.port, forPage);
+        await joined(tab);
+        await Page().collection.updateOne({ _id: new Types.ObjectId(forPage) }, { $set: { grant: 4, creator: new Types.ObjectId() } });
+        await testServer.attachment.recheckConnections({ pageId: forPage });
+        await waitUntil(() => tab.closeCode !== null);
+        expect(tab.closeCode).toBe(WS_CLOSE_CODES.FORBIDDEN);
+        const received = tab.messages.length;
+        const presence = await (await import('src/service/presence')).getPresenceService(crowi);
+        // No feed reaches the closed connection: page updates, comment changes or viewer lists.
+        await presence.publish('page-updated', forPage, { pageId: forPage, revisionId: 'r', editorUserId: userId, editorDisplayName: 'x' });
+        await presence.publish('comment-changed', forPage, { pageId: forPage, changeType: 'added', commentId: 'c' });
+        await presence.publish('viewers', forPage, undefined);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(tab.messages.length).toBe(received);
+      } finally {
+        await stopTestServer(testServer);
+      }
+    });
+
+    it('a socket that closes while its join is in flight is left again once the join settles', async () => {
+      const testServer = await startTestServer();
+      try {
+        const presence = await (await import('src/service/presence')).getPresenceService(crowi);
+        const realJoin = presence.join.bind(presence);
+        const order: string[] = [];
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        jest.spyOn(presence, 'join').mockImplementationOnce(async (...args: Parameters<typeof presence.join>) => {
+          order.push('join-started');
+          await gate;
+          await realJoin(...args);
+          order.push('join-settled');
+        });
+        const realLeave = presence.leave.bind(presence);
+        jest.spyOn(presence, 'leave').mockImplementation(async (...args: Parameters<typeof presence.leave>) => {
+          await realLeave(...args);
+          order.push('leave');
+        });
+        const forPage = await rawPage({});
+        const tab = open(testServer.port, forPage);
+        await waitUntil(() => order.includes('join-started'));
+        tab.ws.close();
+        await waitUntil(() => tab.closeCode !== null);
+        release();
+        await waitUntil(() => order.includes('join-settled') && order.indexOf('leave', order.indexOf('join-settled')) > -1);
+        expect(await presence.listViewers(forPage)).toEqual([]);
+      } finally {
+        await stopTestServer(testServer);
+      }
+    });
+
+    it('an inactive actor loses the connection on the next re-check', async () => {
+      const testServer = await startTestServer();
+      try {
+        const forPage = await rawPage({});
+        const tab = open(testServer.port, forPage);
+        await joined(tab);
+        const evaluator = await import('src/service/page-authorization-evaluator');
+        jest.spyOn(evaluator, 'readActiveUserPrimary').mockResolvedValue(false);
+        await testServer.attachment.recheckConnections({ userId });
+        await waitUntil(() => tab.closeCode !== null);
+        expect(tab.closeCode).toBe(WS_CLOSE_CODES.FORBIDDEN);
       } finally {
         await stopTestServer(testServer);
       }

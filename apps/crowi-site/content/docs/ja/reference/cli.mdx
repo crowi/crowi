@@ -26,7 +26,7 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | --- | --- | --- | --- |
 | `login [url]` | サーバにサインインしてプロファイルに保存する | `--device` / `--token <pat>` / `--scope <scopes>` | — |
 | `logout` | トークンを失効・削除する | — | — |
-| `whoami` | サインイン中のユーザーと有効なスコープを表示する | — | — |
+| `whoami` | サインイン中のユーザーと、サーバが今回のリクエストで認証した資格情報の種類・スコープを表示する (保存済みのスコープとは別に表示) | — | — |
 | `profiles` | 保存済みのプロファイルを一覧する (通信なし) | — | — |
 | `profiles use <alias>` | 既定で使うプロファイルを切り替える (通信なし) | — | — |
 | `completion <shell>` | シェル補完スクリプトを出力する | — | — |
@@ -39,8 +39,8 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `create <path>` | ページを作成する | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--editor <bin>` / `--grant <n>` / `--type <kind>` | `pages:write` |
 | `edit <path>` | エディタで対話編集する (artifact ページでも使え、`.html` の一時ファイルを開く) | `--editor <bin>` / `--force` | `pages:write` |
 | `update <path>` | 本文を非対話で置き換える | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--force` / `--type <kind>` | `pages:write` |
-| `mv <old> <new>` | ページを移動 / リネームする | `--no-redirect` / `--recursive` | `pages:write` |
-| `rm <path>` | ページを削除する | `--completely` / `--force` | `pages:write` |
+| `mv <old> <new>` | ページを移動 / リネームする | `--no-redirect` / `--recursive` / `--preview` / `--preview-token <token>` / `--strategy <strategy>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
+| `rm <path>` | ページを削除する | `--completely` / `--force` / `--preview` / `--preview-token <token>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
 | `watch status <path-or-id>` | ウォッチしているかを表示する | — | `pages:read` |
 | `watch subscribe <path-or-id>` | ウォッチを開始する | — | `pages:write` |
 | `watch unsubscribe <path-or-id>` | ウォッチをやめる | — | `pages:write` |
@@ -52,8 +52,58 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `bookmark list` | ブックマークを一覧する | `--limit <n>` / `--offset <n>` | `bookmarks:read` |
 | `bookmark add <path-or-id>` | ブックマークに追加する | — | `bookmarks:write` |
 | `bookmark remove <path-or-id>` | ブックマークから外す | — | `bookmarks:write` |
+| `access show <path-or-id>` | ページの権限の要約 (アカウントのレベル・このトークンで使えるレベルと操作・管理できるか・policy の由来) を表示する | — | `pages:read` |
+| `access check <path-or-id>` | ユーザーのアクセスレベルを表示する (自分はこのトークンで使えるレベルと操作、他のユーザーはそのアカウントのレベル。他のユーザーは管理者のトークンが必要) | `--user <userId>` | `pages:read` (他のユーザーは `roles:read`) |
+| `access me` | 自分の Role・Wiki 全体の既定での権限・自分か自分の Role を policy に持つ読めるページを 1 ページずつ表示する | `--after <id>` / `--limit <n>` (1〜200) | `pages:read` |
+| `access plan <path-or-id>` | ページの権限の変更案を保存する (承認は Web) | `--file <json>` (`-` で標準入力) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `page-access:propose` |
+| `access apply <planId>` | 変更案の実行を要求する (承認はしない) | — | `pages:read` / `page-access:propose` |
+| `access status <planId>` | 変更案の状態を読む | — | `pages:read` / `page-access:propose` |
+| `access restore-plan <operationId>` | 完了したページの権限の変更を元に戻す変更案を保存する (承認は Web)。operation ID は `access status` の `execution.operationId` | `--dry-run` / `--idempotency-key <key>` | `pages:read` / `page-access:propose` |
+| `roles list` / `roles show <roleId>` / `roles usage <roleId>` / `roles members <roleId>` / `roles user <userId>` | Role とその利用先・メンバー・ユーザーの所属を読む (管理者のトークン) | `--after <id>` / `--limit <n>` (`list` / `usage` / `members`) | `roles:read` |
+| `roles plan create\|update\|delete\|member-add\|member-remove` | Role と所属の変更案を保存する (承認は Web) | `--file <json>` (`-` で標準入力) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `roles:read` / `roles:propose` |
+| `me roles` | 自分が属する Role (明示と暗黙) を表示する | — | 不要 (有効なトークンだけ) |
 
-`mv` と `rm` (`--completely` を除く) は、実行のたびに鍵を自動生成してリクエストに付け、通信の都合で同じリクエストがサーバへ二重に届いても 1 回しか適用されないようにします。利用者が鍵を意識したり指定したりする必要はありません。ただし、コマンドを自分でもう一度実行するのは別の操作として扱われ、重複排除の対象になりません。`rm /some/page` を 2 回実行すれば、削除も 2 回試みられます。`rm --completely` も鍵は送りますが、hard delete の経路はその鍵を読まないため、この保護の対象外です。
+`mv` と `rm` は、実行のたびに鍵 (Idempotency-Key) を生成してリクエストに付け、送信する前にその鍵を stderr に `Idempotency-Key: <key>` と出力します。通信の都合で同じリクエストがサーバへ二重に届いても 1 回しか適用されません。鍵を指定せずにコマンドをもう一度実行するのは別の操作として扱われます — `rm /some/page` を 2 回実行すれば削除も 2 回試みられます。続きを実行したいときは、同じ引数に `--idempotency-key <key>` を付けて実行します (下の「受け付けられたが完了していない操作」を参照)。
+
+### ページ権限の下での移動・削除
+
+ページごとの権限が有効なサーバでは、移動・ゴミ箱への移動の前に影響を確認します。`--preview` は何も変更せず、操作の影響 (表示できるページの件数、元の場所に残るページや移動先で権限が変わるページの件数) と、実行に必要な値を表示します。
+
+```bash
+crowi mv /team/a /team/b --preview
+crowi mv /team/a /team/b --preview-token <token> --confirm-scope-change <digest>
+```
+
+- `--preview` が出力した `--preview-token` と、権限の変わる移動なら `--confirm-scope-change` を付けて実行します。プレビューと実行には同じ `--no-redirect` (既定はリダイレクトを残す) と `--recursive` を渡してください。値が変わると別のリクエストになり、プレビューからやり直しになります。
+- 権限の範囲が変わる移動では、`--strategy adopt-destination` (移動先の権限に従う) か `--strategy keep-original` (今の権限を保つ) を選び、その strategy を付けてもう一度 `--preview` してから実行します。`keep-original` はフォルダ自体にページがない移動では選べません。
+- プレビューが破壊的な確認を求めた場合は、表示された `--confirm-destructive <digest> --confirmation-reason <reason>` も付けます。
+- `--force` は `rm` の編集競合で最新のリビジョンを取り直すだけで、確認の代わりにはなりません。
+- `rm --completely` (完全削除) にはプレビューがありません。鍵は省略できます。
+
+サーバが `PREVIEW_STALE` や `HIERARCHY_CONFIRMATION_REQUIRED` で拒否した場合は、プレビューからやり直します。ページごとの権限が有効でないサーバでは、プレビューや確認を付けずに従来どおり実行できます。
+
+### 受け付けられたが完了していない操作
+
+サーバが操作を受け付けたものの、そのリクエスト内で完了しなかった場合、`mv` / `rm` は完了した旨を表示せず、操作 ID と鍵を表示して終了コード `1` で終わります。同じコマンドを同じ引数と `--idempotency-key <key>` で実行すると、同じ操作の続きから再開します。それでも完了しない場合は管理者に修復を依頼してください。
+
+## ページの権限の JSON
+
+ページを読むコマンドの `--json` には、そのページで **今回の資格情報 (トークン)** で何ができるかが入ります。中身と `null` の意味は [HTTP API の呼び出し元の権限](./api#呼び出し元の権限-access) と同じです。
+
+| コマンド | 位置 |
+| --- | --- |
+| `get --json` (`cat --json`) | `access` (`path` や `revisionId` と同じ階層) |
+| `ls --json` | `children[].pageAccess` / `children[].portalAccess` |
+| `search --json` | `data[].page.access` |
+| `recent --json` | `pages[].access` |
+
+`accountLevel` はアカウント自身のレベル、`effectiveLevel` はこのトークンのスコープで使えるレベル、`operations` はこのトークンで試せる操作です。`null` は「評価できなかった」で、許可とも拒否とも扱いません。古いサーバは `access` を返さないので、無いときも「不明」として扱ってください。人間向けの表示 (`get` の本文、`ls` のパス、`search` の行) には何も足しません。
+
+`access show` と `access check` の JSON は、サーバの応答をそのまま出力します。自分についての `effectiveLevel` は今回のトークンで使えるレベルで、アカウント自身のレベルは `accountLevel` です。`canManage` はアカウントがページを管理できるかどうかでトークンのスコープでは狭まらないため、`pages:read` だけのトークンでも `access show` は影響を受けるページ (`affected`) を取得します。policy を変更できるかは `operations.changePolicy` で、トークンでは常に `false` です (変更は Web で行うか、`access plan` で変更案を保存します)。`access check --user` でほかのユーザーを確かめたときは `evaluation` が `target-account` になり、そのアカウント自身の評価を返し、`operations` は `null` です。
+
+`access me` は、policy ごとに policy 自身の level (`binding level`)、アカウントの level (`account level`)、今回のトークンで使える level (`effective level`) を分けて表示します。意味は上の「ページの権限の JSON」と同じです。表示するのは policy を自分のページに持つ読めるページ (policy の起点) だけで、その policy を継承する全ページの一覧ではありません。読めないページは件数も含めて出ません。続きがあるときは末尾に `Continue: crowi access me --after <next>` が出るので、その値を `--after` に渡します。`--json` はサーバの応答をそのまま出力します。`root` はページ `/` ではなく Wiki 全体の既定のことで、`createPage` は root の下にページを作れるかの必要条件です。作成の成功は保証しません。
+
+`whoami` の `--json` は従来のキー (`profile` / `endpoint` / `scope` / `user`) を保ち、`credential` (サーバが認証した `kind` と `scopes`) を加えます。`scope` は保存済みのプロファイルの値で、サーバの値とは限りません。古いサーバは `credential` を返さないので、人間向けの表示では `unknown (older server)` と出ます。人間向けの表示だけ、末尾に `crowi access me` への案内が付きます。
 
 ## recent
 
@@ -88,18 +138,33 @@ crowi recent --template '{{path}}\t{{updatedAt}}\t{{lastUpdateUser.username}}\t{
 
 `{{field}}` はドット区切り (`{{page.path}}`) でネストを辿り、欠落フィールドは空文字になります。テンプレート中の `\t` / `\n` はタブと改行に展開されます。進捗と警告はすべて stderr に出るため、`--json` の標準出力はスクリプト用にクリーンなままです。
 
+## 書き込みが拒否されたとき
+
+`update` や `edit` などの保存、過去の版の復元が、ページを読めるのに編集権限 (`edit`) が無いために拒否されると、メッセージの次の行に必要なレベルが出て、終了コード `3` で終わります。
+
+```
+crowi: Page is not granted for the user
+requiredLevel: edit
+```
+
+トークンのスコープが足りないときは `INSUFFICIENT_SCOPE` の案内が出ます (`--scope` を足して再ログインします)。これはページ上の権限とは別の問題で、スコープを足してもページの権限は変わりません。ページを読めない・存在しない場合は、これまでどおり「見つからない」(終了コード `4`) で、必要なレベルは出ません。`--json` や成功時の出力は変わりません。
+
 ## 終了コード
 
 | コード | 意味 |
 | --- | --- |
 | `0` | 成功 |
-| `1` | 一般エラー / 通信失敗 (`diff` ではページとファイルが異なる) |
+| `1` | 一般エラー / 通信失敗。`access apply` で変更案が未完了 (pending)・承認待ち (approval-required) のとき、`diff` でページとファイルが異なるときも含む |
 | `2` | 未サインイン (`crowi login` が必要) |
 | `3` | スコープ不足 (`--scope` を足して再ログインする) |
 | `4` | 対象が存在しない |
 | `5` | 編集競合 (`--force` で上書きできる) |
 | `6` | 引数不正 (artifact の書き込み拒否も含む — `400` / `413` / `422` はいずれもここに落ちる) |
-| `7` | サーバ利用不可 / 機能が無効 (`recent --prefix` で、サーバが prefix の適用を確認できなかった場合も含む) |
+| `7` | サーバ利用不可 / 機能が無効 (`access apply` の実行が失敗し、適用されたかを証明できない場合も含む。`recent --prefix` で、サーバが prefix の適用を確認できなかった場合も含む) |
+
+`access apply` は、実行が完了した (applied) ときだけ `0` で、未完了 (pending)・承認待ち (approval-required) は `1` です。実行が失敗した (failed) ときは理由の code で決まり、評価が古い場合は `5`、権限を失った場合は `3`、変更案の内容を直せば通る拒否 (承認者が MANAGE を失う場合や、実行時に拒否された場合を含む) は `6`、適用されたかを証明できない場合 (recovery-closed) は `7` です。`access status` は、変更案が失敗や期限切れでも読めれば `0` です。
+
+`access restore-plan` は、元に戻せる変更が見つからない (`OPERATION_NOT_FOUND`) と `4`、元の変更の後に対象のページが変わっている (`RESTORE_CONFLICT`) か、同じ鍵を別の operation ID に使ったときは `5`、元に戻すための記録が使えない (`RESTORE_UNAVAILABLE`) ときは `6` です。
 
 ## artifact ページ
 

@@ -15,7 +15,8 @@ import { SearchHitSnippet } from '@/components/search/search-hit-snippet';
 import { formatDistanceToNow } from '@/lib/date-utils';
 import { resolveDisplayUser } from '@/lib/page-display-user';
 import { pageDisplayName, pageDisplayParent, pagePathToHref } from '@/lib/page-path';
-import { useDeletePage, useRevertDeletedPage } from '@/lib/use-page-mutations';
+import { HierarchyPendingError, useDeletePage } from '@/lib/use-page-mutations';
+import { canConfirmReview, HierarchyReviewPanel, useReviewedRestore } from '@/components/page-view/hierarchy-review-panel';
 import { cn } from '@/lib/utils';
 
 export type PageListVariant = 'default' | 'trash';
@@ -214,33 +215,45 @@ const CONFIRM_COPY: Record<
 
 function TrashItemActions({ pageId, pagePath }: TrashItemActionsProps) {
   const [confirmKind, setConfirmKind] = useState<ConfirmKind | null>(null);
-  const revert = useRevertDeletedPage();
+  const restore = useReviewedRestore(() => setConfirmKind(null));
   const remove = useDeletePage();
+  // A delete-forever that was accepted and has not finished keeps the row: deleting again continues it.
+  const [removeNotice, setRemoveNotice] = useState<string | null>(null);
 
-  const isPending = revert.isPending || remove.isPending;
-  const error = revert.error ?? remove.error;
-  const errorMessage = error instanceof Error ? error.message : null;
+  const isPending = restore.isPending || remove.isPending;
+  const errorMessage =
+    confirmKind === 'restore'
+      ? (restore.message?.text ?? null)
+      : (removeNotice ?? (remove.error instanceof Error && !(remove.error instanceof HierarchyPendingError) ? remove.error.message : null));
   const copy = confirmKind ? CONFIRM_COPY[confirmKind] : null;
 
   const closeDialog = () => {
     if (isPending) return;
     setConfirmKind(null);
-    revert.reset();
+    setRemoveNotice(null);
+    restore.reset();
     remove.reset();
   };
 
   const handleConfirm = () => {
     if (confirmKind === 'restore') {
-      revert.mutate({ page_id: pageId, idempotencyKey: crypto.randomUUID().replaceAll('-', '') }, { onSuccess: () => setConfirmKind(null) });
+      void restore.run(pageId);
     } else if (confirmKind === 'delete-forever') {
+      setRemoveNotice(null);
       remove.mutate(
-        // One key per confirmation. Hard delete ignores it, but the caller does
-        // not have to know which branch the server takes.
-        { page_id: pageId, completely: true, idempotencyKey: crypto.randomUUID().replaceAll('-', '') },
-        { onSuccess: () => setConfirmKind(null) },
+        { page_id: pageId, completely: true },
+        {
+          onSuccess: () => setConfirmKind(null),
+          onError: (err) => {
+            if (err instanceof HierarchyPendingError) setRemoveNotice(err.message);
+          },
+        },
       );
     }
   };
+
+  const confirmBlocked =
+    confirmKind === 'restore' && restore.review !== null && !canConfirmReview(restore.review, { destructiveAcknowledged: restore.destructiveAcknowledged });
 
   return (
     <div className="shrink-0">
@@ -269,6 +282,18 @@ function TrashItemActions({ pageId, pagePath }: TrashItemActionsProps) {
             <DialogDescription>{copy?.description(pagePath)}</DialogDescription>
           </DialogHeader>
 
+          {confirmKind === 'restore' && restore.review && (
+            <HierarchyReviewPanel
+              preview={restore.review}
+              operation={{ kind: 'restore', trashPath: pagePath }}
+              strategy={null}
+              onStrategyChange={() => undefined}
+              destructiveAcknowledged={restore.destructiveAcknowledged}
+              onDestructiveAcknowledgedChange={restore.setDestructiveAcknowledged}
+              disabled={isPending}
+            />
+          )}
+
           {errorMessage && (
             <p className="text-sm text-destructive" role="alert">
               {errorMessage}
@@ -279,7 +304,7 @@ function TrashItemActions({ pageId, pagePath }: TrashItemActionsProps) {
             <Button variant="outline" onClick={closeDialog} disabled={isPending}>
               {m['common.cancel']()}
             </Button>
-            <Button variant={copy?.buttonVariant ?? 'default'} onClick={handleConfirm} disabled={isPending}>
+            <Button variant={copy?.buttonVariant ?? 'default'} onClick={handleConfirm} disabled={isPending || confirmBlocked}>
               {isPending ? (
                 <>
                   <Loader2 className="h-4 w-4 mr-1 animate-spin" />

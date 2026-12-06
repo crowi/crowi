@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Check, Copy, Key, Plus, Trash2 } from 'lucide-react';
-import { ISSUABLE_SCOPES } from '@crowi/api-contract';
+import { ISSUABLE_SCOPES, isExplicitPermissionScope } from '@crowi/api-contract';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -50,6 +50,18 @@ const UMBRELLA_HINTS: Record<string, () => string> = {
   read: () => m['me.access_tokens.scope_read_all_hint'](),
   write: () => m['me.access_tokens.scope_write_all_hint'](),
 };
+
+function explicitScopeHint(scope: string): string {
+  if (scope === 'roles:read') return m['oauth.consent.scope_roles_read']();
+  if (scope === 'roles:propose') return m['oauth.consent.scope_roles_propose']();
+  return m['oauth.consent.scope_page_access_propose']();
+}
+
+function scopeHint(scope: string): string | null {
+  const umbrella = UMBRELLA_HINTS[scope];
+  if (umbrella) return umbrella();
+  return isExplicitPermissionScope(scope) ? explicitScopeHint(scope) : null;
+}
 
 export function AccessTokensSection() {
   const dateLocale = getLocale() === 'ja' ? 'ja-JP' : 'en-US';
@@ -193,7 +205,7 @@ export function AccessTokensSection() {
                 <div className="grid grid-cols-2 gap-2 rounded-md border p-3">
                   {ISSUABLE_SCOPES.map((scope) => {
                     const implied = isScopeImplied(scope, selectedScopes);
-                    const hint = UMBRELLA_HINTS[scope];
+                    const hint = scopeHint(scope);
                     return (
                       <label key={scope} className={`flex items-center gap-2 text-sm ${implied ? 'text-muted-foreground' : ''}`}>
                         <input
@@ -204,7 +216,7 @@ export function AccessTokensSection() {
                           onChange={() => toggleScope(scope)}
                         />
                         <span className="font-mono">{scope}</span>
-                        {hint && <span className="text-xs text-muted-foreground">{hint()}</span>}
+                        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
                       </label>
                     );
                   })}
