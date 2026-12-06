@@ -36,6 +36,7 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `ls [path]` | List the child pages under a path | `--format <mode>` / `--template <tpl>` | `pages:read` |
 | `diff <path-or-id>` | Compare a page's latest body with a local file; prints a unified diff and exits `1` when they differ, ignoring trailing newlines | `-f, --file <path>` | `pages:read` |
 | `recent` | List recently updated pages, newest first | `--prefix <path>` / `--limit <n>` / `--offset <n>` / `--format <mode>` / `--template <tpl>` | `pages:read` |
+| `guidelines` | Print the wiki's page-organization guidelines (where and under what names pages go) as Markdown; `--json` emits `{ guidelines, source }` | `--json` | `pages:read` |
 | `create <path>` | Create a page | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--editor <bin>` / `--grant <n>` / `--type <kind>` | `pages:write` |
 | `edit <path>` | Edit interactively in your editor (works on artifact pages too — opens an `.html` temp file) | `--editor <bin>` / `--force` | `pages:write` |
 | `update <path>` | Replace the body non-interactively | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--force` / `--type <kind>` | `pages:write` |

@@ -36,6 +36,7 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `ls [path]` | パス配下の子ページを一覧する | `--format <mode>` / `--template <tpl>` | `pages:read` |
 | `diff <path-or-id>` | ページの最新の本文とローカルのファイルを比べる。末尾の改行の数は無視し、違えば unified diff を出して `1` で終わる | `-f, --file <path>` | `pages:read` |
 | `recent` | 最近更新されたページを新しい順に一覧する | `--prefix <path>` / `--limit <n>` / `--offset <n>` / `--format <mode>` / `--template <tpl>` | `pages:read` |
+| `guidelines` | この wiki のページ整理方針 (ページの置き場所と名前の方針) を Markdown のまま表示する。`--json` で `{ guidelines, source }` を出す | `--json` | `pages:read` |
 | `create <path>` | ページを作成する | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--editor <bin>` / `--grant <n>` / `--type <kind>` | `pages:write` |
 | `edit <path>` | エディタで対話編集する (artifact ページでも使え、`.html` の一時ファイルを開く) | `--editor <bin>` / `--force` | `pages:write` |
 | `update <path>` | 本文を非対話で置き換える | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--force` / `--type <kind>` | `pages:write` |

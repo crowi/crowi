@@ -32,6 +32,12 @@ claude mcp add --transport http crowi https://wiki.example.com/api/mcp \
 
 Once connected, the client sees the `crowi_*` tools and the AI can call them on your behalf.
 
+### The wiki's page-organization guidelines
+
+When it connects, the AI receives the wiki's page-organization guidelines (where and under what names pages are created) as set by the administrators. Administrators edit them under "Page guidelines" in the admin panel; a wiki that has not been edited sends a built-in default. The AI can re-read them any time with the `crowi_get_wiki_guidelines` tool. The guidelines are advice for the AI: the server does not validate or reject page names or locations.
+
+They are sent once, when the client connects (`initialize`). If an administrator changes them, a client that is already connected keeps the old text until it runs `initialize` again. The tool and `crowi guidelines` in the CLI always return the current text.
+
 ## Available tools
 
 The tools, and the scope each one needs, are listed on [HTTP API](../reference/api). The reading tools work under `pages:read` and the writing tools under `pages:write`. Adding an attachment needs `attachments:write`.

@@ -56,6 +56,16 @@ Basic site settings.
   left blank keeps the existing value (this prevents accidentally
   overwriting it with an empty string).
 
+## Page guidelines
+
+At `/admin/wiki-guidelines`, edit as Markdown the policy for where and under what names pages are created (where each project's pages go, how stock and flow pages are separated, the language of page names, and so on).
+
+- A wiki that has not been edited shows the built-in default, which is already in effect. Saving an empty text, or a text identical to the default, goes back to the default (the "Reset to default" button does the same).
+- The length limit is 8000 characters.
+- The guidelines are advice for AI only. The server does not validate or reject page names or locations.
+- They are given to AI assistants connected through MCP when they connect, and `crowi guidelines` prints them in the CLI.
+- **Everyone who can read pages (`pages:read`) while signed in, and every MCP / CLI client, can read this text.** Do not write the names or contents of projects whose viewing is restricted.
+
 ## Security
 
 New-user registration settings.

@@ -32,6 +32,12 @@ claude mcp add --transport http crowi https://wiki.example.com/api/mcp \
 
 接続するとクライアントに `crowi_*` のツールが現れ、AI があなたの代わりに呼び出せるようになります。
 
+### wiki のページ整理方針
+
+接続すると、AI は管理者が決めた「ページ整理方針」(ページをどこにどんな名前で作るか) を受け取ります。管理者は管理画面の「ページ整理方針」で編集でき、まだ編集していない wiki では既定の方針が渡されます。AI は `crowi_get_wiki_guidelines` ツールで、いつでも方針を読み直せます。方針は AI への助言で、サーバーがページ名や配置を検証したり拒否したりはしません。
+
+方針は接続したとき (`initialize`) に一度渡されます。管理者が方針を変えても、接続中のクライアントは再び `initialize` するまで古い方針を持ち続けます。ツールと CLI の `crowi guidelines` は、そのときの最新の方針を返します。
+
 ## 使えるツール
 
 ツールの一覧と、それぞれに必要なスコープは [HTTP API](../reference/api) にあります。読み取りのツールは `pages:read`、書き込みのツールは `pages:write` で使えます。添付ファイルの追加には `attachments:write` が要ります。
