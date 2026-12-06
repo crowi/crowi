@@ -88,13 +88,18 @@ describe('access change approval (service)', () => {
       expect((await reload(plan)).latestReview).toMatchObject({ reviewId: new Types.ObjectId(reviewed.reviewId), approverId: alice._id });
 
       const body = approvalBody(plan, reviewed);
-      // Two approvals racing in one process: the evaluation slot lets one through and the other is told to retry.
+      // Two approvals racing in one process: the evaluation slot may turn one away, and an approval that reads
+      // the plan while the other's execution is still running correctly answers `pending`. That the change is
+      // applied exactly once is checked below, after one more approval, by the operation count and the policy.
       const raced = await Promise.all([approve(who, plan, body), approve(who, plan, body)]);
       const answered = raced.filter((answer) => !(answer instanceof AccessChangeRefusal));
       expect(answered.length).toBeGreaterThan(0);
       for (const answer of raced) {
         if (answer instanceof AccessChangeRefusal) expect(answer.code).toBe('IMPACT_BUSY');
-        else expect(answer.execution).toMatchObject({ outcome: 'applied', failureCode: null });
+        else {
+          expect(answer.execution?.failureCode ?? null).toBeNull();
+          expect(['applied', 'pending']).toContain(answer.execution?.outcome);
+        }
       }
       okOf(await approve(who, plan, body));
       expect(await operations().countDocuments({ command: 'pages.access.policy.put' })).toBe(1);
