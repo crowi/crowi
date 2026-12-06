@@ -17,6 +17,8 @@ import { registerCreate } from './commands/create';
 import { registerDiff } from './commands/diff';
 import { registerEdit } from './commands/edit';
 import { registerCat, registerGet } from './commands/get';
+import { registerSection } from './commands/section';
+import { registerToc } from './commands/toc';
 import { registerLogin } from './commands/login';
 import { registerLogout } from './commands/logout';
 import { registerLs } from './commands/ls';
@@ -168,6 +170,8 @@ export function createProgram(): Command {
   registerSearch(program);
   registerGet(program);
   registerCat(program);
+  registerToc(program);
+  registerSection(program);
   registerLs(program);
   registerRecent(program);
   registerDiff(program);
