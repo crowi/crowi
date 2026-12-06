@@ -36,6 +36,8 @@ claude mcp add --transport http crowi https://wiki.example.com/api/mcp \
 
 ツールの一覧と、それぞれに必要なスコープは [HTTP API](../reference/api) にあります。読み取りのツールは `pages:read`、書き込みのツールは `pages:write` で使えます。添付ファイルの追加には `attachments:write` が要ります。
 
+長い markdown ページを全文読む必要はありません。`crowi_get_toc` はページの見出しだけを `anchor_id` 付きで返し、`crowi_get_section` はその anchor を 1 つ受け取って、その節 (その見出しから、同じか浅いレベルの次の見出しの直前まで) だけを返します。どちらも artifact (HTML) ページには使えず、`PAGE_CONTENT_TYPE_UNSUPPORTED` で断られます。コマンドラインからは `crowi toc` と `crowi section` で同じことができます。
+
 `crowi_update_page` は、読み込んだときのリビジョンを一緒に渡す形で更新します。その間に誰かが同じページを更新していると競合エラーになるので、AI は読み直してからやり直します。
 
 ### そのページで何ができるかを確かめる

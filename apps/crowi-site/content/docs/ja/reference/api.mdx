@@ -172,6 +172,8 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 | `crowi_list_child_pages` | 子ページの一覧 | `pages:read` |
 | `crowi_get_page_history` | ページのリビジョン一覧 | `pages:read` |
 | `crowi_get_revision` | 特定のリビジョンの本文を読む | `pages:read` |
+| `crowi_get_toc` | markdown ページの見出し (anchorId・深さ・文字列) を一覧する | `pages:read` |
+| `crowi_get_section` | markdown ページの 1 つの節を anchorId で読む | `pages:read` |
 | `crowi_get_backlinks` | そのページへのリンク元一覧 | `pages:read` |
 | `crowi_autocomplete_pages` | ページパスの補完候補 | `pages:read` |
 | `crowi_create_page` | ページを作成 (省略可能な `content_type`: `markdown` または `artifact`) | `pages:write` |
