@@ -2032,7 +2032,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             return c.json(pageBadRequestBody('PAGE_REVERT_FAILED', 'Cannot revert non existent user page.'), 400);
           }
           if (refusesNonPublicTopPage(restoreToPath, pageData.grant)) return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
-          const occupant = (await Page.findPageByPath(restoreToPath)) as PageDocument | null;
+          // findPageByPath throws on a miss, and an empty destination is the
+          // normal case when no redirect stub was left behind.
+          const occupant = (await Page.findOne({ path: restoreToPath })) as PageDocument | null;
           if (occupant != null) {
             // Only the stub this page's own delete left behind may be removed.
             // Anything else means the data is inconsistent and is not ours to
