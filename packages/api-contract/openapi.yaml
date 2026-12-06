@@ -5123,6 +5123,27 @@ components:
             - issues
       required:
         - bodyResult
+    WikiGuidelinesResponse:
+      type: object
+      properties:
+        guidelines:
+          type: string
+        source:
+          type: string
+          enum:
+            - default
+            - custom
+      required:
+        - guidelines
+        - source
+    UpdateWikiGuidelinesRequest:
+      type: object
+      properties:
+        guidelines:
+          type: string
+          maxLength: 8000
+      required:
+        - guidelines
     GetMailSettingsResponse:
       type: object
       properties:
@@ -21010,6 +21031,109 @@ paths:
                         type: string
                         enum:
                           - Page not found
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /wiki-guidelines:
+    get:
+      tags:
+        - wiki-guidelines
+      security:
+        - bearerAuth: []
+      summary: Get the wiki's page-organization guidelines
+      responses:
+        '200':
+          description: >-
+            The effective guidelines (the built-in default when the
+            administrators have not set one)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  guidelines:
+                    type: string
+                  source:
+                    type: string
+                    enum:
+                      - default
+                      - custom
+                required:
+                  - guidelines
+                  - source
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: The token lacks the `pages:read` scope
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INSUFFICIENT_SCOPE
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          requiredScope:
+                            type: string
+                        required:
+                          - requiredScope
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
                     required:
                       - code
                       - message
@@ -78724,6 +78848,155 @@ paths:
                   - registrationWhiteList
                   - linkCardEnabled
                   - htmlSanitizationEnabled
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin permission required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /admin/wiki-guidelines:
+    put:
+      tags:
+        - admin.wiki-guidelines
+      security:
+        - bearerAuth: []
+      summary: Save the wiki page-organization guidelines
+      description: >-
+        An empty, whitespace-only or default-identical text is stored as an
+        empty string, which resets the guidelines to the built-in default.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                guidelines:
+                  type: string
+                  maxLength: 8000
+              required:
+                - guidelines
+      responses:
+        '200':
+          description: The effective guidelines after saving
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  guidelines:
+                    type: string
+                  source:
+                    type: string
+                    enum:
+                      - default
+                      - custom
+                required:
+                  - guidelines
+                  - source
+        '400':
+          description: Validation error (text longer than the limit)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
         '401':
           description: Authentication required
           content:
