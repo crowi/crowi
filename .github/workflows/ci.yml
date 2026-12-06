@@ -205,7 +205,17 @@ jobs:
         # The api's own dependencies plus every plugin: the boot loads the
         # default storage / search / mail plugins and some tests import other
         # plugins directly, none of which are in @crowi/api's dependency graph.
-        run: pnpm turbo run build --filter='@crowi/api^...' --filter='@crowi/plugin-*'
+        run: pnpm turbo run build --cache-dir=.turbo/cache --filter='@crowi/api^...' --filter='@crowi/plugin-*'
+
+      - name: Save the build for flake-report
+        # flake-report restores this turbo cache so its build of the same
+        # packages is all cache hits instead of a second compile. Scoped to
+        # this run: restoring an older run's cache would carry its entries
+        # into every later save.
+        uses: actions/cache/save@v6
+        with:
+          path: .turbo/cache
+          key: turbo-api-test-deps-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Run tests
         # `--output-logs=full`: the default hides the output of every task
@@ -561,6 +571,12 @@ jobs:
 
       - *redis-tls-fixture-wait
 
+      - name: Restore the test-api build
+        uses: actions/cache/restore@v6
+        with:
+          path: .turbo/cache
+          key: turbo-api-test-deps-${{ github.run_id }}-${{ github.run_attempt }}
+
       - name: Build workspace packages
         # Solo-reruns spawn `@crowi/api`'s jest DIRECTLY (bypassing turbo —
         # see `scripts/test-flake-report-consume.mjs`), so it needs a `dist/`
@@ -568,7 +584,7 @@ jobs:
         # runner, plugin-api, ...) and the plugins up front — the same set
         # the `test-api` job builds. A green run still reruns its skipped
         # files, so this always builds.
-        run: pnpm turbo run build --filter='@crowi/api^...' --filter='@crowi/plugin-*'
+        run: pnpm turbo run build --cache-dir=.turbo/cache --filter='@crowi/api^...' --filter='@crowi/plugin-*'
 
       - name: Download flake-report artifact
         id: download
