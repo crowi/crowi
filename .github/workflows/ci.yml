@@ -43,12 +43,16 @@ env:
   REDIS_IMAGE: &redis-image redis:8.8.0@sha256:234c902a2db49461a129e2d4aeff85b28cf20187ed274a67f6e50995fa713c7b
 
 jobs:
-  test:
+  # The tests run as parallel jobs split by package: @crowi/api's jest alone
+  # takes most of the time, and sharing one 4-core runner with the web vitest
+  # suite and the builds made the single job take about 30 minutes. Each job
+  # builds only the dependencies its own tests need, before the tests start,
+  # so a build never overlaps a test run (the @crowi/api compile alone is
+  # about 5.5 GB RSS). `build` keeps the full build, Next.js included,
+  # verified on its own runner.
+  test-api:
+    name: test (@crowi/api)
     runs-on: ubuntu-latest
-
-    strategy:
-      matrix:
-        node-version: [24.x]
 
     services:
       # The api test harness (`packages/api/src/test/crowi-environment.js`)
@@ -70,6 +74,7 @@ jobs:
         # healthy when health is configured, so jest never sees a
         # "connection refused" on the first test file.
         options: >-
+          --tmpfs /data/db
           --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok' | grep -q 1"
           --health-interval 5s
           --health-timeout 5s
@@ -124,19 +129,23 @@ jobs:
       MONGO_URI: mongodb://localhost:27017
 
     steps:
-      - name: Checkout code
+      - &checkout
+        name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Setup pnpm
+      - &setup-pnpm
+        name: Setup pnpm
         uses: pnpm/action-setup@v6
 
-      - name: Setup Node.js ${{ matrix.node-version }}
+      - &setup-node
+        name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 24.x
           cache: 'pnpm'
 
-      - name: Install dependencies
+      - &install
+        name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Set flake-report run id
@@ -192,23 +201,20 @@ jobs:
           docker logs crowi-test-redis-tls || true
           exit 1
 
-      - name: Build project
-        # Runs before the tests so `test`'s `^build` dependencies are turbo
-        # cache hits there. Otherwise the @crowi/api compile (about 5.5 GB
-        # RSS) overlaps the api jest workers and the web tests, and the
-        # 16 GB runner is shut down mid-step.
-        run: pnpm build
+      - name: Build test dependencies
+        # The api's own dependencies plus every plugin: the boot loads the
+        # default storage / search / mail plugins and some tests import other
+        # plugins directly, none of which are in @crowi/api's dependency graph.
+        run: pnpm turbo run build --filter='@crowi/api^...' --filter='@crowi/plugin-*'
 
       - name: Run tests
-        # The default hides the output of every task that succeeds, which is
-        # what keeps a local run readable. CI is the run nobody watches, and
-        # the api reporter's only signal that a test file was skipped in full
-        # — the file names it prints on an otherwise green run — would be
-        # dropped with it. `full` also replays a cached task's output, so the
-        # list survives a cache hit.
-        env:
-          TURBO_TEST_LOGS: full
-        run: pnpm test
+        # `--output-logs=full`: the default hides the output of every task
+        # that succeeds, which is what keeps a local run readable. CI is the
+        # run nobody watches, and the api reporter's only signal that a test
+        # file was skipped in full — the file names it prints on an otherwise
+        # green run — would be dropped with it. `full` also replays a cached
+        # task's output, so the list survives a cache hit.
+        run: pnpm turbo run test --output-logs=full --filter=@crowi/api
 
       - name: Emit flake-report producer manifest
         # Always runs — even after a failed "Run tests" — so a red run still
@@ -237,24 +243,87 @@ jobs:
             /tmp/crowi-api-test-retry-events.${{ env.CROWI_TEST_RUN_ID }}.jsonl
           if-no-files-found: warn
 
+      - &redis-tls-fixture-stop
+        name: Stop Redis TLS fixture
+        if: always()
+        run: docker rm -f crowi-test-redis-tls || true
+
+  test-web:
+    name: test (@crowi/web)
+    runs-on: ubuntu-latest
+
+    steps:
+      - *checkout
+      - *setup-pnpm
+      - *setup-node
+      - *install
+
+      - name: Build test dependencies
+        run: pnpm turbo run build --filter=@crowi/web^...
+
+      - name: Run tests
+        run: pnpm turbo run test --output-logs=full --filter=@crowi/web
+
+  test-rest:
+    # Every package with tests except @crowi/api and @crowi/web, chosen by
+    # exclusion so a new package cannot land in no job.
+    name: test (other packages)
+    runs-on: ubuntu-latest
+
+    services:
+      mongo: *api-test-mongo-service
+      redis: *api-test-redis-service
+      crowi-test-redis: *api-test-crowi-redis-service
+
+    env: *api-test-env
+
+    steps:
+      - *checkout
+      - *setup-pnpm
+      - *setup-node
+      - *install
+
+      - name: Build test dependencies
+        # Everything but the two Next.js / Astro apps: the collab and mermaid
+        # tests also need the @crowi/api build.
+        run: pnpm turbo run build --filter='!@crowi/web' --filter='!@crowi/site'
+
+      - name: Run tests
+        # Same split as the root `pnpm test`: the mermaid suite runs on its
+        # own, since it starts browsers and times out when it shares the CPU.
+        run: |
+          s1=0; s2=0
+          pnpm turbo run test --output-logs=full --concurrency=3 --filter='!@crowi/api' --filter='!@crowi/web' --filter='!@crowi/plugin-renderer-mermaid' || s1=$?
+          pnpm turbo run test --output-logs=full --concurrency=1 --filter=@crowi/plugin-renderer-mermaid || s2=$?
+          exit $(( s1 || s2 ))
+
       - name: Run root scripts/ tests
-        # Root `scripts/` isn't a turbo workspace package, so `pnpm test`
-        # (turbo run test) doesn't reach it — run separately. Also picks up
+        # Root `scripts/` isn't a turbo workspace package, so `turbo run
+        # test` doesn't reach it — run separately. Also picks up
         # `packages/*/scripts/*.test.mjs` (e.g. paraglide-compile.test.mjs)
         # via the same `node --test` glob: those live inside a workspace
         # package but are plain zero-dep node:test scripts like this dir's,
         # not part of that package's own vitest/jest suite.
+        if: always()
         run: pnpm test:scripts
 
       - name: Run .claude/ shell-script smoke tests
         # orchestrate-watch.sh / task-state.sh / spec-contract validator の
         # bash スモークテスト。node --test 系(test:scripts)ではカバーされない。
+        if: always()
         run: pnpm test:scripts:sh
 
-      - &redis-tls-fixture-stop
-        name: Stop Redis TLS fixture
-        if: always()
-        run: docker rm -f crowi-test-redis-tls || true
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - *checkout
+      - *setup-pnpm
+      - *setup-node
+      - *install
+
+      - name: Build project
+        run: pnpm build
 
   lint:
     runs-on: ubuntu-latest
@@ -401,7 +470,7 @@ jobs:
     # into FLAKY / REGRESSION / INCONCLUSIVE and never reports green when
     # the evidence is missing, foreign, or out of @crowi/api's scope (a
     # non-API failure, a cancelled `test` run, or a lost artifact) — see
-    # `scripts/test-flake-report-consume.mjs`. `needs: test` + `if: always()`
+    # `scripts/test-flake-report-consume.mjs`. `needs: test-api` + `if: always()`
     # so a cancelled `test` run still reaches this job (reported as
     # cancelled, never silently skipped-and-invisible). Non-blocking
     # end-to-end (mirrors `changeset-status`'s `continue-on-error: true`
@@ -416,7 +485,7 @@ jobs:
     # neutral-conclusion `flake-report` check-run so a FLAKY run is
     # distinguishable from a genuinely clean one without turning it red.
     name: 'flake-report (@crowi/api jest only)'
-    needs: test
+    needs: test-api
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -494,11 +563,12 @@ jobs:
 
       - name: Build workspace packages
         # Solo-reruns spawn `@crowi/api`'s jest DIRECTLY (bypassing turbo —
-        # see `scripts/test-flake-report-consume.mjs`), so, like the job this
-        # replaces, it needs a `dist/` for @crowi/api's workspace
-        # dependencies (api-contract, collab, runner, plugin-api, ...) up
-        # front.
-        run: pnpm build
+        # see `scripts/test-flake-report-consume.mjs`), so it needs a `dist/`
+        # for @crowi/api's workspace dependencies (api-contract, collab,
+        # runner, plugin-api, ...) and the plugins up front — the same set
+        # the `test-api` job builds. A green run still reruns its skipped
+        # files, so this always builds.
+        run: pnpm turbo run build --filter='@crowi/api^...' --filter='@crowi/plugin-*'
 
       - name: Download flake-report artifact
         id: download
@@ -513,7 +583,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
-          CROWI_FLAKE_REPORT_TEST_JOB_RESULT: ${{ needs.test.result }}
+          CROWI_FLAKE_REPORT_TEST_JOB_RESULT: ${{ needs.test-api.result }}
           CROWI_FLAKE_REPORT_ARTIFACT_DIR: /tmp/flake-report-artifact
           CROWI_FLAKE_REPORT_ARTIFACT_DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
         run: node scripts/test-flake-report-consume.mjs
