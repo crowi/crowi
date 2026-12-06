@@ -156,14 +156,19 @@ describe('editor cap ownership', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
+    let acquireStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      acquireStarted = resolve;
+    });
     const counter = makeCounter(async () => {
+      acquireStarted();
       await gate;
       return true;
     });
     const { auth, token, rechecker, request } = await setup(counter);
     const closed = rechecker.registerTransport(request, { close: jest.fn() });
     const pending = auth(token());
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await started;
     closed();
     release();
     await expect(pending).rejects.toThrow('not authorized');

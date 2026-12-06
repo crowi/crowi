@@ -192,6 +192,13 @@ jobs:
           docker logs crowi-test-redis-tls || true
           exit 1
 
+      - name: Build project
+        # Runs before the tests so `test`'s `^build` dependencies are turbo
+        # cache hits there. Otherwise the @crowi/api compile (about 5.5 GB
+        # RSS) overlaps the api jest workers and the web tests, and the
+        # 16 GB runner is shut down mid-step.
+        run: pnpm build
+
       - name: Run tests
         # The default hides the output of every task that succeeds, which is
         # what keeps a local run readable. CI is the run nobody watches, and
@@ -243,9 +250,6 @@ jobs:
         # orchestrate-watch.sh / task-state.sh / spec-contract validator の
         # bash スモークテスト。node --test 系(test:scripts)ではカバーされない。
         run: pnpm test:scripts:sh
-
-      - name: Build project
-        run: pnpm build
 
       - &redis-tls-fixture-stop
         name: Stop Redis TLS fixture
