@@ -161,21 +161,15 @@ import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
 import { callerCredentialOf } from './_helpers/caller-credential';
-import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY, PAGE_WRITE_NOT_GRANTED_BODY } from './_helpers/errors';
+import { DIRECT_READ, INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY, PAGE_WRITE_NOT_GRANTED_BODY } from './_helpers/errors';
 import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from './page-creation-responses';
-import { answerOutcome, answerRefusal, hierarchyConflictBody, sendHierarchyAnswer } from './page-hierarchy-responses';
+import { answerOutcome, answerRefusal, hierarchyConflictBody, PAGE_NOT_GRANTED_BODY, sendHierarchyAnswer } from './page-hierarchy-responses';
 
 const debug = Debug('crowi:hono:handlers:page');
 
 const VALID_GRANTS: number[] = Object.values(PageGrantEnum);
 
-const DIRECT_READ = { deniedRead: 'forbidden' } as const;
-
 const EMPTY_ACCESS: ReadonlyMap<string, PageCallerAccess | null> = new Map();
-
-const PAGE_NOT_GRANTED_BODY = {
-  error: { code: 'PAGE_NOT_GRANTED' as const, message: 'Page is not granted for the user' as const },
-};
 
 /** A legacy ACL change the authority cutover froze (the fixed contract body; clients branch on the code). */
 const AUTHORIZATION_FROZEN_BODY = {
