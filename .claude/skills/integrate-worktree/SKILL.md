@@ -345,7 +345,9 @@ gw end <identifier>
 git -C "$INTEG" branch -d <branch>  # 安全削除 (-D は使わない、merge 済みなら -d で OK)
 ```
 
-`git branch -d` は、実行した checkout の HEAD に merge 済みかで判定する。dev-2.1 に統合したブランチは main の checkout からは未 merge に見えるので、必ず `$INTEG` で実行する。`gw end` が「未 push / 未 merge の commit がある」と止めたときは、dev-2.1 に統合したブランチなら起こりうる (gw が main と比べている可能性がある)。`-f` は使わず、ブランチが `$LINE` に含まれること (`git -C "$INTEG" merge-base --is-ancestor <branch> HEAD`) を添えてユーザーに確かめる。
+`git branch -d` は、実行した checkout の HEAD に merge 済みかで判定する。dev-2.1 に統合したブランチは main の checkout からは未 merge に見えるので、必ず `$INTEG` で実行する。`gw end` は main とだけ比べるので、dev-2.1 に統合したブランチでは必ず「未 push / 未 merge の commit がある」と止まる。dev-2.1 に統合したブランチは、次の 2 つをどちらも確かめたときだけ、ユーザーに聞かずに `gw end -f <identifier>` で閉じる (ユーザーの決定)。どちらかが崩れたら `-f` は使わず、状態を添えてユーザーに確かめる。
+- ブランチが dev-2.1 に全部含まれる: `git -C "$INTEG" merge-base --is-ancestor <branch> HEAD`
+- worktree に未 commit の変更が無い: `git -C "$WORKTREE_PATH" status --porcelain` が空
 
 `gw end` が branch 削除まで含む場合もあるので、`gw end --help` で確認してから手順を決める。
 ローカル環境によって挙動が変わるので、`git branch -d` が「already deleted」エラーを
