@@ -135,6 +135,14 @@ errors を残したまま REVIEW に出すのは禁止。直すか、解決不�
 - Tailwind v4 + shadcn/ui、Crowi テーマ変数を使う
 - HTML・CSS・ブラウザの JS を書く前に、`modern-web-guidance` skill の手順で guide を引く。プロジェクトの方針や既存の共通部品と食い違うときはプロジェクトに従う。
 
+### テスト (CI の時間予算)
+- CI は `.github/ci-budget.json` の時間予算で 15 分以内に保っている。テストを足すときは時間のコストも見る:
+  - 固定時間の sleep で待たず、条件を待つ
+  - 共通のデータは 1 ファイルに 1 回 (`beforeAll`) だけ作り、テストごとに作り直さない
+  - 別のテストが既に確かめている場合を繰り返さない
+  - api の 1 ファイルを大きくしすぎない (jest の shard はファイル単位で分かれるため、大きいファイルは偏りの元になる)
+- CI が予算の警告や失敗を出したら、テストを速くして直す。**予算の値 (上限・ファイルの許容値・`timeout-minutes`) を上げて通さない。** 上げるのはユーザーの判断で、hook と CI が止める。上げる必要があると考えたら ESCALATE する。手順は `node scripts/ci-budget.mjs guidance`。
+
 ### 文言 (i18n)
 - 新規文言は `messages/{ja,en}.json` の該当 namespace に追加
 - byte-identical で複数 namespace に出るものは `admin.common.*` に集約
