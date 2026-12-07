@@ -105,10 +105,10 @@ describe('page-visibility', () => {
           expect(revisionOwner).not.toMatch(/isGrantedFor\(|isDraftHiddenFrom\(/);
 
           const comment = stripComments(read('hono/handlers/comment.ts'));
-          const listBranch = sliceBetween(comment, /Page\.findPageById\(page_id!\)/, /comments = await Comment\.getCommentsByPageId/);
-          expect(listBranch).toContain('authorizePageRead(crowi, page');
+          const listBranch = sliceBetween(comment, /listCommentsRoute, async/, /comments = await Comment\.getCommentsByPageId/);
+          expect(listBranch).toContain('loadGrantedPage(Page, page_id');
           const deleteBranch = sliceBetween(comment, /deleteCommentRoute, async/, /Comment\.findOne\(/);
-          expect(deleteBranch).toContain('authorizePageRead(crowi, pageData');
+          expect(deleteBranch).toContain('Page.findPageByIdAndGrantedUser(page_id, user)');
           expect(comment).not.toMatch(/isGrantedFor\(|isDraftHiddenFrom\(/);
 
           // The backlink source is authorized by the viewer the join runs under, never per row.

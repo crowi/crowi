@@ -28,10 +28,10 @@ import type Crowi from 'src/crowi';
 import type { CommentDocument } from 'src/models/comment';
 import type { PageDocument } from 'src/models/page';
 import { findReachableRevisionRef, findRevisionOwnerRef } from 'src/service/page-access/revision-reachability';
-import { authorizePageRead, authorizeRevisionPage } from 'src/service/page-authorization-read';
+import { authorizeRevisionPage } from 'src/service/page-authorization-read';
 import { authorizePageMutation } from 'src/service/page-authorization-write';
 import { autoWatchPage } from 'src/util/auto-watch';
-import { isPopulatedUser, isValidObjectId, toISOStringOrNull, toPageUser } from 'src/util/ts-rest-helpers';
+import { isPopulatedUser, isValidObjectId, loadGrantedPage, toISOStringOrNull, toPageUser } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
@@ -137,8 +137,8 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
           }
           // Same boundary keyed on page_id. Every refusal collapses to 404 so
           // neither a draft's nor a private page's existence is leaked.
-          const page = (await Page.findPageById(page_id!)) as PageDocument | null;
-          if (!page || (await authorizePageRead(crowi, page, user._id, 'read', { lifecycle: 'any' })) !== 'allow') {
+          const loaded = await loadGrantedPage(Page, page_id!, user);
+          if ('error' in loaded) {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
           comments = await Comment.getCommentsByPageId(new Types.ObjectId(page_id!));
@@ -230,20 +230,9 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
       }
 
       try {
-        const pageData = (await Page.findPageById(page_id)) as PageDocument | null;
-        if (!pageData) {
-          return c.json(COMMENT_NOT_FOUND_BODY, 404);
-        }
-        // A hidden page (a foreign draft, a page mid-move or mid-transition)
-        // answers 404, not 403: to the caller it does not exist, and a "not
-        // granted" reply would confirm that it does.
-        const decision = await authorizePageRead(crowi, pageData, user._id, 'read', { lifecycle: 'any' });
-        if (decision === 'deny-forbidden') {
-          return c.json(PAGE_NOT_GRANTED_BODY, 403);
-        }
-        if (decision !== 'allow') {
-          return c.json(COMMENT_NOT_FOUND_BODY, 404);
-        }
+        // A hidden page (a foreign draft, a page mid-move or mid-transition) throws not-found, not the grant
+        // error: to the caller it does not exist, and a "not granted" reply would confirm that it does.
+        const pageData = (await Page.findPageByIdAndGrantedUser(page_id, user)) as PageDocument;
 
         // Scope the lookup to the authorized page (crowi-review CLS-002):
         // grant is checked against the caller-supplied page_id, so the
@@ -273,6 +262,9 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
 
         if (error.message === 'Page not found') {
           return c.json(COMMENT_NOT_FOUND_BODY, 404);
+        }
+        if (error.message === 'Page is not granted for the user') {
+          return c.json(PAGE_NOT_GRANTED_BODY, 403);
         }
 
         return c.json(invalidRequestBody(error.message || 'Failed to delete comment'), 400);
