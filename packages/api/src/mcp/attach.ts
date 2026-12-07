@@ -3,8 +3,9 @@
  *
  * `attachMcp(app, crowi)` registers `app.all('/mcp', …)` under
  * `createMcpAuth(crowi)` (feature-auth-cookie-fallback-scope) so the request
- * carries an authenticated user + `authScopes` from a PAT Bearer (no cookie,
- * no web-session Bearer; see `mcp/auth.ts`'s doc comment for why). Per-tool
+ * carries an authenticated user + `authScopes` from a PAT Bearer or an
+ * MCP-audience OAuth Bearer (no cookie, no web-session Bearer; see
+ * `mcp/auth.ts`'s doc comment for why). Per-tool
  * scope is NOT enforced here: each tool dispatches to a scoped route that
  * runs `requireScope` itself (RFC-0011 §5.2), so a read-only token calling a
  * write tool gets the route's 403 mapped to an MCP `isError` result.

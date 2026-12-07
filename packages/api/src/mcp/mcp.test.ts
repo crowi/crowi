@@ -14,8 +14,8 @@
  *   (d) a missing token is rejected by the `/api/mcp` auth gate (401).
  *   (e) feature-auth-cookie-fallback-scope AC-5/6/7 — a web-session Bearer,
  *       a cookie-only request, a malformed header + valid cookie, and an
- *       unbound `oauth_access` token are all rejected; a suspended PAT's
- *       403 passes through unwrapped; an expired/revoked PAT's 401 is a
+ *       `oauth_access` token without an audience are all rejected; a suspended
+ *       PAT's 403 passes through unwrapped; an expired/revoked PAT's 401 is a
  *       JSON-RPC envelope; a rejected credential never reaches dispatch; a
  *       foreign user's cookie never changes the resolved PAT identity; a
  *       `User.findById` throw surfaces as 500, not a masked 401.
@@ -93,11 +93,10 @@ describe('MCP server (/api/mcp)', () => {
     otherUser = await createTestUser({ name: 'MCP Tester Other', username: 'mcpTesterOther', email: OTHER_EMAIL });
     otherWebToken = jwtUtil.generateTokens(otherUser).accessToken;
 
-    // feature-auth-cookie-fallback-scope — MCP is PAT-only now, so the
-    // "full access" credential the success-path tests below authenticate
+    // The "full access" credential the success-path tests below authenticate
     // with is a PAT (umbrella `write` scope, same implication semantics
-    // `scopeSatisfies` gives a web session's ALL_SCOPES) rather than a
-    // web-session Bearer.
+    // `scopeSatisfies` gives a web session's ALL_SCOPES), since /mcp rejects
+    // web-session Bearers.
     fullPatToken = await patToken(user, ['write']);
 
     // Seed a real page via the existing create route so the read tool has
@@ -1410,10 +1409,9 @@ describe('MCP server (/api/mcp)', () => {
   });
 
   /**
-   * feature-auth-cookie-fallback-scope AC-5/6/7 — `createMcpAuth` is
-   * PAT-only and never reads the `crowi.accessToken` cookie. RFC-0022
-   * §6.2/§7 scopes `/mcp` to PAT (or a resource/audience-bound
-   * `oauth_access`, not implemented yet — see `mcp/auth.ts`).
+   * feature-auth-cookie-fallback-scope AC-5/6/7 — `createMcpAuth` accepts
+   * a PAT or an MCP-audience-bound `oauth_access` and never reads the
+   * `crowi.accessToken` cookie (RFC-0022 §6.2/§7; see `mcp/auth.ts`).
    */
   describe('D-5a の実SDK tools/call: create grant=4の非公開作成、create/update未知キーとupdate grantをisErrorにしdispatchゼロ・Page/Revision/operation不変、content_type変換と通常create/edit成功', () => {
     describe('D-5a strict create / update tool schemas through the real SDK', () => {
@@ -1871,7 +1869,7 @@ describe('MCP server (/api/mcp)', () => {
     });
   });
 
-  describe('feature-auth-cookie-fallback-scope — MCP is PAT-only', () => {
+  describe('feature-auth-cookie-fallback-scope — MCP accepts PAT and audience-bound OAuth only', () => {
     /** JSON-RPC "server error" code `createMcpAuth` uses for a 401 (mirrors `mcp/attach.ts`'s own `-32001`). */
     const JSONRPC_AUTH_REQUIRED = -32001;
 
@@ -1905,22 +1903,9 @@ describe('MCP server (/api/mcp)', () => {
       expect(res.body.error.code).toBe(JSONRPC_AUTH_REQUIRED);
     });
 
-    it('rejects an unbound oauth_access token with a JSON-RPC 401 (AC-5)', async () => {
+    it('rejects an oauth_access token without an audience with a JSON-RPC 401 (AC-5)', async () => {
       const unbound = oauthToken(['pages:read']);
       const res = await callMcp(unbound, { jsonrpc: '2.0', id: 53, method: 'tools/list' });
-      expect(res.status).toBe(401);
-      expect(res.body.jsonrpc).toBe('2.0');
-      expect(res.body.error.code).toBe(JSONRPC_AUTH_REQUIRED);
-    });
-
-    it('rejects an audience-bound oauth_access token with a JSON-RPC 401 (MCP accepts PATs only)', async () => {
-      const bound = jwtUtil.signOauthAccessToken({
-        user,
-        scopes: ['pages:read'],
-        clientId: 'crowi-cli',
-        binding: { issuer: 'https://wiki.example.com', audience: 'https://wiki.example.com/api/mcp', familyId: 'fam-1' },
-      });
-      const res = await callMcp(bound, { jsonrpc: '2.0', id: 531, method: 'tools/list' });
       expect(res.status).toBe(401);
       expect(res.body.jsonrpc).toBe('2.0');
       expect(res.body.error.code).toBe(JSONRPC_AUTH_REQUIRED);
