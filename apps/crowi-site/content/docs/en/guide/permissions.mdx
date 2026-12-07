@@ -1,0 +1,108 @@
+---
+title: Page permissions
+description: Who can read, comment on, edit and manage pages — roles, inheritance and checking your access
+---
+
+Crowi lets you decide who can use each page and at which level. Permissions are inherited from higher in the path hierarchy, so settings for a path such as `/team-a/` can apply to the pages below it too. Open **Access** (the shield icon) in the page header to view the settings.
+
+This page describes wikis that use the new page permissions. If your wiki still uses the older settings, see [Legacy visibility](#legacy-visibility).
+
+## Permission levels
+
+There are five levels. Each level also allows everything listed in the rows above it.
+
+| Level | What it allows |
+| ----- | -------------- |
+| None | No access. Use this for an individual user to exclude that user |
+| Read | Read the page body and history |
+| Comment | Post comments and delete your own comments |
+| Edit | Edit the body, revert to a past version, attach files and create pages that inherit this page’s settings (**Edit** obtained only through the link is not enough to create pages) |
+| Manage | Change page permissions, move and rename the page, move it to or restore it from the trash, and delete it permanently. Delete other users' comments (API only) |
+
+Moving a page, or restoring it from the trash, requires **Manage** on that page and **Edit** at the destination so you can create a page there. Moving a page together with its subpages requires **Manage** on every page being moved.
+
+## Who can receive access
+
+You can set permissions for the following:
+
+- **Everyone**: All users who can sign in to the wiki. Choose their level at the top of the settings.
+- **Role**: A group of users. Members receive whichever level is higher: the role’s level or Everyone’s level.
+- **User**: An individually added user receives only the level set for them. Everyone’s and their roles’ permissions are not added, so setting a user to **None** excludes that user.
+- **Link holders**: Signed-in users who have opened the page’s ID link. Enable **Give access to anyone with the link** to choose a level up to **Edit**. This access does not extend to pages below it.
+
+To set Everyone to **None**, set at least one role, user or link-holder access.
+
+## Inheritance
+
+A page without its own settings inherits the nearest settings higher in the path hierarchy. If there are none, it follows the **wiki-wide default permissions**. Administrators can change the defaults under **Access** in the admin panel. On a newly installed wiki, the default gives Everyone **Manage**.
+
+The Access panel shows whether the page inherits its settings or has settings of its own. For inherited settings, **Inherited from** shows their source.
+
+- **Create settings for this page**: Set permissions for this page and the pages below it that have no settings of their own. On a portal page, the button is **Create settings for this portal and the pages below**.
+- **Inherit again**: Remove this page’s own settings and return to the settings from above. Review the settings that will apply before confirming.
+
+If both a regular page (`/x`) and a portal page (`/x/`) have their own settings, pages below them follow the portal’s settings. The regular page’s settings apply only to that page.
+
+The top page (`/`) cannot have settings of its own. It follows the wiki-wide default permissions.
+
+Only users with **Manage** can change settings, and saving takes place in the Web interface. A change that would leave you unable to manage access, or leave nobody able to manage it, asks for confirmation before saving. The CLI and AI tools can propose changes; a person approves and applies them in the Web interface (see [CLI (command line)](./cli) / [Using Crowi from AI tools (MCP)](./mcp)).
+
+## Roles
+
+Administrators create roles:
+
+1. Open **Roles** in the admin panel.
+2. Enter a **Display name** and select **Create Role**.
+3. Open the new role and, if needed, enter a **Description** and save it.
+4. Select **Add member** and choose users.
+
+The role can then be added in a page’s Access panel or in the wiki-wide default permissions.
+
+## Checking your permissions
+
+- On the Web, open **Access** on the page to see **Your access** and **Who has access**. Anyone who can read the page can open this panel.
+- In the CLI, use `crowi access me` to check your roles and permissions (see [CLI (command line)](./cli)).
+- AI tools can check them too (see [Using Crowi from AI tools (MCP)](./mcp)).
+
+Tokens used by AI tools and the CLI are limited by both their scopes and the permissions of the person who issued them. Broader scopes do not let a token read pages that person cannot read. See [Using Crowi from AI tools (MCP)](./mcp) for details.
+
+## When permissions change during editing
+
+Losing access while editing also affects the editor’s connection. See [Realtime collaborative editing](./realtime-editing#when-a-visibility-change-shuts-you-out) for details.
+
+## Change history
+
+Changes to page permissions leave a record in the page’s history showing who gained or lost access. See [Revisions and rollback](./revisions).
+
+## Legacy visibility
+
+An upgraded wiki uses the older per-page visibility settings until an administrator enables the new page permissions. See [Upgrading](../operations/upgrade) for the transition procedure. Newly installed wikis use the new page permissions from the start (see [Run the official images](../operations/install-docker)).
+
+| Visibility | CLI `--grant` value | Description |
+| ---------- | ------------------- | ----------- |
+| Public | `1` | All signed-in users can view and edit. The default. |
+| Anyone with the link | `2` | Restricted to people with the link. A signed-in user who opens the page’s ID URL (`/<page id>`) automatically becomes an editor the first time they open it. |
+| Just me | `4` | Only the creator can access it. If someone else changes the page to this setting, that person can access it too. |
+
+These settings work as follows:
+
+- For pages that are not Public, visibility is checked when viewing, editing, commenting or opening history.
+- The first time a signed-in user opens the ID URL of an **Anyone with the link** page, they become an editor. From then on, including when opening the regular page path directly, they can view, edit, move, delete and change sharing settings. This is not read-only access. Individual membership cannot be revoked separately: when any editor re-saves the sharing settings, the people who joined through the link lose that membership together, except the person saving and the creator. These pages show a persistent **Share this link to invite an editor** banner with the share URL and a copy button.
+- Opening the ID URL of a **Just me** page without access shows a screen saying you do not have permission to view it.
+- Portal pages (paths ending in `/`) are Public when created. The top page (`/`) is always Public.
+
+Visibility can be changed while editing a page. Switching from Public to a restricted setting adds the person making the change to the allowed users.
+
+### Visibility indicators
+
+Pages that are not Public have two visual indicators:
+
+- A thin **accent strip** appears just below the screen header: dark purple for **Anyone with the link**, dark grey for **Just me**. Public pages have no strip.
+- A small **visibility chip** next to the page title shows an icon and label: 🔗 “Link only” for **Anyone with the link**, 🔒 “Just me” for **Just me**. Its border and text use the same accent colour.
+
+The strip and chip always use the same colour. Public pages have no indicator because access across the team is the usual state.
+
+## Related pages
+
+- [Pages](./pages) — path hierarchy and portals
+- [Upgrading](../operations/upgrade) — switching to the new page permissions

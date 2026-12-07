@@ -224,7 +224,7 @@ target: a[href]
 
 `target` は要素や属性の名前で、本文中の一意な位置ではありません。同じ `a[href]` が複数あるときは自分の本文と規則を照らし合わせてください。表示には拒否された値や HTML の断片は含まれません。直し方は [MCP ガイド](./mcp#artifact-ページを書く) の診断コードの表にまとめてあります。外部 URL は `href` を外して本文のテキストにし、同じ wiki の URL はページのパスに直し、`?` は取り除き、ページ名の `%` は `%25` と書き、リソースは許可された位置の `data:` URI に埋め込み、`@import` は URL ではなく規則ごと除きます。
 
-過去に保存できた予約された経路へのリンクを含む版を、web の「この版に戻す」や `crowi_revert_to_revision` で復元しようとすると、同じ検査で 400 になることがあります。保存済みの本文や表示は書き換えません。MCP または CLI でその版の本文を取得して HTML の問題を直し、現在版の `revision_id` を取得して、その ID を付けて `update` で保存します。CLI の場合は `crowi get <path> --revision <id>` で過去版の本文を、`crowi get <path> --json` で現在版の `revisionId` を取得できます。MCP では `crowi_get_revision` で過去版の本文を取得し、`crowi_get_page` で現在版の `revision_id` を取得してから、その ID を付けて `crowi_update_page` を呼びます。過去版の `revision_id` をそのまま渡すと 409 になります。
+過去に保存できた予約された経路へのリンクを含む版を、web の「この版に戻す」や `crowi_revert_to_revision` で復元しようとすると、同じ検査で 400 になることがあります。保存済みの本文や表示は書き換えません。MCP または CLI でその版の本文を取得して HTML の問題を直し、現在版に上書きして保存します。CLI の場合は `crowi get <path> --revision <id>` で過去版の本文を取得し、直したファイルを `crowi update <path> --file <file>` で保存します (`update` は現在版を自分で読むので、版の ID を指定しません)。MCP では `crowi_get_revision` で過去版の本文を取得し、`crowi_get_page` で現在版の `revision_id` を取得してから、その ID を付けて `crowi_update_page` を呼びます。過去版の `revision_id` をそのまま渡すと 409 になります。
 
 ### `edit` の競合 (409)
 

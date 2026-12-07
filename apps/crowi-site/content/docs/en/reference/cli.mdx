@@ -44,14 +44,14 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `watch status <path-or-id>` | Show whether you watch a page | — | `pages:read` |
 | `watch subscribe <path-or-id>` | Start watching a page | — | `pages:write` |
 | `watch unsubscribe <path-or-id>` | Stop watching a page | — | `pages:write` |
-| `comment list <path-or-id>` | List the comments on a page | — | `comments:read` |
-| `comment add <path-or-id>` | Post a comment | `-m, --message <text>` / `-f, --file <path>` | `comments:write` |
-| `attach list <path-or-id>` | List the attachments (each line starts with its id) | — | `attachments:read` |
-| `attach add <path-or-id> <file>` | Upload an attachment | — | `attachments:write` |
+| `comment list <path-or-id>` | List the comments on a page | — | `pages:read` / `comments:read` |
+| `comment add <path-or-id>` | Post a comment | `-m, --message <text>` / `-f, --file <path>` | `pages:read` / `comments:write` |
+| `attach list <path-or-id>` | List the attachments (each line starts with its id) | — | `pages:read` / `attachments:read` |
+| `attach add <path-or-id> <file>` | Upload an attachment | — | `pages:read` / `attachments:write` |
 | `attach download <id>` | Fetch an attachment | `-o, --output <file>` | `attachments:read` |
 | `bookmark list` | List your bookmarks | `--limit <n>` / `--offset <n>` | `bookmarks:read` |
-| `bookmark add <path-or-id>` | Add a bookmark | — | `bookmarks:write` |
-| `bookmark remove <path-or-id>` | Remove a bookmark | — | `bookmarks:write` |
+| `bookmark add <path-or-id>` | Add a bookmark | — | `pages:read` / `bookmarks:write` |
+| `bookmark remove <path-or-id>` | Remove a bookmark | — | `pages:read` / `bookmarks:write` |
 | `access show <path-or-id>` | Show a page's access summary (your account's level, the level and operations this token can use, whether you can manage it, where its policy comes from) | — | `pages:read` |
 | `access check <path-or-id>` | Show a user's access level (for yourself, the level and operations this token can use; for another user, that account's level, which needs an admin token) | `--user <userId>` | `pages:read` (`roles:read` for another user) |
 | `access me` | Show your Roles, your permission at the wiki default, and the readable pages whose policy names you or one of your Roles, one page at a time | `--after <id>` / `--limit <n>` (1-200) | `pages:read` |

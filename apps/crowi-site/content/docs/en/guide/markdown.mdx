@@ -71,7 +71,6 @@ You can write inter-page links with the `[[...]]` syntax.
 | Input | Target | Display |
 | ----- | ------ | ------- |
 | `[[/dev/setup]]` | `/dev/setup` | `/dev/setup` |
-| `[[Page]]` | `Page` | `Page` |
 | `[[/dev/setup|Setup steps]]` | `/dev/setup` | `Setup steps` |
 | `[[/dev/setup#macos]]` | `/dev/setup#macos` | `/dev/setup#macos` |
 
@@ -141,6 +140,23 @@ Hello :smile: world! :rocket:
 - For accessibility, each emoji is wrapped in
   `<span role="img" aria-label="...">`, so screen readers announce the emoji
   name.
+
+### Editor autocomplete
+
+In the page editor, type `@` followed by at least one username character to search for users, or `[[` followed by at least one character to search for pages. Use the **Up / Down arrow keys** to move through suggestions and **Enter** to select one. The editor inserts `@username` or `[[/full/path]]`, including the closing brackets. The list itself shows a user as the display name followed by `(@username)`, and a page as its path followed by the last part of the path.
+
+- **Refresh results** at the bottom of the list skips the browser's cache and asks the server again. Use it when a newly added user or page does not show up yet.
+- The list closes when you press Escape, click outside it, no candidates match, or you type a character that ends the completion (for `@`, a space or any other character that cannot be part of a username; for `[[`, a `]`).
+
+Completion does not start in these cases:
+
+- A lone `@` with nothing after it, which keeps it apart from the embed tag `@[tag](url)`.
+- An `@` or `[[` in the middle of a word, as in an email address. It must be at the start of a line or right after a space, an opening bracket, a quote or similar.
+- Inside a code block, inline code or a link (`[text](url)`).
+- When you paste content. Completion responds only to typing.
+- On screens narrower than 768px, where the list would collide with the on-screen keyboard. Typing `@username` or `[[/docs/api]]` by hand saves the same Markdown.
+
+> **Note**: Page completion does not suggest other people's [draft pages](./pages) (your own drafts do appear). Section anchors are not completed, so type the `#section` part of a link such as `[[/docs/api#section]]` yourself.
 
 ### Embed tags `@[tag](url)`
 

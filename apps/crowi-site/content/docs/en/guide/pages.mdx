@@ -1,6 +1,6 @@
 ---
 title: Pages
-description: Page URL hierarchy, creating, editing, moving and deleting pages
+description: Page URL hierarchy, creating, editing, moving, deleting and permissions
 ---
 
 Every piece of content in Crowi is a "page". A page's body is usually written
@@ -32,8 +32,7 @@ A path ending with `/` (for example `/dev/`) is a special page called a
 
 - A portal page is displayed together with the list of pages under that
   path. Use it as a landing page at the top of a "directory".
-- A portal page's grant is always forced to **Public**. Because it exposes
-  the list of child pages, it cannot be made restricted.
+- Portal pages can have [page permissions](./permissions). Pages below a portal inherit its settings unless they have their own. On wikis that use legacy visibility, portal pages are Public when created (the top page `/` is always Public).
 
 When a portal path exists implicitly (it has child pages but **no
 portal document of its own**), the list view shows a folder icon next
@@ -369,52 +368,9 @@ Deletion in Crowi has two stages.
 Note that a user page itself in the form `/user/<username>` cannot be
 deleted (it is a special page tied to the user).
 
-## Page grant
+## Page permissions
 
-Each page has a grant (visibility scope). Crowi 2.x offers the following
-three options.
-
-| Grant | Internal value | Description |
-| ----- | -------------- | ----------- |
-| Public | `1` | All signed-in users can view and edit. The default. |
-| Anyone with the link | `2` | Restricted to people with the link. A signed-in user who opens the page's ID URL (`/<page id>`) is automatically registered as an editor of that page the first time they open it. |
-| Just me | `4` | Only the creator can access it. |
-
-Grants behave as follows.
-
-- For pages whose grant is not Public, a grant check runs for viewing,
-  editing, commenting, and history access alike.
-- The first time a signed-in user opens the ID URL of an **Anyone with the
-  link** page, they automatically become an editor of that page. From then
-  on — including by opening the page's regular path directly — they can
-  view, edit, move, delete, and change its sharing settings, not just read
-  it. There is no way to individually revoke this membership; it is lost
-  for everyone who joined this way once any editor re-saves the page's
-  sharing settings. Opening an **Anyone with the link** page always shows a
-  banner near the top of the screen — "Share this link to invite an
-  editor" — with the share URL and a copy button.
-- If a user without access rights directly specifies the page ID of a
-  **Just me** page, the page is treated as "not found" to hide its very
-  existence (a design that does not leak whether the user has permission).
-- A portal page (ending with `/`) is always Public.
-
-The grant can be changed while editing a page. Switching from Public to a
-restricted grant registers the acting user as a granted user.
-
-### Visual grant signal
-
-Pages whose grant is not Public are tagged with two complementary
-visual cues, so the sharing posture is obvious at a glance:
-
-- A thin **accent strip** sits just below the screen header. **Anyone with
-  the link** pages get a dark-purple tint; **Just me** pages get a dark
-  grey one. Public pages show no strip.
-- Next to the page title, a small **grant chip** displays the icon and
-  label — 🔗 "Link only" for **Anyone with the link**, 🔒 "Just me" for
-  **Just me**. The chip's border and text colour pick up the same accent.
-
-The strip and the chip always agree on tint. Public pages have no signal —
-being readable across the team is the default state.
+Page permissions determine who can read, comment on, edit and manage a page. Permissions are inherited from higher in the path hierarchy. Open **Access** in the page header to check or change them. See [Page permissions](./permissions) for details. A wiki that still uses the older visibility settings has no **Access** button; see [Legacy visibility](./permissions#legacy-visibility).
 
 ## Related pages
 
@@ -422,3 +378,4 @@ being readable across the team is the default state.
 - [Realtime collaborative editing](./realtime-editing) — how concurrent editing works
 - [Revisions and rollback](./revisions) — viewing and restoring revisions
 - [Trash](./trash) — restoring soft-deleted pages
+- [Page permissions](./permissions) — who can read and edit

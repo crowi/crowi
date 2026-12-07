@@ -5,11 +5,7 @@ description: How to release Crowi 2.0 — changesets + npm Trusted Publishing (O
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-This is the release runbook for Crowi 2.0 maintainers. The release machinery is
-**already implemented**, but actually publishing requires a **one-time external
-setup (by hand)**. This page covers that external setup, the normal release flow,
-channel switching (alpha→beta→stable), and how to cut the Docker / Elasticsearch
-images.
+This is the release runbook for Crowi 2.0 maintainers. The release machinery is **already implemented**, but publishing requires a **one-time external setup (by hand)**. This page covers that setup, the normal release flow, prerelease operation, and publishing the Docker / Elasticsearch images.
 
 <Callout type="info">
   Releases are automated with [changesets](https://github.com/changesets/changesets)
@@ -103,61 +99,26 @@ reference).
 - **pnpm/action-setup@v6** (≥ 6.0.6, to avoid the OIDC regression in pnpm v11.0.x)
 - **Node 24** (its bundled npm CLI ≥ 11.5.1 is required for OIDC publishing)
 
-## Normal release (alpha.N) flow
+## Normal release flow
 
 1. **Accumulate changesets.** Each time a feature merges to main, add one
    `.changeset/*.md` per unit of user value (`pnpm changeset add`). Internal
    refactors / docs / chores do not need a changeset.
-2. **A Version PR is opened automatically.** On `push: main`, `changesets/action`
-   consumes the accumulated changesets and opens / updates a **Version PR** that
-   bumps the versions (in alpha pre mode it produces `-alpha.N`).
+2. **A Version PR is opened automatically.** On `push: main`, `changesets/action` consumes the accumulated changesets and opens / updates a **Version PR** that bumps the versions.
 3. **GO = merge the Version PR.** Reviewing the PR diff (versions + CHANGELOG) and
    merging it is the GO decision for the release.
 4. **npm publish (automatic).** The merge runs `release.yml`, and
    `pnpm changeset publish` publishes each package via **OIDC trusted publishing**
    (no `NPM_TOKEN`, with provenance).
-5. **Distribution tag (automatic).** Only on a successful publish, CI creates and
-   pushes the independent distribution tag `v2.0.0-alpha.N` (= max existing
-   `v2.0.0-alpha.*` + 1) and uploads a `dist-version` artifact.
-6. **Aggregate GitHub Release (automatic).** `scripts/aggregate-release-notes.mjs`
-   pulls the section that matches the just-published version out of every
-   `@crowi/*` `CHANGELOG.md` that moved this release and groups them by category
-   (core / SDK / plugins / tooling). The distribution tag gets a single
-   `gh release create` with that aggregate body (prerelease vs. latest is
-   decided by whether the version core contains a `-`). The per-package
-   releases that `changesets/action` opens (`@crowi/api@<v>` etc.) stay around
-   for bisecting individual packages; the umbrella distribution release is the
-   operator-facing "what is in this alpha.N?" view.
+5. **Distribution tag (automatic).** Only on a successful publish, CI creates and pushes the independent distribution tag `v<api version>.<counter>` (for example `v2.0.0.0`; “api version” is `major.minor.patch` without the prerelease number, and the counter is one higher than the largest existing counter for that version) and uploads a `dist-version` artifact.
+6. **Aggregate GitHub Release (automatic).** `scripts/aggregate-release-notes.mjs` pulls the section that matches the just-published version out of every `@crowi/*` `CHANGELOG.md` that moved this release and groups them by category (core / SDK / plugins / tooling). The distribution tag gets a single `gh release create` with that aggregate body (prerelease vs. latest is decided by whether the version core contains a `-`). The per-package releases that `changesets/action` opens (`@crowi/api@<v>` etc.) stay around for bisecting individual packages; the umbrella distribution release is the operator-facing "what changed in this release?" view.
 7. **Docker images (automatic).** On completion of the Release run, `docker.yml`
    fires via `workflow_run` and builds+pushes full / slim multi-arch
    (amd64 + arm64).
+8. **After a stable release (manual).** When releasing a version without a prerelease suffix, update the pinned versions in the docs (Docker image tags in compose examples, the `package.json` example in [Self-hosting](../operations/self-hosting), and the tag-format descriptions) and `apps/crowi-site/public/compose.yaml` to the stable version just released. `scripts/site-compose.test.mjs` checks that `public/compose.yaml` and the Japanese and English compose examples all match.
 
 <Callout type="warn">
   Release pushes its tags with the bot App's token, so they **do** trigger other workflows' `on: push: tags`. `docker.yml` nonetheless fires on **`workflow_run` (Release completion)**, not on the distribution-tag push: it decides "was this a publishing run?" by whether the Release run uploaded a `dist-version` artifact, and a tag trigger added next to it would build every release twice. A run that only opened a Version PR (no publish) does not build images.
-</Callout>
-
-<Callout type="warn">
-  **While in alpha / beta, `@crowi/plugin-slack` needs its `latest` moved by hand after any release that publishes it.**
-
-  In pre mode changesets picks the dist tag per package: a package whose every published
-  version is a prerelease carrying the pre tag (`alpha`) goes to `latest`; one with even a
-  single version outside that counts as having had a regular release and goes to the pre tag
-  instead. Twenty-one of the twenty-two are the former. `@crowi/plugin-slack` is not, because a
-  `0.1.0-dev` was published by hand before its alphas — so **its `latest` stays frozen at its
-  first published version**, and `npm i @crowi/plugin-slack` installs months-old code.
-
-  After a release that publishes it:
-
-  ```bash
-  npm dist-tag add @crowi/plugin-slack@<the version just released> latest
-  ```
-
-  **Adding `--tag` to the publish command is not a workaround** — in pre mode
-  `changeset publish` rejects an explicit tag and exits 1, so nothing publishes at all and the
-  distribution tag, GitHub Release and Docker steps never run. The `0.1.0-dev` cannot be
-  unpublished either (`@crowi/api` lists it in its published devDependencies, which npm counts
-  as a dependent), and `npm deprecate` does not change the check. **Leaving pre mode resolves
-  it.**
 </Callout>
 
 ## Distribution version model
@@ -168,21 +129,14 @@ each npm package's version.
 - **It increments by +1 every release.** Even a plugin-only patch release cuts a
   new distribution version and a new image, to avoid the immutable-tag violation
   of "the same tag, different contents".
-- **It is numbered as max existing `v2.0.0-alpha.*` git tag + 1.** It advances
-  regardless of whether any npm package bumped.
+- **The counter is one higher than the largest existing `v<api version>.*` git tag (or 0 if none exists).** It advances independently of npm package version bumps.
 - **Tag rules**:
-  - Immutable: `crowi/crowi:2.0.0-alpha.N` (full) / `:2.0.0-alpha.N-slim` (slim)
-  - Moving: `:alpha` / `:alpha-slim` (point to the latest of that channel)
-  - **Web image**: `crowi/crowi-web:2.0.0-alpha.N` (immutable) + the moving `:alpha`
-    tag. This is the Next.js renderer image — a **single image** with no full/slim
-    split — built multi-arch from `packages/web/Dockerfile` by `docker.yml`'s
-    `build-web` job, in parallel with the api images.
-  - **unstable**: `:unstable` / `:unstable-slim` / `crowi-web:unstable` (moving) and `:unstable-<short sha>` (immutable). Separately from releases, `docker-unstable.yml` builds them for linux/amd64 only from every main commit that passed CI. They never touch the versioned tags, `alpha` or `latest`.
-  - **Prereleases do not take `latest`.** `latest` / `latest-slim` point to v2 only
-    from stable onward (see channel switching below).
-- **Self-describing.** The image embeds the version of each bundled `@crowi/*`
-  package in the OCI label `org.crowi.bundle`, so "which `@crowi/api` is in this
-  alpha.N?" is answerable with `docker buildx imagetools inspect`.
+  - Immutable: `crowi/crowi:2.0.0.0` (full) / `:2.0.0.0-slim` (slim).
+  - Moving: `:latest` / `:latest-slim` (point to the latest stable release).
+  - **Web image**: `crowi/crowi-web:2.0.0.0` (immutable) + moving `:latest`. This is a **single image** for the Next.js renderer, with no full/slim split. The `build-web` job in `docker.yml` builds and pushes it multi-arch from `packages/web/Dockerfile`, in parallel with the api images.
+  - **unstable**: `:unstable` / `:unstable-slim` / `crowi-web:unstable` (moving) and `:unstable-<short sha>` (immutable). Separately from releases, `docker-unstable.yml` builds them for linux/amd64 only from every main commit that passed CI. They never touch the versioned tags or `latest`.
+  - Prereleases move their channel tags and leave `latest` unchanged.
+- **Self-describing.** The OCI label `org.crowi.bundle` embeds the version of each bundled `@crowi/*` package. Use `docker buildx imagetools inspect` to see which `@crowi/api` version a release contains.
 
 ## Per-plugin patch release
 
@@ -204,41 +158,21 @@ To fix just one plugin (for example a dependency security update):
   batch at the next Version PR merge.
 </Callout>
 
-## Channel switching (entering / exiting pre-mode, manual)
+## Prerelease operation (entering / exiting pre mode, manual)
 
-Only the alpha → beta → stable transitions are manual, each done in **one PR**.
-
-### alpha → beta
+Entering and exiting pre mode are manual operations, each done in **one PR**.
 
 ```bash
-pnpm changeset pre exit
-pnpm changeset pre enter beta
+pnpm changeset pre enter <tag>   # enter pre mode (for example, alpha or beta)
+pnpm changeset pre exit          # exit pre mode
 ```
 
-Merging this change (`.changeset/pre.json`) as a PR makes subsequent Version PRs
-start at `2.0.0-beta.0`.
+Merge the change to `.changeset/pre.json` in a PR to apply it. To switch stages, run `pre exit` followed by `pre enter <next-tag>`. Running only `pre exit` makes the next release stable.
 
-### beta → stable
-
-Merging
-
-```bash
-pnpm changeset pre exit
-```
-
-as a PR exits pre mode and produces stable versions.
-
-<Callout type="warn">
-  **`latest` points to v2 only at stable** (prereleases do not take `latest`).
-  Flipping the bare npm `crowi` package and Docker `latest` / `latest-slim` to v2
-  happens together with the bare-package cleanup at the stable release.
-</Callout>
+In pre mode, package versions have a `-<tag>.N` suffix and distribution tags take the form `v<api version>-<tag>.<counter>` (for example `v2.1.0-alpha.0`). Docker moves the channel tags (`<tag>` / `<tag>-slim`) and leaves `latest` / `latest-slim` unchanged.
 
 <Callout type="info">
-  **Distribution tag shape**: prereleases use `v2.0.0-alpha.N`; stable uses the
-  4-segment `v2.0.0.0` (the last segment is the dist counter). Once the channel has
-  no pre identifier, the distribution version takes the
-  `v<major.minor.patch>.<counter>` form — this is expected.
+  `latest` / `latest-slim` point to the latest stable release. **Stable distribution tags** use four numbers: `v<major.minor.patch>.<counter>` (for example `v2.0.0.0`).
 </Callout>
 
 ## Docker rebuild policy
@@ -313,7 +247,7 @@ an `es-v*` tag push (auxiliary).
 - **Docker (api) build fails with `ERR_PNPM_DEPLOY_NONINJECTED_WORKSPACE`**: pnpm 10
   changed `pnpm deploy` to refuse non-injected workspaces; `packages/api/Dockerfile`
   passes `pnpm deploy --legacy` to keep the pre-v10 behaviour.
-- **Consumed `.changeset/*.md` files move to `.changeset/pre/` instead of being deleted (not a bug)**: while in prerelease (`pre` mode), `changeset version` moves every changeset it consumed into `.changeset/pre/`. They are consumed for good, with the whole directory, when "beta → stable" runs `changeset pre exit` followed by `changeset version` for the 2.0.0 release, and that run builds the stable CHANGELOG entries from them. Edit or delete a file there only when its change should not appear in the stable release notes.
+- **Consumed `.changeset/*.md` files move to `.changeset/pre/` instead of being deleted (not a bug)**: in pre mode, `changeset version` moves consumed changesets into `.changeset/pre/`. Running `changeset pre exit` followed by `changeset version` consumes the whole directory and builds the stable CHANGELOG from those files. Edit or delete a file there only if its change should not appear in the stable release notes.
 
 ## Related
 

@@ -48,7 +48,7 @@ Links inside the artifact do not navigate when you open the artifact's own URL d
 The Web editor cannot edit the body of an artifact page. No edit button appears on the page view, the history view, a portal, a user page, the draft notice, or the list of pages you are creating. If you open an edit URL directly (`/_edit?page_id=…`, or `/_edit?path=…` pointing at an existing artifact page), Crowi shows “This editor cannot edit artifact pages. Use the CLI or MCP to edit the body.” and a “Back to page” link instead of the editor.
 
 - Update the body with `crowi update` in the [CLI](./cli) or `crowi_update_page` in [MCP](./mcp). If you omit the type (`--type` / `content_type`), the page's current type is kept, and the HTML is validated on every save.
-- Viewing history, downloading the HTML, renaming and changing visibility keep working on the Web.
+- Viewing history, downloading the HTML, renaming and changing [page permissions](./permissions) keep working on the Web.
 - Restoring an older version (“Revert to this version”) also keeps working. It is separate from editing the body by hand: the version being restored is validated against the current rules, as on a normal save, and a version that no longer passes cannot be restored. A version cannot be restored across types (Markdown to artifact or the other way round).
 - Editing Markdown pages, new drafts and realtime collaborative editing work as before. Artifact pages do not take part in realtime collaboration.
 

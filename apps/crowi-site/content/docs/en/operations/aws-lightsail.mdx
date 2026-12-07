@@ -163,7 +163,7 @@ services:
       memlock: { soft: -1, hard: -1 }
 
   api:
-    image: crowi/crowi:2.0.0-alpha.17   # full image (all drivers bundled)
+    image: crowi/crowi:2.0.0.0   # full image (all drivers bundled)
     restart: unless-stopped
     depends_on: [mongodb, redis, elasticsearch]
     env_file: [.env]
@@ -177,7 +177,7 @@ services:
       - ./crowi.config.json:/app/crowi.config.json:ro
 
   web:
-    image: crowi/crowi-web:2.0.0-alpha.17
+    image: crowi/crowi-web:2.0.0.0
     restart: unless-stopped
     depends_on: [api]
     environment:

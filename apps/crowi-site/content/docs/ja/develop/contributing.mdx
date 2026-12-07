@@ -74,9 +74,7 @@ docs(site): document attachment thumbnails
 
 ## Changesets
 
-リリースノートの蓄積には `@changesets/cli` を使います。v2 開発中も
-`pnpm changeset add` で各変更を `.changeset/*.md` として蓄積していき、
-将来のリリース時にリリースノートが自動生成されます。
+リリースノートの蓄積には `@changesets/cli` を使います。`pnpm changeset add` で変更ごとに `.changeset/*.md` を積むと、リリース時にリリースノートが自動で生成されます。
 
 - changeset は「ユーザー価値の単位」で 1 つ作ります。機能追加・バグ修正・
   破壊的変更が対象です。

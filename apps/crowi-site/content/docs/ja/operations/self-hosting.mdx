@@ -54,19 +54,17 @@ runner プロジェクトを作って本番デプロイする運用者向けの�
     "start": "crowi-api"
   },
   "dependencies": {
-    "@crowi/api": "2.0.0-alpha.17",
-    "@crowi/plugin-storage-aws-s3": "2.0.0-alpha.17",
-    "@crowi/plugin-search-elasticsearch": "2.0.0-alpha.17",
-    "@crowi/plugin-renderer-plantuml": "2.0.0-alpha.17",
-    "@crowi/plugin-renderer-katex": "2.0.0-alpha.17"
+    "@crowi/api": "2.0.0",
+    "@crowi/plugin-storage-aws-s3": "0.1.0",
+    "@crowi/plugin-search-elasticsearch": "0.1.0",
+    "@crowi/plugin-renderer-plantuml": "0.1.0",
+    "@crowi/plugin-renderer-katex": "1.0.0"
   }
 }
 ```
 
 <Callout type="warn">
-  バージョンは実際に使う Crowi のリリースに揃えてください。`@crowi/api` と
-  `@crowi/plugin-*` は同一バージョンで足並みを揃えるのが安全です（リリースは
-  linked group として同時にバージョンが上がります）。
+  `@crowi/api` と各プラグインは別々の版番号を持ちます。それぞれ `npm view <パッケージ名> version` で確かめて指定してください。公式イメージに同梱された版を知りたいときは、イメージのラベル `org.crowi.bundle` を `docker buildx imagetools inspect` で読めます。
 </Callout>
 
 暗黙のデフォルトプラグイン（`@crowi/plugin-storage-local` /
