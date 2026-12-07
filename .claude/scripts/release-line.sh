@@ -26,6 +26,10 @@
 #                         where that worktree is expected to live
 #   lock <line>           absolute path of the line's write lock (always in
 #                         the main worktree's .feature-state)
+#   held <branch>         exit 0 when <branch> is parked on purpose
+#                         (`branch.<branch>.crowiHold` is true): finished
+#                         work that waits for a release before it is merged,
+#                         so the watcher does not report it as stalled
 #   drift <line>          `unpushed=<N> behind_main=<M>`: commits on <line>
 #                         that no origin ref contains, and main commits not
 #                         yet merged into <line>. Exit 3 when the branch is
@@ -95,6 +99,11 @@ line_of() {
 }
 
 case "$cmd" in
+  held)
+    [ $# -eq 1 ] || usage
+    [ "$(g config --get --type=bool "branch.$1.crowiHold" 2>/dev/null || true)" = "true" ]
+    exit $?
+    ;;
   lines)
     for l in $KNOWN_LINES; do echo "$l"; done
     ;;

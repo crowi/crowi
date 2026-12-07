@@ -110,6 +110,8 @@ make_worktree "detached-stale" 5
 git -C "$WORK/detached-stale" checkout -q --detach
 make_worktree "badline-stale" 5
 git -C "$ROOT" config branch.badline-stale/impl.crowiLine no-such-line
+make_worktree "held-stale" 30 # parked on purpose until a release
+git -C "$ROOT" config branch.held-stale/impl.crowiHold true
 ok "fixture worktrees + task files created"
 
 # ---------------------------------------------------------------------------
@@ -141,6 +143,10 @@ assert_stalled longlived-stalled yes \
 assert_stalled longlived-false-stale yes \
   "longLived: false explicitly still uses the normal ORCH_STALL_DAYS threshold" \
   "longlived-false-stale should have been reported STALLED (normal threshold)"
+
+assert_stalled held-stale no \
+  "a worktree whose branch is held (crowiHold) is never reported as stalled" \
+  "held-stale should not have been reported STALLED"
 
 assert_stalled detached-stale yes \
   "a detached-HEAD worktree is still measured against main" \

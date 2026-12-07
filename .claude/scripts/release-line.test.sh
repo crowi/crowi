@@ -50,6 +50,9 @@ rl() { bash "$HELPER" -C "$ROOT" "$@"; }
 # ---------------------------------------------------------------------------
 section "before the dev-2.1 branch exists"
 expect "a branch without crowiLine belongs to main" "main" "$(rl line some/impl)"
+rl held some/impl; expect "a branch without crowiHold is not held" "1" "$?"
+git -C "$ROOT" config branch.parked/impl.crowiHold true
+rl held parked/impl; expect "a branch with crowiHold=true is held" "0" "$?"
 expect "the current branch is the default" "main" "$(rl line)"
 expect "main's checkout is the main worktree" "$ROOT" "$(rl checkout main)"
 expect "main's lock is main-write.lock" "$ROOT/.feature-state/main-write.lock" "$(rl lock main)"
