@@ -1,0 +1,41 @@
+services:
+  mongodb:
+    image: mongo:8
+    restart: unless-stopped
+    volumes:
+      - ./data/mongodb:/data/db
+
+  redis:
+    image: redis:8.8.0
+    restart: unless-stopped
+
+  api:
+    image: crowi/crowi:2.0.0.0
+    restart: unless-stopped
+    depends_on: [mongodb, redis]
+    env_file: [.env]
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      MONGO_URI: mongodb://mongodb:27017/crowi
+      REDIS_URL: redis://redis:6379
+      CLIENT_URL: https://wiki.example.com   # replace with this wiki's public URL (used for CORS and mail links)
+
+  web:
+    image: crowi/crowi-web:2.0.0.0
+    restart: unless-stopped
+    depends_on: [api]
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [web, api]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "80:80"
+      - "443:443"

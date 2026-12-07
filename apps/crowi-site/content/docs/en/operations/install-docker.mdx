@@ -16,7 +16,7 @@ This page runs Crowi from the published Docker images. Nothing is built locally:
 | `crowi/crowi:<version>-slim` | The api with only three drivers — local storage, MongoDB search and SMTP. Runs on MongoDB alone |
 | `crowi/crowi-web` | The web app: a render-only Next.js server |
 
-Tags are the per-release version (for example `2.0.0-alpha.17`) plus the channel tag `alpha`, which moves for as long as the prereleases run. **Pin a version in production.** `latest` starts moving once a stable release exists.
+Images have fixed version tags for each release and moving `latest` / `latest-slim` tags that point to the latest stable release. Version tags contain four numbers (`<api version>.<counter>`), for example `2.0.0.0`, or `2.0.0.0-slim` for slim. **Pin a version in production.** Use `latest` when trying Crowi out.
 
 The `unstable` tag is for trying main ahead of a release. It is rebuilt for every main commit that passes the tests, and each commit also keeps its own `unstable-<first 7 characters of the commit>` tag. It is not a release, so it runs database migrations that no release has shipped yet: a database that has run `unstable` cannot go back to an older release. It is built for linux/amd64 only.
 
@@ -47,7 +47,7 @@ services:
     restart: unless-stopped
 
   api:
-    image: crowi/crowi:2.0.0-alpha.17
+    image: crowi/crowi:2.0.0.0
     restart: unless-stopped
     depends_on: [mongodb, redis]
     env_file: [.env]
@@ -56,10 +56,10 @@ services:
       PORT: 3000
       MONGO_URI: mongodb://mongodb:27017/crowi
       REDIS_URL: redis://redis:6379
-      CLIENT_URL: https://wiki.example.com
+      CLIENT_URL: https://wiki.example.com   # replace with this wiki's public URL (used for CORS and mail links)
 
   web:
-    image: crowi/crowi-web:2.0.0-alpha.17
+    image: crowi/crowi-web:2.0.0.0
     restart: unless-stopped
     depends_on: [api]
     environment:
