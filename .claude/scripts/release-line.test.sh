@@ -55,6 +55,8 @@ expect "main's checkout is the main worktree" "$ROOT" "$(rl checkout main)"
 expect "main's lock is main-write.lock" "$ROOT/.feature-state/main-write.lock" "$(rl lock main)"
 expect "dev-2.1's lock lives in the main worktree's .feature-state" "$ROOT/.feature-state/dev-2.1-write.lock" "$(rl lock dev-2.1)"
 expect "dev-2.1 is expected next to the main worktree" "$WORK/crowi-dev-2.1" "$(rl expected-checkout dev-2.1)"
+expect "the known lines are main, dev-2.1 and dev-2.3" "main dev-2.1 dev-2.3" "$(rl lines | tr '\n' ' ' | sed 's/ $//')"
+expect "dev-2.3's lock lives in the main worktree's .feature-state" "$ROOT/.feature-state/dev-2.3-write.lock" "$(rl lock dev-2.3)"
 out="$(rl checkout dev-2.1 2>/dev/null)"; st=$?
 expect "a missing dev-2.1 checkout exits 3" "3" "$st"
 expect "a missing dev-2.1 checkout prints nothing on stdout" "" "$out"
