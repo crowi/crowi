@@ -325,13 +325,17 @@ jobs:
     # (packages/api/src/test/analysis-test-files.js). Each needs about 4 GB of
     # heap, so each runs in its own jest process, one after the other, away
     # from the shards. They boot the test Crowi, so they need Mongo and the
-    # same build as test-api; with no REDIS_URL they need no Redis.
+    # same build as test-api. The test global setup probes the three Redis
+    # smoke targets and fails fast in CI when one is missing, so this job
+    # provides the same Redis services and TLS fixture as test-api.
     name: test (@crowi/api analysis)
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     services:
       mongo: *api-test-mongo-service
+      redis: *api-test-redis-service
+      crowi-test-redis: *api-test-crowi-redis-service
 
     env: *api-test-env
 
@@ -340,6 +344,8 @@ jobs:
       - *setup-pnpm
       - *setup-node
       - *install
+      - *redis-tls-fixture-start
+      - *redis-tls-fixture-wait
 
       - name: Build test dependencies
         run: pnpm turbo run build --filter='@crowi/api^...' --filter='@crowi/plugin-*'
@@ -354,6 +360,8 @@ jobs:
       - name: Check the CI time budget
         if: always()
         run: node scripts/ci-budget.mjs check-step "@crowi/api analysis" /tmp/crowi-api-analysis-result.json
+
+      - *redis-tls-fixture-stop
 
   test-web:
     name: test (@crowi/web)
