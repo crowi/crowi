@@ -120,6 +120,8 @@ while true; do
     branch="$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
     # A line's own integration checkout is never a stalled feature.
     [ -n "$branch" ] && "${LINE_HELPER[@]}" is-line "$branch" && continue
+    # Parked work (crowiHold) waits for a release on purpose; it is not stalled.
+    [ -n "$branch" ] && "${LINE_HELPER[@]}" held "$branch" && continue
     line="main"
     [ -n "$branch" ] && line="$("${LINE_HELPER[@]}" line "$branch" 2>/dev/null || echo main)"
     n="$(git -C "$wt" rev-list --count "$line..HEAD" 2>/dev/null || echo 0)"

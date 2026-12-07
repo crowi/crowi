@@ -204,6 +204,7 @@ In-flight work is whatever sits in `.feature-state/specs/`.
 - **Fixes land on main first, then reach `dev-2.1` by merging main into it** (`git merge main` on `dev-2.1`). Never rebase `dev-2.1`, never cherry-pick a fix the other way, and never merge `dev-2.1` into main before 2.0 ships. A bug found while working on `dev-2.1` that also exists in 2.0 is fixed on main and merged forward.
 - **Changesets written on `dev-2.1` stay there** and are released as 2.1 once it merges into main after 2.0.
 - Pushing `dev-2.1` waits for an instruction, the same as main.
+- **`dev-2.3` is the iOS app's line** (2.3; 2.2 is Discord sign-in and role sync, which has no line yet). It started from `feature-ios-app/impl`, and that worktree keeps working on its branch as a feature of `dev-2.3` (`crowiLine dev-2.3`), integrated into `dev-2.3`, never into main. It takes in other work by merging the line before it (`dev-2.1` today) into `dev-2.3`; the same no-rebase, no-cherry-pick and push-on-instruction rules apply.
 
 ### Answering "where does X stand?"
 Before answering whether something was merged, pushed, released, recorded on the wiki, or which specs are ready, run `bash .claude/scripts/status.sh` and answer from its tables (main's unpushed commits, each worktree's ahead/behind, task status and whether it is in main, every spec's status, the latest tag and its wiki record). Do not answer from memory of the conversation: those facts change under other sessions.

@@ -164,7 +164,7 @@ describe('Routes /api/comments (Hono)', () => {
     });
   });
 
-  describe('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在throw400維持', () => {
+  describe('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在page_idは404', () => {
     const mark = () => ({ operationId: new Types.ObjectId(), kind: 'move', fence: 'f', sourceDigestInputs: {} });
 
     /** A public page with one comment by the tester, then reshaped in place with `fields`. */
@@ -177,7 +177,7 @@ describe('Routes /api/comments (Hono)', () => {
     };
 
     describe('answers 404 for a page mid-move, mid-transition, with an unknown status or a private page naming no creator, on every route', () => {
-      it('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在throw400維持', async () => {
+      it('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在page_idは404', async () => {
         const hidden: [string, Record<string, unknown>, Record<string, ''>][] = [
           ['renaming', { status: 'renaming' }, {}],
           ['marked', { accessPolicyTransition: mark() }, {}],
@@ -198,7 +198,7 @@ describe('Routes /api/comments (Hono)', () => {
     });
 
     describe('keeps a trashed page readable and a forbidden marked page a 403 on delete', () => {
-      it('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在throw400維持', async () => {
+      it('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在page_idは404', async () => {
         const trashed = await commentedPage('trashed', { status: 'deleted' });
         expect((await request(app).get('/api/comments').query({ page_id: trashed.pageId }).set(authHeaders(accessToken))).status).toBe(200);
 
@@ -212,15 +212,27 @@ describe('Routes /api/comments (Hono)', () => {
       });
     });
 
-    describe('keeps the 400 of a page_id that names no page on the list route and the 404 on delete', () => {
-      it('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在throw400維持', async () => {
+    describe('answers 404 for a page_id that names no page on the list route and on delete', () => {
+      it('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在page_idは404', async () => {
         const missing = new Types.ObjectId().toString();
-        expect((await request(app).get('/api/comments').query({ page_id: missing }).set(authHeaders(accessToken))).status).toBe(400);
+        const listed = await request(app).get('/api/comments').query({ page_id: missing }).set(authHeaders(accessToken));
+        expect(listed.status).toBe(404);
+        expect(listed.body.error.code).toBe('PAGE_NOT_FOUND');
+
+        // A page the caller cannot read must be indistinguishable from one that does not exist.
+        const restricted = await createTestPage(`${PATH_PREFIX}unreadable-list`, '# restricted', 2);
+        const unreadable = await request(app).get('/api/comments').query({ page_id: restricted.pageId }).set(authHeaders(otherAccessToken));
+        expect({ status: unreadable.status, body: unreadable.body }).toEqual({ status: listed.status, body: listed.body });
+
+        const malformed = await request(app).get('/api/comments').query({ page_id: 'not-an-objectid' }).set(authHeaders(accessToken));
+        expect(malformed.status).toBe(400);
+
         const removed = await request(app)
           .delete('/api/comments')
           .set(authHeaders(accessToken))
           .send({ comment_id: new Types.ObjectId().toString(), page_id: missing });
         expect(removed.status).toBe(404);
+        expect(removed.body.error.code).toBe('COMMENT_NOT_FOUND');
       });
     });
   });
@@ -647,5 +659,40 @@ describe('Routes /api/comments — levels and reachable references (RFC-0026 mut
       void reader;
       void owner;
     });
+  });
+
+  it('answers 404 COMMENT_NOT_FOUND and keeps the comment when model authority hides the page from the deleter', async () => {
+    const Comment = crowi.model('Comment');
+    const head = await publishPolicy(crowi, [binding('user', owner._id, 'manage')]);
+    const revisionId = new Types.ObjectId();
+    const pageId = await pageUnder(head, { path: `${PATH_PREFIX}hidden-delete`, creator: owner._id, revision: revisionId });
+    await crowi.model('Revision').collection.insertOne({ _id: revisionId, page: pageId, path: `${PATH_PREFIX}hidden-delete`, body: '# h' });
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    try {
+      const added = await post(ownerToken, String(pageId), String(revisionId), 'by owner');
+      expect(added.status).toBe(200);
+      const commentId = added.body.comment._id as string;
+      // The page itself is unreadable to the deleter, so the delete is refused at the read, not at the mutation.
+      expect(
+        (
+          await request(app)
+            .get('/api/comments')
+            .query({ page_id: String(pageId) })
+            .set(authHeaders(readerToken))
+        ).status,
+      ).toBe(404);
+
+      const removed = await request(app)
+        .delete('/api/comments')
+        .set(authHeaders(readerToken))
+        .send({ comment_id: commentId, page_id: String(pageId) });
+      expect(removed.status).toBe(404);
+      expect(removed.body.error.code).toBe('COMMENT_NOT_FOUND');
+      expect(await Comment.countDocuments({ _id: new Types.ObjectId(commentId) })).toBe(1);
+    } finally {
+      setRequestAuthorityForTests(crowi, null);
+      await Comment.deleteMany({ page: pageId });
+      await crowi.model('Page').collection.deleteOne({ _id: pageId });
+    }
   });
 });

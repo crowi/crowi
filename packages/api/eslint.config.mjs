@@ -13,14 +13,40 @@ import tsPlugin from '@typescript-eslint/eslint-plugin';
 // entry's selector array fully won, the first was gone). So this selector
 // still has to be spread into every `no-restricted-syntax` array whose file
 // scope collides with another config object that also configures that rule
-// — just into 2 config objects below instead of eslintrc's 3, because
-// `ignores` lets one of them say "everything except redis-opts.ts" instead
-// of needing a whole separate object per carve-out.
+// — here D, H and T below: H and T each overlap D and come after it, so an
+// array of theirs without the selector would drop the guard for their files.
 const DUPLICATE_GUARD_SELECTOR = {
   selector: "CallExpression[callee.type='MemberExpression'][callee.property.name='duplicate']",
   message:
     'Do not call .duplicate() directly on a Redis client — use duplicateWithErrorHandler(client, label) from src/util/redis-opts.ts so the duplicate subscriber gets an error/ready listener before a Redis outage crashes the process.',
 };
+
+// A handler that fetches a Page on its own skips PageAuthorizationService, so
+// the calls that hand out a Page document (or its id) without taking a viewer
+// are refused there. This steers authors to the entry point; it is not a proof
+// (a model received under another name, computed members and the like pass).
+const PAGE_READ_GUARD_MESSAGE =
+  'Read a Page in a handler through loadGrantedPage (src/util/ts-rest-helpers.ts), or Page.findPageByIdAndGrantedUser / findPage / findPageByIdForReentry / findPageByIdForSharedLinkAccess when you need 403-vs-404, a path, a re-entry or a shared link. A raw lookup bypasses PageAuthorizationService; if this one is legitimate, disable this line with "// eslint-disable-next-line no-restricted-syntax -- <why>".';
+
+const TS_WRAPPER = '/^TS(As|Satisfies|NonNull)Expression$/';
+// `crowi.model('Page')`, reached through `prefix` (a node's `callee.object`, `init`, ...).
+const pageModelCall = (prefix) => `[${prefix}.type='CallExpression'][${prefix}.callee.property.name='model'][${prefix}.arguments.0.value='Page']`;
+// The same call wrapped in a TypeScript-only expression.
+const wrappedPageModelCall = (prefix) => `[${prefix}.type=${TS_WRAPPER}]${pageModelCall(`${prefix}.expression`)}`;
+
+const PAGE_READ_GUARD_SELECTORS = [
+  // Statics that take no viewer.
+  "CallExpression[callee.type='MemberExpression'][callee.object.name='Page'][callee.property.name=/^(findById|findOne|findPageById|findPageByPath|findPagesByIds|isExistById|isExistByPath|exists|findExistingTwin|findUpdatedList|getStreamOfFindAll|findUnfurlablePages|findUnfurlablePagesByIds|findUnfurlablePagesByPaths)$/]",
+  "CallExpression[callee.type='MemberExpression'][callee.property.name='isGrantedFor']",
+  // A call on an unbound model escapes the `Page.<static>` selector above, so every such call is refused.
+  `CallExpression[callee.type='MemberExpression']${pageModelCall('callee.object')}`,
+  `CallExpression[callee.type='MemberExpression']${wrappedPageModelCall('callee.object')}`,
+  // So does a binding under any name but `Page`.
+  `VariableDeclarator${pageModelCall('init')}[id.name!='Page']`,
+  `VariableDeclarator${wrappedPageModelCall('init')}[id.name!='Page']`,
+  "VariableDeclarator[init.type='Identifier'][init.name='Page']",
+  `AssignmentExpression${pageModelCall('right')}[left.name!='Page']`,
+].map((selector) => ({ selector, message: PAGE_READ_GUARD_MESSAGE }));
 
 export default defineConfig([
   globalIgnores([
@@ -98,8 +124,8 @@ export default defineConfig([
     },
   },
   // B1 (feature-test-parallel-db-flake-hardening Phase 3) + feature-redis-
-  // subscriber-crash-fix, restructured for flat config as 2 config objects
-  // (D then T) rather than eslintrc's 3 — see `DUPLICATE_GUARD_SELECTOR`'s
+  // subscriber-crash-fix, restructured for flat config as 3 config objects
+  // (D, H, then T) — see `DUPLICATE_GUARD_SELECTOR`'s
   // doc comment for why this works despite flat config's own same-rule-
   // replace semantics. Required results (feature-eslint-10-flat-config §3),
   // asserted by `src/test/eslint-db-guard.test.ts`:
@@ -109,6 +135,8 @@ export default defineConfig([
   //   - the `.duplicate()` guard applies to production AND test files
   //     alike, `src/util/redis-opts.ts` (`duplicateWithErrorHandler`) only
   //     excepted
+  //   - a production handler file gets both the `.duplicate()` guard and the
+  //     page read guard
   //
   // D: `.duplicate()` guard, everywhere except redis-opts.ts. This is the
   // ONLY guard `src/test/**` gets (T below never matches paths under it).
@@ -117,6 +145,15 @@ export default defineConfig([
     ignores: ['src/util/redis-opts.ts'],
     rules: {
       'no-restricted-syntax': ['error', DUPLICATE_GUARD_SELECTOR],
+    },
+  },
+  // H: production handlers. It overlaps D and comes after it, so it has to
+  // restate `DUPLICATE_GUARD_SELECTOR` or handlers would lose that guard.
+  {
+    files: ['src/hono/handlers/**/*.ts'],
+    ignores: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-syntax': ['error', DUPLICATE_GUARD_SELECTOR, ...PAGE_READ_GUARD_SELECTORS],
     },
   },
   // T: ordinary test files only (`src/test/**` carved back out — matches

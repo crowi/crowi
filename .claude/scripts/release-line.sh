@@ -4,8 +4,8 @@
 # would otherwise hard-code `main` (ranges, the integration checkout, the
 # write lock) asks this helper instead.
 #
-# A line is a long-lived integration branch: `main` (the current release) or
-# `dev-2.1` (the next one). A worktree branch records its line in
+# A line is a long-lived integration branch: `main` (the current release),
+# `dev-2.1` (the next minor) or `dev-2.3` (the iOS app's minor). A worktree branch records its line in
 # `branch.<branch>.crowiLine` (set by crowi-kickoff from the spec's
 # `release_line:` front matter); a branch without it belongs to `main`.
 #
@@ -26,6 +26,10 @@
 #                         where that worktree is expected to live
 #   lock <line>           absolute path of the line's write lock (always in
 #                         the main worktree's .feature-state)
+#   held <branch>         exit 0 when <branch> is parked on purpose
+#                         (`branch.<branch>.crowiHold` is true): finished
+#                         work that waits for a release before it is merged,
+#                         so the watcher does not report it as stalled
 #   drift <line>          `unpushed=<N> behind_main=<M>`: commits on <line>
 #                         that no origin ref contains, and main commits not
 #                         yet merged into <line>. Exit 3 when the branch is
@@ -35,7 +39,7 @@
 # absent.
 set -u
 
-KNOWN_LINES="main dev-2.1"
+KNOWN_LINES="main dev-2.1 dev-2.3"
 
 usage() {
   awk '/^# Usage:/ { on = 1 } /^# Exit:/ { on = 0 } on { sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}" >&2
@@ -95,6 +99,11 @@ line_of() {
 }
 
 case "$cmd" in
+  held)
+    [ $# -eq 1 ] || usage
+    [ "$(g config --get --type=bool "branch.$1.crowiHold" 2>/dev/null || true)" = "true" ]
+    exit $?
+    ;;
   lines)
     for l in $KNOWN_LINES; do echo "$l"; done
     ;;

@@ -32,6 +32,7 @@
  * driven changed.
  */
 import { type ChildProcess, fork } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 interface LintMessage {
@@ -187,13 +188,43 @@ function duplicateGuardMessages(messages: LintMessage[]): LintMessage[] {
   return messages.filter((m) => m.ruleId === 'no-restricted-syntax');
 }
 
+const HANDLERS_DIR = path.join(API_ROOT, 'src', 'hono', 'handlers');
+const HANDLER_FIXTURE_PATH = path.join(HANDLERS_DIR, 'backlink.ts');
+const SERVICE_FIXTURE_PATH = path.join(API_ROOT, 'src', 'service', 'page-authorization-read.ts');
+
+/** `no-restricted-syntax` is shared with the DB and `.duplicate()` guards, so match this guard by its message. */
+function pageReadGuardMessages(messages: LintMessage[]): LintMessage[] {
+  return messages.filter((m) => m.ruleId === 'no-restricted-syntax' && m.message.includes('loadGrantedPage'));
+}
+
+/**
+ * Whether a source line suppresses (or reconfigures) `no-restricted-syntax` in any shape other than the one
+ * allowed: a single-rule, line-comment `eslint-disable-next-line` that states why. A suppression naming no rule
+ * counts too, since it silences this one along with everything else.
+ */
+function isForbiddenSuppression(line: string): boolean {
+  if (/\/\*\s*eslint\s+[^*]*no-restricted-syntax/.test(line)) return true;
+  const suppression = /(\/\/|\/\*)\s*eslint-disable(-next-line|-line)?(?=\s|\*\/|$)(.*)$/.exec(line);
+  if (!suppression) return false;
+  const rules = suppression[3].split('*/')[0].split(' -- ')[0].trim();
+  if (rules === '') return true;
+  return rules.includes('no-restricted-syntax') && !/^\s*\/\/ eslint-disable-next-line no-restricted-syntax -- \S/.test(line);
+}
+
 /**
  * Every distinct `filePath` context the suite lints under. Declared here,
  * below the fixture-path constants, so it references them instead of
  * repeating their values — a warm-up that drifts from the path an assertion
  * actually uses silently stops warming anything.
  */
-const WARMUP_PATHS = [FIXTURE_PATH, DUPLICATE_GUARD_FIXTURE_PATH, REDIS_OPTS_PATH, path.join(API_ROOT, 'src', 'test', '__eslint-warmup-fixture__.ts')];
+const WARMUP_PATHS = [
+  FIXTURE_PATH,
+  DUPLICATE_GUARD_FIXTURE_PATH,
+  REDIS_OPTS_PATH,
+  HANDLER_FIXTURE_PATH,
+  SERVICE_FIXTURE_PATH,
+  path.join(API_ROOT, 'src', 'test', '__eslint-warmup-fixture__.ts'),
+];
 
 beforeAll(async () => {
   eslint = new ForkedESLint(API_ROOT);
@@ -343,5 +374,118 @@ describe('feature-redis-subscriber-crash-fix duplicate() guard (packages/api/esl
     expect(messages).toHaveLength(1);
     expect(messages[0].ruleId).toBe('no-restricted-syntax');
     expect(messages[0].severity).toBe(2); // 'error'
+  });
+});
+
+describe('page read chokepoint guard (packages/api/eslint.config.mjs)', () => {
+  const bound = (statement: string) => `const Page = crowi.model('Page');\n${statement}\n`;
+  const guardAt = async (code: string, filePath = HANDLER_FIXTURE_PATH) => pageReadGuardMessages(await lintAt(code, filePath));
+
+  const RAW_STATICS = [
+    'findById',
+    'findOne',
+    'findPageById',
+    'findPageByPath',
+    'findPagesByIds',
+    'isExistById',
+    'isExistByPath',
+    'exists',
+    'findExistingTwin',
+    'findUpdatedList',
+    'getStreamOfFindAll',
+    'findUnfurlablePages',
+    'findUnfurlablePagesByIds',
+    'findUnfurlablePagesByPaths',
+  ];
+
+  it.each(RAW_STATICS)('flags Page.%s in a production handler', async (method) => {
+    const messages = await guardAt(bound(`void Page.${method}(id);`));
+    expect(messages).toHaveLength(1);
+    expect(messages[0].severity).toBe(2);
+  });
+
+  it('flags a direct isGrantedFor call', async () => {
+    expect(await guardAt('void page.isGrantedFor(user);\n')).toHaveLength(1);
+  });
+
+  it.each([
+    ['an unbound model call', "void crowi.model('Page').findById(id);"],
+    ['an unbound model call behind `as`', "void (crowi.model('Page') as PageModel).findById(id);"],
+    ['an unbound model call behind `satisfies`', "void (crowi.model('Page') satisfies PageModel).findById(id);"],
+    ['an unbound model call behind `!`', "void crowi.model('Page')!.findById(id);"],
+    ['a binding under another name', "const P = crowi.model('Page');"],
+    ['a renamed binding behind `as`', "const P = crowi.model('Page') as PageModel;"],
+    ['a renamed binding behind `satisfies`', "const P = crowi.model('Page') satisfies PageModel;"],
+    ['a renamed binding behind `!`', "const P = crowi.model('Page')!;"],
+    ['a destructured binding', "const { findById } = crowi.model('Page');"],
+    ['an alias of a bound Page', 'const P = Page;'],
+    ['an assignment under another name', "P = crowi.model('Page');"],
+  ])('flags %s', async (_label, code) => {
+    expect(await guardAt(`${code}\n`)).toHaveLength(1);
+  });
+
+  it.each([
+    ['loadGrantedPage', bound('void loadGrantedPage(Page, id, user);')],
+    ['findPageByIdAndGrantedUser', bound('void Page.findPageByIdAndGrantedUser(id, user);')],
+    ['findPage', bound('void Page.findPage(path, user, null);')],
+    ['findPageByIdForReentry', bound('void Page.findPageByIdForReentry(id, user);')],
+    ['findPageByIdForSharedLinkAccess', bound('void Page.findPageByIdForSharedLinkAccess(id, user);')],
+    ['a list query', bound('void Page.find({ path });')],
+    ['a count query', bound('void Page.countDocuments({ path });')],
+    ['a pure path helper', bound('void Page.normalizePath(path);')],
+    ['the plain binding', "const Page = crowi.model('Page');\n"],
+    ['the plain binding behind `as`', "const Page = crowi.model('Page') as PageModel;\n"],
+  ])('does NOT flag %s', async (_label, code) => {
+    expect(await guardAt(code)).toHaveLength(0);
+  });
+
+  it.each([
+    ['a handler test file', path.join(HANDLERS_DIR, '__page-read-guard__.test.ts')],
+    ['a service file', SERVICE_FIXTURE_PATH],
+  ])('does NOT apply to %s', async (_label, filePath) => {
+    expect(await guardAt(bound('void Page.findById(id);'), filePath)).toHaveLength(0);
+  });
+
+  it('keeps the .duplicate() guard on production handlers', async () => {
+    const messages = duplicateGuardMessages(await lintAt('void client.duplicate();\n', HANDLER_FIXTURE_PATH));
+    expect(messages).toHaveLength(1);
+    expect(messages[0].severity).toBe(2);
+    expect(messages[0].message).toContain('duplicateWithErrorHandler');
+  });
+
+  it.each([
+    '/* eslint-disable */',
+    '/* eslint-disable no-restricted-syntax */',
+    '/* eslint-disable-next-line no-restricted-syntax -- reason */',
+    '// eslint-disable-next-line',
+    '// eslint-disable-next-line -- reason',
+    'void Page.findById(id); // eslint-disable-line no-restricted-syntax -- reason',
+    'void Page.findById(id); // eslint-disable-line',
+    '// eslint-disable-next-line no-restricted-syntax, no-console -- reason',
+    '// eslint-disable-next-line no-restricted-syntax',
+    '// eslint-disable-next-line no-restricted-syntax --',
+    '/* eslint no-restricted-syntax: off */',
+  ])('rejects the suppression %s', (line) => {
+    expect(isForbiddenSuppression(line)).toBe(true);
+  });
+
+  it.each([
+    '      // eslint-disable-next-line no-restricted-syntax -- re-read of an authorized page',
+    '// eslint-disable-next-line @typescript-eslint/no-explicit-any',
+    'const Page = crowi.model("Page");',
+  ])('accepts the line %s', (line) => {
+    expect(isForbiddenSuppression(line)).toBe(false);
+  });
+
+  it('finds only the allowed suppression shape in production handlers', () => {
+    const files = readdirSync(HANDLERS_DIR, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts'));
+    expect(files).toContain('backlink.ts');
+
+    const violations = files.flatMap((file) =>
+      readFileSync(path.join(HANDLERS_DIR, file), 'utf8')
+        .split('\n')
+        .flatMap((line, index) => (isForbiddenSuppression(line) ? [`${file}:${index + 1}: ${line.trim()}`] : [])),
+    );
+    expect(violations).toEqual([]);
   });
 });

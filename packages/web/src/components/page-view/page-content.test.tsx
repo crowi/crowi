@@ -30,13 +30,14 @@ vi.mock('@/lib/api-client', () => ({
 const { policyRef } = vi.hoisted(() => ({
   policyRef: {
     keys: [] as string[],
+    pending: false,
     value: { policy: 'strict' } as { policy: 'strict' | 'relaxed'; iframeOrigins?: { webOrigin: string; apiOrigin: string; artifactOrigin: string | null } },
   },
 }));
 vi.mock('@/lib/use-html-sanitization-policy', () => ({
   useHtmlSanitizationPolicy: (...args: unknown[]) => {
     policyRef.keys.push(args[0] as string);
-    return policyRef.value;
+    return { snapshot: policyRef.value, status: policyRef.pending ? 'pending' : policyRef.value.policy };
   },
 }));
 
@@ -85,6 +86,7 @@ afterEach(() => {
   vi.clearAllMocks();
   policyRef.value = { policy: 'strict' };
   policyRef.keys.length = 0;
+  policyRef.pending = false;
 });
 
 describe('PageContent — attachment render interception', () => {
@@ -1161,6 +1163,18 @@ describe('PageContent — page-policy-memo', () => {
     rerender(<PageContent page={page} />);
     expect(container.querySelector('.deco')).toBeNull();
     expect(container.querySelector('iframe')).toBeNull();
+  });
+
+  it('marks the body with the view status, pending until the policy fetch settles', () => {
+    const page = html('<p>x</p>');
+    policyRef.pending = true;
+    const { container, rerender } = mount(page);
+    const status = () => container.querySelector('[data-crowi-content-boundary="document"]')?.getAttribute('data-crowi-html-sanitization');
+    expect(status()).toBe('pending');
+
+    policyRef.pending = false;
+    rerender(<PageContent page={page} />);
+    expect(status()).toBe('strict');
   });
 
   it('relaxed without origin information shows no iframe and an iframe on the web origin is rejected', () => {
