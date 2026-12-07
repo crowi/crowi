@@ -442,6 +442,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
   // indistinguishable from an absent one.
   const isOccupiedByReadableStub = async (path: string, user: UserDocument): Promise<boolean> => {
     try {
+      // eslint-disable-next-line no-restricted-syntax -- decided by authorizePageRead right below; only a boolean leaves this helper
       const page = await Page.findOne({ path }).select(DECISION_PAGE_FIELDS).exec();
       if (!page || page.redirectTo == null) return false;
       return (await authorizePageRead(crowi, page, user._id, 'read', { lifecycle: 'any' })) === 'allow';
@@ -1131,6 +1132,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // page whose trailing-slash twin already exists as a real page.
           // Use `normalizePath` so the twin check sees the same path the
           // creation will use.
+          // eslint-disable-next-line no-restricted-syntax -- trailing-slash twin occupancy check; only the twin's path reaches the response
           const twin = await Page.findExistingTwin(normalizedCreatePath);
           if (twin) {
             return c.json(pageTwinExistsBody(twin.path), 400);
@@ -1744,6 +1746,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
               const code = operation.result.code ?? 'PAGE_TRANSITION_INCOMPLETE';
               return c.json({ error: { code, message: operation.result.message ?? 'The delete did not complete.' } } as never, 400);
             }
+            // eslint-disable-next-line no-restricted-syntax -- re-read of the page this request already authorized via findPageByIdForReentry
             const current = (await Page.findById(pageData._id)) as PageDocument | null;
             if (!current) return c.json(PAGE_NOT_FOUND_BODY, 404);
             if (isTransitionalPageStatus(current.status)) return c.json(inProgressBody, 409);
@@ -1762,6 +1765,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             if (operation.page == null || operation.fromPath == null || operation.toPath == null) {
               return c.json(inProgressBody, 409);
             }
+            // eslint-disable-next-line no-restricted-syntax -- the operation record is keyed on the actor and the authorized page_id, so this is the page already authorized
             const resumedPage = (await Page.findById(operation.page)) as PageDocument | null;
             if (!resumedPage) {
               await completeOperation(crowi, operation.operationId, { status: 'moot' });
@@ -1962,6 +1966,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
               const code = operation.result.code ?? 'PAGE_TRANSITION_INCOMPLETE';
               return c.json({ error: { code, message: operation.result.message ?? 'The restore did not complete.' } } as never, 400);
             }
+            // eslint-disable-next-line no-restricted-syntax -- re-read of the page this request already authorized via findPageByIdForReentry
             const current = (await Page.findById(pageData._id)) as PageDocument | null;
             if (!current) return c.json(PAGE_NOT_FOUND_BODY, 404);
             if (isTransitionalPageStatus(current.status)) return c.json(restoreInProgress, 409);
@@ -1980,6 +1985,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             if (operation.page == null || operation.fromPath == null || operation.toPath == null) {
               return c.json(restoreInProgress, 409);
             }
+            // eslint-disable-next-line no-restricted-syntax -- the operation record is keyed on the actor and the authorized page_id, so this is the page already authorized
             const resumedPage = (await Page.findById(operation.page)) as PageDocument | null;
             if (!resumedPage) {
               await completeOperation(crowi, operation.operationId, { status: 'moot' });
@@ -2034,6 +2040,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           if (refusesNonPublicTopPage(restoreToPath, pageData.grant)) return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
           // findPageByPath throws on a miss, and an empty destination is the
           // normal case when no redirect stub was left behind.
+          // eslint-disable-next-line no-restricted-syntax -- restore-target occupancy check; only redirectTo is inspected and no body is returned
           const occupant = (await Page.findOne({ path: restoreToPath })) as PageDocument | null;
           if (occupant != null) {
             // Only the stub this page's own delete left behind may be removed.
@@ -2517,6 +2524,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             }
 
             const { outcome } = result;
+            // eslint-disable-next-line no-restricted-syntax -- re-read of the page this request already authorized via findPageByIdForReentry
             const movedRoot = outcome.successes.find((page) => page._id.equals(pageData._id)) ?? ((await Page.findById(pageData._id)) as PageDocument | null);
             if (!movedRoot) return c.json(PAGE_NOT_FOUND_BODY, 404);
             const populated = await populateAndEnrich(movedRoot, user);
@@ -2565,6 +2573,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
               const code = operation.result.code ?? 'PAGE_TRANSITION_INCOMPLETE';
               return c.json({ error: { code, message: operation.result.message ?? 'The rename did not complete.' } } as never, 400);
             }
+            // eslint-disable-next-line no-restricted-syntax -- re-read of the page this request already authorized via findPageByIdForReentry
             const current = (await Page.findById(pageData._id)) as PageDocument | null;
             if (!current) return c.json(PAGE_NOT_FOUND_BODY, 404);
             if (isTransitionalPageStatus(current.status)) {
@@ -2588,6 +2597,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             if (operation.page == null || operation.fromPath == null || operation.toPath == null) {
               return c.json(renameInProgressBody, 409);
             }
+            // eslint-disable-next-line no-restricted-syntax -- the operation record is keyed on the actor and the authorized page_id, so this is the page already authorized
             const resumedPage = (await Page.findById(operation.page)) as PageDocument | null;
             if (!resumedPage) {
               await completeOperation(crowi, operation.operationId, { status: 'moot' });
@@ -2652,6 +2662,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // path whose trailing-slash twin already exists as a real page. The
           // source page itself is excluded, so portalizing `/x` → `/x/` (where
           // the twin IS the page being moved) is allowed.
+          // eslint-disable-next-line no-restricted-syntax -- trailing-slash twin occupancy check; only the twin's path reaches the response
           const twinAtNewPath = await Page.findExistingTwin(newPagePath, { excludeId: pageData._id });
           if (twinAtNewPath) {
             return c.json(pageTwinExistsBody(twinAtNewPath.path), 400);
@@ -2659,6 +2670,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
           // Collision at the destination path — unlink an existing
           // redirect when the caller has permission, otherwise refuse.
+          // eslint-disable-next-line no-restricted-syntax -- rename-target collision check; it reveals only that the path is occupied, as create does
           const existingAtNewPath = await Page.findOne({ path: newPagePath });
           if (existingAtNewPath) {
             if (existingAtNewPath.isUnlinkable(user)) {

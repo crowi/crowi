@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, type ReactNode, type Ref, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import type { HtmlSanitizationStatus } from '@/lib/use-html-sanitization-policy';
 import { cn } from '@/lib/utils';
 
 /**
@@ -29,11 +30,13 @@ interface PageContentBoundaryProps {
   className?: string;
   kind: PageContentBoundaryKind;
   ref?: Ref<HTMLDivElement>;
+  /** Exposed on the box so a browser test can tell a settled strict body from one still waiting. */
+  sanitizationStatus?: HtmlSanitizationStatus;
 }
 
-export function PageContentBoundary({ children, className, kind, ref }: PageContentBoundaryProps) {
+export function PageContentBoundary({ children, className, kind, ref, sanitizationStatus }: PageContentBoundaryProps) {
   return (
-    <div ref={ref} className={cn(CONTENT_BOUNDARY_CLASS, className)} data-crowi-content-boundary={kind}>
+    <div ref={ref} className={cn(CONTENT_BOUNDARY_CLASS, className)} data-crowi-content-boundary={kind} data-crowi-html-sanitization={sanitizationStatus}>
       {children}
     </div>
   );

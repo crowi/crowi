@@ -74,7 +74,7 @@ export function MarkdownPreview({ source, className, active = true, linkCardEnab
   const [retryNonce, setRetryNonce] = useState(0);
   // The editor remounts per edited page, so mount + pathname is one displayed
   // view; keystrokes never re-fetch. Fetching starts when the pane is first active.
-  const sanitization = useHtmlSanitizationPolicy(usePathname() ?? '', active);
+  const { snapshot: sanitization, status: sanitizationStatus } = useHtmlSanitizationPolicy(usePathname() ?? '', active);
 
   useEffect(() => {
     // Inactive tab: skip the fetch entirely. Hidden panes still keep
@@ -174,7 +174,7 @@ export function MarkdownPreview({ source, className, active = true, linkCardEnab
           {m['edit.preview_failed']()}
         </p>
       )}
-      <PageContentBoundary kind="preview" className={className ?? 'crowi-prose min-w-0'}>
+      <PageContentBoundary kind="preview" className={className ?? 'crowi-prose min-w-0'} sanitizationStatus={sanitizationStatus}>
         {renderResult.node}
       </PageContentBoundary>
     </>

@@ -45,7 +45,7 @@ describe('resolveHtmlSanitizationPolicy', () => {
 
 describe('snapshot-fail-closed', () => {
   it('is strict on the first render and when never fetched (inactive)', async () => {
-    const { result } = renderHook(() => useHtmlSanitizationPolicy('a', false));
+    const { result } = renderHook(() => useHtmlSanitizationPolicy('a', false).snapshot);
     await flush();
     expect(result.current).toEqual({ policy: 'strict' });
     expect(infoGet).not.toHaveBeenCalled();
@@ -53,7 +53,7 @@ describe('snapshot-fail-closed', () => {
 
   it('relaxes on an explicit false and carries the origins of the same response', async () => {
     infoGet.mockResolvedValue(info(false, { enabled: true, origin: 'https://artifacts.example.net/' }));
-    const { result } = renderHook(() => useHtmlSanitizationPolicy('a'));
+    const { result } = renderHook(() => useHtmlSanitizationPolicy('a').snapshot);
     expect(result.current).toEqual({ policy: 'strict' });
     await flush();
     expect(result.current.policy).toBe('relaxed');
@@ -67,7 +67,7 @@ describe('snapshot-fail-closed', () => {
 
   it.each([[true], [undefined], [null], ['false'], [0]])('stays strict for %p', async (value) => {
     infoGet.mockResolvedValue(info(value));
-    const { result } = renderHook(() => useHtmlSanitizationPolicy('a'));
+    const { result } = renderHook(() => useHtmlSanitizationPolicy('a').snapshot);
     await flush();
     expect(result.current).toEqual({ policy: 'strict' });
   });
@@ -79,7 +79,7 @@ describe('snapshot-fail-closed', () => {
       () => Promise.resolve({ ok: true, status: 200, json: async () => Promise.reject(new SyntaxError('bad')) }),
     ]) {
       infoGet.mockImplementationOnce(failure);
-      const { result, unmount } = renderHook(() => useHtmlSanitizationPolicy('a'));
+      const { result, unmount } = renderHook(() => useHtmlSanitizationPolicy('a').snapshot);
       await flush();
       expect(result.current).toEqual({ policy: 'strict' });
       unmount();
@@ -93,7 +93,7 @@ describe('snapshot-fail-closed', () => {
       signal = options.init.signal;
       return Promise.resolve({ ok: true, status: 200, json: () => new Promise(() => {}) });
     });
-    const { result } = renderHook(() => useHtmlSanitizationPolicy('a'));
+    const { result } = renderHook(() => useHtmlSanitizationPolicy('a').snapshot);
     await act(async () => {});
     expect(result.current.policy).toBe('strict');
     await act(async () => {
@@ -117,7 +117,7 @@ describe('snapshot-fail-closed', () => {
     vi.useFakeTimers();
     const late = deferred<ReturnType<typeof info>>();
     infoGet.mockReturnValue(late.promise);
-    const { result } = renderHook(() => useHtmlSanitizationPolicy('a'));
+    const { result } = renderHook(() => useHtmlSanitizationPolicy('a').snapshot);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20_001);
     });
@@ -134,7 +134,7 @@ describe('generation-races', () => {
     const seen: string[] = [];
     const { result, rerender } = renderHook(
       ({ k }) => {
-        const snapshot = useHtmlSanitizationPolicy(k);
+        const { snapshot } = useHtmlSanitizationPolicy(k);
         seen.push(`${k}:${snapshot.policy}`);
         return snapshot;
       },
@@ -153,7 +153,7 @@ describe('generation-races', () => {
 
   it('A -> B -> A never shows the first A relaxed value on the return', async () => {
     infoGet.mockResolvedValueOnce(info(false));
-    const { result, rerender } = renderHook(({ k }) => useHtmlSanitizationPolicy(k), { initialProps: { k: 'a' } });
+    const { result, rerender } = renderHook(({ k }) => useHtmlSanitizationPolicy(k).snapshot, { initialProps: { k: 'a' } });
     await flush();
     expect(result.current.policy).toBe('relaxed');
 
@@ -181,7 +181,7 @@ describe('generation-races', () => {
       signal = options.init.signal;
       return new Promise(() => {});
     });
-    const { unmount } = renderHook(() => useHtmlSanitizationPolicy('a'));
+    const { unmount } = renderHook(() => useHtmlSanitizationPolicy('a').snapshot);
     await flush();
     unmount();
     expect(signal?.aborted).toBe(true);
@@ -189,7 +189,7 @@ describe('generation-races', () => {
 
   it('fetches once when it first becomes active and not again on later active flips or re-renders', async () => {
     infoGet.mockResolvedValue(info(false));
-    const { result, rerender } = renderHook(({ active }) => useHtmlSanitizationPolicy('a', active), { initialProps: { active: false } });
+    const { result, rerender } = renderHook(({ active }) => useHtmlSanitizationPolicy('a', active).snapshot, { initialProps: { active: false } });
     await flush();
     expect(infoGet).not.toHaveBeenCalled();
     rerender({ active: true });
@@ -206,14 +206,14 @@ describe('generation-races', () => {
 
   it('still succeeds after the StrictMode effect re-run', async () => {
     infoGet.mockResolvedValue(info(false));
-    const { result } = renderHook(() => useHtmlSanitizationPolicy('a'), { wrapper: StrictMode });
+    const { result } = renderHook(() => useHtmlSanitizationPolicy('a').snapshot, { wrapper: StrictMode });
     await flush();
     expect(result.current.policy).toBe('relaxed');
   });
 
   it('returns to strict on a persisted pagehide and refetches on the persisted pageshow', async () => {
     infoGet.mockResolvedValueOnce(info(false));
-    const { result } = renderHook(() => useHtmlSanitizationPolicy('a'));
+    const { result } = renderHook(() => useHtmlSanitizationPolicy('a').snapshot);
     await flush();
     expect(result.current.policy).toBe('relaxed');
 
@@ -234,7 +234,7 @@ describe('generation-races', () => {
 
   it('ignores a non-persisted pagehide / pageshow', async () => {
     infoGet.mockResolvedValue(info(false));
-    const { result } = renderHook(() => useHtmlSanitizationPolicy('a'));
+    const { result } = renderHook(() => useHtmlSanitizationPolicy('a').snapshot);
     await flush();
     act(() => {
       window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: false }));
@@ -249,7 +249,7 @@ describe('generation-races', () => {
 describe('iframe origins', () => {
   const originsFor = async (artifactDelivery: unknown) => {
     infoGet.mockResolvedValueOnce(info(false, artifactDelivery));
-    const { result, unmount } = renderHook(() => useHtmlSanitizationPolicy('a'));
+    const { result, unmount } = renderHook(() => useHtmlSanitizationPolicy('a').snapshot);
     await flush();
     const snapshot = result.current;
     unmount();
@@ -286,18 +286,64 @@ describe('iframe origins', () => {
 
   it('rejects iframes when artifactDelivery is absent from the response', async () => {
     infoGet.mockResolvedValueOnce(ok({ htmlSanitizationEnabled: false }));
-    const { result } = renderHook(() => useHtmlSanitizationPolicy('a'));
+    const { result } = renderHook(() => useHtmlSanitizationPolicy('a').snapshot);
     await flush();
     expect(result.current).toEqual({ policy: 'relaxed' });
   });
 
   it('does not bring back the origins of an old generation', async () => {
     infoGet.mockResolvedValueOnce(info(false, { enabled: true, origin: 'https://artifacts.example.net' }));
-    const { result, rerender } = renderHook(({ k }) => useHtmlSanitizationPolicy(k), { initialProps: { k: 'a' } });
+    const { result, rerender } = renderHook(({ k }) => useHtmlSanitizationPolicy(k).snapshot, { initialProps: { k: 'a' } });
     await flush();
     expect(result.current.iframeOrigins).toBeDefined();
     infoGet.mockReturnValueOnce(new Promise(() => {}));
     rerender({ k: 'b' });
     expect(result.current).toEqual({ policy: 'strict' });
+  });
+});
+
+describe('view status', () => {
+  it.each([
+    ['a relaxing response', () => Promise.resolve(info(false)), 'relaxed'],
+    ['a strict response', () => Promise.resolve(info(true)), 'strict'],
+    ['a failed request', () => Promise.reject(new Error('network')), 'strict'],
+  ])('is pending until %s settles the view', async (_label, respond, expected) => {
+    infoGet.mockImplementation(respond);
+    const { result } = renderHook(() => useHtmlSanitizationPolicy('a'));
+    expect(result.current.status).toBe('pending');
+    await flush();
+    expect(result.current.status).toBe(expected);
+  });
+
+  it('stays pending while inactive', async () => {
+    const { result } = renderHook(() => useHtmlSanitizationPolicy('a', false));
+    await flush();
+    expect(result.current.status).toBe('pending');
+  });
+
+  it('is not settled by a request the StrictMode re-run cancelled', async () => {
+    infoGet.mockResolvedValueOnce(info(true));
+    infoGet.mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => useHtmlSanitizationPolicy('a'), { wrapper: StrictMode });
+    await flush();
+    expect(infoGet).toHaveBeenCalledTimes(2);
+    expect(result.current.status).toBe('pending');
+  });
+
+  it('returns to pending on a new view and on a persisted pagehide', async () => {
+    infoGet.mockResolvedValueOnce(info(true));
+    const { result, rerender } = renderHook(({ k }) => useHtmlSanitizationPolicy(k), { initialProps: { k: 'a' } });
+    await flush();
+    expect(result.current.status).toBe('strict');
+
+    infoGet.mockResolvedValueOnce(info(true));
+    rerender({ k: 'b' });
+    expect(result.current.status).toBe('pending');
+    await flush();
+
+    act(() => {
+      window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted: true }));
+    });
+    expect(result.current.status).toBe('pending');
   });
 });
