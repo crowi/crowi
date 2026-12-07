@@ -8,11 +8,11 @@ const { mutateAsync } = vi.hoisted(() => ({ mutateAsync: vi.fn() }));
 vi.mock('@/lib/use-preview', () => ({ usePreview: () => ({ mutateAsync }) }));
 
 type Snapshot = { policy: 'strict' | 'relaxed'; iframeOrigins?: { webOrigin: string; apiOrigin: string; artifactOrigin: string | null } };
-const { policyRef } = vi.hoisted(() => ({ policyRef: { value: { policy: 'strict' } as Snapshot, calls: [] as unknown[][] } }));
+const { policyRef } = vi.hoisted(() => ({ policyRef: { value: { policy: 'strict' } as Snapshot, calls: [] as unknown[][], pending: false } }));
 vi.mock('@/lib/use-html-sanitization-policy', () => ({
   useHtmlSanitizationPolicy: (...args: unknown[]) => {
     policyRef.calls.push(args);
-    return policyRef.value;
+    return { snapshot: policyRef.value, status: policyRef.pending ? 'pending' : policyRef.value.policy };
   },
 }));
 
@@ -25,6 +25,7 @@ beforeEach(() => {
   mutateAsync.mockReset();
   policyRef.value = { policy: 'strict' };
   policyRef.calls.length = 0;
+  policyRef.pending = false;
 });
 
 afterEach(() => {
@@ -551,6 +552,18 @@ describe('MarkdownPreview — preview-policy', () => {
     policyRef.value = { policy: 'strict' };
     rerender(<MarkdownPreview source="x" />);
     expect(container.querySelector('.deco')).toBeNull();
+  });
+
+  it('marks the preview with the view status', async () => {
+    policyRef.pending = true;
+    const { container, rerender } = await mountWith(htmlAst('<p>x</p>'));
+    const status = () => container.querySelector('[data-crowi-content-boundary="preview"]')?.getAttribute('data-crowi-html-sanitization');
+    expect(status()).toBe('pending');
+
+    policyRef.pending = false;
+    policyRef.value = { policy: 'relaxed' };
+    rerender(<MarkdownPreview source="x" />);
+    expect(status()).toBe('relaxed');
   });
 
   it('rejects an iframe on the web origin even when relaxed', async () => {

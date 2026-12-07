@@ -10,6 +10,9 @@ export type HtmlSanitizationSnapshot = Readonly<{ policy: HtmlSanitizationPolicy
 
 const STRICT: HtmlSanitizationSnapshot = Object.freeze({ policy: 'strict' });
 
+/** `pending` renders as strict but may still relax; the other values are final for the view. */
+export type HtmlSanitizationStatus = 'pending' | HtmlSanitizationPolicy;
+
 /** Only a boolean `false` relaxes; anything else (missing, wrong type) stays strict. */
 export function resolveHtmlSanitizationPolicy(value: unknown): HtmlSanitizationPolicy {
   return value === false ? 'relaxed' : 'strict';
@@ -111,6 +114,8 @@ type ViewState = Readonly<{
   generation: number;
   snapshot: HtmlSanitizationSnapshot;
   started: boolean;
+  /** The fetch of this generation has answered or failed, so the snapshot no longer changes. */
+  settled: boolean;
   /** Set by a bfcache `pagehide` so the restored document refetches on `pageshow`. */
   suspended: boolean;
 }>;
@@ -120,14 +125,14 @@ type ViewState = Readonly<{
  * strict and relaxes only after a fresh successful public app-info response
  * for the current generation; nothing is read from any shared cache.
  */
-export function useHtmlSanitizationPolicy(viewKey: string, active = true): HtmlSanitizationSnapshot {
-  const [state, setState] = useState<ViewState>(() => ({ viewKey, generation: 0, snapshot: STRICT, started: false, suspended: false }));
+export function useHtmlSanitizationPolicy(viewKey: string, active = true): { snapshot: HtmlSanitizationSnapshot; status: HtmlSanitizationStatus } {
+  const [state, setState] = useState<ViewState>(() => ({ viewKey, generation: 0, snapshot: STRICT, started: false, settled: false, suspended: false }));
 
   // Derived-state reset during render so a new view never paints one frame
   // with the previous view's relaxed snapshot.
   let current = state;
   if (current.viewKey !== viewKey) {
-    current = { viewKey, generation: current.generation + 1, snapshot: STRICT, started: false, suspended: false };
+    current = { viewKey, generation: current.generation + 1, snapshot: STRICT, started: false, settled: false, suspended: false };
   }
   if (active && !current.started && !current.suspended) {
     current = { ...current, started: true };
@@ -140,13 +145,11 @@ export function useHtmlSanitizationPolicy(viewKey: string, active = true): HtmlS
     if (!started) return;
     const controller = new AbortController();
     let stale = false;
-    fetchHtmlSanitizationPolicy(controller.signal).then(
-      (snapshot) => {
-        if (stale) return;
-        setState((s) => (s.generation === generation ? { ...s, snapshot } : s));
-      },
-      () => {},
-    );
+    const settle = (snapshot: HtmlSanitizationSnapshot) => {
+      if (stale) return;
+      setState((s) => (s.generation === generation ? { ...s, snapshot, settled: true } : s));
+    };
+    fetchHtmlSanitizationPolicy(controller.signal).then(settle, () => settle(STRICT));
     return () => {
       stale = true;
       controller.abort();
@@ -156,7 +159,7 @@ export function useHtmlSanitizationPolicy(viewKey: string, active = true): HtmlS
   useEffect(() => {
     const onPageHide = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
-      flushSync(() => setState((s) => ({ ...s, generation: s.generation + 1, snapshot: STRICT, started: false, suspended: true })));
+      flushSync(() => setState((s) => ({ ...s, generation: s.generation + 1, snapshot: STRICT, started: false, settled: false, suspended: true })));
     };
     const onPageShow = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
@@ -170,5 +173,5 @@ export function useHtmlSanitizationPolicy(viewKey: string, active = true): HtmlS
     };
   }, []);
 
-  return current.snapshot;
+  return { snapshot: current.snapshot, status: current.settled ? current.snapshot.policy : 'pending' };
 }
