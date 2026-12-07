@@ -41,6 +41,7 @@ import { registerAccessRoleRoutes } from './handlers/access-roles';
 import { registerAdminRolesRoutes } from './handlers/admin/roles';
 import { registerAdminSearchRoutes } from './handlers/admin/search';
 import { registerAdminSecurityRoutes } from './handlers/admin/security';
+import { registerAdminWikiGuidelinesRoutes } from './handlers/admin/wiki-guidelines';
 import { registerAdminStorageRoutes } from './handlers/admin/storage';
 import { registerAdminUsersRoutes } from './handlers/admin/users';
 import { registerAdminCryptoRoutes } from './handlers/admin-crypto';
@@ -52,6 +53,7 @@ import { registerAttachmentStreamRoutes } from './handlers/attachment-stream';
 import { registerAttachmentUploadUrlRoutes } from './handlers/attachment-upload-url';
 import { registerAutocompleteRoutes } from './handlers/autocomplete';
 import { registerBacklinkRoutes } from './handlers/backlink';
+import { registerWikiGuidelinesRoutes } from './handlers/wiki-guidelines';
 import { registerBookmarkRoutes } from './handlers/bookmark';
 import { registerCommentRoutes } from './handlers/comment';
 import { registerDraftRoutes } from './handlers/draft';
@@ -251,7 +253,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withUser = registerUserRoutes(withOAuth, crowi);
   const withBookmark = registerBookmarkRoutes(withUser, crowi);
   const withBacklink = registerBacklinkRoutes(withBookmark, crowi);
-  const withComment = registerCommentRoutes(withBacklink, crowi);
+  const withWikiGuidelines = registerWikiGuidelinesRoutes(withBacklink, crowi);
+  const withComment = registerCommentRoutes(withWikiGuidelines, crowi);
   // Revision MUST register before page / page-preview / pageCollab /
   // presence: it owns the `app.use('/pages/*', createJwtAuth(crowi))`
   // broad apply, and the downstream `/pages/*` handlers rely on that
@@ -330,7 +333,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withAdminApp = registerAdminAppRoutes(withPageDeletion, crowi);
   const withAdminAuth = registerAdminAuthRoutes(withAdminApp, crowi);
   const withAdminSecurity = registerAdminSecurityRoutes(withAdminAuth, crowi);
-  const withAdminMail = registerAdminMailRoutes(withAdminSecurity, crowi);
+  const withAdminWikiGuidelines = registerAdminWikiGuidelinesRoutes(withAdminSecurity, crowi);
+  const withAdminMail = registerAdminMailRoutes(withAdminWikiGuidelines, crowi);
   const withAdminStorage = registerAdminStorageRoutes(withAdminMail, crowi);
   const withAdminSearch = registerAdminSearchRoutes(withAdminStorage, crowi);
   const withAdminUsers = registerAdminUsersRoutes(withAdminSearch, crowi);

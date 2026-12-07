@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
+  BookText,
   Bell,
   Cloud,
   Database,
@@ -91,6 +92,12 @@ const STATIC_GROUPS: AdminNavGroup[] = [
         label: () => m['admin.nav_app'](),
         icon: Settings,
         description: () => m['admin.nav_app_summary'](),
+      },
+      {
+        href: '/admin/wiki-guidelines',
+        label: () => m['admin.nav_wiki_guidelines'](),
+        icon: BookText,
+        description: () => m['admin.nav_wiki_guidelines_summary'](),
       },
       {
         href: '/admin/security',

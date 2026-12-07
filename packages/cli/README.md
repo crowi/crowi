@@ -107,8 +107,12 @@ profile: <alias>`, see [Errors & exit codes](#errors--exit-codes)).
 ## Commands
 
 Auth / lifecycle: `login`, `logout`, `whoami`, `profiles`. Read: `search`,
-`get` (alias `cat`), `toc`, `section`, `diff`, `ls`, `recent`. Write: `create`, `edit`, `update`, `mv`, `rm`.
+`get` (alias `cat`), `toc`, `section`, `diff`, `ls`, `recent`, `guidelines`. Write: `create`, `edit`, `update`, `mv`, `rm`.
 Phase 2 (need extra scopes): `comment`, `attach`, `bookmark`, `watch`, `open`.
+
+### The wiki's page-organization guidelines (`guidelines`)
+
+`crowi guidelines [--json]` prints the page-organization policy the wiki's administrators set (where and under what names pages are created), as the Markdown text itself. `--json` emits `{ guidelines, source }`, where `source` is `default` while the administrators have not edited it and `custom` once they have. Requires `pages:read`. A server too old to have the endpoint answers `404`, which exits `4`.
 
 ### Comparing a page with a file (`diff`)
 

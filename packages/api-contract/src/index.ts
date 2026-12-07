@@ -5,6 +5,7 @@ export * from './schemas/access-token';
 export * from './schemas/activation';
 export * from './schemas/admin/access';
 export * from './schemas/admin/app';
+export * from './schemas/wiki-guidelines';
 export * from './schemas/admin/artifact';
 export * from './schemas/admin/auth';
 export * from './schemas/admin/mail';

@@ -30,6 +30,7 @@ import { registerRecent } from './commands/recent';
 import { registerRm } from './commands/rm';
 import { registerRoles } from './commands/roles';
 import { registerRolesPlan } from './commands/roles-plan';
+import { registerGuidelines } from './commands/guidelines';
 import { registerSearch } from './commands/search';
 import { registerUpdate } from './commands/update';
 import { registerWatch } from './commands/watch';
@@ -174,6 +175,7 @@ export function createProgram(): Command {
   registerSection(program);
   registerLs(program);
   registerRecent(program);
+  registerGuidelines(program);
   registerDiff(program);
 
   // Write commands (Stage 5): create / edit / update / mv / rm.

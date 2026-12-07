@@ -87,4 +87,12 @@ describe('AdminSidebar authorization entries', () => {
     expect(screen.getByRole('link', { name: m['admin.nav_roles']() })).toHaveAttribute('href', '/admin/roles');
     expect(screen.getByRole('link', { name: m['admin.nav_access']() })).toHaveAttribute('href', '/admin/access');
   });
+
+  it('settings グループにページ整理方針がある', () => {
+    useAdminPlugins.mockReturnValue({ data: { plugins: [] } });
+    render(<AdminSidebar />);
+
+    expect(itemsUnder(m['admin.section_settings']())).toContain(m['admin.nav_wiki_guidelines']());
+    expect(screen.getByRole('link', { name: m['admin.nav_wiki_guidelines']() })).toHaveAttribute('href', '/admin/wiki-guidelines');
+  });
 });

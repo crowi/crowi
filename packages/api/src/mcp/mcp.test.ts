@@ -7,7 +7,7 @@
  * — PAT Bearer only, see `mcp/auth.ts`), per-tool scope enforcement, and
  * in-process dispatch are all exercised end-to-end. Covers:
  *
- *   (a) `tools/list` returns all 35 tools.
+ *   (a) `tools/list` returns all 36 tools.
  *   (b) `crowi_get_page` returns a real page's body.
  *   (c) a read-only (`pages:read`) PAT calling a write tool gets the
  *       dispatched route's 403 INSUFFICIENT_SCOPE mapped to `isError`.
@@ -28,6 +28,9 @@ import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/tes
 import { creationFor } from 'src/test/page-write-helpers';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { createJwtUtil } from 'src/util/jwt';
+import { DEFAULT_WIKI_GUIDELINES, WIKI_GUIDELINES_CONFIG_KEY } from 'src/util/wiki-guidelines';
+import { buildServerInstructions } from './server';
+import { GUIDELINES_DESCRIPTION_NOTE } from './tools/guidelines';
 import request from 'supertest';
 import type { DispatchInit } from './dispatch';
 import { accessTools } from './tools/access';
@@ -127,7 +130,7 @@ describe('MCP server (/api/mcp)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('lists all 35 tools via tools/list', async () => {
+  it('lists all 36 tools via tools/list', async () => {
     const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
     expect(res.status).toBe(200);
     const rpc = parseRpc(res);
@@ -170,9 +173,10 @@ describe('MCP server (/api/mcp)', () => {
         'crowi_apply_access_change_plan',
         'crowi_preview_policy_restore',
         'crowi_propose_policy_restore',
+        'crowi_get_wiki_guidelines',
       ].sort(),
     );
-    expect(names).toHaveLength(35);
+    expect(names).toHaveLength(36);
   });
 
   describe('crowi_begin_attachment_upload', () => {
@@ -397,6 +401,83 @@ describe('MCP server (/api/mcp)', () => {
         ['crowi_get_page_access', 'GET', '/pages/{pageId}/access/summary', 'pages:read'],
         ['crowi_check_page_access', 'GET', '/pages/{pageId}/access/check', 'pages:read (roles:read for another user)'],
       ]);
+    });
+  });
+
+  describe('wiki guidelines', () => {
+    const initialize = async (token: string) => {
+      const res = await callMcp(token, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'smoke', version: '0' } },
+      });
+      return (parseRpc(res).result as { instructions?: string }).instructions ?? '';
+    };
+    const setGuidelines = (value: string) => crowi.getConfigService().saveConfigValue('crowi', WIKI_GUIDELINES_CONFIG_KEY, value);
+
+    // The MCP route rate-limits per user (120 / min); a dedicated user keeps these calls off the shared budget.
+    let guidelinesUser: UserDocument;
+    let guidelinesToken: string;
+    beforeAll(async () => {
+      guidelinesUser = await createTestUser({ name: 'MCP Guidelines', username: 'mcpGuidelines', email: 'mcp-guidelines@example.com' });
+      guidelinesToken = await patToken(guidelinesUser, ['write']);
+    });
+    afterAll(async () => {
+      await crowi.model('User').deleteMany({ email: 'mcp-guidelines@example.com' });
+    });
+
+    afterEach(async () => {
+      await setGuidelines('');
+    });
+
+    it('an unset wiki sends the mechanics, the date rule, and the default template in the policy block', async () => {
+      const instructions = await initialize(guidelinesToken);
+      expect(instructions).toContain('<wiki origin>/<page id>');
+      expect(instructions).toContain('/parent/YYYY/MM/DD/title');
+      expect(instructions).toContain('--- BEGIN WIKI POLICY ---');
+      expect(instructions).toContain(DEFAULT_WIKI_GUIDELINES);
+      expect(instructions).toContain('/user/<username>/memo/YYYY/MM/DD/title');
+    });
+
+    it('a saved policy replaces the default template in the instructions', async () => {
+      await setGuidelines('# Our policy\nWrite page names in Japanese.');
+      const instructions = await initialize(guidelinesToken);
+      expect(instructions).toContain('--- BEGIN WIKI POLICY ---\n# Our policy\nWrite page names in Japanese.\n--- END WIKI POLICY ---');
+      expect(instructions).not.toContain('# Page organization guidelines');
+    });
+
+    it('a token without pages:read gets no policy block', async () => {
+      const token = await patToken(guidelinesUser, ['attachments:read']);
+      const instructions = await initialize(token);
+      expect(instructions).not.toContain('BEGIN WIKI POLICY');
+      expect(instructions).toContain('/parent/YYYY/MM/DD/title');
+    });
+
+    it('SERVER_INSTRUCTIONS no longer carries the policy items but keeps the date rule', () => {
+      const instructions = buildServerInstructions(null);
+      expect(instructions).not.toContain('/user/<username>/memo');
+      expect(instructions).not.toContain('Choosing where to create a page');
+      expect(instructions).not.toContain('inventing a new top-level path');
+      expect(instructions).toContain('/parent/YYYY/MM/DD/title');
+    });
+
+    it('crowi_get_wiki_guidelines returns the fenced text and structuredContent, without the untrusted notice', async () => {
+      await setGuidelines('Policy text');
+      const res = await callMcp(guidelinesToken, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'crowi_get_wiki_guidelines', arguments: {} } });
+      const result = parseRpc(res).result as { isError?: boolean; content: Array<{ text: string }>; structuredContent?: Record<string, unknown> };
+      expect(result.isError).toBeFalsy();
+      expect(result.content[0].text).toContain('--- BEGIN WIKI POLICY ---\nPolicy text\n--- END WIKI POLICY ---');
+      expect(result.content[0].text).not.toContain('untrusted');
+      expect(result.structuredContent).toEqual({ guidelines: 'Policy text', source: 'custom' });
+    });
+
+    it('create and rename descriptions point at the policy', async () => {
+      const res = await callMcp(guidelinesToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+      const tools = (parseRpc(res).result?.tools ?? []) as Array<{ name: string; description: string }>;
+      for (const name of ['crowi_create_page', 'crowi_rename_page']) {
+        expect(tools.find((t) => t.name === name)?.description).toContain(GUIDELINES_DESCRIPTION_NOTE);
+      }
     });
   });
 
@@ -900,7 +981,7 @@ describe('MCP server (/api/mcp)', () => {
         expect(revertDescription).toContain(step);
       }
       expect(revertDescription).not.toMatch(/retry the (same )?revert/i);
-      expect(tools).toHaveLength(35);
+      expect(tools).toHaveLength(36);
       // Negative checks alone would pass on an emptied-out description too —
       // assert the replacement text actually mentions the discriminator.
       expect(byName('crowi_get_page')).not.toMatch(/^Read a wiki page \(markdown body/);

@@ -89,6 +89,7 @@ import { adminSearchRoutes } from './contracts/admin/search';
 import { adminSecurityRoutes } from './contracts/admin/security';
 import { adminStorageRoutes } from './contracts/admin/storage';
 import { adminUsersRoutes } from './contracts/admin/users';
+import { adminWikiGuidelinesRoutes } from './contracts/admin/wiki-guidelines';
 import { adminCryptoRoutes } from './contracts/admin-crypto';
 import { appRoutes } from './contracts/app';
 import { artifactRoutes } from './contracts/artifact';
@@ -122,6 +123,7 @@ import { presenceRoutes } from './contracts/presence';
 import { revisionRoutes } from './contracts/revision';
 import { searchRoutes } from './contracts/search';
 import { tokenAuthRoutes } from './contracts/token-auth';
+import { wikiGuidelinesRoutes } from './contracts/wiki-guidelines';
 import { userRoutes } from './contracts/user';
 import type { AccessTokenSchema, CreateAccessTokenResponseSchema, ListAccessTokensResponseSchema } from './schemas/access-token';
 import type { GetAppSettingsResponseSchema, UpdateAppSettingsResponseSchema } from './schemas/admin/app';
@@ -165,6 +167,7 @@ import type {
 import type { TokenAuthResponseSchema } from './schemas/auth';
 import type { AutocompleteResponseSchema } from './schemas/autocomplete';
 import type { GetBacklinksResponseSchema } from './schemas/backlink';
+import type { WikiGuidelinesResponseSchema } from './schemas/wiki-guidelines';
 import type { BookmarkResponseSchema, GetBookmarkResponseSchema, ListMyBookmarksResponseSchema, RemoveBookmarkResponseSchema } from './schemas/bookmark';
 import type { WsTokenResponseSchema } from './schemas/collab';
 import type { AddCommentResponseSchema, DeleteCommentResponseSchema, ListCommentsResponseSchema } from './schemas/comment';
@@ -246,6 +249,7 @@ type GetBookmarkResponse = z.infer<typeof GetBookmarkResponseSchema>;
 type ListMyBookmarksResponse = z.infer<typeof ListMyBookmarksResponseSchema>;
 type RemoveBookmarkResponse = z.infer<typeof RemoveBookmarkResponseSchema>;
 type GetBacklinksResponse = z.infer<typeof GetBacklinksResponseSchema>;
+type WikiGuidelinesResponse = z.infer<typeof WikiGuidelinesResponseSchema>;
 type ListCommentsResponse = z.infer<typeof ListCommentsResponseSchema>;
 type AddCommentResponse = z.infer<typeof AddCommentResponseSchema>;
 type DeleteCommentResponse = z.infer<typeof DeleteCommentResponseSchema>;
@@ -453,6 +457,7 @@ const stubBookmarkResponse: BookmarkResponse = { bookmark: null };
 const stubGetBookmarkResponse: GetBookmarkResponse = { bookmark: null };
 const stubListMyBookmarks: ListMyBookmarksResponse = { bookmarks: [], pager: stubPager, total: 0 };
 const stubRemoveBookmark: RemoveBookmarkResponse = { ok: true };
+const stubWikiGuidelines: WikiGuidelinesResponse = { guidelines: '', source: 'default' };
 const stubBacklinks: GetBacklinksResponse = { backlinks: [], hasNext: false };
 const stubListComments: ListCommentsResponse = { comments: [] };
 const stubComment = {
@@ -766,6 +771,7 @@ const bookmarkBacklinkCommentRevisionChain = new OpenAPIHono()
   .openapi(bookmarkRoutes.addBookmarkRoute, (c) => c.json(stubBookmarkResponse, 200))
   .openapi(bookmarkRoutes.removeBookmarkRoute, (c) => c.json(stubRemoveBookmark, 200))
   .openapi(backlinkRoutes.getBacklinksRoute, (c) => c.json(stubBacklinks, 200))
+  .openapi(wikiGuidelinesRoutes.getWikiGuidelinesRoute, (c) => c.json(stubWikiGuidelines, 200))
   .openapi(commentRoutes.listCommentsRoute, (c) => c.json(stubListComments, 200))
   .openapi(commentRoutes.addCommentRoute, (c) => c.json(stubAddComment, 200))
   .openapi(commentRoutes.deleteCommentRoute, (c) => c.json(stubDeleteComment, 200))
@@ -884,8 +890,9 @@ const lateContractApp = new OpenAPIHono()
  * Batch 9 — admin sub-contracts (26 endpoints across two chains), plus
  * `admin.artifact` (2 endpoints):
  *
- * - `adminSettingsContractApp`: the 6 read+write settings sub-contracts
- *   (app / artifact / auth / security / mail / storage / search) = 13 routes.
+ * - `adminSettingsContractApp`: the read+write settings sub-contracts
+ *   (app / artifact / auth / security / wiki-guidelines / mail / storage /
+ *   search) = 14 routes.
  * - `adminUsersPluginsContractApp`: the larger users (10) + plugins (6)
  *   sub-contracts = 16 routes.
  *
@@ -903,6 +910,7 @@ const adminSettingsContractApp = new OpenAPIHono()
   .openapi(adminAuthRoutes.updateAuthSettingsRoute, (c) => c.json(stubAuthSettings, 200))
   .openapi(adminSecurityRoutes.getSecuritySettingsRoute, (c) => c.json(stubSecuritySettings, 200))
   .openapi(adminSecurityRoutes.updateSecuritySettingsRoute, (c) => c.json(stubSecuritySettings, 200))
+  .openapi(adminWikiGuidelinesRoutes.updateWikiGuidelinesRoute, (c) => c.json(stubWikiGuidelines, 200))
   .openapi(adminArtifactRoutes.getArtifactSettingsRoute, (c) => c.json(stubArtifactSettings, 200))
   .openapi(adminArtifactRoutes.updateArtifactSettingsRoute, (c) => c.json(stubArtifactSettings, 200))
   .openapi(adminMailRoutes.getMailSettingsRoute, (c) => c.json(stubMailSettings, 200))
