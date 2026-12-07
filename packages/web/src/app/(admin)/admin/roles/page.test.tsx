@@ -451,8 +451,29 @@ describe('AdminRolesPage', () => {
 
     api.roleDelete.mockImplementationOnce(() => respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', roleIds: [EDITORS], generation: 4 }));
     fireEvent.click(screen.getByRole('button', { name: m['admin.roles.delete']() }));
+    fireEvent.click(await screen.findByRole('button', { name: m['admin.roles.delete_dialog_confirm']() }));
     await waitFor(() => expect(screen.queryByRole('list', { name: m['admin.roles.members_heading']() })).not.toBeInTheDocument());
     expect(api.roleDelete.mock.calls[0][0]).toMatchObject({ param: { id: EDITORS } });
+  });
+
+  it('ロールの削除はボタンだけでは実行せず、確認のダイアログで削除を選んだときだけ実行する', async () => {
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    await screen.findByRole('list', { name: m['admin.roles.members_heading']() });
+
+    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.delete']() }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(m['admin.roles.delete_dialog_title']({ name: 'Editors' }))).toBeInTheDocument();
+    expect(api.roleDelete).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: m['common.cancel']() }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(api.roleDelete).not.toHaveBeenCalled();
+
+    api.roleDelete.mockImplementationOnce(() => respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', roleIds: [EDITORS], generation: 4 }));
+    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.delete']() }));
+    fireEvent.click(await screen.findByRole('button', { name: m['admin.roles.delete_dialog_confirm']() }));
+    await waitFor(() => expect(api.roleDelete).toHaveBeenCalledTimes(1));
   });
 
   it('所属削除の応答を失ったあとその Role を削除すると、保持中の所属削除の要求と開き直し先から外れ、削除済みの Role は再表示されない', async () => {
@@ -465,6 +486,7 @@ describe('AdminRolesPage', () => {
 
     api.roleDelete.mockImplementationOnce(() => respond(200, { operationId: 'o'.repeat(24), outcome: 'applied', roleIds: [EDITORS], generation: 4 }));
     fireEvent.click(screen.getByRole('button', { name: m['admin.roles.delete']() }));
+    fireEvent.click(await screen.findByRole('button', { name: m['admin.roles.delete_dialog_confirm']() }));
     await waitFor(() => expect(screen.queryByRole('list', { name: m['admin.roles.members_heading']() })).not.toBeInTheDocument());
 
     // The held removal belonged to the deleted Role: no status check is left that could bring the Role back.

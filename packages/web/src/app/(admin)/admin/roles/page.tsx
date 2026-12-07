@@ -7,7 +7,18 @@ import { ChevronRight, Search, Users, X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import { AdminOperationPanel } from '@/components/admin/admin-operation-status';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ErrorAlert } from '@/components/ui/error-alert';
@@ -221,9 +232,25 @@ function RoleDetail({
               <Button type="submit" disabled={runner.isPending}>
                 {m['admin.common.submit']()}
               </Button>
-              <Button type="button" variant="destructive" disabled={runner.isPending} onClick={() => void remove()}>
-                {m['admin.roles.delete']()}
-              </Button>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button type="button" variant="destructive" disabled={runner.isPending}>
+                    {m['admin.roles.delete']()}
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>{m['admin.roles.delete_dialog_title']({ name: role.displayName })}</AlertDialogTitle>
+                    <AlertDialogDescription>{m['admin.roles.delete_dialog_body']()}</AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>{m['common.cancel']()}</AlertDialogCancel>
+                    <AlertDialogAction className={buttonVariants({ variant: 'destructive' })} onClick={() => void remove()}>
+                      {m['admin.roles.delete_dialog_confirm']()}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             </div>
           </form>
         )}
