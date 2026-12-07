@@ -1,119 +1,210 @@
 {
-  "tagline": "The Markdown Wiki",
-  "subtitle": "Empower the team with sharing your knowledge",
-  "statusStrip": {
-    "label": "Status",
-    "value": "Active development on main",
-    "version": "v2 · alpha track",
-    "codename": "Codename: Reignite"
+  "meta": {
+    "title": "A Markdown wiki for teams",
+    "description": "Turn work from your everyday AI into pages your team can keep building on. Crowi is a self-hosted, open-source wiki."
+  },
+  "nav": {
+    "features": "Features",
+    "ai": "AI",
+    "roadmap": "Roadmap",
+    "docs": "Docs",
+    "start": "Get started"
+  },
+  "release": {
+    "version": "2.0",
+    "announce": "Crowi 2.0 is here"
   },
   "hero": {
-    "badge": "Coming Soon",
-    "reigniteAlt": "Crowi Reignite",
-    "eyebrow": "Open source · since 2014",
-    "headlineLead": "The Markdown",
-    "headlineWiki": "Wiki",
-    "headlineDash": "—",
-    "headlineReignited": "Reignited",
-    "intro": "Crowi v2 is back in active development under the codename ",
-    "introHighlight": "Reignite",
-    "introTail": ".",
-    "ctaArticle": "Read the announcement",
-    "ctaGithub": "View on GitHub"
+    "title": ["Turn AI's work into", "your team's knowledge."],
+    "lead": ["Turn work from your everyday AI into pages your team can keep building on.", "A self-hosted, open-source wiki."],
+    "ctaStart": "Start self-hosting",
+    "ctaUseCases": "See how to use it with AI",
+    "note": "People and AI can use the same wiki through MCP, the CLI, and the browser.",
+    "frameUrl": "wiki.example.com/projects/app-renewal/weekly/2026-w49",
+    "caption": "A page AI compiled from daily reports and meeting notes, with next steps added by the people responsible",
+    "screenshotAlt": "Crowi showing a weekly summary page, with the page hierarchy on the left, current readers and comment count at the top, and decisions and next steps in the body"
   },
-  "ticker": [
-    "Reignited 2026",
-    "Markdown-first",
-    "Type-safe API",
-    "Next.js 16 App Router",
-    "Node.js 24.x",
-    "Pluggable",
-    "MIT-licensed",
-    "v1 data compatible"
-  ],
-  "about": {
-    "chapter": "Ch. 01",
-    "kicker": "About",
-    "title": "About Crowi",
-    "description": "Crowi is an open-source Markdown-based wiki application. Originally released in 2014, it's built so teams can share what they know.",
-    "lede": "Write in Markdown, connect with links, retrieve through search — a wiki built for the long haul."
+  "sharedPage": {
+    "heading": "People and AI read the same page.",
+    "readers": {
+      "you": { "name": "You", "via": "Browser" },
+      "teammate": { "name": "Your teammate", "via": "Browser" },
+      "yourAi": { "name": "Your AI", "via": "CLI · Desktop app" },
+      "teammateAi": { "name": "Your teammate's AI", "via": "CLI · Desktop app" }
+    },
+    "document": {
+      "label": "A shared page in Crowi",
+      "title": "Project summary, week 49",
+      "path": ["/projects/", "app-renewal/", "weekly/", "2026-w49"]
+    },
+    "caption": "With permission to view it, you, your teammates, and the AI each of you connects can all read the same page.",
+    "screenshotAlt": "The top of a shared page, showing icons for three current readers, the page title, author, and last updated time"
   },
-  "reignite": {
-    "chapter": "Ch. 02",
-    "kicker": "What Reignite brings",
-    "title": "What Reignite brings",
+  "proof": ["Open source since 2014", "Runs on MongoDB + Node.js", "Store files in S3 · GCS · Local storage", "Full-text search with Elasticsearch · OpenSearch"],
+  "useCases": {
+    "eyebrow": "USE CASES",
+    "title": ["The work you give AI", "stays on the page."],
+    "lead": "Ask your everyday AI, in chat or in the terminal. The result becomes a wiki page your team can read. Next week, people and AI can pick up the work from there.",
     "items": [
       {
-        "title": "Brand-new frontend",
-        "description": "Express + Swig + jQuery is out. Next.js (App Router) + React + Tailwind is in — built for the modern web."
+        "title": "Make this week's report next week's starting point",
+        "prompt": "Summarize the decisions and unfinished work from this week's daily reports",
+        "resultPath": "/projects/app-renewal/weekly/2026-w49",
+        "resultNote": "Created with links to the source reports",
+        "outcome": "The people responsible add what's still undecided, and next week starts from this page."
       },
       {
-        "title": "API-first",
-        "description": "Server and view fully separated. A type-safe API contract makes Crowi programmable from anywhere."
+        "title": "Pass a conversation on to the next person",
+        "prompt": "Record this conversation as decisions, open questions, and who's responsible",
+        "resultPath": "/projects/app-renewal/decisions/login-release",
+        "resultNote": "The assistant records it, including the photos",
+        "outcome": "People who join later can open the page and follow how things were decided."
       },
       {
-        "title": "Compatible with v1 data",
-        "description": "A clean migration path keeps everything your team has already written. No knowledge left behind."
-      },
-      {
-        "title": "Modern runtime",
-        "description": "Node.js 24.x, MongoDB, Redis, optional Elasticsearch — plus pluggable storage, search, and auth."
+        "title": "Find outdated instructions and update them",
+        "prompt": "Find duplicate content and outdated instructions in /handbook",
+        "resultPath": "/handbook/onboarding and 4 other pages",
+        "resultNote": "A list of suggested fixes and a diff of the updates",
+        "outcome": "The people responsible choose what to fix, and the team checks the changes in the diff."
       }
     ]
   },
-  "status": {
-    "chapter": "Ch. 03",
-    "kicker": "Where we are",
-    "title": "Where we are",
-    "description": "Active development on main. Core features, realtime collab, editor UX, and the admin section have all migrated to the new stack (Hono + Next.js 16). What's left is GitHub sign-in, forwarding notifications to Slack, the external Share link, and the v2.0 stable release.",
-    "newLabel": "New in v2",
-    "newFeatures": [
-      "Realtime collab + live presence",
-      "Dark mode (synced across devices)",
-      "Plugin architecture (storage / search / renderer / auth)",
-      "OAuth 2.0 + PAT — programmable from anywhere",
-      "MCP server (read/write the wiki from AI)"
-    ],
-    "completedLabel": "Migrated",
-    "completed": [
-      "Page CRUD / revisions / diff",
-      "List / portal (folder view)",
-      "Comments / mentions",
-      "Likes / bookmarks / watch / seen-by",
-      "Trash / backlinks",
-      "Attachments (grid + modal)",
-      "Visibility (Public / Restricted / Owner)",
-      "Editor UX (drafts, mentions, wikilinks, paste)",
-      "User pages / admin / search"
-    ],
-    "upcomingLabel": "In progress",
-    "upcoming": [
-      "Sign in with GitHub (Google already ships)",
-      "Forwarding notifications to Slack (URL unfurling already ships)",
-      "External page share link",
-      "v2.0 stable release"
-    ],
-    "ctaGithub": "Browse the code",
-    "ctaIssues": "Open issues"
+  "trust": {
+    "eyebrow": "TRUST",
+    "title": ["Let AI do the work.", "See what changed."],
+    "lead": "AI can only read and write within the permissions of the person who issued its token. Every saved change stays in the history.",
+    "steps": ["Start by connecting with a read-only token", "When updates are needed, issue a separate token with write access", "Review the diff and revert to an earlier version if needed"],
+    "ctaMcp": "See MCP setup",
+    "ctaCli": "Explore the CLI",
+    "diff": {
+      "header": ["/handbook/onboarding · Version 12 → 13", "Muse (AI) · 5 minutes ago"],
+      "lines": [
+        { "kind": "ctx", "text": "  ## What to do on your first day" },
+        { "kind": "del", "text": "-  Email the administration team to request VPN access" },
+        { "kind": "add", "text": "+  Request VPN access using the form (/handbook/forms)" },
+        { "kind": "ctx", "text": "  Introduce yourself in #general on Slack" }
+      ],
+      "action": "Revert to this version"
+    },
+    "cli": {
+      "lines": [
+        { "kind": "prompt", "text": "$ crowi search \"release steps\"" },
+        { "kind": "out", "text": "/handbook/release — # Release steps 1. Write the checklist 2. Rehearse the migration 3. Ship" },
+        { "kind": "prompt", "text": "$ crowi update /handbook/release --file handbook.md" },
+        { "kind": "out", "text": "Updated /handbook/release" }
+      ]
+    }
   },
-  "runtime": {
-    "label": "Stack",
+  "start": {
+    "eyebrow": "SELF-HOSTED",
+    "title": ["Your data.", "Your servers."],
+    "lead": "Run Crowi with Docker Compose. File storage, search, email, and password sign-in work without adding any plugins.",
+    "encryption": {
+      "title": "Encrypted settings",
+      "body": "When you set an encryption key, secret configuration values are stored encrypted with AES-256-GCM"
+    },
+    "card": {
+      "title": "Up and running in 3 steps",
+      "steps": [
+        { "comment": "1. Prepare the configuration", "command": "curl -O {compose}" },
+        { "comment": "2. Start Crowi", "command": "docker compose up -d" },
+        { "comment": "3. Open it in your browser and create the first administrator" }
+      ],
+      "docsLink": "Before starting, follow the installation guide to set CLIENT_URL in compose.yaml to your wiki's address and prepare .env and the reverse proxy configuration (Caddyfile)"
+    }
+  },
+  "plugins": {
+    "eyebrow": "PLUGINS",
+    "title": ["Connect to your systems", "with plugins."],
+    "lead": "Storage, full-text search, email, sign-in, and markup can all be swapped through plugins. Add them as npm packages and select them in your configuration file. If what you need isn't available, you can write your own.",
     "items": [
-      { "k": "Runtime", "v": "Node.js 24.x" },
-      { "k": "Web", "v": "Next.js 16" },
-      { "k": "API", "v": "Hono 4" },
-      { "k": "DB", "v": "MongoDB" },
-      { "k": "Search", "v": "Elasticsearch (opt.)" },
-      { "k": "License", "v": "MIT" }
+      { "name": "Storage", "value": "Local · Amazon S3 · Google Cloud Storage" },
+      { "name": "Full-text search", "value": "MongoDB · Elasticsearch · OpenSearch" },
+      { "name": "Email", "value": "SMTP · Amazon SES · Resend" },
+      { "name": "Sign-in", "value": "Google · OpenID Connect identity providers" },
+      { "name": "Slack integration", "value": "Slack (link previews)" },
+      { "name": "Markup", "value": "KaTeX · Mermaid · PlantUML" }
+    ],
+    "compat": "The plugin API will remain compatible throughout 2.x.",
+    "compatLink": "Learn how to build a plugin",
+    "sample": {
+      "title": "Sign in with your company's identity provider",
+      "buttonLabel": "Company account"
+    },
+    "config": {
+      "title": "crowi.config.json"
+    },
+    "note": "For an identity provider that supports OpenID Connect, specify its endpoint and a button label and enter the client ID and secret in the admin panel, and it appears on the sign-in page. Configuration fields become forms in the admin panel, and secret values are eligible for encryption. Google sign-in is also a plugin built with this system."
+  },
+  "features": {
+    "eyebrow": "FEATURES",
+    "title": ["A full set of wiki features", "for the people on your team."],
+    "lead": "Pages form a hierarchy through paths and connect through links and backlinks. Every version is kept, and you can revert to an earlier one at any time.",
+    "items": [
+      { "title": "Real-time collaborative editing", "body": "Multiple people can edit the same page at once. See who's viewing it at the top of the page." },
+      { "title": "Markdown and extended markup", "body": "Tables, equations (KaTeX), diagrams (Mermaid / PlantUML), and wiki links. You can also use documents written in HTML directly as pages." },
+      { "title": "Page-level permissions", "body": "Use roles to separate viewing, commenting, editing, and management permissions, with inheritance for pages below. When access is revoked, the change also takes effect immediately for connected editors." },
+      { "title": "Full-text search", "body": "Full-text search that works well with Japanese text. Choose Elasticsearch or OpenSearch in the configuration file, then set the connection details in the admin panel." },
+      { "title": "History and diffs", "body": "Page versions, moves, and permission changes are all recorded in the history. Compare diffs and revert to an earlier version." },
+      {
+        "title": "Notifications and comments",
+        "body": "Get notifications for updates to watched pages, mentions, and comments. Paste a link to a page everyone in the wiki can read into Slack to show a preview card of its content."
+      }
     ]
   },
+  "roadmap": {
+    "eyebrow": "ROADMAP",
+    "title": "See what's next.",
+    "lead": "In 2.x, each major feature gets a minor version release. Smaller features, security fixes, and refinements will continue to ship in between.",
+    "detail": "Roadmap details →",
+    "items": [
+      { "version": "2.0", "status": "released", "statusLabel": "Released", "title": "A complete rebuild", "body": "A new API and editor, collaborative editing, page-level permissions, MCP, and CLI." },
+      { "version": "2.1", "status": "next", "statusLabel": "Next release", "title": "Connect AI tools with OAuth", "body": "Connect through MCP by approving access in your browser, without pasting a token." },
+      { "version": "2.2", "status": "planned", "statusLabel": "Planned", "title": "Discord sign-in and role sync", "body": "Sign in with Discord and have your server roles reflected in wiki permissions." },
+      { "version": "2.3", "status": "planned", "statusLabel": "Planned", "title": "iOS app", "body": "Switch between multiple wikis to read and write from your iPhone or iPad." },
+      { "version": "2.4", "status": "planned", "statusLabel": "Planned", "title": "Two-step verification and passkeys", "body": "Support for one-time codes from authenticator apps and sign-in with passkeys." }
+    ]
+  },
+  "openSource": {
+    "title": "Crowi is open source.",
+    "lead": "Under the MIT License, anyone can use it and anyone can improve it. Report bugs and suggest changes through GitHub issues, or join Discord to discuss ideas and ask questions.",
+    "ctaGithub": "View on GitHub",
+    "ctaDocker": "Start with Docker",
+    "sponsors": "You can support development through GitHub Sponsors. Contributions fund maintenance, security fixes, and work on the roadmap.",
+    "ctaDiscord": "Join Discord",
+    "ctaSponsors": "Support on GitHub Sponsors"
+  },
   "footer": {
-    "copyright": "Crowi is open source software released under the MIT License.",
-    "tagline": "Empower the team with sharing your knowledge.",
-    "links": {
-      "github": "GitHub",
-      "issues": "Issues",
-      "article": "Announcement"
-    }
+    "tagline": "Turn AI's work into your team's knowledge. A self-hosted, open-source wiki.",
+    "groups": [
+      {
+        "title": "Use",
+        "links": [
+          { "label": "Quickstart", "docs": "quickstart" },
+          { "label": "User guide", "docs": "guide" },
+          { "label": "MCP / CLI", "anchor": "ai" }
+        ]
+      },
+      {
+        "title": "Operate",
+        "links": [
+          { "label": "Installation", "docs": "install" },
+          { "label": "Upgrading", "docs": "upgrade" },
+          { "label": "Migrating from v1", "docs": "fromV1" }
+        ]
+      },
+      {
+        "title": "Project",
+        "links": [
+          { "label": "Roadmap", "anchor": "roadmap" },
+          { "label": "GitHub", "external": "github" },
+          { "label": "Discord", "external": "discord" },
+          { "label": "Sponsors", "external": "sponsors" },
+          { "label": "Release notes", "external": "releases" }
+        ]
+      }
+    ],
+    "copyright": "© 2013–2026 Crowi · MIT License",
+    "languageLabel": "Language"
   }
 }

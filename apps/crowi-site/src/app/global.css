@@ -2,13 +2,7 @@
 @import 'fumadocs-ui/style.css';
 
 /*
- * Crowi crowi.wiki — "Editorial Ember" theme.
- *
- * Concept: a smoldering relaunch announcement. The legacy teal acts
- * as structural framing; a warm rose ember (echoing the neon
- * "Reignite" mark) is the accent. Light and dark are designed as
- * two cuts of the same magazine — light is warm cream, dark is
- * deep teal-black.
+ * Crowi crowi.wiki theme.
  *
  * Color tokens are exposed as --cw-* variables so the page markup
  * can stay theme-agnostic with `var(--cw-…)` inside Tailwind
@@ -34,42 +28,53 @@
 
 /* ---- Light theme (default) ---------------------------------------- */
 :root {
-  --cw-bg:           oklch(0.985 0.008 80);          /* warm paper */
-  --cw-bg-strip:    oklch(0.96 0.012 80 / 0.75);     /* slim header/footer band */
-  --cw-surface:     oklch(0.96 0.014 80);            /* subtle panels */
-  --cw-surface-hover: oklch(0.94 0.018 30 / 0.5);
-  --cw-fg:           oklch(0.22 0.02 197);
-  --cw-fg-soft:     oklch(0.34 0.018 197);
-  --cw-muted:       oklch(0.48 0.012 200);
-  --cw-line:        oklch(0.46 0.04 192 / 0.22);
-  --cw-line-strong: oklch(0.46 0.04 192 / 0.38);
-  --cw-teal:        oklch(0.46 0.04 192);
-  --cw-ember:       oklch(0.62 0.18 22);             /* slightly darker for AA on paper */
-  --cw-ember-soft:  oklch(0.55 0.16 30);
-  --cw-on-ember:    oklch(0.99 0.012 80);
-  --cw-ember-line:  oklch(0.62 0.18 22 / 0.55);
-  --cw-grain-mix:   multiply;
-  --cw-grain-opacity: 0.10;
+  --cw-bg:           #ffffff;
+  --cw-bg-soft:      #f6f8f8;
+  --cw-bg-band:      #f3f5f5;
+  --cw-bg-strip:     rgb(255 255 255 / 0.9);         /* LP header band */
+  --cw-fg:           #111a1b;
+  --cw-fg-soft:      #46595b;
+  --cw-muted:        #5a6b6d;
+  --cw-line:         rgb(38 58 60 / 0.12);
+  --cw-line-strong:  rgb(38 58 60 / 0.22);
+  --cw-teal:         #2f5458;
+  --cw-ember:        #b8443a;
+  --cw-ember-strong: #c44a40;
+  --cw-on-ember:     #ffffff;
+  --cw-solid:        #18262a;
+  --cw-on-solid:     #ffffff;
+  --cw-hero-from:    #e6eeed;
+  /* Surfaces that stay dark in both themes. */
+  --cw-trust-bg:     #111a1b;
+  --cw-trust-top:    #1d2c2e;
+  --cw-trust-fg:     #e6eeee;
+  --cw-trust-soft:   #b9cbcc;
+  --cw-trust-dim:    #7f9a9c;
+  --cw-trust-card:   #1b2829;
+  --cw-trust-line:   rgb(255 255 255 / 0.08);
+  --cw-trust-accent: #f08b80;
+  --cw-trust-edge:   transparent;
 }
 
 /* ---- Dark theme --------------------------------------------------- */
 .dark {
   --cw-bg:           #0a1316;
-  --cw-bg-strip:    oklch(0.18 0.018 197 / 0.5);
-  --cw-surface:     oklch(0.18 0.018 197 / 0.4);
-  --cw-surface-hover: oklch(0.22 0.02 197 / 0.55);
+  --cw-bg-soft:      oklch(0.18 0.018 197 / 0.5);
+  --cw-bg-band:      oklch(0.18 0.018 197 / 0.7);
+  --cw-bg-strip:     oklch(0.18 0.018 197 / 0.5);
   --cw-fg:           oklch(0.96 0.012 80);
-  --cw-fg-soft:     oklch(0.86 0.012 80);
-  --cw-muted:       oklch(0.66 0.012 200);
-  --cw-line:        oklch(0.46 0.04 192 / 0.25);
-  --cw-line-strong: oklch(0.46 0.04 192 / 0.5);
-  --cw-teal:        oklch(0.55 0.05 192);
-  --cw-ember:       oklch(0.74 0.165 18);
-  --cw-ember-soft:  oklch(0.86 0.075 30);
-  --cw-on-ember:    oklch(0.18 0.02 197);
-  --cw-ember-line:  oklch(0.74 0.165 18 / 0.5);
-  --cw-grain-mix:   overlay;
-  --cw-grain-opacity: 0.18;
+  --cw-fg-soft:      oklch(0.86 0.012 80);
+  --cw-muted:        oklch(0.66 0.012 200);
+  --cw-line:         oklch(0.46 0.04 192 / 0.25);
+  --cw-line-strong:  oklch(0.46 0.04 192 / 0.5);
+  --cw-teal:         oklch(0.55 0.05 192);
+  --cw-ember:        oklch(0.74 0.165 18);
+  --cw-ember-strong: oklch(0.74 0.165 18);
+  --cw-on-ember:     oklch(0.18 0.02 197);
+  --cw-solid:        oklch(0.96 0.012 80);
+  --cw-on-solid:     #111a1b;
+  --cw-hero-from:    oklch(0.18 0.02 197);
+  --cw-trust-edge:   rgb(255 255 255 / 0.1);
 }
 
 @layer base {
@@ -89,110 +94,270 @@
   }
 }
 
-@layer utilities {
-  /* Small uppercased monospace label used for status / chapter marks. */
-  .font-mono-label {
-    font-family: var(--font-mono);
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    font-size: 0.72rem;
-    font-weight: 500;
+/* ---- Landing page ------------------------------------------------- */
+@layer components {
+  .lp-wrap {
+    box-sizing: border-box;
+    inline-size: 100%;
+    max-inline-size: 75rem;
+    margin-inline: auto;
+    padding-inline: 1.25rem;
+  }
+  @media (min-width: 761px) {
+    .lp-wrap {
+      padding-inline: 2rem;
+    }
+  }
+  .lp-eyebrow {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: var(--cw-ember);
+  }
+  .lp-trust .lp-eyebrow {
+    color: var(--cw-trust-accent);
+  }
+  .lp-h2 {
+    font-size: clamp(1.875rem, 4vw, 2.75rem);
+    line-height: 1.25;
+    font-weight: 700;
   }
 
-  /* Hairline rule that matches the editorial divider style. */
-  .rule-hair {
-    background: linear-gradient(to right, transparent, var(--cw-line-strong), transparent);
-    height: 1px;
+  /* The dark theme's teal is too dim for small text on its background, so it is lifted toward the text colour. */
+  .lp-link,
+  .lp-link-color {
+    color: var(--cw-teal);
+  }
+  .dark .lp-link,
+  .dark .lp-link-color {
+    color: color-mix(in oklab, var(--cw-teal) 50%, var(--cw-fg));
+  }
+  .lp-link:hover {
+    color: var(--cw-ember);
   }
 
-  /* Fine film-grain overlay. */
-  .grain::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    mix-blend-mode: var(--cw-grain-mix);
-    opacity: var(--cw-grain-opacity);
-    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 0.88 0 0 0 0 0.84 0 0 0 0.35 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  .lp-solid {
+    background: var(--cw-solid);
+    color: var(--cw-on-solid);
+  }
+  .lp-on-solid-soft {
+    color: color-mix(in srgb, var(--cw-on-solid) 82%, var(--cw-solid));
+  }
+  .lp-on-solid-outline {
+    border: 1px solid color-mix(in srgb, var(--cw-on-solid) 35%, transparent);
   }
 
-  /* Ember radial glows — gentler in light mode, dramatic in dark. */
-  .ember-glow {
-    background:
-      radial-gradient(60% 50% at 78% 28%, oklch(0.74 0.165 18 / 0.18), transparent 60%),
-      radial-gradient(45% 40% at 12% 12%, oklch(0.74 0.165 18 / 0.10), transparent 70%),
-      radial-gradient(70% 60% at 50% 110%, oklch(0.46 0.04 192 / 0.12), transparent 70%);
-    animation: ember-breathe 9s ease-in-out infinite;
-  }
-  .dark .ember-glow {
-    background:
-      radial-gradient(60% 50% at 78% 28%, oklch(0.74 0.165 18 / 0.32), transparent 60%),
-      radial-gradient(45% 40% at 12% 12%, oklch(0.74 0.165 18 / 0.16), transparent 70%),
-      radial-gradient(70% 60% at 50% 110%, oklch(0.4 0.05 195 / 0.55), transparent 70%);
+  .lp-hero {
+    background: linear-gradient(180deg, var(--cw-hero-from) 0%, var(--cw-hero-from) 45%, var(--cw-bg) 100%);
   }
 
-  @keyframes ember-breathe {
-    0%, 100% { opacity: 0.85; transform: scale(1); }
-    50%      { opacity: 1;    transform: scale(1.04); }
+  /* Only where the four items fit one row, so a wrapped line never starts with a separator. */
+  @media (min-width: 75rem) {
+    .lp-proof li + li::before {
+      content: '/' / '';
+      margin-inline-end: 2.5rem;
+      color: var(--cw-line-strong);
+    }
   }
 
-  /* Slow horizontal marquee for the tagline ribbon. */
-  .marquee-track {
-    animation: marquee 38s linear infinite;
+  .lp-trust {
+    color-scheme: dark;
+    background: linear-gradient(180deg, var(--cw-trust-top) 0%, var(--cw-trust-bg) 60%);
+    border-block: 1px solid var(--cw-trust-edge);
+    color: var(--cw-trust-fg);
   }
-  @keyframes marquee {
-    from { transform: translate3d(0, 0, 0); }
-    to   { transform: translate3d(-50%, 0, 0); }
+  .lp-trust-card {
+    background: var(--cw-trust-card);
+    border: 1px solid var(--cw-trust-line);
+    box-shadow: 0 0 0 1px var(--cw-trust-edge);
   }
-
-  /* Staggered reveal used for hero copy on first paint. */
-  .reveal {
-    opacity: 0;
-    transform: translateY(14px);
-    animation: reveal 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+  .lp-diff-del {
+    background: rgb(240 139 128 / 0.14);
+    color: #f4b3ab;
   }
-  .reveal-1 { animation-delay: 0.05s; }
-  .reveal-2 { animation-delay: 0.18s; }
-  .reveal-3 { animation-delay: 0.32s; }
-  .reveal-4 { animation-delay: 0.48s; }
-  .reveal-5 { animation-delay: 0.62s; }
-  @keyframes reveal {
-    to { opacity: 1; transform: translateY(0); }
+  .lp-diff-add {
+    background: rgb(143 211 182 / 0.14);
+    color: #a9e2c9;
   }
 
-  /* Subtle pulsing dot for the "live" status indicator. */
-  .pulse-dot {
+  .lp-code-frame {
+    color-scheme: dark;
+    background: var(--cw-trust-bg);
+    border: 1px solid var(--cw-trust-edge);
+    color: var(--cw-trust-fg);
+  }
+  .lp-code-keyword {
+    color: #e7a39c;
+  }
+  .lp-code-string {
+    color: #a9cfc2;
+  }
+
+  /* "People and AI read the same page" diagram. */
+  .shared-page {
+    inline-size: 100%;
+    max-inline-size: 60rem;
+    margin-block-start: 1.5rem;
+  }
+  .shared-page h2 {
+    margin: 0 0 1.25rem;
+    font-size: clamp(1.5rem, 3vw, 2rem);
+    font-weight: 700;
+    line-height: 1.35;
+  }
+  .shared-page figure {
+    margin: 0;
+  }
+  .shared-page-map {
+    --route-gap: clamp(1.5rem, 4vw, 3.5rem);
+    --route-color: var(--cw-muted);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr) minmax(0, 1fr);
+    grid-template-areas: 'you page teammate' 'your-ai page teammate-ai';
+    gap: 0.625rem var(--route-gap);
+  }
+  .shared-page-reader--you {
+    grid-area: you;
+  }
+  .shared-page-reader--your-ai {
+    grid-area: your-ai;
+  }
+  .shared-page-reader--teammate {
+    grid-area: teammate;
+  }
+  .shared-page-reader--teammate-ai {
+    grid-area: teammate-ai;
+  }
+  .shared-page-reader {
     position: relative;
+    display: grid;
+    place-content: center;
+    gap: 0.125rem;
+    padding: 0.75rem 0.5rem;
+    border: 1px solid var(--cw-line-strong);
+    border-radius: 0.75rem;
+    background: var(--cw-bg);
+    line-height: 1.45;
   }
-  .pulse-dot::after {
+  .shared-page-reader:is(.shared-page-reader--your-ai, .shared-page-reader--teammate-ai) {
+    background: var(--cw-bg-band);
+  }
+  .shared-page-reader span {
+    color: var(--cw-fg-soft);
+    font-size: 0.8125rem;
+  }
+  .shared-page-reader::before,
+  .shared-page-reader::after {
     content: '';
     position: absolute;
-    inset: -4px;
-    border-radius: 9999px;
-    background: currentColor;
-    opacity: 0.4;
-    animation: pulse 2.2s ease-out infinite;
+    inset-block-start: 50%;
+    translate: 0 -50%;
   }
-  @keyframes pulse {
-    0%   { transform: scale(0.6); opacity: 0.55; }
-    100% { transform: scale(1.8); opacity: 0; }
+  .shared-page-reader::before {
+    inline-size: var(--route-gap);
+    border-block-start: 1px solid var(--route-color);
   }
-
-  /* Halo behind the Reignite glyph — softer on light bg. */
-  .reignite-halo {
-    background:
-      radial-gradient(50% 50% at 50% 50%, oklch(0.74 0.165 18 / 0.25), transparent 65%);
-    filter: blur(30px);
+  .shared-page-reader::after {
+    inline-size: 0.375rem;
+    block-size: 0.375rem;
+    border-block-start: 1px solid var(--route-color);
+    border-inline-end: 1px solid var(--route-color);
   }
-  .dark .reignite-halo {
-    background:
-      radial-gradient(50% 50% at 50% 50%, oklch(0.74 0.165 18 / 0.55), transparent 65%);
+  .shared-page-reader:where(.shared-page-reader--you, .shared-page-reader--your-ai)::before {
+    inset-inline-start: 100%;
+  }
+  .shared-page-reader:where(.shared-page-reader--teammate, .shared-page-reader--teammate-ai)::before {
+    inset-inline-end: 100%;
+  }
+  .shared-page-reader:where(.shared-page-reader--you, .shared-page-reader--your-ai)::after {
+    inset-inline-start: calc(100% + var(--route-gap) - 0.5rem);
+    rotate: 45deg;
+  }
+  .shared-page-reader:where(.shared-page-reader--teammate, .shared-page-reader--teammate-ai)::after {
+    inset-inline-end: calc(100% + var(--route-gap) - 0.5rem);
+    rotate: -135deg;
+  }
+  .shared-page-document {
+    grid-area: page;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    place-content: center;
+    gap: 0.375rem;
+    min-inline-size: 0;
+    padding: 1rem 0.75rem;
+    border: 1px solid var(--cw-trust-edge);
+    border-radius: 0.75rem;
+    background: var(--cw-trust-bg);
+    color: var(--cw-trust-fg);
+  }
+  .shared-page-document > span {
+    color: var(--cw-trust-soft);
+    font-size: 0.8125rem;
+  }
+  .shared-page-document strong {
+    font-size: clamp(1rem, 2vw, 1.25rem);
+  }
+  .shared-page-document code {
+    color: var(--cw-trust-fg);
+    font: 0.75rem / 1.5 var(--font-mono);
+    overflow-wrap: anywhere;
+  }
+  .shared-page-document img {
+    inline-size: 100%;
+    block-size: auto;
+    margin-block-start: 0.25rem;
+    border-radius: 0.375rem;
+  }
+  .shared-page figcaption {
+    margin-block-start: 0.875rem;
+    color: var(--cw-fg-soft);
+    font-size: 0.8125rem;
+  }
+  @media (max-width: 42rem) {
+    .shared-page-map {
+      --route-gap: 1.25rem;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-areas: 'you teammate' 'page page' 'your-ai teammate-ai';
+      gap: var(--route-gap) 0.625rem;
+    }
+    .shared-page-reader::before,
+    .shared-page-reader::after {
+      inset-inline: 50% auto;
+      translate: -50% 0;
+    }
+    .shared-page-reader::before {
+      inline-size: 0;
+      block-size: var(--route-gap);
+      border-block-start: 0;
+      border-inline-start: 1px solid var(--route-color);
+    }
+    .shared-page-reader:is(.shared-page-reader--you, .shared-page-reader--teammate)::before {
+      inset-block-start: 100%;
+    }
+    .shared-page-reader:is(.shared-page-reader--you, .shared-page-reader--teammate)::after {
+      inset-block-start: calc(100% + var(--route-gap) - 0.5rem);
+      rotate: 135deg;
+    }
+    .shared-page-reader:is(.shared-page-reader--your-ai, .shared-page-reader--teammate-ai)::before {
+      inset-block-start: calc(-1 * var(--route-gap));
+    }
+    .shared-page-reader:is(.shared-page-reader--your-ai, .shared-page-reader--teammate-ai)::after {
+      inset-block-start: calc(0.125rem - var(--route-gap));
+      rotate: -45deg;
+    }
   }
 }
 
-/* Pull the Fumadocs nav into the same palette in both modes. */
+/* Pull the Fumadocs LP nav (`HomeLayout`) into the same palette in both modes. */
 #nd-nav {
+  /* Fumadocs' muted text falls short of 4.5:1 on the LP header. */
+  --color-fd-muted-foreground: var(--cw-muted);
   border-color: var(--cw-line) !important;
   backdrop-filter: blur(8px);
   background: var(--cw-bg-strip) !important;
+}
+/* The header's start button is the filled one. */
+#nd-nav a[href$='#start'] {
+  background: var(--cw-solid);
+  color: var(--cw-on-solid);
 }
