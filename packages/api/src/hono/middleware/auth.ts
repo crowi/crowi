@@ -76,12 +76,25 @@ export const AUTH_REQUIRED_BODY: AuthenticationRequiredError = {
  */
 export type AuthContext = { kind: 'web'; via: 'header' | 'cookie' } | { kind: 'oauth'; clientId: string } | { kind: 'pat'; tokenId: string };
 
+/**
+ * The already-authenticated caller of an in-process MCP tool dispatch
+ * (`mcp/dispatch.ts`). `kind: 'web'` is excluded: a dispatch context is only
+ * ever minted for a PAT / OAuth caller, so admin routes keep rejecting it.
+ */
+export interface DispatchAuth {
+  user: UserDocument;
+  authScopes: ReadonlySet<Scope>;
+  authContext: Exclude<AuthContext, { kind: 'web' }>;
+}
+
 export interface HonoAuthVariables {
   user: UserDocument;
   /** Scopes the authenticated principal holds (web sessions = all). */
   authScopes: ReadonlySet<Scope>;
   /** How the request authenticated; lets handlers branch web vs. OAuth. */
   authContext: AuthContext;
+  /** Set only by `mcp/dispatch.ts#createDispatchAuthMiddleware`; read only by `createJwtAuth`. */
+  dispatchAuth?: DispatchAuth;
 }
 
 /** Header-Bearer credential kinds a `CredentialPolicy` may accept. The cookie fallback is always `access`-only, gated separately by `cookieEligible`. */
@@ -310,6 +323,20 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
   return { ok: true };
 }
 
+/**
+ * Copy the private dispatch context (see `DispatchAuth`) onto the request's
+ * auth variables. Only `createJwtAuth` calls this: the attachment and MCP
+ * boundaries deliberately ignore a dispatch context.
+ */
+const applyDispatchAuth = (c: Context<{ Variables: HonoAuthVariables }>): boolean => {
+  const dispatchAuth = c.get('dispatchAuth');
+  if (!dispatchAuth) return false;
+  c.set('user', dispatchAuth.user);
+  c.set('authScopes', dispatchAuth.authScopes);
+  c.set('authContext', dispatchAuth.authContext);
+  return true;
+};
+
 /** `c.json(...)` for a `resolveCredential` failure — shared by the two REST boundaries below (`createJwtAuth`, `createAttachmentAuth`). `mcp/auth.ts#createMcpAuth` maps 401 to a JSON-RPC envelope instead, so it does not use this helper. */
 const respondToCredentialFailure = (c: Context, result: Extract<CredentialResolution, { ok: false }>) => {
   if (result.status === 401) {
@@ -332,6 +359,10 @@ export const createJwtAuth = (crowi: Crowi) => {
   const deps = createAuthDeps(crowi);
 
   return createMiddleware<{ Variables: HonoAuthVariables }>(async (c, next) => {
+    if (applyDispatchAuth(c)) {
+      await next();
+      return;
+    }
     const result = await resolveCredential(c, deps, { cookieEligible: false, headerTokenKinds: HEADER_TOKEN_KINDS_STANDARD, audience: AUDIENCE_POLICY_FORBID });
     if (!result.ok) {
       return respondToCredentialFailure(c, result);

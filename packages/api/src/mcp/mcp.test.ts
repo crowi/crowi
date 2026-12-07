@@ -4,7 +4,7 @@
  * Drives the live `/api/mcp` route through the same Hono app the production
  * server serves (`buildHonoApp(crowi)` via the shared test harness), so
  * the JSON-RPC envelope, `createMcpAuth` (feature-auth-cookie-fallback-scope
- * — PAT Bearer only, see `mcp/auth.ts`), per-tool scope enforcement, and
+ * — see `mcp/auth.ts`), per-tool scope enforcement, and
  * in-process dispatch are all exercised end-to-end. Covers:
  *
  *   (a) `tools/list` returns all 36 tools.
@@ -796,8 +796,8 @@ describe('MCP server (/api/mcp)', () => {
       const dispatchModule = await import('./dispatch');
       const inits: DispatchInit[] = [];
       const original = dispatchModule.makeDispatch;
-      const spy = jest.spyOn(dispatchModule, 'makeDispatch').mockImplementation((honoAppArg, authorization, requestId) => {
-        const real = original(honoAppArg, authorization, requestId);
+      const spy = jest.spyOn(dispatchModule, 'makeDispatch').mockImplementation((honoAppArg, auth, requestId) => {
+        const real = original(honoAppArg, auth, requestId);
         return async (method, path, init) => {
           inits.push(init ?? {});
           return real(method, path, init);
@@ -899,14 +899,18 @@ describe('MCP server (/api/mcp)', () => {
       expect(inits[0].query).toEqual({ page_id: pageId });
     });
 
-    it('drops attacker-controlled Authorization/content-type overrides, case-insensitively, without concatenating them onto the real header (AC-CL-2)', async () => {
+    it('drops attacker-controlled Authorization/content-type overrides, case-insensitively, and sends no Authorization at all (AC-CL-2)', async () => {
       const dispatchModule = await import('./dispatch');
       const requestMock = jest
         .fn()
         .mockResolvedValue(new Response(JSON.stringify({ page: { _id: 'p1' } }), { status: 200, headers: { 'content-type': 'application/json' } }));
       const fakeHonoApp = { request: requestMock } as unknown as Parameters<typeof dispatchModule.makeDispatch>[0];
 
-      const dispatch = dispatchModule.makeDispatch(fakeHonoApp, 'Bearer real-token', 'test-request-id');
+      const dispatch = dispatchModule.makeDispatch(
+        fakeHonoApp,
+        { user: {} as never, authScopes: new Set(), authContext: { kind: 'pat', tokenId: 't1' } },
+        'test-request-id',
+      );
       // A JSON body is required to exercise the `content-type` strip — a
       // bodyless GET never sets `content-type` at all (either forged or
       // real), so it can't tell "stripped" apart from "never applied". A
@@ -925,21 +929,17 @@ describe('MCP server (/api/mcp)', () => {
       });
 
       expect(requestMock).toHaveBeenCalledTimes(1);
-      const [, init] = requestMock.mock.calls[0] as [string, RequestInit];
-      const headers = init.headers as Record<string, string>;
-      // Exactly one `authorization` (any case) survives, and it is the
-      // dispatcher's OWN token — never the forged value, never a
-      // comma-joined concatenation of both.
-      const authEntries = Object.entries(headers).filter(([k]) => k.toLowerCase() === 'authorization');
-      expect(authEntries).toEqual([['Authorization', 'Bearer real-token']]);
+      const [request] = requestMock.mock.calls[0] as [Request];
+      expect(request).toBeInstanceOf(Request);
+      const headers = request.headers;
+      // The dispatcher never sends an Authorization header: the caller travels in the private dispatch context.
+      expect(headers.has('authorization')).toBe(false);
       // Exactly one `content-type` survives, and it is the dispatcher's OWN
-      // `application/json` framing — never one of the forged values, never a
-      // comma-joined concatenation of several.
-      const contentTypeEntries = Object.entries(headers).filter(([k]) => k.toLowerCase() === 'content-type');
-      expect(contentTypeEntries).toEqual([['content-type', 'application/json']]);
+      // `application/json` framing — never a forged value or a comma-joined mix.
+      expect(headers.get('content-type')).toBe('application/json');
       // A legitimate, non-reserved header survives untouched, proving the
       // strip targets only `authorization` / `content-type`.
-      expect(headers['x-crowi-page-content-type']).toBe('artifact');
+      expect(headers.get('x-crowi-page-content-type')).toBe('artifact');
     });
 
     it('write tool descriptions require a self-contained HTML document with no external references; read tool descriptions no longer claim a fixed markdown body (AC-CL-3)', async () => {
@@ -1421,8 +1421,8 @@ describe('MCP server (/api/mcp)', () => {
         const dispatchModule = await import('./dispatch');
         let dispatched = 0;
         const original = dispatchModule.makeDispatch;
-        const spy = jest.spyOn(dispatchModule, 'makeDispatch').mockImplementation((honoAppArg, authorization, requestId) => {
-          const real = original(honoAppArg, authorization, requestId);
+        const spy = jest.spyOn(dispatchModule, 'makeDispatch').mockImplementation((honoAppArg, auth, requestId) => {
+          const real = original(honoAppArg, auth, requestId);
           return async (method, path, init) => {
             dispatched += 1;
             return real(method, path, init);
@@ -1535,8 +1535,8 @@ describe('MCP server (/api/mcp)', () => {
       const dispatchModule = await import('./dispatch');
       const calls: Array<{ method: string; path: string; query?: unknown }> = [];
       const original = dispatchModule.makeDispatch;
-      const spy = jest.spyOn(dispatchModule, 'makeDispatch').mockImplementation((honoAppArg, authorization, requestId) => {
-        const real = original(honoAppArg, authorization, requestId);
+      const spy = jest.spyOn(dispatchModule, 'makeDispatch').mockImplementation((honoAppArg, auth, requestId) => {
+        const real = original(honoAppArg, auth, requestId);
         return async (method, path, init) => {
           calls.push({ method, path, query: init?.query });
           return real(method, path, init);
@@ -1670,8 +1670,8 @@ describe('MCP server (/api/mcp)', () => {
         const dispatchModule = await import('./dispatch');
         const calls: Array<{ method: string; path: string; init: DispatchInit }> = [];
         const original = dispatchModule.makeDispatch;
-        const spy = jest.spyOn(dispatchModule, 'makeDispatch').mockImplementation((honoAppArg, authorization, requestId) => {
-          const real = original(honoAppArg, authorization, requestId);
+        const spy = jest.spyOn(dispatchModule, 'makeDispatch').mockImplementation((honoAppArg, auth, requestId) => {
+          const real = original(honoAppArg, auth, requestId);
           return async (method, path, init) => {
             calls.push({ method, path, init: init ?? {} });
             return real(method, path, init);
@@ -1804,9 +1804,7 @@ describe('MCP server (/api/mcp)', () => {
           typeof dispatchModule.makeDispatch
         >[0];
         const original = dispatchModule.makeDispatch;
-        const spy = jest
-          .spyOn(dispatchModule, 'makeDispatch')
-          .mockImplementation((_app, authorization, requestId) => original(fakeHonoApp, authorization, requestId));
+        const spy = jest.spyOn(dispatchModule, 'makeDispatch').mockImplementation((_app, auth, requestId) => original(fakeHonoApp, auth, requestId));
         try {
           const result = outcome(await callTool('crowi_propose_access_change', { command, idempotencyKey: KEY }));
           expect(result.isError).toBe(true);
@@ -1857,9 +1855,7 @@ describe('MCP server (/api/mcp)', () => {
             request: jest.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 409, headers: { 'content-type': 'application/json' } })),
           } as unknown as Parameters<typeof dispatchModule.makeDispatch>[0];
           const original = dispatchModule.makeDispatch;
-          const spy = jest
-            .spyOn(dispatchModule, 'makeDispatch')
-            .mockImplementation((_app, authorization, requestId) => original(fakeHonoApp, authorization, requestId));
+          const spy = jest.spyOn(dispatchModule, 'makeDispatch').mockImplementation((_app, auth, requestId) => original(fakeHonoApp, auth, requestId));
           try {
             const result = outcome(await callTool('crowi_propose_policy_restore', { operationId: hex, idempotencyKey: KEY }));
             expect(result.isError).toBe(true);
@@ -1968,7 +1964,7 @@ describe('MCP server (/api/mcp)', () => {
 
     it('a rejected credential never reaches dispatch — the dispatcher is never constructed and a mutating tool call has no side effect (AC-7)', async () => {
       // `attach.ts`'s `app.all('/mcp', ...)` handler only calls
-      // `makeDispatch(app, authorization, c.get('requestId'))` AFTER
+      // `makeDispatch(app, auth, c.get('requestId'))` AFTER
       // `createMcpAuth` lets the request through — asserting the
       // dispatcher factory itself was never invoked proves dispatch never
       // runs, rather than only inferring it from the absence of a

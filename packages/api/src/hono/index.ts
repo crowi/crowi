@@ -18,6 +18,7 @@ import type { Context, Next } from 'hono';
 import { requestId } from 'hono/request-id';
 import type Crowi from 'src/crowi';
 import { attachMcp } from '../mcp/attach';
+import { createDispatchAuthMiddleware } from '../mcp/dispatch';
 import { createPluginContext } from '../plugin/plugin-context';
 import { makePluginRouterScope } from '../plugin/registries';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
@@ -186,6 +187,9 @@ export const buildHonoApp = (crowi: Crowi) => {
   // prefix) so the 4 `renderedAst` emitting handlers all see it without
   // any double-install-on-the-same-prefix hazard.
   base.use('*', createAstNegotiation());
+  // MCP tool dispatch hands its already-authenticated caller to `createJwtAuth`
+  // through this; it must run before any route auth (plugin routes included).
+  base.use('*', createDispatchAuthMiddleware());
   // RFC-0013 Phase 0 — mount plugin-contributed HTTP routes. Each loaded
   // plugin's `registerRoutes(scope, ctx)` is called here (NOT at boot-time
   // activation, where the Hono app does not exist yet) with a per-plugin
@@ -363,11 +367,11 @@ export const buildHonoApp = (crowi: Crowi) => {
   // WS upgrade), so it is attached here alongside the other handler
   // registration rather than in the post-`buildServer` WS-attach phase.
   // It mounts `app.all('/mcp', …)` under `createMcpAuth(crowi)`
-  // (feature-auth-cookie-fallback-scope — PAT Bearer only, no cookie, no
-  // web-session or unbound `oauth_access` Bearer; see `mcp/auth.ts`) + a
-  // per-user rate limit; each tool dispatches in-process to the existing
-  // scoped routes (`honoApp.request`). `/mcp` is JSON-RPC, not a REST
-  // contract, so it is intentionally NOT added to the OpenAPI document.
+  // (feature-auth-cookie-fallback-scope — no cookie, no web-session Bearer;
+  // see `mcp/auth.ts`) + a per-user rate limit; each tool dispatches
+  // in-process to the existing scoped routes (`honoApp.request`). `/mcp` is
+  // JSON-RPC, not a REST contract, so it is intentionally NOT added to the
+  // OpenAPI document.
   // `attachMcp` mutates the underlying Hono instance (it does not extend
   // the typed openapi chain), so it is called for its side-effect.
   attachMcp(withNotification, crowi);
