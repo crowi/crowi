@@ -186,11 +186,16 @@ export function createJwtUtil(crowi: Crowi) {
    * decoded payload is the `TokenPayload` discriminated union, so callers
    * narrow on `payload.type` to read `scope` / `client_id`.
    */
-  function verifyToken<T extends VerifiableTokenType>(token: string, type: T | readonly T[]): (TokenPayload & { type: T }) | null {
+  function verifyToken<T extends VerifiableTokenType>(
+    token: string,
+    type: T | readonly T[],
+    options?: { issuer?: string; audience?: string },
+  ): (TokenPayload & { type: T }) | null {
     const accepted = Array.isArray(type) ? type : [type as T];
     try {
       const decoded = jwt.verify(token, secret, {
-        issuer: 'crowi',
+        issuer: options?.issuer ?? 'crowi',
+        ...(options?.audience !== undefined ? { audience: options.audience } : {}),
       }) as TokenPayload;
 
       if (!accepted.includes(decoded.type as T)) {

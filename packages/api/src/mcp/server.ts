@@ -4,7 +4,7 @@
  * `buildMcpServer(ctx)` builds a fresh `McpServer` per request (stateless
  * transport, RFC-0011 §4). The server registers the static tool catalog,
  * but every tool closes over the request's `dispatch` (which carries the
- * caller's `Authorization`), so tool calls run with the caller's identity
+ * authenticated caller in a private dispatch context), so tool calls run with the caller's identity
  * and inherit the dispatched route's scope enforcement (RFC-0011 §5.2).
  *
  * The tool catalog is **data-driven**: each tool is a `ToolDescriptor`

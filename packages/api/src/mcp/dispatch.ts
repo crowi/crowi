@@ -12,18 +12,21 @@
  *    by `stripApiPrefix` before `honoApp.fetch` (`hono/path-rewrite.ts`,
  *    `crowi/index.ts`). So internal dispatch uses the **bare** route path
  *    (`/pages`), never `/api/pages`.
- *  - We forward the caller's `Authorization` header verbatim, so the
- *    dispatched route re-runs `createJwtAuth` + `requireScope` for the
- *    same principal (RFC-0011 §10.4 "forward-the-header"; the optional
- *    fast-path that injects the resolved context is deferred).
+ *  - The caller is authenticated once by `createMcpAuth`; the dispatched
+ *    route receives that principal through a module-private, single-use
+ *    `WeakMap` keyed by the `Request` this module builds (RFC-0022 §6.4).
+ *    No `Authorization` header is sent, so an MCP-audience token never
+ *    reaches REST. `createJwtAuth` + `requireScope` + RBAC still run.
  *
  * Non-2xx responses are surfaced as a typed `ApiToolError(status, body)`
  * so the tool layer can map them to an MCP `isError` result that carries
  * the API error envelope's `error.code` / `error.message` (RFC-0011 §9).
  */
 import type { OpenAPIHono } from '@hono/zod-openapi';
+import { createMiddleware } from 'hono/factory';
 
 import type { CrowiHonoBindings } from '../hono/app';
+import type { DispatchAuth, HonoAuthVariables } from '../hono/middleware/auth';
 import { REQUEST_ID_HEADER } from '../hono/middleware/request-scope';
 
 /**
@@ -78,12 +81,11 @@ export type Dispatch = (method: string, path: string, init?: DispatchInit) => Pr
 
 /**
  * Fetch's `Headers` treats names case-insensitively and CONCATENATES a
- * repeated name rather than overwriting it, so a caller-supplied
- * `authorization` (lowercase) would corrupt the real `Authorization` this
- * dispatcher sets rather than simply losing a shadowing race. Normalising
- * every surviving key to lowercase here (and applying `Authorization` /
- * `content-type` afterwards, in `makeDispatch`) is what makes "the caller
- * can never override these two" true regardless of the case a tool used.
+ * repeated name rather than overwriting it, so a tool-supplied
+ * `content-type` would corrupt the dispatcher's own framing. Normalising
+ * every surviving key to lowercase here (and applying `content-type`
+ * afterwards, in `makeDispatch`) makes "the tool can never override it, nor
+ * inject an `Authorization`" true regardless of the case a tool used.
  */
 const stripAuthAndContentType = (headers: Record<string, string> | undefined): Record<string, string> => {
   if (!headers) return {};
@@ -97,14 +99,35 @@ const stripAuthAndContentType = (headers: Record<string, string> | undefined): R
 };
 
 /**
- * Build a dispatcher bound to a single request's authorization. The
- * `honoApp` is captured at attach time (the same app `buildHonoApp`
- * builds); `authorization` is the caller's verbatim `Authorization`
- * header so the dispatched route authenticates as the MCP caller.
+ * Authenticated callers awaiting their one dispatched request, keyed by the
+ * `Request` object `makeDispatch` builds. Module-private: nothing a public
+ * request carries can create an entry.
+ */
+const pending = new WeakMap<Request, DispatchAuth>();
+
+/**
+ * Installed app-wide, before any route auth. Consumes (reads and deletes) the
+ * entry for this request, if any, into the private `dispatchAuth` variable
+ * that `createJwtAuth` reads. It never sets `user` / `authScopes` /
+ * `authContext` itself.
+ */
+export const createDispatchAuthMiddleware = () =>
+  createMiddleware<{ Variables: HonoAuthVariables }>(async (c, next) => {
+    const entry = pending.get(c.req.raw);
+    if (entry) {
+      pending.delete(c.req.raw);
+      c.set('dispatchAuth', entry);
+    }
+    await next();
+  });
+
+/**
+ * Build a dispatcher bound to one authenticated caller. The `honoApp` is
+ * captured at attach time (the same app `buildHonoApp` builds); `auth` is
+ * the principal `createMcpAuth` resolved.
  *
  * The host is irrelevant for in-process dispatch (no socket is opened),
- * but `honoApp.request` needs an absolute-or-rooted URL; a rooted path
- * is what we pass, matching the test harness (`hono/path-rewrite.ts`).
+ * but `Request` needs an absolute URL.
  *
  * RFC-0025 §9 Phase 2 — `requestId` is the outer `/mcp` dispatch's
  * own canonical `X-Request-Id` (`c.get('requestId')`, forwarded by
@@ -113,21 +136,28 @@ const stripAuthAndContentType = (headers: Record<string, string> | undefined): R
  * satisfies the grammar), so the outer and inner dispatches correlate
  * under one request ID without any request-scope middleware special case.
  */
-export const makeDispatch = (honoApp: OpenAPIHono<CrowiHonoBindings>, authorization: string, requestId: string): Dispatch => {
+export const makeDispatch = (honoApp: OpenAPIHono<CrowiHonoBindings>, auth: DispatchAuth, requestId: string): Dispatch => {
   return async (method, path, init) => {
-    const url = `${path}${init?.query ? buildQueryString(init.query) : ''}`;
+    const url = `http://localhost${path}${init?.query ? buildQueryString(init.query) : ''}`;
 
     const hasJsonBody = init?.json !== undefined;
-    const res = await honoApp.request(url, {
+    const request = new Request(url, {
       method,
       headers: {
         ...stripAuthAndContentType(init?.headers),
-        Authorization: authorization,
         [REQUEST_ID_HEADER]: requestId,
         ...(hasJsonBody ? { 'content-type': 'application/json' } : {}),
       },
       body: hasJsonBody ? JSON.stringify(init?.json) : undefined,
     });
+    pending.set(request, auth);
+    let res: Response;
+    try {
+      // No second argument: Hono clones the Request when given one, which would change the WeakMap key.
+      res = await honoApp.request(request);
+    } finally {
+      pending.delete(request);
+    }
 
     // Every Crowi API route replies JSON (success envelopes + error
     // envelopes). A non-JSON body would be an unexpected 5xx; parse
