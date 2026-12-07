@@ -343,6 +343,7 @@ CI is held under 15 minutes by a budget in `.github/ci-budget.json`: every job's
 - **pre-commit**: Biome format on staged files
 - **pre-push**: `pnpm lint` (errors=0 required) + `pnpm check:openapi` (only when `packages/api-contract/**` changed — the OpenAPI artifacts must be regenerated and committed)
 - Installed during `pnpm install`.
+- A hook exports `GIT_DIR`, so a test that builds a throwaway repo without dropping it writes into the real repository's shared config (`.claude/scripts/git-test-env.sh` lists the variables; `git-test-env-isolation.test.sh` guards the suites). If main ever answers `must be run in a work tree`, recovering means checking all of `git config --local --list`, not only `core.bare`: also remove any `user.name` / `user.email` / `commit.gpgsign` a fixture wrote, and check `git worktree list` for fixture paths. Otherwise later commits go out under the fixture's identity, unsigned.
 
 ### Commit messages
 - **Always write commit messages in English** (subject + body), even when

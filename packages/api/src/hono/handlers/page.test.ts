@@ -2368,6 +2368,27 @@ describe('Routes /api/pages/revert (Hono revertDeletedPage)', () => {
       expect(res.body.error.code).toBe('AUTHENTICATION_REQUIRED');
     });
 
+    it('reverts a soft-deleted page whose original path is empty (no redirect stub left)', async () => {
+      const path = `${PATH_PREFIX}revert-empty-destination`;
+      const headers = authHeaders(accessToken);
+
+      const createRes = await request(app).post('/api/pages').set(headers).send({ path, body: '# initial' });
+      expect(createRes.status).toBe(200);
+      const pageId = createRes.body.page._id;
+
+      const deleteRes = await request(app).delete('/api/pages').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: pageId });
+      expect(deleteRes.status).toBe(200);
+      await crowi.drainSideEffects();
+      await Page.deleteOne({ path });
+      expect(await Page.findOne({ path })).toBeNull();
+
+      const res = await request(app).post('/api/pages/revert').set(headers).set('Idempotency-Key', idempotencyKey()).send({ page_id: pageId });
+
+      expect(res.status).toBe(200);
+      expect(res.body.page._id).toBe(pageId);
+      expect(res.body.page.path).toBe(path);
+    });
+
     it('reverts a soft-deleted page back to its original path and removes the redirect stub', async () => {
       const path = `${PATH_PREFIX}revert-basic`;
       const headers = authHeaders(accessToken);
