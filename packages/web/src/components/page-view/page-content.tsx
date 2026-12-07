@@ -632,7 +632,7 @@ export function PageContent({ page, onEdit }: PageContentProps) {
   // of the same page does not.
   const pathname = usePathname();
   const explicitRevisionId = useSearchParams()?.get('revision_id') ?? '';
-  const sanitization = useHtmlSanitizationPolicy(JSON.stringify([pathname, page._id, explicitRevisionId]));
+  const { snapshot: sanitization, status: sanitizationStatus } = useHtmlSanitizationPolicy(JSON.stringify([pathname, page._id, explicitRevisionId]));
 
   // URL hash is the single source of truth; `useSyncExternalStore`
   // re-renders on every `hashchange` (TOC click, anchor copy, browser
@@ -802,7 +802,7 @@ export function PageContent({ page, onEdit }: PageContentProps) {
             never letting React attempt positional reconciliation across a
             revision boundary: every open table Dialog (and any other local
             UI state under here) is discarded instead. */}
-        <PageContentBoundary kind="document" className="crowi-prose min-w-0" key={revisionId} ref={boundaryRef}>
+        <PageContentBoundary kind="document" className="crowi-prose min-w-0" key={revisionId} ref={boundaryRef} sanitizationStatus={sanitizationStatus}>
           {renderedNode}
         </PageContentBoundary>
       </InlineAttachmentProvider>

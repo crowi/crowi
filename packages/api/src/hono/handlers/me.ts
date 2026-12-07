@@ -587,6 +587,7 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
 
         // Only Pages the caller may still read: the list remembers every Page once viewed, including ones whose
         // access has since been lost.
+        // eslint-disable-next-line no-restricted-syntax -- batch-decided by authorizePagesRead right below; only allowed pages are returned
         const found = (await Page.findPagesByIds(ids, { select: PAGE_LIST_PAGE_SELECT })) as PageDocument[];
         const decisions = found.length > 0 ? await authorizePagesRead(crowi, found, user._id, 'read', { lifecycle: 'any' }) : new Map();
         const byId = new Map<string, PageDocument>();

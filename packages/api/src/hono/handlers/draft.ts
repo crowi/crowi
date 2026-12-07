@@ -105,6 +105,7 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         // draft. Surfaced via the existing `invalid_path` 400 (the message
         // is shown verbatim by the web `useCreateDraft` hook) rather than a
         // new draft error code, so the draft contract stays stable.
+        // eslint-disable-next-line no-restricted-syntax -- trailing-slash twin occupancy check; only the twin's path reaches the response
         const twin = await Page.findExistingTwin(path);
         if (twin) {
           return c.json(
@@ -118,6 +119,7 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         // user's draft → 409 with owner info, anything published → 400.
         // `null` means the path is free.
         const resolveOccupied = async () => {
+          // eslint-disable-next-line no-restricted-syntax -- path occupancy check before creating a draft; no body is returned
           const existing = (await Page.findOne({ path })) as PageDocument | null;
           if (!existing) return null;
           if (existing.status !== STATUS_DRAFT) {
@@ -193,6 +195,7 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         // replace the 400, so it is only logged.
         if (created.seed === 'not-applied') {
           try {
+            // eslint-disable-next-line no-restricted-syntax -- cleanup of the draft this request just created, scoped to its creator; not returned
             const orphan = (await Page.findOne({ _id: created.pageId, status: STATUS_DRAFT, creator: user._id })) as PageDocument | null;
             if (orphan) await deletePageWithMode(crowi, { pageId: orphan._id, path: orphan.path, actor: null, mode: 'internal_cleanup' });
           } catch (cleanupErr) {
@@ -249,6 +252,7 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           return c.json(DRAFT_NOT_FOUND_BODY, 404);
         }
 
+        // eslint-disable-next-line no-restricted-syntax -- cancel is scoped to a draft the caller created; only its id is returned
         const page = (await Page.findOne({ _id: id, status: STATUS_DRAFT, creator: user._id })) as PageDocument | null;
         if (!page) {
           return c.json(DRAFT_NOT_FOUND_BODY, 404);

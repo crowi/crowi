@@ -92,9 +92,13 @@ test.describe('html sanitizer toggle', () => {
     await stubEmbed(userAPage);
 
     const prose = () => userAPage.locator('.crowi-prose').first();
+    // A view renders strict while its policy fetch is still in flight, so an assertion made (or a
+    // setting changed) before the fetch settles says nothing about the view's policy.
+    const expectSettled = (policy: 'strict' | 'relaxed') => expect(prose()).toHaveAttribute('data-crowi-html-sanitization', policy);
 
     await test.step('default ON: nothing relaxed is rendered', async () => {
       await userAPage.goto(path);
+      await expectSettled('strict');
       await expect(userAPage.getByText('styled-box')).toBeVisible();
       await expect(prose().locator('iframe')).toHaveCount(0);
       await expect(userAPage.getByText('styled-box')).not.toHaveAttribute('style', /.+/);
@@ -102,9 +106,11 @@ test.describe('html sanitizer toggle', () => {
 
     await test.step('OFF: an already open view stays strict, a reopened one relaxes', async () => {
       await setHtmlSanitizationViaApi(adminPage.context(), false);
+      await expectSettled('strict');
       await expect(prose().locator('iframe')).toHaveCount(0);
 
       await userAPage.reload();
+      await expectSettled('relaxed');
       const box = userAPage.getByText('styled-box');
       await expect(box).toHaveAttribute('class', /e2e-box/);
       await expect(box).toHaveAttribute('style', /color:\s*red/);
@@ -128,23 +134,27 @@ test.describe('html sanitizer toggle', () => {
       await editor.openSharedPage(pageId);
       const previewProse = userAPage.locator('.crowi-prose').first();
       await expect(previewProse).toBeVisible({ timeout: 30_000 });
+      await expect(previewProse).toHaveAttribute('data-crowi-html-sanitization', 'relaxed', { timeout: 30_000 });
       await expect(previewProse.locator('iframe')).toHaveCount(1, { timeout: 30_000 });
     });
 
     await test.step('ON again, then OFF again, without re-saving the body', async () => {
       await setHtmlSanitizationViaApi(adminPage.context(), true);
       await userAPage.goto(path);
+      await expectSettled('strict');
       await expect(userAPage.getByText('styled-box')).toBeVisible();
       await expect(prose().locator('iframe')).toHaveCount(0);
 
       await setHtmlSanitizationViaApi(adminPage.context(), false);
       await userAPage.goto(path);
+      await expectSettled('relaxed');
       await expect(prose().locator('iframe')).toHaveCount(1);
     });
 
     await test.step('a failed public app-info fetch falls back to strict even while OFF', async () => {
       await userAPage.route('**/api/app/info', (route) => route.abort());
       await userAPage.goto(path);
+      await expectSettled('strict');
       await expect(userAPage.getByText('styled-box')).toBeVisible();
       await expect(prose().locator('iframe')).toHaveCount(0);
       await expect(userAPage.getByText('styled-box')).not.toHaveAttribute('style', /.+/);
