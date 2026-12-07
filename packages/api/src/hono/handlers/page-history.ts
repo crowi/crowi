@@ -59,6 +59,7 @@ export const registerPageHistoryRoutes = <E extends OpenAPIHono<CrowiHonoBinding
     let visible: { status?: string | null; creator?: Types.ObjectId } | null;
     try {
       const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+      // eslint-disable-next-line no-restricted-syntax -- the read decision itself: viewer.readFilter is evaluated by the database
       visible = (await Page.findOne({ $and: [{ _id: objectId }, viewer.readFilter] })
         .select('status creator')
         .lean()
