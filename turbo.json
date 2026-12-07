@@ -52,6 +52,9 @@
     "test": {
       "dependsOn": [
         "^build"
+      ],
+      "env": [
+        "CROWI_TEST_SKIP_ANALYSIS"
       ]
     },
     "@crowi/collab#test": {
