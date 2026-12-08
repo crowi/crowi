@@ -234,8 +234,7 @@ the reflog.)
 
 ### Parallel worktree workflow
 - Long features run in a `gw start <name>` worktree at `crowi-<name>/`.
-  Multiple worktrees can run concurrently (e.g. backlink, admin-security,
-  refactor-comment).
+- **At most two implementation worktrees run at once.** Crowi's test runs take a lot of CPU and memory; more than two at a time slows the machine down and makes tests fail from load. Parked worktrees (`crowiHold`) and ones waiting to be integrated do not count. Further specs wait in `.feature-state/kickoff-chain.json` and start as earlier ones are integrated (crowi-kickoff Step 3).
 - When a worktree is done, run `/integrate-worktree <name>` from the main
   worktree. The skill: merges into main → resolves conflicts → runs
   `pnpm test / type-check / lint` → closes the worktree (`gw end`) →
