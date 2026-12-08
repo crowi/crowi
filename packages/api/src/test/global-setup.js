@@ -72,12 +72,16 @@ function probeTcp(uri, timeoutMs) {
   });
 }
 
-const PROBE_TIMEOUT_MS = 2000;
+// Generous enough for a forwarded/remote port under heavy CPU load (a false
+// negative here would otherwise silently route the run to local mongod
+// processes). A closed port still fails immediately with ECONNREFUSED, so the
+// timeout is only ever spent on a host that is up but slow to answer.
+const PROBE_TIMEOUT_MS = 4000;
 
 /**
- * Two attempts against the SAME candidate: the first runs at suite start
- * under no load, so a live server answers immediately; the retry only
- * guards a transient stall. Never advances to a different candidate — that
+ * Two attempts against the SAME candidate (each up to `PROBE_TIMEOUT_MS`): a
+ * live server answers immediately, the retry guards a transient stall on a
+ * loaded machine or a forwarded port; a refused connection fails at once. Never advances to a different candidate — that
  * cascade lives in `resolveDockerCandidateUri` below.
  */
 async function probeReachable(uri, probe) {
@@ -89,6 +93,32 @@ async function probeReachable(uri, probe) {
 // reads the same way.
 function isNonBlank(value) {
   return Boolean(value && value.trim());
+}
+
+const MEMORY_MONGO_OPT_IN_ENV = 'CROWI_TEST_ALLOW_MEMORY_MONGO';
+
+/**
+ * Per-file `mongodb-memory-server` spawns a local `mongod` per test file, which
+ * is slow and can starve the machine on a full parallel run — so it is never
+ * adopted implicitly. Only `CROWI_TEST_ALLOW_MEMORY_MONGO=1` opts in.
+ */
+function isMemoryMongoAllowed(env = process.env) {
+  return env[MEMORY_MONGO_OPT_IN_ENV] === '1';
+}
+
+/**
+ * Error thrown when no external Mongo answered and the memory-server fallback
+ * was not opted into. Names every candidate that was probed and the three ways
+ * out. `probed` is the candidate list actually tried (just the override when
+ * `TEST_MONGO_URI` is set — the 27018/27017 cascade is never tried then).
+ */
+function buildNoMongoError(probed) {
+  return new Error(
+    `[test] no external MongoDB reachable (probed: ${probed.join(', ')}). Options: ` +
+      '(1) start the test MongoDB on localhost:27018 (`docker compose up -d`, or tunnel that port to a host running it); ' +
+      '(2) set TEST_MONGO_URI (probed) or MONGO_URI (used as-is) to a reachable server; ' +
+      `(3) set ${MEMORY_MONGO_OPT_IN_ENV}=1 to fall back to a per-file mongodb-memory-server (spawns a local mongod per test file; slow).`,
+  );
 }
 
 /**
@@ -138,7 +168,8 @@ async function probeRedisSmokeTargets(probe) {
  *   > `crowi-test-mongodb` (27018) probe (skipped entirely when the caller
  *   determines CI should not auto-detect — see `globalSetup`)
  *   > dev `mongodb` (27017) probe
- *   > `null` (caller falls back to the per-file `mongodb-memory-server`).
+ *   > `null` (caller throws, or — only with `CROWI_TEST_ALLOW_MEMORY_MONGO=1` —
+ *   falls back to the per-file `mongodb-memory-server`).
  */
 async function resolveDockerCandidateUri({ testMongoUriEnv, probe }) {
   if (isNonBlank(testMongoUriEnv)) {
@@ -318,9 +349,13 @@ function warnOnWorkerPoolDrift(globalConfig, deps) {
  *   4. No override, not CI → probe `crowi-test-mongodb` (27018), then dev
  *      `mongodb` (27017), in that order. Sentinel strategy: `docker-test` or
  *      `docker-dev` respectively (Phase 3 / B3-2).
- *   5. Nothing reachable → sentinel strategy `memory-server`, `uri: null`;
- *      `crowi-environment.js` falls back to a per-file in-process
- *      memory-server (no-infrastructure machines still work).
+ *   5. Nothing reachable (including an unreachable `TEST_MONGO_URI`) → THROWS
+ *      a clear error naming the probed candidates and the ways out, unless
+ *      `CROWI_TEST_ALLOW_MEMORY_MONGO=1` opts in: then sentinel strategy
+ *      `memory-server`, `uri: null`, and `crowi-environment.js` falls back to
+ *      a per-file in-process memory-server. It is opt-in because that path
+ *      spawns a local `mongod` per test file, which a transient probe miss
+ *      under load would otherwise trigger silently.
  *
  * `deps.probeTcp` / `deps.cpuCount` are test-only injection points (default
  * to the real `probeTcp` above / `os.cpus().length`) — jest itself only ever
@@ -412,25 +447,15 @@ async function globalSetup(globalConfig, _projectConfig, deps = {}) {
   const candidateUri = await resolveDockerCandidateUri({ testMongoUriEnv, probe });
 
   if (!candidateUri) {
-    writeSentinel({ strategy: 'memory-server', uri: null });
-    if (hasTestMongoUriOverride) {
-      // Don't blame 27018/27017 here — they were never probed (see
-      // `resolveDockerCandidateUri`'s doc comment), so naming them as
-      // "unreachable" alongside the real culprit would mislead debugging.
-      // eslint-disable-next-line no-console
-      console.log(
-        `[test] TEST_MONGO_URI override (${testMongoUriEnv}) is unreachable — falling back to mongodb-memory-server ` +
-          '(slower; can SIGSEGV on large parallel runs). The 27018/27017 auto-detect cascade was NOT tried, ' +
-          'since an explicit override always wins or falls back on its own, never silently to a different server.',
-      );
-    } else {
-      // eslint-disable-next-line no-console
-      console.log(
-        '[test] no docker Mongo reachable (neither crowi-test-mongodb:27018 nor the dev mongo:27017) — ' +
-          'falling back to mongodb-memory-server (slower; can SIGSEGV on large parallel runs). ' +
-          'Run `docker compose up -d` for the fast path.',
-      );
+    if (!isMemoryMongoAllowed()) {
+      throw buildNoMongoError(hasTestMongoUriOverride ? [testMongoUriEnv] : [TEST_MONGODB_URI, DEV_MONGO_URI]);
     }
+    writeSentinel({ strategy: 'memory-server', uri: null });
+    // eslint-disable-next-line no-console
+    console.log(
+      `[test] no external MongoDB reachable and ${MEMORY_MONGO_OPT_IN_ENV}=1 — falling back to mongodb-memory-server per file ` +
+        '(slower; spawns a local mongod per test file).',
+    );
     return;
   }
 
@@ -469,6 +494,9 @@ globalSetup.__test__ = {
   TEST_MONGODB_URI,
   DEV_MONGO_URI,
   warnOnWorkerPoolDrift,
+  isMemoryMongoAllowed,
+  buildNoMongoError,
+  MEMORY_MONGO_OPT_IN_ENV,
   ASSUMED_MAX_POOL_SIZE,
   SOCKET_BUDGET_PER_CPU,
 };

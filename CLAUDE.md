@@ -57,10 +57,15 @@ Scripts live in root + per-package `package.json`. `pnpm <script>` filters with
   with dev data for the same disk path. tmpfs means it is fully disposable:
   a restart or `docker compose down` loses all data with no consequence
   (tests only ever write per-file scratch databases their own teardown
-  already drops). `packages/api/src/test/global-setup.js` probes 27018 first,
-  falls back to the dev `mongodb` (27017), and finally to an in-process
-  `mongodb-memory-server` when neither is reachable — a checkout that hasn't
-  pulled this compose change keeps working unchanged.
+  already drops). `packages/api/src/test/global-setup.js` probes 27018 first
+  (with a load-tolerant timeout and one retry), then falls back to the dev
+  `mongodb` (27017). When neither is reachable it throws, naming the probed
+  candidates and the ways out: start the test MongoDB on 27018, point
+  `TEST_MONGO_URI` / `MONGO_URI` at a reachable server, or set
+  `CROWI_TEST_ALLOW_MEMORY_MONGO=1` to opt in to a per-file
+  `mongodb-memory-server` (spawns a local `mongod` per test file, so it is
+  never adopted implicitly). `@crowi/collab` and `@crowi/plugin-search-mongo`
+  use the same rule.
 - **Targeted run**: `pnpm --filter @crowi/api <script>` to run a script in
   one package only.
 - **Lint must be errors=0** (warnings tolerated). pre-push lefthook enforces.
