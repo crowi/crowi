@@ -6,6 +6,7 @@
  *   POST /oauth/token                              — public (RFC 6749 / 8628)
  *   POST /oauth/revoke                             — public (RFC 7009)
  *   GET  /.well-known/oauth-authorization-server   — public (RFC 8414)
+ *   GET  /.well-known/oauth-protected-resource[/<MCP path>] — public (RFC 9728)
  *   POST /oauth/device/authorize                   — public (RFC 8628 §3.1)
  *   GET  /oauth/device                             — public (consent lookup)
  *   POST /oauth/device/verify                      — JWT (web session only)
@@ -35,6 +36,10 @@
  * `family_id`). Without `resource` every grant behaves exactly as before.
  * Device grants are never resource-bound (`invalid_target` if one is named).
  *
+ * The issuer named by both metadata documents, the authorization response `iss`
+ * (RFC 9207) and the bound access token must be the identical string, or a
+ * client refuses the connection: all of them come from `buildIssuer`.
+ *
  * Token storage: authorization codes and refresh tokens are stored as
  * SHA-256 hashes only; the plaintext is returned once and never persisted
  * (same model as PATs). Access tokens are stateless scope-bearing JWTs
@@ -42,7 +47,7 @@
  */
 
 import crypto from 'node:crypto';
-import type { ForbiddenError, NotFoundError, OAuthError, TokenResponse } from '@crowi/api-contract';
+import type { ForbiddenError, NotFoundError, OAuthError, ProtectedResourceMetadata, TokenResponse } from '@crowi/api-contract';
 import {
   authorizeDenyRoute,
   authorizeRoute,
@@ -54,6 +59,7 @@ import {
   discoveryRoute,
   GRANT_TYPES_SUPPORTED,
   isScope,
+  protectedResourceMetadataRoute,
   revokeRoute,
   scopeSatisfies,
   TokenRequestSchema,
@@ -68,7 +74,16 @@ import type Crowi from 'src/crowi';
 import { createJwtUtil } from 'src/util/jwt';
 import { buildAuthorizationResponseUri, isRedirectUriAllowed } from 'src/util/oauth-redirect-uri';
 import { isWithinReuseGrace } from 'src/util/oauth-refresh-grace';
-import { buildMcpBinding, DEV_CLIENT_BASE_URL, type McpBinding, resolveRequestedResource } from 'src/util/oauth-resource';
+import {
+  buildIssuer,
+  buildMcpBinding,
+  buildMcpResource,
+  DEV_CLIENT_BASE_URL,
+  MCP_PERMITTED_SCOPES,
+  type McpBinding,
+  PROTECTED_RESOURCE_METADATA_PATH,
+  resolveRequestedResource,
+} from 'src/util/oauth-resource';
 import { verifyPkceS256 } from 'src/util/pkce';
 import { normalizeUserCode } from 'src/util/user-code';
 
@@ -114,6 +129,13 @@ const CLIENT_NOT_FOUND_BODY: NotFoundError = {
   error: {
     code: 'NOT_FOUND',
     message: 'No client is registered with this client_id.',
+  },
+};
+
+const METADATA_NOT_FOUND_BODY: NotFoundError = {
+  error: {
+    code: 'NOT_FOUND',
+    message: 'No protected resource metadata is available.',
   },
 };
 
@@ -209,9 +231,8 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
   };
 
   /**
-   * Public base URL of the trusted web client — the single origin every
-   * browser-facing OAuth URL (discovery `issuer`, authorize / device consent
-   * pages) and every advertised API endpoint is built from.
+   * Public base URL of the trusted web client — the origin of the device
+   * consent page (`verification_uri`) and the fallback of `oauthIssuer`.
    *
    * Sourced from `crowi.getBaseUrl()` (i.e. the `CLIENT_URL` env, the same
    * trusted origin used for CORS and absolute email links — RFC-0010). It is
@@ -223,7 +244,23 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
    */
   const clientBaseUrl = (): string => (crowi.getBaseUrl() || DEV_CLIENT_BASE_URL).replace(/\/$/, '');
 
-  return app
+  // The fallback only applies where MCP OAuth is unavailable (no usable
+  // `CLIENT_URL`), where the other grants still need an issuer.
+  const oauthIssuer = (): string => buildIssuer(crowi) ?? clientBaseUrl();
+
+  const protectedResourceMetadata = (): ProtectedResourceMetadata | null => {
+    const resource = buildMcpResource(crowi);
+    if (resource === null) return null;
+    return {
+      resource,
+      authorization_servers: [oauthIssuer()],
+      scopes_supported: [...MCP_PERMITTED_SCOPES],
+      bearer_methods_supported: ['header'],
+      resource_name: 'Crowi MCP',
+    };
+  };
+
+  const routes = app
     .openapi(authorizeRoute, async (c) => {
       // Web-session only — a token must never mint a fresh token.
       if (c.get('authContext').kind !== 'web') {
@@ -279,7 +316,7 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           ...(requestedResource.kind === 'mcp' ? { resource: requestedResource.resource } : {}),
         });
 
-        return c.json({ redirectUri: buildAuthorizationResponseUri(redirect_uri, { code, state }) }, 200);
+        return c.json({ redirectUri: buildAuthorizationResponseUri(redirect_uri, { code, state, iss: oauthIssuer() }) }, 200);
       } catch (err) {
         debug('authorize failed:', err);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -300,7 +337,7 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         if (!isRedirectUriAllowed(client, redirect_uri)) {
           return c.json(oauthError('invalid_request', 'redirect_uri is not registered for this client'), 400);
         }
-        return c.json({ redirectUri: buildAuthorizationResponseUri(redirect_uri, { error: 'access_denied', state }) }, 200);
+        return c.json({ redirectUri: buildAuthorizationResponseUri(redirect_uri, { error: 'access_denied', state, iss: oauthIssuer() }) }, 200);
       } catch (err) {
         debug('authorize/deny failed:', err);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -560,7 +597,7 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
       // pages on CLIENT_URL; token / revocation / device-authorize are the
       // /api API (reverse-proxied to the same origin in the default
       // deployment — RFC-0010, PHASE3-Q6).
-      const issuer = clientBaseUrl();
+      const issuer = oauthIssuer();
       const apiBase = `${issuer}/api`;
       return c.json(
         {
@@ -574,9 +611,14 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           grant_types_supported: [...GRANT_TYPES_SUPPORTED],
           code_challenge_methods_supported: ['S256'],
           token_endpoint_auth_methods_supported: ['none'],
+          authorization_response_iss_parameter_supported: true,
         },
         200,
       );
+    })
+    .openapi(protectedResourceMetadataRoute, async (c) => {
+      const metadata = protectedResourceMetadata();
+      return metadata ? c.json(metadata, 200) : c.json(METADATA_NOT_FOUND_BODY, 404);
     })
     .openapi(deviceAuthorizeRoute, async (c) => {
       // Public (RFC 8628 §3.1) — a headless client starts the device flow.
@@ -675,6 +717,20 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
       }
       return c.json({ clientId: client.clientId, name: client.name, firstParty: client.firstParty, trusted: client.trusted }, 200);
     });
+
+  // RFC 9728 path-suffixed location of the same document. A plain route because
+  // the suffix follows the MCP URL. Hono's `/*` also matches the bare and
+  // trailing-slash paths, so it is registered after the contract route.
+  app.get(`${PROTECTED_RESOURCE_METADATA_PATH}/*`, (c) => {
+    const metadata = protectedResourceMetadata();
+    const suffix = c.req.path.slice(PROTECTED_RESOURCE_METADATA_PATH.length);
+    if (!metadata || suffix !== new URL(metadata.resource).pathname) {
+      return c.json(METADATA_NOT_FOUND_BODY, 404);
+    }
+    return c.json(metadata, 200);
+  });
+
+  return routes;
 
   /**
    * Mint a fresh access (JWT) + refresh (DB-backed) pair for a grant.

@@ -379,6 +379,7 @@ describe('OAuth resource binding (/api/oauth)', () => {
       expect(Object.keys(res.body).sort()).toEqual(
         [
           'authorization_endpoint',
+          'authorization_response_iss_parameter_supported',
           'code_challenge_methods_supported',
           'device_authorization_endpoint',
           'grant_types_supported',
@@ -391,6 +392,25 @@ describe('OAuth resource binding (/api/oauth)', () => {
         ].sort(),
       );
       expect(res.body.issuer).toBe(ISSUER);
+    });
+
+    it('advertises issuer identification and one issuer everywhere', async () => {
+      env.CLIENT_URL = 'https://Wiki.Example.com//';
+      try {
+        const as = (await request(app).get('/api/.well-known/oauth-authorization-server')).body;
+        const resource = (await request(app).get('/api/.well-known/oauth-protected-resource')).body;
+        const exchanged = await token(exchangeBody(await authorizeCode({ resource: MCP })));
+        expect(as.authorization_response_iss_parameter_supported).toBe(true);
+        expect(as.code_challenge_methods_supported).toEqual(['S256']);
+        expect(as.token_endpoint_auth_methods_supported).toContain('none');
+        expect(as).not.toHaveProperty('client_id_metadata_document_supported');
+        expect(as).not.toHaveProperty('registration_endpoint');
+        expect(as.issuer).toBe(ISSUER);
+        expect(resource.authorization_servers).toEqual([ISSUER]);
+        expect(claims(exchanged.body.access_token).iss).toBe(ISSUER);
+      } finally {
+        env.CLIENT_URL = ISSUER;
+      }
     });
   });
 

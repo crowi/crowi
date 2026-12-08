@@ -3717,6 +3717,64 @@ export interface paths {
                             grant_types_supported: string[];
                             code_challenge_methods_supported: string[];
                             token_endpoint_auth_methods_supported: string[];
+                            authorization_response_iss_parameter_supported?: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/oauth-protected-resource": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** OAuth 2.0 protected resource metadata of the MCP endpoint (RFC 9728) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Protected resource metadata */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            resource: string;
+                            authorization_servers: string[];
+                            scopes_supported: string[];
+                            bearer_methods_supported: string[];
+                            resource_name: string;
+                        };
+                    };
+                };
+                /** @description OAuth is not available for MCP in this deployment (no usable CLIENT_URL) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
                         };
                     };
                 };
@@ -38460,6 +38518,7 @@ export interface components {
             grant_types_supported: string[];
             code_challenge_methods_supported: string[];
             token_endpoint_auth_methods_supported: string[];
+            authorization_response_iss_parameter_supported?: boolean;
         };
         DeviceAuthorizeRequest: {
             client_id: string;

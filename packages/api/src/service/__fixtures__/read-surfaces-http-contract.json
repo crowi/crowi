@@ -15,7 +15,7 @@
   "DELETE /me/picture": "8975c4b35d23e5249e799452fa77561bcb8ca9d479585a984e2895433e300c8c",
   "DELETE /pages": "88336a856263aeadbf60f44ed4fd7c2923c51489405dc9790a0ddda871d51ad0",
   "DELETE /pages/drafts/{id}": "17cc1b0809d20fada4570ef27b54f409c8c31973c6950e2d4946370bdcc8d3f6",
-  "GET /.well-known/oauth-authorization-server": "f8b4df6f49ed2236e31ca03d6f0259410397a7c4f22f6993160199a349c65fe0",
+  "GET /.well-known/oauth-authorization-server": "07cad43496b01dfb5d8fc77e22cbd492c96ee4fb2e4cadf9f2093922f7410018",
   "GET /admin/access/audit": "dd6cf8a19e181f013bfd02b0a85f496a3393dc6154159e17cbe70e9720709b11",
   "GET /admin/access/recovery": "672d56a9af22aea05e751113df00798be869699708dd18bcf45d20fe86eddb37",
   "GET /admin/access/root-policy": "9a324e97158fff30128cd20980c86a1e4ee3e46ab65713a4ae3eaa0fb71dc872",

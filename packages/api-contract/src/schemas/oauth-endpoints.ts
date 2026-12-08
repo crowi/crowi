@@ -266,8 +266,19 @@ export const DiscoveryResponseSchema = z.object({
   grant_types_supported: z.array(z.string()),
   code_challenge_methods_supported: z.array(z.string()),
   token_endpoint_auth_methods_supported: z.array(z.string()),
+  authorization_response_iss_parameter_supported: z.boolean().optional(),
 });
 export type DiscoveryResponse = z.infer<typeof DiscoveryResponseSchema>;
+
+/** OAuth 2.0 protected resource metadata (RFC 9728) of the MCP endpoint. */
+export const ProtectedResourceMetadataSchema = z.object({
+  resource: z.string(),
+  authorization_servers: z.array(z.string()),
+  scopes_supported: z.array(z.string()),
+  bearer_methods_supported: z.array(z.string()),
+  resource_name: z.string(),
+});
+export type ProtectedResourceMetadata = z.infer<typeof ProtectedResourceMetadataSchema>;
 
 /** Scopes advertised in discovery — issuable catalog (admin:* excluded). */
 export const DISCOVERY_SCOPES_SUPPORTED: readonly string[] = ISSUABLE_SCOPES;

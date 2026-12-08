@@ -36,7 +36,7 @@ import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import { resolveWikiGuidelines } from 'src/util/wiki-guidelines';
 
 import type { CrowiHonoBindings } from '../hono/app';
-import { createMcpAuth } from './auth';
+import { buildMcpChallenge, createMcpAuth } from './auth';
 import { makeDispatch } from './dispatch';
 import { buildMcpServer } from './server';
 
@@ -104,7 +104,9 @@ export const attachMcp = (app: OpenAPIHono<CrowiHonoBindings>, crowi: Crowi): vo
     const authContext = c.get('authContext');
     if (authContext.kind === 'web') {
       // `createMcpAuth` never resolves a web session; this only narrows the type.
-      return c.json(jsonRpcError(JSONRPC_AUTH_REQUIRED, 'MCP requires a Bearer Authorization header.'), 401);
+      return c.json(jsonRpcError(JSONRPC_AUTH_REQUIRED, 'MCP requires a Bearer Authorization header.'), 401, {
+        'WWW-Authenticate': buildMcpChallenge(crowi, { invalidToken: true }),
+      });
     }
 
     // Same gate as the `crowi_get_wiki_guidelines` tool's route (`pages:read`), so a narrower token never sees the text.
