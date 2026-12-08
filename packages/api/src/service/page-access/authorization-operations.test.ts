@@ -28,6 +28,7 @@ import {
   makeUser,
   newId,
   publishPolicy,
+  linkClaim,
 } from 'src/test/authorization-fixtures';
 import {
   beginInput,
@@ -1927,9 +1928,7 @@ describe('authorization operations — visibility obligations and the Revision s
       await enableArmsForTest('page-marker-producers');
       const recording = createRecordingPorts();
       const page = await Page.createPage(`/authz-v1-step5-${hexOf(newId())}`, '# v1', owner as never, { creation: creationFor(owner), grant: 2 });
-      expect((await runClaimChangeOperation(crowi, { pageId: page._id, actorId: claimant._id, action: 'add' }, { ports: recording.ports })).kind).toBe(
-        'applied',
-      );
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, page._id, claimant._id), { ports: recording.ports })).kind).toBe('applied');
       const generation = (await collectionOf('pages').findOne({ _id: page._id }))?.accessGeneration ?? 0;
 
       // The invalidation fails: the change is applied, the marker released at N+2, and only completion is pending.

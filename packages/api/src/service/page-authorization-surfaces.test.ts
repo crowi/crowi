@@ -6,7 +6,7 @@ import type { SearchDriver } from '@crowi/plugin-api';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import mongoose, { mongo, Types } from 'mongoose';
 import * as readEvidence from 'src/models/page-read-evidence';
-import { binding, captureNativeCalls, captureQueries, collectionOf, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
+import { binding, captureNativeCalls, captureQueries, collectionOf, publishPolicy, resetNonRootPolicies, accessKeyFor } from 'src/test/authorization-fixtures';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import request from 'supertest';
@@ -806,7 +806,11 @@ describe('modelではgrant409、linkClaimant資格はpolicy、creator/admin単�
     const open = await anchored('claim-open', 4, [binding('user', creator.user._id, 'manage'), binding('linkClaimant', '*', 'edit')]);
     const closed = await anchored('claim-closed', 2, [binding('user', creator.user._id, 'manage')]);
     await asModel(async () => {
-      const claim = (pageId: string) => request(app).post('/api/pages/link-access').set(authHeaders(stranger.accessToken)).send({ page_id: pageId });
+      const claim = async (pageId: string) =>
+        request(app)
+          .post('/api/pages/link-access')
+          .set(authHeaders(stranger.accessToken))
+          .send({ page_id: pageId, access: await accessKeyFor(crowi, pageId) });
       const granted = await claim(open.id);
       expect({ status: granted.status, granted: granted.body.granted }).toEqual({ status: 200, granted: true });
       expect((await request(app).get('/api/pages').query({ page_id: open.id }).set(authHeaders(stranger.accessToken))).status).toBe(200);

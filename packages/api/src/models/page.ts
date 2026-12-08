@@ -392,7 +392,7 @@ export interface PageModel extends Model<PageDocument> {
    * the implementation below (right after `findPageByIdAndGrantedUser`)
    * for the eligibility rule and the TOCTOU-safe atomic write.
    */
-  findPageByIdForSharedLinkAccess(id, userData): Promise<{ page: PageDocument; granted: boolean }>;
+  findPageByIdForSharedLinkAccess(id, userData, accessKey: string): Promise<{ page: PageDocument; granted: boolean }>;
   findPage(path, userData, revisionId?, ignoreNotFound?, readOptions?: DirectPageReadOptions): Promise<PageDocument | null>;
   findPageByPath(path): Promise<PageDocument>;
   isExistByPath(path): any;
@@ -1369,7 +1369,7 @@ export default (crowi: Crowi) => {
 
   /**
    * The shared-link entry (`POST /pages/link-access`, which `IdRedirector` alone uses): resolve the Page behind a
-   * share id and, when the caller holds the link to a Page they may claim, claim it. Every other by-id read keeps
+   * share id and, when the caller presents the Page's access key for a Page they may claim, claim it. Every other by-id read keeps
    * using `findPageByIdAndGrantedUser`.
    *
    * The claim itself — its eligibility, the Page-only add while the marker arm is off, and the claim operation
@@ -1378,11 +1378,16 @@ export default (crowi: Crowi) => {
    * found, a visible but unclaimable Page is not granted. `granted` is true only when this call added the caller to
    * the Page. Search indexing and events stay with the handler.
    */
-  pageSchema.statics.findPageByIdForSharedLinkAccess = async function (id, userData) {
+  pageSchema.statics.findPageByIdForSharedLinkAccess = async function (id, userData, accessKey) {
     if (!userData) throw pageNotFoundError();
     if (!Types.ObjectId.isValid(id)) throw pageNotFoundError();
     const { runClaimChangeOperation } = await import('src/service/page-access/mutation-operations');
-    const outcome = await runClaimChangeOperation(crowi, { pageId: new Types.ObjectId(String(id)), actorId: userData._id, action: 'add' });
+    const { linkClaimPorts } = await import('src/service/page-access/link-share');
+    const outcome = await runClaimChangeOperation(
+      crowi,
+      { pageId: new Types.ObjectId(String(id)), actorId: userData._id, action: 'add', accessKey },
+      { ports: linkClaimPorts() },
+    );
     if (outcome.kind === 'not-granted') throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
     if (outcome.kind !== 'applied') throw pageNotFoundError();
     return { page: outcome.page, granted: outcome.granted };

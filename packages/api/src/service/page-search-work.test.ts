@@ -2,6 +2,7 @@ import type { SearchableDoc, SearchDriver } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import { searchWorkRebuild } from 'src/migration/rebuilds';
 import { enqueuePageSearchWork, readPageSearchWork } from 'src/models/page-search-work';
+import * as cutoverState from 'src/service/page-access/cutover-state';
 import { crowi } from 'src/test/setup';
 import { createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import { indexPageInSearch, indexPageInSearchById, indexPageInSearchByIdStrict, removePageFromSearch } from 'src/util/page-search-index';
@@ -322,6 +323,31 @@ describe('page search work (I)', () => {
       });
       expect(rebuilt).toBe(1);
       expect((await inspectHeldPageSearchWork(crowi)).map((row) => row.pageId)).toEqual([String(pageId)]);
+    });
+
+    it('asks the driver for legacy ACL fields unless the cutover state reads as model', async () => {
+      const driver = buildDriver();
+      const asked: unknown[] = [];
+      driver.rebuild = async (options) => {
+        asked.push(options);
+      };
+      const rebuild = () => runSearchRebuild(crowi, openSearchMaintenanceContext({ isolation: 'isolated-index' }));
+      const snapshot = jest.spyOn(cutoverState, 'getCutoverSnapshot');
+      try {
+        await withDriver(driver, async () => {
+          for (const mode of ['model', 'legacy'] as const) {
+            snapshot.mockReturnValue({ mode, version: 1, changedAt: null, evidence: null });
+            await rebuild();
+          }
+          snapshot.mockImplementation(() => {
+            throw new cutoverState.CutoverError('cutover-not-loaded');
+          });
+          await rebuild();
+        });
+      } finally {
+        snapshot.mockRestore();
+      }
+      expect(asked).toEqual([{ legacyAcl: false }, { legacyAcl: true }, { legacyAcl: true }]);
     });
   });
 });
