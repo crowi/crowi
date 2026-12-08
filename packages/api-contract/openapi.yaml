@@ -376,6 +376,7 @@ components:
             - slow_down
             - expired_token
             - invalid_target
+            - temporarily_unavailable
         error_description:
           type: string
       required:
@@ -391,7 +392,6 @@ components:
           minLength: 1
         scope:
           type: string
-          minLength: 1
         code_challenge:
           type: string
           minLength: 1
@@ -406,7 +406,6 @@ components:
       required:
         - client_id
         - redirect_uri
-        - scope
         - code_challenge
         - code_challenge_method
     AuthorizeResponse:
@@ -495,7 +494,6 @@ components:
         - access_token
         - token_type
         - expires_in
-        - refresh_token
         - scope
     RevokeRequest:
       type: object
@@ -541,6 +539,8 @@ components:
           items:
             type: string
         authorization_response_iss_parameter_supported:
+          type: boolean
+        client_id_metadata_document_supported:
           type: boolean
       required:
         - issuer
@@ -16539,7 +16539,6 @@ paths:
                   minLength: 1
                 scope:
                   type: string
-                  minLength: 1
                 code_challenge:
                   type: string
                   minLength: 1
@@ -16554,7 +16553,6 @@ paths:
               required:
                 - client_id
                 - redirect_uri
-                - scope
                 - code_challenge
                 - code_challenge_method
       responses:
@@ -16590,6 +16588,7 @@ paths:
                       - slow_down
                       - expired_token
                       - invalid_target
+                      - temporarily_unavailable
                   error_description:
                     type: string
                 required:
@@ -16636,6 +16635,32 @@ paths:
                     required:
                       - code
                       - message
+                required:
+                  - error
+        '503':
+          description: The client metadata document is temporarily unavailable
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum:
+                      - invalid_request
+                      - invalid_client
+                      - invalid_grant
+                      - unauthorized_client
+                      - unsupported_grant_type
+                      - invalid_scope
+                      - access_denied
+                      - authorization_pending
+                      - slow_down
+                      - expired_token
+                      - invalid_target
+                      - temporarily_unavailable
+                  error_description:
+                    type: string
                 required:
                   - error
   /oauth/authorize/deny:
@@ -16701,6 +16726,7 @@ paths:
                       - slow_down
                       - expired_token
                       - invalid_target
+                      - temporarily_unavailable
                   error_description:
                     type: string
                 required:
@@ -16778,7 +16804,6 @@ paths:
                   - access_token
                   - token_type
                   - expires_in
-                  - refresh_token
                   - scope
         '400':
           description: >-
@@ -16803,6 +16828,7 @@ paths:
                       - slow_down
                       - expired_token
                       - invalid_target
+                      - temporarily_unavailable
                   error_description:
                     type: string
                 required:
@@ -16828,6 +16854,7 @@ paths:
                       - slow_down
                       - expired_token
                       - invalid_target
+                      - temporarily_unavailable
                   error_description:
                     type: string
                 required:
@@ -16935,6 +16962,8 @@ paths:
                     items:
                       type: string
                   authorization_response_iss_parameter_supported:
+                    type: boolean
+                  client_id_metadata_document_supported:
                     type: boolean
                 required:
                   - issuer
@@ -17076,6 +17105,7 @@ paths:
                       - slow_down
                       - expired_token
                       - invalid_target
+                      - temporarily_unavailable
                   error_description:
                     type: string
                 required:

@@ -3383,7 +3383,7 @@ export interface paths {
                     "application/json": {
                         client_id: string;
                         redirect_uri: string;
-                        scope: string;
+                        scope?: string;
                         code_challenge: string;
                         /** @enum {string} */
                         code_challenge_method: "S256";
@@ -3412,7 +3412,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target";
+                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
                             error_description?: string;
                         };
                     };
@@ -3445,6 +3445,19 @@ export interface paths {
                                 /** @enum {string} */
                                 message: "Internal server error";
                             };
+                        };
+                    };
+                };
+                /** @description The client metadata document is temporarily unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
+                            error_description?: string;
                         };
                     };
                 };
@@ -3502,7 +3515,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target";
+                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
                             error_description?: string;
                         };
                     };
@@ -3576,7 +3589,7 @@ export interface paths {
                             /** @enum {string} */
                             token_type: "Bearer";
                             expires_in: number;
-                            refresh_token: string;
+                            refresh_token?: string;
                             scope: string;
                         };
                     };
@@ -3589,7 +3602,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target";
+                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
                             error_description?: string;
                         };
                     };
@@ -3602,7 +3615,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target";
+                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
                             error_description?: string;
                         };
                     };
@@ -3718,6 +3731,7 @@ export interface paths {
                             code_challenge_methods_supported: string[];
                             token_endpoint_auth_methods_supported: string[];
                             authorization_response_iss_parameter_supported?: boolean;
+                            client_id_metadata_document_supported?: boolean;
                         };
                     };
                 };
@@ -3839,7 +3853,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target";
+                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
                             error_description?: string;
                         };
                     };
@@ -38460,13 +38474,13 @@ export interface components {
         };
         OAuthError: {
             /** @enum {string} */
-            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target";
+            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
             error_description?: string;
         };
         AuthorizeRequest: {
             client_id: string;
             redirect_uri: string;
-            scope: string;
+            scope?: string;
             code_challenge: string;
             /** @enum {string} */
             code_challenge_method: "S256";
@@ -38500,7 +38514,7 @@ export interface components {
             /** @enum {string} */
             token_type: "Bearer";
             expires_in: number;
-            refresh_token: string;
+            refresh_token?: string;
             scope: string;
         };
         RevokeRequest: {
@@ -38519,6 +38533,7 @@ export interface components {
             code_challenge_methods_supported: string[];
             token_endpoint_auth_methods_supported: string[];
             authorization_response_iss_parameter_supported?: boolean;
+            client_id_metadata_document_supported?: boolean;
         };
         DeviceAuthorizeRequest: {
             client_id: string;
