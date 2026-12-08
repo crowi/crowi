@@ -66,6 +66,12 @@ Scripts live in root + per-package `package.json`. `pnpm <script>` filters with
   `mongodb-memory-server` (spawns a local `mongod` per test file, so it is
   never adopted implicitly). `@crowi/collab` and `@crowi/plugin-search-mongo`
   use the same rule.
+- **e2e runs one at a time per machine**: every worktree's e2e uses the same
+  ports (4290 / 4291) and database (`crowi_e2e`), and Playwright reuses a
+  server already listening there, so two runs at once test against each
+  other. `pnpm e2e` (and `e2e:model` / `:headed` / `:debug` / `:prod`) waits
+  for a machine-wide lock (`packages/e2e/scripts/with-e2e-lock.sh`); a lock
+  whose process is gone is removed automatically. CI skips the lock.
 - **Targeted run**: `pnpm --filter @crowi/api <script>` to run a script in
   one package only.
 - **Lint must be errors=0** (warnings tolerated). pre-push lefthook enforces.
