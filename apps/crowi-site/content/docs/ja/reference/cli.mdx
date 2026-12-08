@@ -61,7 +61,7 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `access restore-plan <operationId>` | 完了したページの権限の変更を元に戻す変更案を保存する (承認は Web)。operation ID は `access status` の `execution.operationId` | `--dry-run` / `--idempotency-key <key>` | `pages:read` / `page-access:propose` |
 | `roles list` / `roles show <roleId>` / `roles usage <roleId>` / `roles members <roleId>` / `roles user <userId>` | Role とその利用先・メンバー・ユーザーの所属を読む (管理者のトークン) | `--after <id>` / `--limit <n>` (`list` / `usage` / `members`) | `roles:read` |
 | `roles plan create\|update\|delete\|member-add\|member-remove` | Role と所属の変更案を保存する (承認は Web) | `--file <json>` (`-` で標準入力) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `roles:read` / `roles:propose` |
-| `me roles` | 自分が属する Role (明示と暗黙) を表示する | — | 不要 (有効なトークンだけ) |
+| `me roles` | 自分が属する Role (明示と暗黙) を表示する | — | `pages:read` |
 
 `mv` と `rm` は、実行のたびに鍵 (Idempotency-Key) を生成してリクエストに付け、送信する前にその鍵を stderr に `Idempotency-Key: <key>` と出力します。通信の都合で同じリクエストがサーバへ二重に届いても 1 回しか適用されません。鍵を指定せずにコマンドをもう一度実行するのは別の操作として扱われます — `rm /some/page` を 2 回実行すれば削除も 2 回試みられます。続きを実行したいときは、同じ引数に `--idempotency-key <key>` を付けて実行します (下の「受け付けられたが完了していない操作」を参照)。
 

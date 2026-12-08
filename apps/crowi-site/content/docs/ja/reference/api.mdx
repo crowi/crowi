@@ -136,7 +136,7 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 - `next` が `null` でなければ、`after` に渡して次のページを読みます。ページ送りの途中で変更があれば、最初から読み直せます。
 - `409 POLICY_MODEL_REQUIRED` (ページの権限が有効でないサーバ)、`409 POLICY_REVISION_STALE` (読む間に権限が変わり続けた。再試行)、`503 AUTHORIZATION_UNAVAILABLE` (評価できない状態。部分的な結果は返しません)。応答は `Cache-Control: private, no-store` です。
 
-`GET /api/me/roles` は、有効な資格情報だけで読めます (スコープは不要)。`GET /api/auth/me` は従来のユーザー情報に、サーバが今回認証した資格情報 `credential: { kind: "web" | "pat" | "oauth", scopes: [...] }` を加えます。`scopes` はそのリクエストで有効な集合を並べ替えただけで、アンブレラの展開や保存済みの値との合成はしません。古いサーバは `credential` を返しません。`profile:read` を満たさないトークンには、メールアドレス (`user.email`) を返しません。
+`GET /api/me/roles` の取得には、`pages:read` が必要です。`GET /api/auth/me` は従来のユーザー情報に、サーバが今回認証した資格情報 `credential: { kind: "web" | "pat" | "oauth", scopes: [...] }` を加えます。`scopes` はそのリクエストで有効な集合を並べ替えただけで、アンブレラの展開や保存済みの値との合成はしません。古いサーバは `credential` を返しません。`profile:read` を満たさないトークンには、メールアドレス (`user.email`) を返しません。
 
 ### 書き込みが拒否されたとき
 
@@ -191,7 +191,7 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 | `crowi_get_role_usage` | Role を使っている policy の一覧 | `roles:read` |
 | `crowi_list_role_members` | Role のメンバーの一覧 | `roles:read` |
 | `crowi_get_user_roles` | ユーザーが属する Role を読む | `roles:read` |
-| `crowi_get_my_roles` | 自分が属する Role を読む | 不要 (有効なトークンだけ) |
+| `crowi_get_my_roles` | 自分が属する Role を読む | `pages:read` |
 | `crowi_whoami` | サインイン中のユーザーと、今回のトークンの種類・スコープを読む | 不要 (有効なトークンだけ) |
 | `crowi_get_my_access` | 自分の Role・Wiki 全体の既定での権限・読める policy の起点ページを読む (`after` / `limit`) | `pages:read` |
 | `crowi_preview_access_change` | 変更案を保存せずに変更の内容と影響を確認する | `pages:read` と `page-access:propose`、または `roles:read` と `roles:propose` |
