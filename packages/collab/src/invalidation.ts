@@ -238,7 +238,10 @@ export function createPageInvalidator(opts: CreatePageInvalidatorOptions): PageI
             // against the sentinel doc base, and so the re-materialising
             // connection skips re-recording a real base (see `onLoadDocument`).
             // The captured `doc` reference above keeps the broadcast working;
-            // the detach only governs NEW connections.
+            // the detach only governs NEW connections. The stale doc's own
+            // later unload must not remove a doc re-registered under the same
+            // name meanwhile: `AuthorizedHocuspocus.shouldUnloadDocument`
+            // checks identity for that.
             try {
               instance.documents.delete(pageId);
               debug('invalidatePages: detached stale doc for page %s from the registry (reconnect re-materialises clean)', pageId);

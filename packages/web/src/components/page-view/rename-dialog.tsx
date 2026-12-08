@@ -48,6 +48,12 @@ type Feedback =
 
 const DESCENDANT_PREVIEW_LIMIT = 5;
 
+function treeConflictDescription({ partial, conflicts }: Extract<Feedback, { kind: 'tree_conflict' }>): string {
+  if (partial) return m['page.rename.conflict_tree_partial']();
+  if (conflicts.some((conflict) => conflict.reasons.includes('DESTINATION_SCOPE_DIFFERS'))) return m['page.rename.conflict_tree_scope_differs']();
+  return m['page.rename.conflict_tree_description']();
+}
+
 type PathValidation = { ok: true } | { ok: false; reason: 'invalid_path' | 'root_target' };
 
 function validateNewPath(path: string): PathValidation {
@@ -414,7 +420,7 @@ function RenameDialogForm({ basePath, pageId, revisionId, isFolder = false, onOp
           <AlertCircle className="h-4 w-4" />
           <AlertTitle>{m['page.rename.conflict_tree_title']()}</AlertTitle>
           <AlertDescription className="space-y-2">
-            <p>{feedback.partial ? m['page.rename.conflict_tree_partial']() : m['page.rename.conflict_tree_description']()}</p>
+            <p>{treeConflictDescription(feedback)}</p>
             {feedback.conflicts.length > 0 && (
               <ul className="space-y-0.5 font-mono text-xs">
                 {feedback.conflicts.map((conflict) => (

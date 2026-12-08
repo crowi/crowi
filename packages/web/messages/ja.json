@@ -1545,6 +1545,7 @@
   "page.rename.conflict_title": "編集が競合しました",
   "page.rename.conflict_tree_description": "次の移動先パスはすでに存在するか、利用できない名前です。解消してから再度お試しください。",
   "page.rename.conflict_tree_partial": "一部のページはすでに移動された可能性があります。再試行する前にサブツリーを確認してください。",
+  "page.rename.conflict_tree_scope_differs": "次の移動先は、別のアクセス権の区画の中です。これらのページは別々に移動してください。",
   "page.rename.conflict_tree_title": "一部のページを移動できませんでした",
   "page.rename.current_path": "現在のパス",
   "page.rename.descendants_collapse": "折りたたむ",
