@@ -41,6 +41,8 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 
 `admin:read` / `admin:write` は予約済みで、トークンには発行できません。管理 API はブラウザのセッションからのみ使えます。したがって個人アクセストークンに付けられるのは残りの 17 個です。
 
+ユーザーのページ、ユーザーのブックマーク一覧と作成ページ一覧、最近見たページの取得には、`profile:read` と `pages:read` の両方が必要です。
+
 トークンの発行手順は [アカウントとセキュリティ](../guide/account-security) を参照してください。
 
 ## 呼び出し元の権限 (`access`)
@@ -134,7 +136,7 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 - `next` が `null` でなければ、`after` に渡して次のページを読みます。ページ送りの途中で変更があれば、最初から読み直せます。
 - `409 POLICY_MODEL_REQUIRED` (ページの権限が有効でないサーバ)、`409 POLICY_REVISION_STALE` (読む間に権限が変わり続けた。再試行)、`503 AUTHORIZATION_UNAVAILABLE` (評価できない状態。部分的な結果は返しません)。応答は `Cache-Control: private, no-store` です。
 
-`GET /api/me/roles` は、有効な資格情報だけで読めます (スコープは不要)。`GET /api/auth/me` は従来のユーザー情報に、サーバが今回認証した資格情報 `credential: { kind: "web" | "pat" | "oauth", scopes: [...] }` を加えます。`scopes` はそのリクエストで有効な集合を並べ替えただけで、アンブレラの展開や保存済みの値との合成はしません。古いサーバは `credential` を返しません。
+`GET /api/me/roles` は、有効な資格情報だけで読めます (スコープは不要)。`GET /api/auth/me` は従来のユーザー情報に、サーバが今回認証した資格情報 `credential: { kind: "web" | "pat" | "oauth", scopes: [...] }` を加えます。`scopes` はそのリクエストで有効な集合を並べ替えただけで、アンブレラの展開や保存済みの値との合成はしません。古いサーバは `credential` を返しません。`profile:read` を満たさないトークンには、メールアドレス (`user.email`) を返しません。
 
 ### 書き込みが拒否されたとき
 
