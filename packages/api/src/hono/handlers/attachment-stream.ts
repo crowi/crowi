@@ -5,7 +5,8 @@
  * deleted).
  *
  *   GET /attachments/by-key/:key(*)  — public-keyed delivery
- *                                       (profile pictures only)
+ *                                       (profile pictures only:
+ *                                       `user/<ObjectId>.<ext>`)
  *   GET /attachments/:id             — by-id delivery with page grant
  *                                       check + placeholder fallback.
  *                                       feature-image-derivative-optimization
@@ -67,8 +68,13 @@ import { requireScope } from '../middleware/require-scope';
 
 const debug = Debug('crowi:hono:handlers:attachment-stream');
 
-/** Profile-picture key prefix — the only one allowed by `by-key`. */
-const BY_KEY_ALLOWED_PREFIX = 'user/';
+/**
+ * The only key shape `by-key` serves, as built by `User.createUserPictureFilePath`.
+ * The route has no page grant or scope check, so the whole key is matched, not a
+ * prefix. The extension stays unrestricted (may be empty) because uploads store
+ * whatever the original filename carried.
+ */
+const BY_KEY_ALLOWED_KEY = /^user\/[0-9a-f]{24}\.[^/\\\0]*$/;
 
 const KEY_EXT_TO_MIME: Record<string, string> = {
   png: 'image/png',
@@ -483,7 +489,7 @@ export const registerAttachmentStreamRoutes = (app: OpenAPIHono<CrowiHonoBinding
       return c.json(errorBody('FILE_MISSING', 'Invalid storage key'), 400);
     }
 
-    if (!key.startsWith(BY_KEY_ALLOWED_PREFIX)) {
+    if (!BY_KEY_ALLOWED_KEY.test(key)) {
       return c.json(errorBody('FORBIDDEN_FOR_DELETE', 'Storage key not permitted by this endpoint'), 403);
     }
 
