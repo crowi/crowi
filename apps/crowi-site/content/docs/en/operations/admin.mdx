@@ -186,10 +186,10 @@ Inviting, resetting a password and resending an invite need [mail to be configur
 | Edit profile | Change a user's display name and email address |
 | Admin permission | Grant or revoke admin permission |
 | Status change | Activate (ACTIVE) or suspend (SUSPENDED) a user |
-| Reset password | Mail an **active** user a password-reset link (valid for 1 hour, single use). Their current password stops working as soon as it is sent. Neither a password nor the link is shown to the administrator. Suspended, pending and invited users cannot be sent one |
+| Reset password | Mail an **active** user a password-reset link (valid for 1 hour, single use). Their current password stops working as soon as it is sent. Neither a password nor the link is shown to the administrator. Suspended, pending and invited users cannot be sent one, and neither can you yourself (change your own password in your personal settings). It is also refused while `CLIENT_URL` is not set on the server |
 | Resend invite | Resend the invitation email to an **INVITED** user (a fresh invite token is issued) |
 | Delete | Physically remove an **INVITED** user (users who have ever activated cannot be deleted) |
-| View / unlink a federated identity | A row shows that provider's brand mark when the account is linked to an external provider, and the row menu can unlink it. If the target is an active user with no password, unlinking also mails them a password-reset link and signs them out (without mail configured the unlink is refused). Otherwise refused are **unlinking your own identity** and **an instance with password sign-in disabled** |
+| View / unlink a federated identity | A row shows that provider's brand mark when the account is linked to an external provider, and the row menu can unlink it. If the target is an active user with no password, unlinking also mails them a password-reset link and signs them out (the unlink is refused unless both mail and `CLIENT_URL` are configured). Otherwise refused are **unlinking your own identity** and **an instance with password sign-in disabled** |
 
 ### Username format
 
