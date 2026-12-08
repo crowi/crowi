@@ -5,6 +5,7 @@ import { CollabForceReloadMessageSchema } from '@crowi/api-contract';
 import { HocuspocusProvider, WebSocketStatus } from '@hocuspocus/provider';
 import type { Awareness } from 'y-protocols/awareness';
 import * as Y from 'yjs';
+import { installRemoteAwarenessSanitizer } from './collab-awareness-sanitize';
 import { resolveWsUrl } from './resolve-ws-url';
 
 /**
@@ -424,6 +425,8 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
     // value is always set. Non-null assertion at the type boundary.
     const live = provider;
     const awareness = live.awareness as CollabAwareness;
+    // Before the session is published, so it runs ahead of the cursor renderer's own listener.
+    const removeAwarenessSanitizer = installRemoteAwarenessSanitizer(awareness);
 
     // The session publish is the React-side notification that the
     // external Hocuspocus resource has been constructed. Ownership of
@@ -439,6 +442,7 @@ export function useCollabDocument(options: UseCollabDocumentOptions): UseCollabD
       // unhooks awareness + WebSocket), then the doc.
       doc.off('afterTransaction', onAfterTransaction);
       undoManager.destroy();
+      removeAwarenessSanitizer();
       live.destroy();
       doc.destroy();
       setSession(null);
