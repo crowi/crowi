@@ -4,9 +4,10 @@ description: Unfurl Crowi page links shared in Slack into rich previews
 ---
 
 Enabling `@crowi/plugin-slack` makes Crowi page URLs **unfurl** (render a
-rich preview) when shared in Slack. Public pages expand into a card with
-the title, excerpt, breadcrumb, and last-updated time; non-public pages
-expand into a minimal card with their contents hidden. For [Artifact pages](../guide/artifacts), the card uses the page's `<title>` and shows its `<meta name="description">`, or the start of its visible text when there is none, in place of the excerpt. Unfurling is all the
+rich preview) when shared in Slack. Pages that every signed-in user can read
+expand into a card with the title, excerpt, breadcrumb, and last-updated time;
+links to any other page, and to pages that do not exist, get one identical
+"restricted or does not exist" card. For [Artifact pages](../guide/artifacts), the card uses the page's `<title>` and shows its `<meta name="description">`, or the start of its visible text when there is none, in place of the excerpt. Unfurling is all the
 Slack integration does today — it does not forward notifications to Slack.
 
 ## How it works
@@ -82,7 +83,7 @@ server restart**.
 
 ### 5. Verify
 
-Share a public page URL in a Slack channel. If it expands into a card with
+Share the URL of a page that every signed-in user can read in a Slack channel. If it expands into a card with
 the title, excerpt, breadcrumb, and last-updated time, you're done.
 
 ## Data-leakage guard
@@ -90,10 +91,13 @@ the title, excerpt, breadcrumb, and last-updated time, you're done.
 A Slack unfurl is visible to everyone in the channel, so visibility
 matters. The contents are gated as follows:
 
-- Only **public** pages get the rich card (title + excerpt + breadcrumb +
-  updated-at).
-- Everything else (anyone-with-the-link / specified users / owner-only)
-  becomes a minimal "🔒 Restricted page" card with **no body**.
+- Only pages that **every signed-in user can read** get the rich card (title +
+  excerpt + breadcrumb + updated-at).
+- Links to any other page (one with a narrower audience, a draft, a page in
+  the trash, and so on), and links to pages that do not exist, get the same
+  card: titled "🔒 Crowi page" with the text "This page is restricted or does
+  not exist." It carries no path, body, or updated-at, so it does not tell
+  whether the page exists.
 
 Crowi does not map a Slack user to a Crowi user, so an unfurl never takes
 the reader's own page permissions into account.
@@ -104,7 +108,7 @@ the reader's own page permissions into account.
 | ------- | ----- |
 | No unfurl appears | Is the Slack App installed in the workspace? Does the manifest's unfurl domain match this instance's host? |
 | Slack reports a verification error | Is `request_url` reachable from the internet (dev needs a tunnel)? Is the signing secret entered correctly? |
-| Non-public pages show an empty card | Working as intended — only public pages get a rich unfurl |
+| A "This page is restricted or does not exist." card appears | Working as intended — either not every signed-in user can read the page, or it does not exist |
 | Config changes don't take effect | `reconfigure` runs on save, so changes are normally live. Re-paste the bot token and save again |
 
 ## Related pages

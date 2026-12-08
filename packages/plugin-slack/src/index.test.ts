@@ -4,10 +4,11 @@ import type { PluginContext } from '@crowi/plugin-api';
 import slackPlugin, { SlackConfigSchema } from './index';
 import { verifySlackSignature } from './signature';
 import { buildManifest, eventsRequestUrl, unfurlDomain } from './manifest';
-import { EXCERPT_MAX_CHARS, buildUnfurlAttachment, type ResolvedPage } from './unfurl';
+import { EXCERPT_MAX_CHARS, buildUnavailableAttachment, buildUnfurlAttachment, type ResolvedPage } from './unfurl';
 import { extractPagePaths, isPageIdPath, pageIdFromPath } from './link-parse';
 import { handleSlackEvent, resolvePage, type SlackPluginConfig } from './events';
 import * as htmlPreview from './html-preview';
+import * as slackClient from './slack-client';
 
 const SIGNING_SECRET = 'test-signing-secret';
 const BASE_URL = 'https://wiki.example.com';
@@ -20,9 +21,8 @@ function sign(rawBody: string, timestamp: number): string {
 
 /**
  * Minimal PluginContext stub. Only `config()` + `log` are consulted by
- * the dispatcher on the url_verification / signature-reject paths (the
- * link_shared path, which would call `model('Page')`, is fired async and
- * not awaited in these tests).
+ * the dispatcher on the url_verification / signature-reject paths; a
+ * link_shared test overrides `model` and `pageAccess`.
  */
 function stubCtx(config: SlackPluginConfig): PluginContext {
   return {
@@ -181,13 +181,12 @@ describe('buildManifest', () => {
   });
 });
 
-describe('buildUnfurlAttachment — public vs restricted branch', () => {
+describe('buildUnfurlAttachment — rich card', () => {
   const url = 'https://wiki.example.com/team/handbook/onboarding';
 
   it('builds a rich card for a page everyone may read', () => {
     const page: ResolvedPage = {
       path: '/team/handbook/onboarding',
-      readableByEveryone: true,
       body: 'Welcome to the team. This page covers onboarding.',
       contentType: 'markdown',
       updatedAtMs: 1_700_000_000_000,
@@ -203,7 +202,6 @@ describe('buildUnfurlAttachment — public vs restricted branch', () => {
   it('truncates a long body to an excerpt with an ellipsis', () => {
     const page: ResolvedPage = {
       path: '/long',
-      readableByEveryone: true,
       body: 'x'.repeat(EXCERPT_MAX_CHARS + 500),
       contentType: 'markdown',
       updatedAtMs: null,
@@ -218,7 +216,7 @@ describe('buildUnfurlAttachment — public vs restricted branch', () => {
     // <https://…|docs> token straddles EXCERPT_MAX_CHARS so truncation
     // lands inside the token.
     const body = `${'a'.repeat(EXCERPT_MAX_CHARS - 15)} [docs](https://example.com/very/long/path/here)`;
-    const att = buildUnfurlAttachment(url, { path: '/long', readableByEveryone: true, body, contentType: 'markdown', updatedAtMs: null });
+    const att = buildUnfurlAttachment(url, { path: '/long', body, contentType: 'markdown', updatedAtMs: null });
     expect(att.text?.endsWith('…')).toBe(true);
     // No dangling, never-closed `<` left at the tail of the excerpt.
     expect(att.text).not.toMatch(/<[^>]*$/);
@@ -227,7 +225,6 @@ describe('buildUnfurlAttachment — public vs restricted branch', () => {
   it('routes the excerpt through markdownToMrkdwn with baseUrl (relative links resolved)', () => {
     const page: ResolvedPage = {
       path: '/team/handbook/onboarding',
-      readableByEveryone: true,
       body: '# Onboarding\n\nSee the [handbook](/team/handbook).',
       contentType: 'markdown',
       updatedAtMs: null,
@@ -240,30 +237,24 @@ describe('buildUnfurlAttachment — public vs restricted branch', () => {
   });
 
   it('omits the text field when the body converts to only whitespace', () => {
-    const att = buildUnfurlAttachment(url, { path: '/blank', readableByEveryone: true, body: '   \n\n   ', contentType: 'markdown', updatedAtMs: null });
+    const att = buildUnfurlAttachment(url, { path: '/blank', body: '   \n\n   ', contentType: 'markdown', updatedAtMs: null });
     expect(att.text).toBeUndefined();
-  });
-
-  it('emits a minimal 🔒 restricted card for a page not everyone may read (no body)', () => {
-    const page: ResolvedPage = {
-      path: '/secret/notes',
-      readableByEveryone: false,
-      body: 'top secret contents',
-      contentType: 'markdown',
-      updatedAtMs: 1_700_000_000_000,
-    };
-    const att = buildUnfurlAttachment(url, page);
-    expect(att.title).toContain('Restricted');
-    expect(att.text).not.toContain('top secret contents');
-    expect(att.ts).toBeUndefined();
-    // No footer/path: an opaque /<id> permalink hides the path, so the card
-    // must not reveal it anywhere (RFC-0013 §8 data-leakage guard).
-    expect(att.footer).toBeUndefined();
-    expect(JSON.stringify(att)).not.toContain('/secret/notes');
   });
 });
 
-describe('everyone READのPageだけexcerpt、読めないPageはtitleのみ、grant値に依存しない', () => {
+describe('buildUnavailableAttachment', () => {
+  it('the unavailable card carries no page data', () => {
+    const url = 'https://wiki.example.com/6a1f2c3d4e5f60718293a4b5';
+    // Exact match: no `footer`, `ts` or `mrkdwn_in`, nothing but the posted URL.
+    expect(buildUnavailableAttachment(url)).toStrictEqual({
+      title: '🔒 Crowi page',
+      title_link: url,
+      text: 'This page is restricted or does not exist.',
+    });
+  });
+});
+
+describe('everyone READのPageだけexcerpt、それ以外は無いPageと同じ扱い、grant値に依存しない', () => {
   const url = 'https://wiki.example.com/team/handbook';
 
   /** A ctx whose Page lookup returns `doc` and whose server decision is `readable`, recording what it was asked. */
@@ -290,28 +281,19 @@ describe('everyone READのPageだけexcerpt、読めないPageはtitleのみ、g
     revision: { body: 'handbook contents' },
   });
 
+  it('resolvePage answers null for a page not everyone may read', async () => {
+    // A legacy PUBLIC grant does not override a policy that denies READ.
+    const { ctx, asked } = resolvingCtx(docWith(1), false);
+    await expect(resolvePage(ctx, '/team/handbook')).resolves.toBeNull();
+    expect(asked).toEqual(['6a1f2c3d4e5f60718293a4b5']);
+  });
+
   it('builds the excerpt only for a Page the server says everyone may read, whatever its legacy grant', async () => {
     // A legacy OWNER Page whose policy gives everyone READ is shown in full.
     const owner = resolvingCtx(docWith(4), true);
     const shown = await resolvePage(owner.ctx, '/team/handbook');
     expect(owner.asked).toEqual(['6a1f2c3d4e5f60718293a4b5']);
-    expect(shown?.readableByEveryone).toBe(true);
     expect(buildUnfurlAttachment(url, shown as ResolvedPage).text).toContain('handbook contents');
-
-    // A legacy PUBLIC Page whose policy denies READ gets the title-only card, and its body never leaves the resolver.
-    const publicDenied = resolvingCtx(docWith(1), false);
-    const hidden = await resolvePage(publicDenied.ctx, '/team/handbook');
-    expect(hidden?.readableByEveryone).toBe(false);
-    expect(hidden?.body).toBeNull();
-    const card = buildUnfurlAttachment(url, hidden as ResolvedPage);
-    expect(card.title).toContain('Restricted');
-    expect(JSON.stringify(card)).not.toContain('handbook contents');
-  });
-
-  it('carries no grant into the unfurl builder', () => {
-    const page: ResolvedPage = { path: '/p', readableByEveryone: false, body: 'private', contentType: 'markdown', updatedAtMs: null };
-    expect(Object.keys(page)).not.toContain('grant');
-    expect(buildUnfurlAttachment(url, page).title).toContain('Restricted');
   });
 });
 
@@ -329,6 +311,66 @@ describe('extractPagePaths', () => {
     const url = 'https://wiki.example.com/%E3%83%81%E3%83%BC%E3%83%A0/notes?compare=1#x';
     const out = extractPagePaths([url], BASE_URL);
     expect(out.get(url)).toBe('/チーム/notes');
+  });
+
+  it('reads + and %20 as a space, the way the web app writes page URLs', () => {
+    const plus = `${BASE_URL}/team/my+page`;
+    const encoded = `${BASE_URL}/team/my%20page`;
+    const out = extractPagePaths([plus, encoded], BASE_URL);
+    expect(out.get(plus)).toBe('/team/my page');
+    expect(out.get(encoded)).toBe('/team/my page');
+  });
+
+  it('drops app screens and routes where no page can live, so they get no card', () => {
+    const screens = [
+      '/admin',
+      '/admin/users',
+      '/_search?q=x',
+      '/_r/5e1b2c3d4f5a6b7c8d9e0f12',
+      '/_edit/team/handbook',
+      '/-/health',
+      '/login',
+      '/logout',
+      '/me',
+      '/me/creating-pages',
+      '/register',
+      '/installer',
+      '/api/health',
+      '/activate?token=x',
+      '/confirm-email',
+      '/forgot-password',
+      '/reset-password',
+      '/invite/accept',
+      '/oauth/authorize',
+      '/oauth/device',
+      '/trash',
+      '/user',
+      '/user/',
+      '/user/alice/bookmarks',
+    ].map((path) => `${BASE_URL}${path}`);
+
+    expect([...extractPagePaths(screens, BASE_URL).keys()]).toEqual([]);
+  });
+
+  it('keeps every path a page can live at, including look-alikes of the screens', () => {
+    const paths = [
+      '/meeting',
+      '/apiary',
+      '/team/admin',
+      '/team/',
+      '/trash/team/handbook',
+      '/user/alice',
+      '/user/alice/memo',
+      '/invite/guests',
+      '/oauth/setup-guide',
+    ];
+
+    const out = extractPagePaths(
+      paths.map((path) => `${BASE_URL}${path}`),
+      BASE_URL,
+    );
+
+    expect([...out.values()]).toEqual(paths);
   });
 
   it('detects a bare ObjectId permalink', () => {
@@ -388,12 +430,70 @@ describe('handleSlackEvent — dispatcher', () => {
   });
 });
 
+describe('handleSlackEvent — link_shared cards', () => {
+  const readableUrl = `${BASE_URL}/team/handbook`;
+  const unreadableUrl = `${BASE_URL}/secret/notes`;
+  const missingUrl = `${BASE_URL}/no/such/page`;
+  const spacedUrl = `${BASE_URL}/team/my+page`;
+
+  const docs: Record<string, { id: string; body: string }> = {
+    '/team/handbook': { id: '6a1f2c3d4e5f60718293a4b5', body: 'handbook contents' },
+    '/secret/notes': { id: '6a1f2c3d4e5f60718293a4b6', body: 'top secret contents' },
+    '/team/my page': { id: '6a1f2c3d4e5f60718293a4b7', body: 'spaced contents' },
+  };
+  const readableIds = [docs['/team/handbook'].id, docs['/team/my page'].id];
+
+  const ctx: PluginContext = {
+    ...stubCtx({ botToken: '', signingSecret: SIGNING_SECRET }),
+    pageAccess: { isReadableByEveryone: async (pageId: string) => readableIds.includes(pageId) },
+    model: () => ({
+      findOne: ({ path }: { path: string }) => ({
+        populate: () => ({
+          lean: async () => {
+            const found = docs[path];
+            return found ? { _id: { toString: () => found.id }, path, updatedAt: new Date(1_700_000_000_000), revision: { body: found.body } } : null;
+          },
+        }),
+      }),
+    }),
+  };
+
+  it('unreadable and missing pages get the same card, readable ones the rich card', async () => {
+    let posted: (args: Parameters<typeof slackClient.postUnfurls>[0]) => void = () => undefined;
+    const call = new Promise<Parameters<typeof slackClient.postUnfurls>[0]>((resolve) => {
+      posted = resolve;
+    });
+    const spy = jest.spyOn(slackClient, 'postUnfurls').mockImplementation(async (args) => posted(args));
+    try {
+      const app = new Hono();
+      app.post('/events', (c) => handleSlackEvent(c, ctx, BASE_URL));
+      const body = JSON.stringify({
+        type: 'event_callback',
+        event: { type: 'link_shared', channel: 'C1', message_ts: '1.2', links: [readableUrl, spacedUrl, unreadableUrl, missingUrl].map((url) => ({ url })) },
+      });
+      const now = Math.floor(Date.now() / 1000);
+      await app.request('/events', { method: 'POST', headers: { 'x-slack-request-timestamp': String(now), 'x-slack-signature': sign(body, now) }, body });
+
+      const { unfurls } = await call;
+      const { title_link: unreadableLink, ...unreadableCard } = unfurls[unreadableUrl];
+      const { title_link: missingLink, ...missingCard } = unfurls[missingUrl];
+      expect(unreadableLink).toBe(unreadableUrl);
+      expect(missingLink).toBe(missingUrl);
+      expect(unreadableCard).toStrictEqual(missingCard);
+      expect(unfurls[unreadableUrl]).toStrictEqual(buildUnavailableAttachment(unreadableUrl));
+      expect(unfurls[readableUrl]).toMatchObject({ title: 'handbook', footer: '/team/handbook', text: 'handbook contents', ts: '1700000000' });
+      expect(unfurls[spacedUrl]).toMatchObject({ title: 'my page', title_link: spacedUrl, footer: '/team/my page', text: 'spaced contents' });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe('buildUnfurlAttachment — HTML (artifact) page', () => {
   const url = 'https://wiki.example.com/team/report';
   const html = (head: string, body: string) => `<!doctype html><html><head>${head}</head><body>${body}</body></html>`;
-  const page = (body: string, readableByEveryone = true): ResolvedPage => ({
+  const page = (body: string): ResolvedPage => ({
     path: '/team/report',
-    readableByEveryone,
     body,
     contentType: 'artifact',
     updatedAtMs: 1_700_000_000_000,
@@ -427,15 +527,6 @@ describe('buildUnfurlAttachment — HTML (artifact) page', () => {
     const att = buildUnfurlAttachment(url, page(html('', '<p>x</p>')));
     expect(att.footer).toBe('/team/report · HTML page');
     expect(att.ts).toBe('1700000000');
-  });
-
-  it('shows only the lock card for an HTML page not everyone may read', () => {
-    const att = buildUnfurlAttachment('https://wiki.example.com/abc123', page(html('<title>Secret Title</title>', '<p>hidden</p>'), false));
-    expect(att.title).toContain('Restricted');
-    const json = JSON.stringify(att);
-    expect(json).not.toContain('/team/report');
-    expect(json).not.toContain('Secret Title');
-    expect(json).not.toContain('hidden');
   });
 
   it('degrades to a text-less card when extraction throws, never emitting raw HTML', () => {
