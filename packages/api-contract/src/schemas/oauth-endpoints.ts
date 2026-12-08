@@ -54,13 +54,14 @@ export const OAuthErrorSchema = z.object({
 export type OAuthError = z.infer<typeof OAuthErrorSchema>;
 
 /**
- * `POST /oauth/authorize` request body (sent by the Next.js consent
- * screen after the user approves). PKCE is mandatory: `code_challenge` is
- * required and `code_challenge_method` must be `S256` (RFC-0010 §Security).
- * `scope` is a space-delimited list (RFC 6749 §3.3). `state` is echoed back
- * untouched onto the redirect URI.
+ * `POST /oauth/authorize/context` request body: the authorization request the
+ * consent screen read from its URL. The server validates it once and keeps the
+ * result; approval and denial then only name that stored context. PKCE is
+ * mandatory: `code_challenge` is required and `code_challenge_method` must be
+ * `S256` (RFC-0010 §Security). `scope` is a space-delimited list (RFC 6749
+ * §3.3). `state` is echoed back untouched onto the redirect URI.
  */
-export const AuthorizeRequestSchema = z.object({
+export const AuthorizeContextRequestSchema = z.object({
   client_id: z.string().min(1),
   redirect_uri: z.string().min(1),
   /** Optional so an external client can ask for everything it is permitted; seeded clients must name theirs (the handler rejects). */
@@ -71,17 +72,54 @@ export const AuthorizeRequestSchema = z.object({
   /** RFC 8707 resource indicator. Validated against the issuer's MCP resource by the handler. */
   resource: z.string().optional(),
 });
-export type AuthorizeRequest = z.infer<typeof AuthorizeRequestSchema>;
+export type AuthorizeContextRequest = z.infer<typeof AuthorizeContextRequestSchema>;
+
+/** A consent choice offered for an external client. */
+const ScopeChoiceSchema = z.enum(['read', 'read_write']);
 
 /**
- * `POST /oauth/authorize/deny` request body (sent when the user cancels the
- * consent screen). No scope / PKCE: a denial needs neither, and requiring
- * them would let a malformed authorize URL block even the cancel.
+ * `POST /oauth/authorize/context` response: everything the consent screen shows,
+ * as the server verified it. `context` is the handle's plaintext and is returned
+ * only here.
  */
+export const AuthorizeContextResponseSchema = z.object({
+  context: z.string(),
+  expiresAt: z.string(),
+  client: z.object({
+    clientId: z.string(),
+    name: z.string(),
+    metadataHost: z.string().nullable(),
+    external: z.boolean(),
+    trusted: z.boolean(),
+  }),
+  /** Origin of an http(s) redirect, otherwise `<scheme>:`. */
+  redirectTarget: z.string(),
+  resource: z.string().nullable(),
+  account: z.object({ name: z.string(), username: z.string() }),
+  scopes: z.array(z.string()),
+  /** External clients only. */
+  scopeChoice: z
+    .object({
+      options: z.array(ScopeChoiceSchema),
+      preselect: ScopeChoiceSchema,
+    })
+    .nullable(),
+});
+export type AuthorizeContextResponse = z.infer<typeof AuthorizeContextResponseSchema>;
+
+/**
+ * `POST /oauth/authorize` request body (sent by the consent screen after the
+ * user approves). `scope` is the set chosen on the screen, not the request.
+ */
+export const AuthorizeRequestSchema = z.object({
+  context: z.string().min(1),
+  scope: z.string().optional(),
+});
+export type AuthorizeRequest = z.infer<typeof AuthorizeRequestSchema>;
+
+/** `POST /oauth/authorize/deny` request body (sent when the user cancels the consent screen). */
 export const AuthorizeDenyRequestSchema = z.object({
-  client_id: z.string().min(1),
-  redirect_uri: z.string().min(1),
-  state: z.string().optional(),
+  context: z.string().min(1),
 });
 export type AuthorizeDenyRequest = z.infer<typeof AuthorizeDenyRequestSchema>;
 
@@ -229,21 +267,6 @@ export const DeviceInfoResponseSchema = z.object({
   scopes: z.array(z.string()),
 });
 export type DeviceInfoResponse = z.infer<typeof DeviceInfoResponseSchema>;
-
-/**
- * `GET /oauth/client-info` lookup response (RFC-0016 §4.4). The web
- * authorize page reads this *before* deciding whether to render the
- * consent screen or auto-approve — a `trusted` client skips `ConsentCard`
- * entirely. Carries only non-secret metadata: no `redirectUris` /
- * `allowedScopes`, mirroring `DeviceInfoResponseSchema`'s own minimalism.
- */
-export const ClientInfoResponseSchema = z.object({
-  clientId: z.string(),
-  name: z.string(),
-  firstParty: z.boolean(),
-  trusted: z.boolean(),
-});
-export type ClientInfoResponse = z.infer<typeof ClientInfoResponseSchema>;
 
 /**
  * Grant types the server advertises in discovery — `authorization_code` +

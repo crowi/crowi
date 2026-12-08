@@ -9,6 +9,7 @@ import claudeAi from 'src/service/oauth-cimd/__fixtures__/claude-ai-client-metad
 import * as cimdFetch from 'src/service/oauth-cimd/fetch';
 import { clearClientMetadataCache } from 'src/service/oauth-cimd/metadata-cache';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
+import { authorizeThroughContext, createAuthorizeContext, postAsBrowser } from 'src/test/oauth-authorize-helpers';
 import { app, crowi } from 'src/test/setup';
 import { createTestUser } from 'src/test/test-helpers';
 import { runOAuthClientSeed } from 'src/util/oauth-client-seed';
@@ -25,6 +26,7 @@ const CLI_REDIRECT = 'http://127.0.0.1:51234/callback';
 const BOTH = ['pages:read', 'pages:write'];
 const OPEN: policyModule.ExternalOAuthPolicy = { enabled: true, allowedHosts: ['chatgpt.com', 'claude.ai'], scopeCap: 'read_write' };
 const UNKNOWN = { error: 'invalid_client', error_description: 'Unknown client' };
+const PENDING = { error: 'unauthorized_client', error_description: 'Client approval is pending' };
 const UNAVAILABLE = { error: 'temporarily_unavailable', error_description: 'Client metadata is temporarily unavailable' };
 const INELIGIBLE = { error: 'invalid_grant', error_description: 'The client is not eligible' };
 
@@ -83,7 +85,6 @@ describe('External client metadata documents (/api/oauth)', () => {
     await crowi.model('User').deleteMany({ email: EMAIL });
   });
 
-  const web = (path: string) => request(app).post(path).set('Authorization', `Bearer ${webToken}`);
   const token = (body: Record<string, unknown>) => request(app).post('/api/oauth/token').send(body);
 
   const authorizeBody = (clientId: string, redirectUri: string, extra: Record<string, unknown> = {}) => ({
@@ -94,7 +95,7 @@ describe('External client metadata documents (/api/oauth)', () => {
     ...extra,
   });
   const authorize = (clientId = CHATGPT, redirectUri = CHATGPT_REDIRECT, extra: Record<string, unknown> = {}) =>
-    web('/api/oauth/authorize').send(authorizeBody(clientId, redirectUri, extra));
+    authorizeThroughContext(app, webToken, authorizeBody(clientId, redirectUri, extra));
 
   /** First sight records the client as pending; the administrator then approves it. */
   const approve = async (clientId = CHATGPT, redirectUri = CHATGPT_REDIRECT) => {
@@ -119,7 +120,7 @@ describe('External client metadata documents (/api/oauth)', () => {
   it('an unknown allowed client is fetched once and recorded as pending with the requesting user', async () => {
     const res = await authorize(CLAUDE, CLAUDE_REDIRECT);
 
-    expect([res.status, res.body]).toEqual([400, UNKNOWN]);
+    expect([res.status, res.body]).toEqual([400, PENDING]);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(await Client().countDocuments({ clientId: CLAUDE })).toBe(1);
     expect((await record(CLAUDE))?.toObject()).toMatchObject({
@@ -139,7 +140,7 @@ describe('External client metadata documents (/api/oauth)', () => {
   });
 
   it('an unauthenticated authorize fetches nothing and records nothing', async () => {
-    const res = await request(app).post('/api/oauth/authorize').send(authorizeBody(CLAUDE, CLAUDE_REDIRECT));
+    const res = await request(app).post('/api/oauth/authorize/context').send(authorizeBody(CLAUDE, CLAUDE_REDIRECT));
 
     expect(res.status).toBe(401);
     expect(fetch).not.toHaveBeenCalled();
@@ -227,7 +228,7 @@ describe('External client metadata documents (/api/oauth)', () => {
 
     documents[CHATGPT] = { ...chatgpt, redirect_uris: [first] };
     const res = await authorize(CHATGPT, first);
-    expect([res.status, res.body]).toEqual([400, UNKNOWN]);
+    expect([res.status, res.body]).toEqual([400, PENDING]);
     expect((await record(CHATGPT))?.toObject()).toMatchObject({
       status: 'pending',
       approvedRedirectUris: [first, second],
@@ -328,13 +329,16 @@ describe('External client metadata documents (/api/oauth)', () => {
   it('exchange, refresh and deny never fetch metadata', async () => {
     await approve();
     const body = await authorizeCode();
+    // Creating the context fetches; denying it afterwards must not.
+    const pendingDenial = await createAuthorizeContext(app, webToken, authorizeBody(CHATGPT, CHATGPT_REDIRECT));
+    clearClientMetadataCache();
     fetch.mockClear();
     fetch.mockResolvedValue({ kind: 'error', code: 'network' });
 
     const exchanged = await token(body);
     expect(exchanged.status).toBe(200);
     expect((await token(refreshBody(exchanged.body.refresh_token))).status).toBe(200);
-    const denied = await web('/api/oauth/authorize/deny').send({ client_id: CHATGPT, redirect_uri: CHATGPT_REDIRECT });
+    const denied = await postAsBrowser(app, webToken, '/api/oauth/authorize/deny', { context: pendingDenial.res.body.context }, pendingDenial.cookie);
     expect(denied.status).toBe(200);
     expect(fetch).not.toHaveBeenCalled();
   });

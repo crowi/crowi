@@ -190,8 +190,8 @@ import type {
   OpenNotificationResponseSchema,
 } from './schemas/notification';
 import type {
+  AuthorizeContextResponseSchema,
   AuthorizeResponseSchema,
-  ClientInfoResponseSchema,
   DeviceAuthorizeResponseSchema,
   DeviceInfoResponseSchema,
   DeviceVerifyResponseSchema,
@@ -232,6 +232,7 @@ type ListAccessTokensResponse = z.infer<typeof ListAccessTokensResponseSchema>;
 type CreateAccessTokenResponse = z.infer<typeof CreateAccessTokenResponseSchema>;
 type OAuthSession = z.infer<typeof OAuthSessionSchema>;
 type ListOAuthSessionsResponse = z.infer<typeof ListOAuthSessionsResponseSchema>;
+type AuthorizeContextResponse = z.infer<typeof AuthorizeContextResponseSchema>;
 type AuthorizeResponse = z.infer<typeof AuthorizeResponseSchema>;
 type TokenResponse = z.infer<typeof TokenResponseSchema>;
 type RevokeResponse = z.infer<typeof RevokeResponseSchema>;
@@ -240,7 +241,6 @@ type ProtectedResourceMetadata = z.infer<typeof ProtectedResourceMetadataSchema>
 type DeviceAuthorizeResponse = z.infer<typeof DeviceAuthorizeResponseSchema>;
 type DeviceInfoResponse = z.infer<typeof DeviceInfoResponseSchema>;
 type DeviceVerifyResponse = z.infer<typeof DeviceVerifyResponseSchema>;
-type ClientInfoResponse = z.infer<typeof ClientInfoResponseSchema>;
 type RecentlyViewedPagesResponse = z.infer<typeof RecentlyViewedPagesResponseSchema>;
 type UserPageResponse = z.infer<typeof UserPageResponseSchema>;
 type UserBookmarksResponse = z.infer<typeof UserBookmarksResponseSchema>;
@@ -378,6 +378,16 @@ const stubAccessToken: AccessToken = {
 const stubCreateAccessToken: CreateAccessTokenResponse = { ...stubAccessToken, token: '' };
 
 // OAuth endpoint stubs (RFC-0010 Phase 3).
+const stubAuthorizeContext: AuthorizeContextResponse = {
+  context: '',
+  expiresAt: '',
+  client: { clientId: '', name: '', metadataHost: null, external: false, trusted: false },
+  redirectTarget: '',
+  resource: null,
+  account: { name: '', username: '' },
+  scopes: [],
+  scopeChoice: null,
+};
 const stubAuthorize: AuthorizeResponse = { redirectUri: '' };
 const stubToken: TokenResponse = {
   access_token: '',
@@ -417,8 +427,6 @@ const stubDeviceAuthorize: DeviceAuthorizeResponse = {
 };
 const stubDeviceInfo: DeviceInfoResponse = { client_id: '', scopes: [] };
 const stubDeviceVerify: DeviceVerifyResponse = { status: 'approved' };
-// OAuth client-info stub (RFC-0016 Phase 0).
-const stubClientInfo: ClientInfoResponse = { clientId: '', name: '', firstParty: false, trusted: false };
 
 const stubUserPublic = {
   _id: '',
@@ -1257,12 +1265,13 @@ const adminPageDeletionContractApp = new OpenAPIHono()
 
 /**
  * OAuth 2.0 authorization-server endpoints (RFC-0010 Phase 3) plus the
- * self-service OAuth session list/revoke endpoints — 11 routes. Kept on
+ * self-service OAuth session list/revoke endpoints — 12 routes. Kept on
  * its own chain (rather than extended onto the near-full
  * `appAuthMeUserChain`) to stay well under TS's instantiation-depth
  * ceiling, per the TS2589 mitigation documented in this file's header.
  */
 const oauthContractApp = new OpenAPIHono()
+  .openapi(oauthRoutes.authorizeContextRoute, (c) => c.json(stubAuthorizeContext, 200))
   .openapi(oauthRoutes.authorizeRoute, (c) => c.json(stubAuthorize, 200))
   .openapi(oauthRoutes.authorizeDenyRoute, (c) => c.json(stubAuthorize, 200))
   .openapi(oauthRoutes.tokenRoute, (c) => c.json(stubToken, 200))
@@ -1272,7 +1281,6 @@ const oauthContractApp = new OpenAPIHono()
   .openapi(oauthRoutes.deviceAuthorizeRoute, (c) => c.json(stubDeviceAuthorize, 200))
   .openapi(oauthRoutes.deviceInfoRoute, (c) => c.json(stubDeviceInfo, 200))
   .openapi(oauthRoutes.deviceVerifyRoute, (c) => c.json(stubDeviceVerify, 200))
-  .openapi(oauthRoutes.clientInfoRoute, (c) => c.json(stubClientInfo, 200))
   .openapi(oauthSessionRoutes.listOAuthSessionsRoute, (c) => c.json({ oauthSessions: [] } satisfies ListOAuthSessionsResponse, 200))
   .openapi(oauthSessionRoutes.deleteOAuthSessionRoute, (c) =>
     c.json({ id: '', clientId: '', clientName: '', scopes: [], authorizedAt: '', lastRefreshedAt: '', expiresAt: '' } satisfies OAuthSession, 200),

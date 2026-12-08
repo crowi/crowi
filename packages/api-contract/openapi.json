@@ -525,7 +525,7 @@
           "error"
         ]
       },
-      "AuthorizeRequest": {
+      "AuthorizeContextRequest": {
         "type": "object",
         "properties": {
           "client_id": {
@@ -561,6 +561,131 @@
           "redirect_uri",
           "code_challenge",
           "code_challenge_method"
+        ]
+      },
+      "AuthorizeContextResponse": {
+        "type": "object",
+        "properties": {
+          "context": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "client": {
+            "type": "object",
+            "properties": {
+              "clientId": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "metadataHost": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "external": {
+                "type": "boolean"
+              },
+              "trusted": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "clientId",
+              "name",
+              "metadataHost",
+              "external",
+              "trusted"
+            ]
+          },
+          "redirectTarget": {
+            "type": "string"
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "account": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "username"
+            ]
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scopeChoice": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "read",
+                    "read_write"
+                  ]
+                }
+              },
+              "preselect": {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "read_write"
+                ]
+              }
+            },
+            "required": [
+              "options",
+              "preselect"
+            ]
+          }
+        },
+        "required": [
+          "context",
+          "expiresAt",
+          "client",
+          "redirectTarget",
+          "resource",
+          "account",
+          "scopes",
+          "scopeChoice"
+        ]
+      },
+      "AuthorizeRequest": {
+        "type": "object",
+        "properties": {
+          "context": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "context"
         ]
       },
       "AuthorizeResponse": {
@@ -969,29 +1094,6 @@
         },
         "required": [
           "oauthSessions"
-        ]
-      },
-      "ClientInfoResponse": {
-        "type": "object",
-        "properties": {
-          "clientId": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "firstParty": {
-            "type": "boolean"
-          },
-          "trusted": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "clientId",
-          "name",
-          "firstParty",
-          "trusted"
         ]
       },
       "UserPublic": {
@@ -23960,7 +24062,7 @@
         }
       }
     },
-    "/oauth/authorize": {
+    "/oauth/authorize/context": {
       "post": {
         "tags": [
           "oauth"
@@ -23970,7 +24072,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Issue an authorization code for the consenting web user (PKCE)",
+        "summary": "Validate an authorization request and store it as a single-use consent context",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24017,25 +24119,124 @@
         },
         "responses": {
           "200": {
-            "description": "Authorization code issued; `redirectUri` carries `code` + `state`",
+            "description": "The verified request, as the consent screen displays it",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "redirectUri": {
+                    "context": {
                       "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": "object",
+                      "properties": {
+                        "clientId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "metadataHost": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "external": {
+                          "type": "boolean"
+                        },
+                        "trusted": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "clientId",
+                        "name",
+                        "metadataHost",
+                        "external",
+                        "trusted"
+                      ]
+                    },
+                    "redirectTarget": {
+                      "type": "string"
+                    },
+                    "resource": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "account": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "username": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "username"
+                      ]
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "scopeChoice": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "options": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "read",
+                              "read_write"
+                            ]
+                          }
+                        },
+                        "preselect": {
+                          "type": "string",
+                          "enum": [
+                            "read",
+                            "read_write"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "options",
+                        "preselect"
+                      ]
                     }
                   },
                   "required": [
-                    "redirectUri"
+                    "context",
+                    "expiresAt",
+                    "client",
+                    "redirectTarget",
+                    "resource",
+                    "account",
+                    "scopes",
+                    "scopeChoice"
                   ]
                 }
               }
             }
           },
           "400": {
-            "description": "Invalid request / scope / client (RFC 6749 §4.1.2.1)",
+            "description": "Invalid request / scope / client, or a client awaiting approval (RFC 6749 §4.1.2.1)",
             "content": {
               "application/json": {
                 "schema": {
@@ -24176,6 +24377,164 @@
         }
       }
     },
+    "/oauth/authorize": {
+      "post": {
+        "tags": [
+          "oauth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Issue an authorization code for the consenting web user (PKCE)",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "context": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "scope": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "context"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorization code issued; `redirectUri` carries `code` + `state`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "redirectUri": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "redirectUri"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The authorization context is no longer usable, or invalid scope / client (RFC 6749 §4.1.2.1)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_request",
+                        "invalid_client",
+                        "invalid_grant",
+                        "unauthorized_client",
+                        "unsupported_grant_type",
+                        "invalid_scope",
+                        "access_denied",
+                        "authorization_pending",
+                        "slow_down",
+                        "expired_token",
+                        "invalid_target",
+                        "temporarily_unavailable"
+                      ]
+                    },
+                    "error_description": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authorization codes can only be issued from a web session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "FORBIDDEN"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/oauth/authorize/deny": {
       "post": {
         "tags": [
@@ -24193,21 +24552,13 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "client_id": {
+                  "context": {
                     "type": "string",
                     "minLength": 1
-                  },
-                  "redirect_uri": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "state": {
-                    "type": "string"
                   }
                 },
                 "required": [
-                  "client_id",
-                  "redirect_uri"
+                  "context"
                 ]
               }
             }
@@ -24233,7 +24584,7 @@
             }
           },
           "400": {
-            "description": "Unknown client or unregistered redirect_uri (RFC 6749 §4.1.2.1: never redirect)",
+            "description": "The authorization context is no longer usable, or the client is unknown (RFC 6749 §4.1.2.1: never redirect)",
             "content": {
               "application/json": {
                 "schema": {
@@ -25089,90 +25440,6 @@
                           "enum": [
                             "Internal server error"
                           ]
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/oauth/client-info": {
-      "get": {
-        "tags": [
-          "oauth"
-        ],
-        "summary": "Look up non-secret metadata for a registered OAuth client (authorize/consent screen)",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            },
-            "required": true,
-            "name": "client_id",
-            "in": "query"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Client metadata",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "clientId": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "firstParty": {
-                      "type": "boolean"
-                    },
-                    "trusted": {
-                      "type": "boolean"
-                    }
-                  },
-                  "required": [
-                    "clientId",
-                    "name",
-                    "firstParty",
-                    "trusted"
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No client registered with this client_id",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "NOT_FOUND"
-                          ]
-                        },
-                        "message": {
-                          "type": "string"
                         }
                       },
                       "required": [

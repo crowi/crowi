@@ -1,15 +1,17 @@
 /**
  * RFC-0010 Phase 3 — OAuth 2.0 authorization-server endpoint contracts.
  *
+ *   POST /oauth/authorize/context                  — JWT (web session only)
  *   POST /oauth/authorize                          — JWT (web session only)
  *   POST /oauth/authorize/deny                     — JWT (web session only)
  *   POST /oauth/token                              — public (RFC 6749)
  *   POST /oauth/revoke                             — public (RFC 7009)
  *   GET  /.well-known/oauth-authorization-server   — public (RFC 8414)
  *
- * Only `/oauth/authorize` carries `security: [{ bearerAuth: [] }]`; the
- * other three are public (no auth) — the matching handler registers them
- * without an `app.use(jwtAuth)`, exactly like `/auth/login` etc.
+ * The `/oauth/authorize*` routes carry `security: [{ bearerAuth: [] }]`; the
+ * token, revocation and discovery routes are public (no auth) — the matching
+ * handler registers them without an `app.use(jwtAuth)`, exactly like
+ * `/auth/login` etc.
  *
  * `/oauth/token` accepts `application/x-www-form-urlencoded` (RFC 6749) as
  * well as JSON. The contract declares JSON as the canonical body shape;
@@ -21,10 +23,11 @@ import { createRoute, z } from '@hono/zod-openapi';
 
 import { ForbiddenErrorSchema, InternalServerErrorSchema, NotFoundErrorSchema } from '../schemas/common';
 import {
+  AuthorizeContextRequestSchema,
+  AuthorizeContextResponseSchema,
   AuthorizeDenyRequestSchema,
   AuthorizeRequestSchema,
   AuthorizeResponseSchema,
-  ClientInfoResponseSchema,
   DeviceAuthorizeRequestSchema,
   DeviceAuthorizeResponseSchema,
   DeviceInfoResponseSchema,
@@ -36,6 +39,41 @@ import {
   RevokeResponseSchema,
   TokenResponseSchema,
 } from '../schemas/oauth-endpoints';
+
+export const authorizeContextRoute = createRoute({
+  method: 'post',
+  path: '/oauth/authorize/context',
+  tags: ['oauth'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Validate an authorization request and store it as a single-use consent context',
+  request: {
+    body: {
+      content: { 'application/json': { schema: AuthorizeContextRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: 'The verified request, as the consent screen displays it',
+      content: { 'application/json': { schema: AuthorizeContextResponseSchema } },
+    },
+    400: {
+      description: 'Invalid request / scope / client, or a client awaiting approval (RFC 6749 §4.1.2.1)',
+      content: { 'application/json': { schema: OAuthErrorSchema } },
+    },
+    403: {
+      description: 'Authorization codes can only be issued from a web session',
+      content: { 'application/json': { schema: ForbiddenErrorSchema } },
+    },
+    500: {
+      description: 'Internal server error',
+      content: { 'application/json': { schema: InternalServerErrorSchema } },
+    },
+    503: {
+      description: 'The client metadata document is temporarily unavailable',
+      content: { 'application/json': { schema: OAuthErrorSchema } },
+    },
+  },
+});
 
 export const authorizeRoute = createRoute({
   method: 'post',
@@ -54,7 +92,7 @@ export const authorizeRoute = createRoute({
       content: { 'application/json': { schema: AuthorizeResponseSchema } },
     },
     400: {
-      description: 'Invalid request / scope / client (RFC 6749 §4.1.2.1)',
+      description: 'The authorization context is no longer usable, or invalid scope / client (RFC 6749 §4.1.2.1)',
       content: { 'application/json': { schema: OAuthErrorSchema } },
     },
     403: {
@@ -64,10 +102,6 @@ export const authorizeRoute = createRoute({
     500: {
       description: 'Internal server error',
       content: { 'application/json': { schema: InternalServerErrorSchema } },
-    },
-    503: {
-      description: 'The client metadata document is temporarily unavailable',
-      content: { 'application/json': { schema: OAuthErrorSchema } },
     },
   },
 });
@@ -89,7 +123,7 @@ export const authorizeDenyRoute = createRoute({
       content: { 'application/json': { schema: AuthorizeResponseSchema } },
     },
     400: {
-      description: 'Unknown client or unregistered redirect_uri (RFC 6749 §4.1.2.1: never redirect)',
+      description: 'The authorization context is no longer usable, or the client is unknown (RFC 6749 §4.1.2.1: never redirect)',
       content: { 'application/json': { schema: OAuthErrorSchema } },
     },
     403: {
@@ -270,32 +304,8 @@ export const deviceVerifyRoute = createRoute({
   },
 });
 
-export const clientInfoRoute = createRoute({
-  method: 'get',
-  path: '/oauth/client-info',
-  tags: ['oauth'],
-  summary: 'Look up non-secret metadata for a registered OAuth client (authorize/consent screen)',
-  // Public + minimal (RFC-0016 §4.4): the web authorize page reads this
-  // before rendering to decide whether to show ConsentCard or auto-approve
-  // (`trusted: true`). Only clientId/name/firstParty/trusted are returned —
-  // no redirectUris/allowedScopes — mirroring deviceInfoRoute's own
-  // non-secret-lookup shape. Unknown client_id → 404.
-  request: {
-    query: z.object({ client_id: z.string().min(1) }),
-  },
-  responses: {
-    200: {
-      description: 'Client metadata',
-      content: { 'application/json': { schema: ClientInfoResponseSchema } },
-    },
-    404: {
-      description: 'No client registered with this client_id',
-      content: { 'application/json': { schema: NotFoundErrorSchema } },
-    },
-  },
-});
-
 export const oauthRoutes = {
+  authorizeContextRoute,
   authorizeRoute,
   authorizeDenyRoute,
   tokenRoute,
@@ -305,5 +315,4 @@ export const oauthRoutes = {
   deviceAuthorizeRoute,
   deviceInfoRoute,
   deviceVerifyRoute,
-  clientInfoRoute,
 };

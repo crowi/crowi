@@ -5,6 +5,7 @@ import type { UserDocument } from 'src/models/user';
 import { app, crowi } from 'src/test/setup';
 import { createJwtUtil } from 'src/util/jwt';
 import { resolveSignedTokenSecret } from 'src/util/signed-token-factory';
+import { authorizeThroughContext } from 'src/test/oauth-authorize-helpers';
 import request from 'supertest';
 
 /**
@@ -68,7 +69,7 @@ describe('OAuth resource binding (/api/oauth)', () => {
 
   beforeEach(cleanup);
 
-  const authorize = (body: Record<string, unknown>) => request(app).post('/api/oauth/authorize').set('Authorization', `Bearer ${webToken}`).send(body);
+  const authorize = (params: Record<string, unknown>) => authorizeThroughContext(app, webToken, params);
   const token = (body: Record<string, unknown>) => request(app).post('/api/oauth/token').send(body);
 
   const authorizeCode = async (extra: Record<string, unknown> = {}, scope = 'pages:read pages:write') => {
