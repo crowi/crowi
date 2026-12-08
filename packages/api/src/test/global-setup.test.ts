@@ -9,8 +9,10 @@
  *     blocks the 27018/27017 auto-detect cascade from ever running in CI)
  *   > `crowi-test-mongodb` (port 27018) probe
  *   > dev `mongodb` (port 27017) probe
- *   > `null` / empty sentinel (per-file `mongodb-memory-server` fallback,
- *     which `crowi-environment.js` — not this module — actually spins up)
+ *   > nothing reachable: throws, unless `CROWI_TEST_ALLOW_MEMORY_MONGO=1`
+ *     opts in to the per-file `mongodb-memory-server` fallback (recorded as
+ *     the `memory-server` strategy; `crowi-environment.js` — not this module —
+ *     actually spins it up)
  *
  * `resolveDockerCandidateUri` (the bottom 3 rungs) is exercised directly
  * with an injected fake `probeTcp` — no real TCP listeners, fully
@@ -167,9 +169,11 @@ describe('globalSetup', () => {
   const originalMongoUri = process.env.MONGO_URI;
   const originalTestMongoUri = process.env.TEST_MONGO_URI;
   const originalCi = process.env.CI;
+  const originalAllowMemory = process.env.CROWI_TEST_ALLOW_MEMORY_MONGO;
 
   beforeEach(() => {
     process.env.CROWI_TEST_RUN_ID = `global-setup-test-${randomUUID()}`;
+    delete process.env.CROWI_TEST_ALLOW_MEMORY_MONGO;
   });
 
   afterEach(() => {
@@ -191,6 +195,8 @@ describe('globalSetup', () => {
     else process.env.TEST_MONGO_URI = originalTestMongoUri;
     if (originalCi === undefined) delete process.env.CI;
     else process.env.CI = originalCi;
+    if (originalAllowMemory === undefined) delete process.env.CROWI_TEST_ALLOW_MEMORY_MONGO;
+    else process.env.CROWI_TEST_ALLOW_MEMORY_MONGO = originalAllowMemory;
   });
 
   function sentinelContent(): string {
@@ -249,16 +255,15 @@ describe('globalSetup', () => {
     expect(calls).toEqual([...REDIS_URLS, override]);
   });
 
-  it('CI + unreachable TEST_MONGO_URI: falls straight to the memory-server sentinel WITHOUT the CI guard reviving the 27018/27017 cascade', async () => {
+  it('CI + unreachable TEST_MONGO_URI: throws WITHOUT the CI guard reviving the 27018/27017 cascade', async () => {
     delete process.env.MONGO_URI;
     process.env.CI = 'true';
     const override = 'mongodb://example.invalid:27099/?maxPoolSize=10';
     process.env.TEST_MONGO_URI = override;
     const { probe, calls } = fakeProbe(new Set([...REDIS_URLS, TEST_MONGODB_URI, DEV_MONGO_URI]));
 
-    await globalSetup(undefined, undefined, { probeTcp: probe });
+    await expect(globalSetup(undefined, undefined, { probeTcp: probe })).rejects.toThrow(override);
 
-    expect(sentinelRecord()).toEqual({ strategy: 'memory-server', uri: null });
     // The 3 Redis smoke targets (unconditional), then both retry attempts
     // against the override only — 27018/27017 (both reachable per the `Set`
     // above) never appear in the call list.
@@ -313,13 +318,49 @@ describe('globalSetup', () => {
     expect(calls).toEqual([...REDIS_URLS, TEST_MONGODB_URI, TEST_MONGODB_URI, DEV_MONGO_URI]);
   });
 
-  it('no env override, neither reachable: records strategy memory-server (Redis smoke targets also unreachable, but non-CI so no throw)', async () => {
+  it('no env override, neither reachable, no opt-in: throws an error naming both candidates and all three ways out, and writes no memory-server sentinel', async () => {
     delete process.env.MONGO_URI;
     delete process.env.TEST_MONGO_URI;
     delete process.env.CI;
     const { probe, calls } = fakeProbe(new Set());
 
+    const err = await globalSetup(undefined, undefined, { probeTcp: probe }).then(
+      () => null,
+      (e: Error) => e,
+    );
+
+    expect(err).toBeInstanceOf(Error);
+    expect(err?.message).toContain(TEST_MONGODB_URI);
+    expect(err?.message).toContain(DEV_MONGO_URI);
+    expect(err?.message).toContain('27018');
+    expect(err?.message).toContain('TEST_MONGO_URI');
+    expect(err?.message).toContain('MONGO_URI');
+    expect(err?.message).toContain('CROWI_TEST_ALLOW_MEMORY_MONGO=1');
+    expect(() => sentinelContent()).toThrow();
+    expect(calls).toEqual([...REDIS_URLS.flatMap((url) => [url, url]), TEST_MONGODB_URI, TEST_MONGODB_URI, DEV_MONGO_URI, DEV_MONGO_URI]);
+  });
+
+  it('unreachable TEST_MONGO_URI, no opt-in: throws naming only the override (27018/27017 never probed)', async () => {
+    delete process.env.MONGO_URI;
+    delete process.env.CI;
+    const override = 'mongodb://example.invalid:27099/?maxPoolSize=10';
+    process.env.TEST_MONGO_URI = override;
+    const { probe, calls } = fakeProbe(new Set(REDIS_URLS));
+
+    await expect(globalSetup(undefined, undefined, { probeTcp: probe })).rejects.toThrow(override);
+    expect(calls).toEqual([...REDIS_URLS, override, override]);
+  });
+
+  it('CROWI_TEST_ALLOW_MEMORY_MONGO=1, neither reachable: records strategy memory-server instead of throwing (Redis smoke targets also unreachable, but non-CI so no throw)', async () => {
+    delete process.env.MONGO_URI;
+    delete process.env.TEST_MONGO_URI;
+    delete process.env.CI;
+    process.env.CROWI_TEST_ALLOW_MEMORY_MONGO = '1';
+    const { probe, calls } = fakeProbe(new Set());
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+
     await globalSetup(undefined, undefined, { probeTcp: probe });
+    log.mockRestore();
 
     expect(sentinelRecord()).toEqual({ strategy: 'memory-server', uri: null });
     // Every Redis smoke target is probed TWICE (unreachable, same
@@ -327,6 +368,16 @@ describe('globalSetup', () => {
     // each — pin the exact ordered call list, not just the empty-sentinel
     // result.
     expect(calls).toEqual([...REDIS_URLS.flatMap((url) => [url, url]), TEST_MONGODB_URI, TEST_MONGODB_URI, DEV_MONGO_URI, DEV_MONGO_URI]);
+  });
+
+  it('CROWI_TEST_ALLOW_MEMORY_MONGO other than "1" does not opt in', async () => {
+    delete process.env.MONGO_URI;
+    delete process.env.TEST_MONGO_URI;
+    delete process.env.CI;
+    process.env.CROWI_TEST_ALLOW_MEMORY_MONGO = 'true';
+    const { probe } = fakeProbe(new Set());
+
+    await expect(globalSetup(undefined, undefined, { probeTcp: probe })).rejects.toThrow('CROWI_TEST_ALLOW_MEMORY_MONGO=1');
   });
 
   it('does NOT throw locally (non-CI) when a Redis smoke target is unreachable — only records it in the connectivity sentinel', async () => {

@@ -163,6 +163,7 @@ planner fallback で実装できるが、安価なモデルへ設計判断を残
 - `.feature-state/tasks/<id>.json` が存在し status が
   `PLANNED / IN_PROGRESS / REVIEW / NEEDS_WORK / READY_TO_INTEGRATE` なら中止(進行中 or 統合待ち)。
   `COMMITTED` / `INTEGRATED` の化石なら警告つきで続行可(再着手のケース)。
+- **同時に動く実装の worktree は 2 本まで** (sotarok の決定。crowi のテストは CPU とメモリを大きく使い、並べるとマシンが重くなり、負荷で落ちるテストも増える)。数えるのは、tasks の status が `PLANNED / IN_PROGRESS / REVIEW / NEEDS_WORK / APPROVED / COMMITTED` の worktree (取り込み待ちの `READY_TO_INTEGRATE` と、待機の印 `crowiHold` を付けた worktree は数えない)。2 本に達していたら、worktree を作らずに `kickoff-chain.json` の待ち行列に足し、空いたら integrate-worktree の Step 9 で順に着手する。planner から何本届いても、同時に起動しない。
 
 ### Step 3.5: main を origin と揃える (取り込みと送信)
 
