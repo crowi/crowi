@@ -10,14 +10,9 @@ export function Roadmap({ roadmap, releaseVersion }: { roadmap: Dictionary['road
   return (
     <section id="roadmap" className="scroll-mt-14 bg-[var(--cw-bg-band)] py-20 min-[761px]:py-28">
       <div className="lp-wrap flex flex-col gap-12">
-        <div className="flex flex-wrap items-end justify-between gap-6">
-          <div>
-            <h2 className="lp-h2 mb-3 text-balance">{roadmap.title}</h2>
-            <p className="max-w-[640px] text-[17px] text-[var(--cw-fg-soft)]">{roadmap.lead}</p>
-          </div>
-          <a href="#roadmap" className="lp-link font-semibold">
-            {roadmap.detail}
-          </a>
+        <div>
+          <h2 className="lp-h2 mb-3 text-balance">{roadmap.title}</h2>
+          <p className="max-w-[640px] text-[17px] text-[var(--cw-fg-soft)]">{roadmap.lead}</p>
         </div>
         <ol className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-4">
           {roadmap.items.map((item, index) => {

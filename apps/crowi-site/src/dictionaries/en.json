@@ -155,7 +155,6 @@
   "roadmap": {
     "title": "Roadmap",
     "lead": "Major features arrive in minor versions such as 2.1 and 2.2. Smaller improvements and fixes ship as they are ready.",
-    "detail": "Roadmap details →",
     "items": [
       { "version": "2.0", "status": "released", "statusLabel": "Released", "title": "A complete rebuild", "body": "A new API and editor, collaborative editing, page-level permissions, MCP, and CLI." },
       { "version": "2.1", "status": "next", "statusLabel": "Next release", "title": "Connect AI tools with OAuth", "body": "Connect through MCP by approving access in your browser, without pasting a token." },
