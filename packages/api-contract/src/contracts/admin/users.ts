@@ -32,6 +32,8 @@ import {
   ListAdminUsersRequestSchema,
   ListAdminUsersResponseSchema,
   MailDeliveryFailedErrorSchema,
+  CannotResetSelfErrorSchema,
+  ClientUrlNotConfiguredErrorSchema,
   MailNotConfiguredErrorSchema,
   PendingUsersCountResponseSchema,
   ResetPasswordResponseSchema,
@@ -371,8 +373,13 @@ export const resetPasswordRoute = createRoute({
       content: { 'application/json': { schema: NotFoundErrorSchema } },
     },
     409: {
-      description: 'Mail is not configured (MAIL_NOT_CONFIGURED), or the user is not active (CONFLICT)',
-      content: { 'application/json': { schema: z.union([MailNotConfiguredErrorSchema, ConflictErrorSchema]) } },
+      description:
+        'Refused: the target is the operating admin themself (CANNOT_RESET_SELF), mail is not configured (MAIL_NOT_CONFIGURED), CLIENT_URL is not set (CLIENT_URL_NOT_CONFIGURED), or the user is not active (CONFLICT)',
+      content: {
+        'application/json': {
+          schema: z.union([CannotResetSelfErrorSchema, MailNotConfiguredErrorSchema, ClientUrlNotConfiguredErrorSchema, ConflictErrorSchema]),
+        },
+      },
     },
     502: {
       description: 'The mail with the reset link could not be sent',
@@ -502,8 +509,10 @@ export const unlinkUserIdentityRoute = createRoute({
     },
     409: {
       description:
-        'Refused: the target is the operating admin themself, password auth is disabled instance-wide, or the target has no password and mail is not configured',
-      content: { 'application/json': { schema: z.union([UnlinkUserIdentityConflictErrorSchema, MailNotConfiguredErrorSchema]) } },
+        'Refused: the target is the operating admin themself, password auth is disabled instance-wide, or the target has no password and mail is not configured or CLIENT_URL is not set',
+      content: {
+        'application/json': { schema: z.union([UnlinkUserIdentityConflictErrorSchema, MailNotConfiguredErrorSchema, ClientUrlNotConfiguredErrorSchema]) },
+      },
     },
     500: {
       description: 'Internal server error',

@@ -31590,7 +31590,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Mail is not configured (MAIL_NOT_CONFIGURED), or the user is not active (CONFLICT) */
+                /** @description Refused: the target is the operating admin themself (CANNOT_RESET_SELF), mail is not configured (MAIL_NOT_CONFIGURED), CLIENT_URL is not set (CLIENT_URL_NOT_CONFIGURED), or the user is not active (CONFLICT) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -31599,7 +31599,19 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
+                                code: "CANNOT_RESET_SELF";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
                                 code: "MAIL_NOT_CONFIGURED";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "CLIENT_URL_NOT_CONFIGURED";
                                 message: string;
                             };
                         } | {
@@ -32096,7 +32108,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Refused: the target is the operating admin themself, password auth is disabled instance-wide, or the target has no password and mail is not configured */
+                /** @description Refused: the target is the operating admin themself, password auth is disabled instance-wide, or the target has no password and mail is not configured or CLIENT_URL is not set */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -32112,6 +32124,12 @@ export interface paths {
                             error: {
                                 /** @enum {string} */
                                 code: "MAIL_NOT_CONFIGURED";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "CLIENT_URL_NOT_CONFIGURED";
                                 message: string;
                             };
                         };

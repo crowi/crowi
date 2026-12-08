@@ -197,6 +197,31 @@ export const MailNotConfiguredErrorSchema = z.object({
 export type MailNotConfiguredError = z.infer<typeof MailNotConfiguredErrorSchema>;
 
 /**
+ * 409 of an administrator operation that removes a password and mails a reset
+ * link, on a server without `CLIENT_URL`: the link would be relative and could
+ * not be opened. Nothing was written.
+ */
+export const ClientUrlNotConfiguredErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('CLIENT_URL_NOT_CONFIGURED'),
+    message: z.string(),
+  }),
+});
+export type ClientUrlNotConfiguredError = z.infer<typeof ClientUrlNotConfiguredErrorSchema>;
+
+/**
+ * 409 of POST /admin/users/:id/reset-password aimed at the operating admin.
+ * Nothing was written.
+ */
+export const CannotResetSelfErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('CANNOT_RESET_SELF'),
+    message: z.string(),
+  }),
+});
+export type CannotResetSelfError = z.infer<typeof CannotResetSelfErrorSchema>;
+
+/**
  * 502 of POST /admin/users/:id/reset-password: the user was signed out, their
  * password and the earlier reset links no longer work, but the mail with the new
  * link was not sent.

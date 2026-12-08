@@ -120213,7 +120213,7 @@
             }
           },
           "409": {
-            "description": "Mail is not configured (MAIL_NOT_CONFIGURED), or the user is not active (CONFLICT)",
+            "description": "Refused: the target is the operating admin themself (CANNOT_RESET_SELF), mail is not configured (MAIL_NOT_CONFIGURED), CLIENT_URL is not set (CLIENT_URL_NOT_CONFIGURED), or the user is not active (CONFLICT)",
             "content": {
               "application/json": {
                 "schema": {
@@ -120227,7 +120227,59 @@
                             "code": {
                               "type": "string",
                               "enum": [
+                                "CANNOT_RESET_SELF"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
                                 "MAIL_NOT_CONFIGURED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "CLIENT_URL_NOT_CONFIGURED"
                               ]
                             },
                             "message": {
@@ -121365,7 +121417,7 @@
             }
           },
           "409": {
-            "description": "Refused: the target is the operating admin themself, password auth is disabled instance-wide, or the target has no password and mail is not configured",
+            "description": "Refused: the target is the operating admin themself, password auth is disabled instance-wide, or the target has no password and mail is not configured or CLIENT_URL is not set",
             "content": {
               "application/json": {
                 "schema": {
@@ -121407,6 +121459,32 @@
                               "type": "string",
                               "enum": [
                                 "MAIL_NOT_CONFIGURED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "CLIENT_URL_NOT_CONFIGURED"
                               ]
                             },
                             "message": {

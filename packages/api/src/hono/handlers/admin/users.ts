@@ -84,6 +84,15 @@ const notLinkedBody = {
 const mailNotConfiguredBody = {
   error: { code: 'MAIL_NOT_CONFIGURED' as const, message: 'Mail is not configured. Set it up in the admin mail settings first.' as const },
 } as const;
+const clientUrlNotConfiguredBody = {
+  error: {
+    code: 'CLIENT_URL_NOT_CONFIGURED' as const,
+    message: 'CLIENT_URL is not set, so the mailed link could not be opened. Set it on the server first.' as const,
+  },
+} as const;
+const cannotResetSelfBody = {
+  error: { code: 'CANNOT_RESET_SELF' as const, message: 'Change your own password in your personal settings' as const },
+} as const;
 const mailDeliveryFailedBody = {
   error: { code: 'MAIL_DELIVERY_FAILED' as const, message: 'The password reset mail could not be sent' as const },
 } as const;
@@ -344,7 +353,10 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
       try {
         const exists = (await User.findById(id)) as UserDocument | null;
         if (!exists) return c.json(userNotFoundBody, 404);
+        // The reset removes the password first: a sole admin whose mail never arrives could not sign in again.
+        if (String(c.get('user')._id) === String(exists._id)) return c.json(cannotResetSelfBody, 409);
         if (!crowi.getMailer().isConfigured()) return c.json(mailNotConfiguredBody, 409);
+        if (!crowi.getBaseUrl()) return c.json(clientUrlNotConfiguredBody, 409);
         if (exists.status !== User.STATUS_ACTIVE) return c.json(notActiveResetConflictBody, 409);
 
         // Recorded before the user is touched: a reset that cannot be recorded does not happen.
@@ -448,6 +460,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         // is not part of the default projection, hence `populateSecrets()`.
         const needsReset = !(await user.populateSecrets()).isPasswordSet() && user.status === User.STATUS_ACTIVE;
         if (needsReset && !crowi.getMailer().isConfigured()) return c.json(mailNotConfiguredBody, 409);
+        if (needsReset && !crowi.getBaseUrl()) return c.json(clientUrlNotConfiguredBody, 409);
 
         await appendAdminActionAudit(crowi, {
           actorId: operatingUser._id,

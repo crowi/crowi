@@ -650,6 +650,35 @@ describe('Routes /api/admin/users (Hono)', () => {
         }
       });
 
+      it("refuses to reset the operating admin's own password, changing nothing", async () => {
+        await crowi.model('User').updateOne({ _id: adminId }, { $set: { password: 'own-password-hash' } });
+        const original = await credentialsOf(adminId);
+
+        const res = await request(app).post(`/api/admin/users/${adminId}/reset-password`).set(authHeaders(adminToken)).send({});
+
+        expect(res.status).toBe(409);
+        expect(res.body.error.code).toBe('CANNOT_RESET_SELF');
+        expect(await credentialsOf(adminId)).toEqual(original);
+        expect(await auditRowsAbout(adminId)).toHaveLength(0);
+        expect(mail.send).not.toHaveBeenCalled();
+      });
+
+      it('is refused while CLIENT_URL is unset, since the mailed link could not be opened', async () => {
+        await target.setPassword('OriginalPassw0rd!');
+        await target.save();
+        const original = await credentialsOf(target._id);
+        const baseUrl = jest.spyOn(crowi, 'getBaseUrl').mockReturnValue(null);
+
+        const res = await resetPassword();
+        baseUrl.mockRestore();
+
+        expect(res.status).toBe(409);
+        expect(res.body.error.code).toBe('CLIENT_URL_NOT_CONFIGURED');
+        expect(await credentialsOf(target._id)).toEqual(original);
+        expect(await auditRowsAbout(target._id)).toHaveLength(0);
+        expect(mail.send).not.toHaveBeenCalled();
+      });
+
       it('returns 404 for a non-existent id', async () => {
         const res = await request(app).post('/api/admin/users/0123456789abcdef01234567/reset-password').set(authHeaders(adminToken)).send({});
         expect(res.status).toBe(404);
@@ -932,6 +961,28 @@ describe('Routes /api/admin/users (Hono)', () => {
         await target.save();
         expect((await unlinkGoogle()).status).toBe(200);
         expect(await UserIdentity.countDocuments({ userId: target._id, provider: 'google' })).toBe(0);
+      });
+
+      it('unlink of a passwordless user is refused while CLIENT_URL is unset; a user with a password is unlinked', async () => {
+        const UserIdentity = crowi.model('UserIdentity');
+        const linked = () => UserIdentity.countDocuments({ userId: target._id, provider: 'google' });
+        await UserIdentity.create({ userId: target._id, provider: 'google', providerUserId: 'sub-no-client-url' });
+        const original = await credentialsOf(target._id);
+        const baseUrl = jest.spyOn(crowi, 'getBaseUrl').mockReturnValue(null);
+
+        const refused = await unlinkGoogle();
+        expect(refused.status).toBe(409);
+        expect(refused.body.error.code).toBe('CLIENT_URL_NOT_CONFIGURED');
+        expect(await linked()).toBe(1);
+        expect(await credentialsOf(target._id)).toEqual(original);
+        expect(await auditRowsAbout(target._id)).toHaveLength(0);
+
+        await target.setPassword('OriginalPassw0rd!');
+        await target.save();
+        const unlinked = await unlinkGoogle();
+        baseUrl.mockRestore();
+        expect(unlinked.status).toBe(200);
+        expect(await linked()).toBe(0);
       });
 
       it('AC-6: refuses to unlink the operating admin themself with 409 CANNOT_UNLINK_SELF, changing nothing (identity AND password unchanged)', async () => {
