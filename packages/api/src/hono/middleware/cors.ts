@@ -31,12 +31,16 @@
  * (`crowi.accessToken`) used by `<img src=...>` style requests. The
  * `allowMethods` / `allowHeaders` lists match the Express config so
  * the wire-format diff is zero.
+ *
+ * The OAuth metadata documents are the exception: they are public and read
+ * without credentials, so they answer any origin with `*`.
  */
 import Debug from 'debug';
 import type { MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
 
 import type Crowi from 'src/crowi';
+import { PROTECTED_RESOURCE_METADATA_PATH } from 'src/util/oauth-resource';
 
 import { REQUEST_ID_HEADER } from './request-scope';
 
@@ -91,11 +95,18 @@ const buildOriginResolver = (crowi: Crowi) => {
   };
 };
 
+/** `path` is the path after `stripApiPrefix`. */
+const isPublicMetadataPath = (path: string): boolean =>
+  path === '/.well-known/oauth-authorization-server' || path === PROTECTED_RESOURCE_METADATA_PATH || path.startsWith(`${PROTECTED_RESOURCE_METADATA_PATH}/`);
+
 export const createCors = (crowi: Crowi): MiddlewareHandler => {
   const resolveOrigin = buildOriginResolver(crowi);
   debug('CORS enabled, CLIENT_URL:', process.env.CLIENT_URL || '(not set)');
 
-  return cors({
+  // No `allowHeaders`: Hono then echoes the preflight's requested headers.
+  const publicMetadataCors = cors({ origin: '*', credentials: false, allowMethods: ['GET', 'OPTIONS'] });
+
+  const appCors = cors({
     origin: (origin) => resolveOrigin(origin),
     credentials: true,
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
@@ -106,12 +117,24 @@ export const createCors = (crowi: Crowi): MiddlewareHandler => {
     // POST/PUT /pages artifact write discriminator. `Idempotency-Key` is
     // what a web page move, trash or restore resends to continue an
     // operation; without it a split-origin web app cannot send one at all.
-    allowHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Crowi-Ast-Version', 'X-Crowi-Page-Content-Type', 'Idempotency-Key'],
+    // `MCP-Protocol-Version` is sent by a browser MCP client after initialize.
+    allowHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Requested-With',
+      'X-Crowi-Ast-Version',
+      'X-Crowi-Page-Content-Type',
+      'Idempotency-Key',
+      'MCP-Protocol-Version',
+    ],
     // RFC-0025 §9 Phase 2 — readability, not request permission: a
     // browser may READ the response header carrying the canonical request
     // ID, but this does not grant it permission to SEND the same header
     // name as a cross-origin request header (that stays governed by
     // `allowHeaders` above, unchanged).
-    exposeHeaders: [REQUEST_ID_HEADER],
+    // `WWW-Authenticate` lets a browser MCP client read the 401 challenge.
+    exposeHeaders: [REQUEST_ID_HEADER, 'WWW-Authenticate'],
   });
+
+  return (c, next) => (isPublicMetadataPath(c.req.path) ? publicMetadataCors(c, next) : appCors(c, next));
 };

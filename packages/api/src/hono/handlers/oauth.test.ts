@@ -5,6 +5,7 @@ import type { UserDocument } from 'src/models/user';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { app, crowi } from 'src/test/setup';
 import { createJwtUtil } from 'src/util/jwt';
+import { buildMcpResource } from 'src/util/oauth-resource';
 import request from 'supertest';
 
 /**
@@ -1046,6 +1047,9 @@ describe('Routes /api/oauth (Hono)', () => {
       expect(res.body.scopes_supported).toEqual(expect.arrayContaining(['pages:read', 'pages:write']));
       expect(res.body.scopes_supported).not.toContain('admin:read');
       expect(res.body.token_endpoint_auth_methods_supported).toContain('none');
+      expect(res.body.authorization_response_iss_parameter_supported).toBe(true);
+      expect(res.body).not.toHaveProperty('client_id_metadata_document_supported');
+      expect(res.body).not.toHaveProperty('registration_endpoint');
     });
 
     it('pins every URL to CLIENT_URL and ignores a forged Host header', async () => {
@@ -1072,6 +1076,76 @@ describe('Routes /api/oauth (Hono)', () => {
       } finally {
         env.CLIENT_URL = prev;
       }
+    });
+  });
+
+  describe('GET /.well-known/oauth-protected-resource', () => {
+    const ROOT = '/api/.well-known/oauth-protected-resource';
+    // `/api/.well-known/...` is stripped to the origin-root path the front proxy forwards.
+    const SUFFIXED = `${ROOT}/api/mcp`;
+    const get = (path: string) => request(app).get(path).set('Host', 'evil.example.com').set('X-Forwarded-Host', 'evil.example.com');
+
+    it('serves the same protected resource metadata at the root and the MCP path', async () => {
+      const issuer = (await request(app).get('/api/.well-known/oauth-authorization-server')).body.issuer;
+      const root = await get(ROOT);
+      const suffixed = await get(SUFFIXED);
+      expect(root.status).toBe(200);
+      expect(suffixed.status).toBe(200);
+      expect(root.body).toEqual({
+        resource: buildMcpResource(crowi),
+        authorization_servers: [issuer],
+        scopes_supported: ['pages:read', 'pages:write'],
+        bearer_methods_supported: ['header'],
+        resource_name: 'Crowi MCP',
+      });
+      expect(suffixed.body).toEqual(root.body);
+      expect(root.body.resource.endsWith('/')).toBe(false);
+      expect(JSON.stringify([root.body, suffixed.body])).not.toContain('evil.example.com');
+      expect((await get(`${ROOT}/api/other`)).status).toBe(404);
+      expect((await get(`${ROOT}/`)).status).toBe(404);
+    });
+
+    it('hides the protected resource metadata when the MCP resource cannot be built', async () => {
+      const env = crowi.getEnv() as { CLIENT_URL?: string };
+      const previousUrl = env.CLIENT_URL;
+      const previousNodeEnv = crowi.node_env;
+      const { token: pat, tokenHash } = PAT().generateToken();
+      await PAT().create({ tokenHash, userId: user._id, name: 'no-client-url', scopes: ['pages:read'] });
+      const mcp = () => request(app).post('/api/mcp').set('Accept', 'application/json, text/event-stream');
+      const rpc = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+      delete env.CLIENT_URL;
+      crowi.node_env = 'production';
+      try {
+        expect((await request(app).get(ROOT)).status).toBe(404);
+        expect((await request(app).get(SUFFIXED)).status).toBe(404);
+        const anonymous = await mcp().send(rpc);
+        expect(anonymous.status).toBe(401);
+        expect(anonymous.headers['www-authenticate']).toBe('Bearer scope="pages:read pages:write"');
+        const rejected = await mcp().set('Authorization', 'Bearer nope').send(rpc);
+        expect(rejected.headers['www-authenticate']).toBe(
+          'Bearer scope="pages:read pages:write", error="invalid_token", error_description="The access token is invalid"',
+        );
+        expect((await mcp().set('Authorization', `Bearer ${pat}`).send(rpc)).status).toBe(200);
+      } finally {
+        env.CLIENT_URL = previousUrl;
+        crowi.node_env = previousNodeEnv;
+      }
+    });
+  });
+
+  describe('authorization response issuer (RFC 9207)', () => {
+    it('adds iss to the success and denial redirects', async () => {
+      const issuer = (await request(app).get('/api/.well-known/oauth-authorization-server')).body.issuer;
+      const { challenge } = pkce();
+      const body = { client_id: 'crowi-cli', redirect_uri: REDIRECT, scope: 'pages:read', code_challenge: challenge, code_challenge_method: 'S256' };
+      const granted = await authorize(body);
+      expect(new URL(granted.body.redirectUri).searchParams.get('iss')).toBe(issuer);
+      const denied = await deny({ client_id: 'crowi-cli', redirect_uri: REDIRECT, state: 'xyz' });
+      expect(new URL(denied.body.redirectUri).searchParams.get('iss')).toBe(issuer);
+
+      const unregistered = await authorize({ ...body, redirect_uri: 'https://evil.example/cb' });
+      expect(unregistered.status).toBe(400);
+      expect(unregistered.body).not.toHaveProperty('redirectUri');
     });
   });
 

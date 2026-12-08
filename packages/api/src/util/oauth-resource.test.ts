@@ -1,4 +1,12 @@
-import { buildIssuer, buildMcpBinding, buildMcpResource, canonicalizeResource, DEV_CLIENT_BASE_URL, resolveRequestedResource } from './oauth-resource';
+import {
+  buildIssuer,
+  buildMcpBinding,
+  buildMcpResource,
+  buildProtectedResourceMetadataUrl,
+  canonicalizeResource,
+  DEV_CLIENT_BASE_URL,
+  resolveRequestedResource,
+} from './oauth-resource';
 
 const src = (base: string | undefined, nodeEnv = 'test') => ({ getBaseUrl: () => base as string, node_env: nodeEnv });
 const WIKI = src('https://wiki.example.com');
@@ -88,5 +96,13 @@ describe('buildIssuer / buildMcpResource / buildMcpBinding', () => {
     const binding = buildMcpBinding(src(base));
     expect(binding).not.toBeNull();
     expect(canonicalizeResource(binding?.resource)).toBe(binding?.resource);
+  });
+});
+
+describe('buildProtectedResourceMetadataUrl', () => {
+  it('sits at the origin root of the MCP URL, and is null when the MCP resource cannot be built', () => {
+    expect(buildProtectedResourceMetadataUrl(WIKI)).toBe('https://wiki.example.com/.well-known/oauth-protected-resource');
+    expect(buildProtectedResourceMetadataUrl(src(undefined, 'production'))).toBeNull();
+    expect(buildProtectedResourceMetadataUrl(src('garbage'))).toBeNull();
   });
 });
