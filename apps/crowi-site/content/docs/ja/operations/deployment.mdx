@@ -89,8 +89,9 @@ Caddy は WebSocket の `Upgrade` を自動で通し、TLS も自動取得しま
 ```
 wiki.example.com {
 	# HTTP API + 添付 + OAuth/well-known メタデータ → api
-	# `/.well-known/*` は OAuth discovery(`oauth-authorization-server`)専用に
-	# 絞らず広く振っている。web は standalone build 時にこのパスを絶対 URL で
+	# OAuth の 2 つのメタデータ(`oauth-authorization-server` と RFC 9728 の
+	# `oauth-protected-resource`)は api が返すので、`/.well-known/*` 全体を
+	# api に振る。web は standalone build 時にこのパスを絶対 URL で
 	# rewrite できない(web 内蔵 proxy の宛先が build 時に固定される)ため、前段 proxy が
 	# api に直送する必要がある。ACME challenge(`/.well-known/acme-challenge/*`)
 	# は Caddy の TLS 自動化が reverse_proxy より前の内部ハンドラで処理するため

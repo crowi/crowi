@@ -99,9 +99,9 @@ Caddy forwards the WebSocket `Upgrade` automatically and provisions TLS for you:
 ```
 wiki.example.com {
 	# HTTP API + attachments + OAuth/well-known metadata → api
-	# `/.well-known/*` is deliberately broad (not scoped to just
-	# `oauth-authorization-server`) so future OAuth metadata (e.g. RFC 9728
-	# oauth-protected-resource) is covered without another Caddyfile edit.
+	# The api serves both OAuth metadata documents
+	# (`oauth-authorization-server` and RFC 9728 `oauth-protected-resource`),
+	# so the matcher takes all of `/.well-known/*`.
 	# web CANNOT proxy this itself in a standalone production build
 	# (the built-in proxy target is frozen at build time), so the front proxy routing it
 	# to api directly is required. ACME challenges
