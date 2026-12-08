@@ -2430,7 +2430,7 @@ describe('Page', () => {
           await raw({ path: '/point-read/private', grant: 2 });
           await expect(Page.findPage('/point-read/private', reader)).rejects.toThrow(notGranted);
           await raw({ path: '/point-read/public' });
-          await expect(Page.findPage('/point-read/public', null)).rejects.toThrow(notGranted);
+          await expect(Page.findPage('/point-read/public', null)).rejects.toMatchObject(notFound);
           // A revision that belongs to another Page is not served through this one.
           const foreignRevision = await crowi
             .model('Revision')
@@ -2459,16 +2459,22 @@ describe('Page', () => {
         });
       });
 
-      describe('P-4: the internal no-user branches hide drafts (and, by id, mid-move Pages) without evaluating a grant', () => {
-        test('P-1〜P-5、ID不在、actor不在、any、ignoreNotFoundとhidden', async () => {
-          const restricted = await raw({ grant: 4 });
-          expect((await Page.findPageByIdAndGrantedUser(restricted, null))._id.equals(restricted)).toBe(true);
-          await expect(Page.findPageByIdAndGrantedUser(await raw({ status: 'renaming' }), null)).rejects.toMatchObject(notFound);
-          await expect(Page.findPageByIdAndGrantedUser(await raw({ status: 'draft' }), null)).rejects.toMatchObject(notFound);
-          expect(await Page.findPageByIdForReentry(await raw({ status: 'renaming' }), null)).not.toBeNull();
-          await expect(Page.findPageByIdForReentry(await raw({ status: 'draft' }), null)).rejects.toMatchObject(notFound);
-          expect((await Page.findPageByIdForSharedLinkAccess(restricted, null)).granted).toBe(false);
-          await expect(Page.findPageByIdForSharedLinkAccess(await raw({ status: 'draft' }), null)).rejects.toMatchObject(notFound);
+      describe('P-4: every page read without a viewer throws not found', () => {
+        test('by id and by path, whatever the Page is or whether it exists', async () => {
+          await raw({ path: '/point-read/no-viewer' });
+          const ids = [await raw({}), await raw({ grant: 4 }), new Types.ObjectId()];
+          for (const viewer of [null, undefined]) {
+            for (const id of ids) {
+              await expect(Page.findPageByIdAndGrantedUser(id, viewer)).rejects.toMatchObject(notFound);
+              await expect(Page.findPageByIdForReentry(id, viewer)).rejects.toMatchObject(notFound);
+              await expect(Page.findPageByIdForSharedLinkAccess(id, viewer)).rejects.toMatchObject(notFound);
+            }
+          }
+          for (const path of ['/point-read/no-viewer', '/point-read/absent']) {
+            for (const ignoreNotFound of [false, true]) {
+              await expect(Page.findPage(path, null, null, ignoreNotFound)).rejects.toMatchObject(notFound);
+            }
+          }
         });
       });
 

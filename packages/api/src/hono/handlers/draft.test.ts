@@ -1018,4 +1018,88 @@ describe('POST /api/pages/drafts names another user’s draft only to a caller w
       expect(named.body.owner.username).toBe('draftScopeOwner');
     });
   });
+
+  /** An area only the owner and the editor may create in; every Page inside points at its policy. */
+  const restrictedArea = async (bindings: Parameters<typeof fixtures.publishPolicy>[1] = []) => {
+    const secret = await hierarchy.readyPage(`${PREFIX}secret`, owner.user);
+    const head = await fixtures.publishPolicy(
+      crowi,
+      [fixtures.binding('user', owner.user._id, 'manage'), fixtures.binding('user', editor.user._id, 'edit'), ...bindings],
+      { kind: 'page', anchorPageId: secret._id },
+    );
+    await fixtures.collectionOf('pages').updateOne({ _id: secret._id }, { $set: { effectiveAccessPolicyId: head._id, authorizationPath: secret.path } });
+    const inside = async (suffix: string, user: Seeded, status?: string) => {
+      const page = await hierarchy.readyPage(`${PREFIX}secret/${suffix}`, user.user, { status });
+      await fixtures.collectionOf('pages').updateOne({ _id: page._id }, { $set: { effectiveAccessPolicyId: head._id } });
+      return page;
+    };
+    return { head, inside };
+  };
+
+  const seedOccupiedArea = async () => {
+    const { head, inside } = await restrictedArea();
+    await inside('plan', owner);
+    await inside('twin/', owner);
+    await inside('moving/', owner, 'renaming');
+    await hierarchy.readyPage(`${PREFIX}outside`, owner.user, { grant: 4 });
+    await hierarchy.rawStub(`${PREFIX}secret/stub`, `${PREFIX}outside`, { head, creator: owner.user._id });
+  };
+
+  const asModel = async (fn: () => Promise<void>) => {
+    await helpers.enableArmsForTest('model-authority');
+    evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    await cutover.withCutoverSnapshot(crowi, { mode: 'model' }, fn);
+  };
+
+  const postDraft = async (user: Seeded, suffix: string) => {
+    const res = await request(app)
+      .post('/api/pages/drafts')
+      .set(authHeaders(user.accessToken))
+      .send({ path: `${PREFIX}secret/${suffix}` });
+    return { status: res.status, body: res.body };
+  };
+
+  const REFUSED = { status: 400, body: { error: 'invalid_path', message: 'Page is not granted for the user' } };
+
+  it('answers a caller without create permission alike for a published page, a twin and a free path', async () => {
+    await seedOccupiedArea();
+    await asModel(async () => {
+      for (const suffix of ['plan', 'twin', 'stub', 'moving/', 'free']) {
+        expect({ suffix, ...(await postDraft(stranger, suffix)) }).toEqual({ suffix, ...REFUSED });
+      }
+    });
+  });
+
+  it('still tells an editor of the area that the path or its twin is taken', async () => {
+    await seedOccupiedArea();
+    await asModel(async () => {
+      for (const suffix of ['plan', 'stub', 'moving/']) {
+        expect({ suffix, ...(await postDraft(editor, suffix)) }).toEqual({
+          suffix,
+          status: 400,
+          body: { error: 'path_taken', message: `A page already exists at ${PREFIX}secret/${suffix}.` },
+        });
+      }
+      expect(await postDraft(editor, 'twin')).toEqual({
+        status: 400,
+        body: {
+          error: 'invalid_path',
+          message: `A page with the opposite trailing slash already exists at ${PREFIX}secret/twin/. Portalize it instead.`,
+        },
+      });
+    });
+  });
+
+  it('refuses an own draft path after create permission was lost, keeping the draft listed and cancellable', async () => {
+    const { inside } = await restrictedArea([fixtures.binding('user', stranger.user._id, 'read')]);
+    const mine = await inside('mine', stranger, 'draft');
+
+    await asModel(async () => {
+      expect(await postDraft(stranger, 'mine')).toEqual(REFUSED);
+      const listed = await request(app).get('/api/pages/drafts').set(authHeaders(stranger.accessToken));
+      expect(listed.body.drafts.map((draft: { pageId: string }) => draft.pageId)).toContain(String(mine._id));
+      const cancelled = await request(app).delete(`/api/pages/drafts/${mine._id}`).set(authHeaders(stranger.accessToken));
+      expect(cancelled.status).toBe(200);
+    });
+  });
 });
