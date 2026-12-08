@@ -44,7 +44,6 @@ import {
   isLegacyPageGrantedFor,
   isTransitionalPageStatus,
   PAGE_TRANSITIONAL_STATUSES,
-  pageCreatorId,
   readStartWithPageListMatch,
   STATUS_DELETED,
   STATUS_DEPRECATED,
@@ -749,10 +748,6 @@ const CREATION_RECEIPT_INDEXES = [
   },
 ] as const satisfies readonly { key: Record<string, 1>; unique: boolean; partialFilterExpression: Record<string, unknown> }[];
 
-function isDraftHiddenFromViewer(page: PageDocument, viewer: { _id: Types.ObjectId | string } | null | undefined): boolean {
-  return isDraftStatusHiddenFrom(page.status, pageCreatorId(page), viewer?._id);
-}
-
 export default (crowi: Crowi) => {
   const debug = Debug('crowi:models:page');
   const pageEvent = crowi.event('Page');
@@ -1331,13 +1326,9 @@ export default (crowi: Crowi) => {
   }
 
   pageSchema.statics.findPageByIdAndGrantedUser = async function (id, userData, readOptions = {}) {
+    // Without a viewer there is nothing to authorize against, so no Page is ever returned.
+    if (!userData) throw pageNotFoundError();
     const pageData = await Page.findPageById(id);
-
-    // Internal callers without a user: only the draft and mid-move collapses apply, never a grant.
-    if (!userData) {
-      if (isDraftHiddenFromViewer(pageData, userData) || isTransitionalPageStatus(pageData.status)) throw pageNotFoundError();
-      return pageData;
-    }
 
     throwUnlessAllowed(await authorizeFetchedPage(pageData, userData, readOptions));
     return pageData;
@@ -1362,16 +1353,12 @@ export default (crowi: Crowi) => {
    * record with no root left.
    */
   pageSchema.statics.findPageByIdForReentry = async function (id, userData) {
+    if (!userData) throw pageNotFoundError();
     const pageData = await Page.findOne({ _id: id });
     if (pageData === null) {
       return null;
     }
     const populated = await Page.populatePageData(pageData, null);
-
-    if (!userData) {
-      if (isDraftHiddenFromViewer(populated, userData)) throw pageNotFoundError();
-      return populated;
-    }
 
     throwUnlessAllowed(await authorizeFetchedPage(populated, userData, { reentry: true }));
     return populated;
@@ -1389,11 +1376,7 @@ export default (crowi: Crowi) => {
    * the Page. Search indexing and events stay with the handler.
    */
   pageSchema.statics.findPageByIdForSharedLinkAccess = async function (id, userData) {
-    if (!userData) {
-      const pageData = await Page.findPageById(id);
-      if (isDraftHiddenFromViewer(pageData, userData)) throw pageNotFoundError();
-      return { page: pageData, granted: false };
-    }
+    if (!userData) throw pageNotFoundError();
     if (!Types.ObjectId.isValid(id)) throw pageNotFoundError();
     const { runClaimChangeOperation } = await import('src/service/page-access/mutation-operations');
     const outcome = await runClaimChangeOperation(crowi, { pageId: new Types.ObjectId(String(id)), actorId: userData._id, action: 'add' });
@@ -1404,6 +1387,8 @@ export default (crowi: Crowi) => {
 
   // find page and check if granted user
   pageSchema.statics.findPage = async function (path, userData, revisionId, ignoreNotFound, readOptions = {}) {
+    if (!userData) throw pageNotFoundError();
+
     // RFC-0021 Phase 2c-2: skip a Page mid-move. `$nin` also matches documents
     // with no `status` field at all, so legacy pages keep resolving.
     const pageData = await Page.findOne({ path, status: { $nin: PAGE_TRANSITIONAL_STATUSES } });
@@ -1418,8 +1403,7 @@ export default (crowi: Crowi) => {
 
     // A hidden or pending Page is not found even under `ignoreNotFound`: a create pre-check must never try
     // to create at the path of a Page the caller cannot see.
-    if (!userData) throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
-
+    //
     // R-A: a requested revision is decided together with the Page: the Page is authorized as version evidence,
     // and the revision is read under exactly that evidence — it must belong to this Page (DC-5: by the immutable
     // `page` id, never the reusable path) and be reachable in that snapshot. Anything else is not found.

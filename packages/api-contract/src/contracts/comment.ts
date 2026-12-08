@@ -111,11 +111,11 @@ export const deleteCommentRoute = createRoute({
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
     },
     403: {
-      description: 'Caller cannot access the parent page',
+      description: 'Caller can read the parent page but may not delete this comment',
       content: { 'application/json': { schema: PageNotGrantedErrorSchema } },
     },
     404: {
-      description: 'Comment not found',
+      description: 'Comment not found, or the parent page cannot be read',
       content: { 'application/json': { schema: CommentNotFoundErrorSchema } },
     },
   },

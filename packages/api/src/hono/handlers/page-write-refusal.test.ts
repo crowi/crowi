@@ -134,7 +134,7 @@ describe('PUT /pages and POST /pages/revert-to-revision explain a refused write 
     expect({ status: res.status, body: res.body }).toEqual({ status: 404, body: NOT_FOUND });
   });
 
-  it('leaves creation refusals as they were', async () => {
+  it('leaves creation refusals aligned with R-1', async () => {
     await anchored(`${PREFIX}occupied/`, 'read');
     await asModel(async () => {
       const created = await request(app)
@@ -148,7 +148,7 @@ describe('PUT /pages and POST /pages/revert-to-revision explain a refused write 
         .set(authHeaders(stranger.accessToken))
         .send({ path: `${PREFIX}occupied/` });
       expect(draft.status).toBe(400);
-      expect(draft.body.error).toBe('path_taken');
+      expect(draft.body).toEqual({ error: 'invalid_path', message: 'Page is not granted for the user' });
       expect(JSON.stringify(draft.body)).not.toContain('requiredLevel');
       expect(JSON.stringify(draft.body)).not.toContain('PAGE_NOT_GRANTED');
     });

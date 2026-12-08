@@ -126,7 +126,7 @@ import {
   readCallerAccessForPages,
   readViewer,
 } from 'src/service/page-authorization-read';
-import { authorizePageMutation, userPageCreation, withPageWriteAuthorization } from 'src/service/page-authorization-write';
+import { authorizeCreateScope, authorizePageMutation, userPageCreation, withPageWriteAuthorization } from 'src/service/page-authorization-write';
 import { type ArtifactPreWriteAccepted, validatedStoredContentType } from 'src/service/page-body-write';
 import { renamePageCommand } from 'src/service/page-history/commands/rename';
 import { removeRestoreOccupantStub, restorePageCommand } from 'src/service/page-history/commands/restore';
@@ -1109,11 +1109,17 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         }
 
         try {
+          // Decided before any lookup, so a caller who may not create here gets one answer whatever occupies the
+          // path or its trailing-slash twin.
+          if ((await authorizeCreateScope(crowi, normalizedCreatePath, user._id)) !== 'allow') {
+            return c.json(pageBadRequestBody('PAGE_EXISTS', 'Page exists'), 400);
+          }
+
           // A Page the caller cannot see at the path still occupies it: `findPage` answers not-found for it
           // even under `ignoreNotFound`, and the create is refused the same way as for a visible one.
           let existing: PageDocument | null;
           try {
-            existing = await Page.findPage(path, user, null, /* ignoreNotFound */ true);
+            existing = await Page.findPage(normalizedCreatePath, user, null, /* ignoreNotFound */ true);
           } catch (lookupErr) {
             if ((lookupErr as Error).name !== 'Crowi:Page:NotFound') throw lookupErr;
             return c.json(pageBadRequestBody('PAGE_EXISTS', 'Page exists'), 400);
@@ -1124,8 +1130,6 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
           // §6 — block the `/x` ↔ `/x/` double-state: refuse to create a
           // page whose trailing-slash twin already exists as a real page.
-          // Use `normalizePath` so the twin check sees the same path the
-          // creation will use.
           // eslint-disable-next-line no-restricted-syntax -- trailing-slash twin occupancy check; only the twin's path reaches the response
           const twin = await Page.findExistingTwin(normalizedCreatePath);
           if (twin) {
@@ -1152,11 +1156,11 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           }
 
           // M-2: the user creates as themself; the model checks the creation scope before the insert and again at the seed.
-          const created = await Page.createPage(path, acceptedBody, user, { ...createOptions, creation: userPageCreation(user._id) });
-          // `path` (author-controlled) reaches the debug log only once the
+          const created = await Page.createPage(normalizedCreatePath, acceptedBody, user, { ...createOptions, creation: userPageCreation(user._id) });
+          // The path (author-controlled) reaches the debug log only once the
           // request has been durably saved, so a request rejected by the
           // delivery gate, ingest or the save boundary never logs it.
-          debug('createPage called with:', { path, grant, userId: user._id });
+          debug('createPage called with:', { path: normalizedCreatePath, grant, userId: user._id });
           if (getActivationSnapshot(crowi).arms['page-marker-producers']) {
             // A hierarchy creation's response projects the Page only while the caller can read it now; otherwise the
             // created receipt names the id and nothing else.
