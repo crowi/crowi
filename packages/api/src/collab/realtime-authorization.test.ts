@@ -48,6 +48,8 @@ describe('realtime authorization with a real engine (D-2)', () => {
   };
 
   const serverText = async (pageId: string) => (await harness.call<{ text: string | null }>('document', { pageId })).text;
+  type DocumentInstance = { registered: boolean; connections: number; unloadsSettled: number; destroyed: boolean; text: string };
+  const instances = (pageId: string) => harness.call<DocumentInstance[]>('documentInstances', { pageId });
 
   beforeAll(async () => {
     user = await makeUser(crowi);
@@ -68,6 +70,8 @@ describe('realtime authorization with a real engine (D-2)', () => {
       'persistence.readPage',
       'cap.tryAcquire',
       'engine.afterLoadDocument',
+      'engine.beforeUnloadDocument',
+      'engine.invalidateDrain',
     ]) {
       await harness.call('fault', { point, hold: false, fail: 0, delayMs: 0, reset: true });
     }
@@ -361,7 +365,16 @@ describe('realtime authorization with a real engine (D-2)', () => {
       }
       // Every live session — the editor, the viewer and the idle one — is told, and the old document is detached.
       await until(() => [editor, viewer, idle].every((client) => client.stateless.some((payload) => payload.includes('page-renamed'))), 10000, 'force-reload');
-      await until(async () => (await harness.call<{ connections: number }>('document', { pageId })).connections === 0, 10000, 'old document drained');
+      // The registry no longer names the old document, so ask the instance itself: its connections are closed and its
+      // unload has finished before a fresh session joins.
+      await until(
+        async () => {
+          const [old] = await instances(pageId);
+          return old.connections === 0 && old.unloadsSettled > 0 && old.destroyed;
+        },
+        10000,
+        'old document drained',
+      );
       // An edit on the old document after the rename is never admitted: its epoch is not the Page's any more.
       editor.text.insert(0, 'stale ');
       const fresh = await connect(pageId);
@@ -374,6 +387,53 @@ describe('realtime authorization with a real engine (D-2)', () => {
         10000,
         'new-epoch journal',
       );
+    });
+
+    it('the drain of the old document never unloads the document that replaced it under the same name', async () => {
+      const pageId = await seedPage('body');
+      const old = await connect(pageId);
+      await old.synced();
+      await harness.call('fault', { point: 'engine.invalidateDrain', hold: true });
+      await harness.call('invalidate', { pageIds: [pageId], reason: 'page-renamed' });
+      const fresh = await connect(pageId);
+      await fresh.synced();
+      expect((await instances(pageId)).map(({ registered }) => registered)).toEqual([false, true]);
+      // The held drain now closes the old document's connection, and its unload runs while the new one is registered.
+      await harness.call('fault', { point: 'engine.invalidateDrain', hold: false });
+      await until(
+        async () => {
+          const [drained] = await instances(pageId);
+          return drained.connections === 0 && drained.unloadsSettled > 0;
+        },
+        10000,
+        'old document drained and unloaded',
+      );
+      const [drained, replacement] = await instances(pageId);
+      expect(drained).toMatchObject({ registered: false, destroyed: true });
+      expect(replacement).toMatchObject({ registered: true, connections: 1, destroyed: false });
+      fresh.text.insert(0, 'after drain ');
+      await until(async () => (await serverText(pageId))?.startsWith('after drain ') === true, 10000, 'edit on the new document');
+    });
+
+    it('an unload already past its registry check when the page is invalidated leaves the new document registered', async () => {
+      const pageId = await seedPage('body');
+      const old = await connect(pageId);
+      await old.synced();
+      // The last client leaves; the unload stops inside its hooks while the old document is still registered.
+      await harness.call('fault', { point: 'engine.beforeUnloadDocument', hold: true, reset: true });
+      old.destroy();
+      await until(async () => (await harness.call<number>('entered', { point: 'engine.beforeUnloadDocument' })) > 0, 10000, 'unload in its hooks');
+      await harness.call('invalidate', { pageIds: [pageId], reason: 'page-renamed' });
+      const fresh = await connect(pageId);
+      await fresh.synced();
+      expect((await instances(pageId)).map(({ registered }) => registered)).toEqual([false, true]);
+      await harness.call('fault', { point: 'engine.beforeUnloadDocument', hold: false });
+      await until(async () => (await instances(pageId))[0].unloadsSettled > 0, 10000, 'old unload settled');
+      const [drained, replacement] = await instances(pageId);
+      expect(drained).toMatchObject({ registered: false, destroyed: true });
+      expect(replacement).toMatchObject({ registered: true, connections: 1, destroyed: false });
+      fresh.text.insert(0, 'after unload ');
+      await until(async () => (await serverText(pageId))?.startsWith('after unload ') === true, 10000, 'edit on the new document');
     });
 
     it('without the notification, the epoch re-check closes every old connection — pending included — with 4409', async () => {
