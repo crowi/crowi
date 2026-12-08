@@ -37,6 +37,8 @@ export const OAUTH_ERROR_CODES = [
   'expired_token',
   // RFC 8707 §2 — the requested `resource` is invalid, unknown or unsupported.
   'invalid_target',
+  // RFC 6749 §4.1.2.1 — the client metadata document could not be fetched right now (503).
+  'temporarily_unavailable',
 ] as const;
 export type OAuthErrorCode = (typeof OAUTH_ERROR_CODES)[number];
 
@@ -61,7 +63,8 @@ export type OAuthError = z.infer<typeof OAuthErrorSchema>;
 export const AuthorizeRequestSchema = z.object({
   client_id: z.string().min(1),
   redirect_uri: z.string().min(1),
-  scope: z.string().min(1),
+  /** Optional so an external client can ask for everything it is permitted; seeded clients must name theirs (the handler rejects). */
+  scope: z.string().optional(),
   code_challenge: z.string().min(1),
   code_challenge_method: z.literal('S256'),
   state: z.string().optional(),
@@ -141,13 +144,14 @@ export const DEVICE_CODE_GRANT_TYPE = 'urn:ietf:params:oauth:grant-type:device_c
 /**
  * `POST /oauth/token` success response (RFC 6749 §5.1). `access_token` is a
  * short-lived scope-bearing JWT; `refresh_token` is the rotated opaque
- * secret; `scope` is the space-delimited granted set.
+ * secret (external clients only when their metadata allows it); `scope` is the space-delimited granted set.
  */
 export const TokenResponseSchema = z.object({
   access_token: z.string(),
   token_type: z.literal('Bearer'),
   expires_in: z.number(),
-  refresh_token: z.string(),
+  /** Absent when the client is not allowed the `refresh_token` grant. */
+  refresh_token: z.string().optional(),
   scope: z.string(),
 });
 export type TokenResponse = z.infer<typeof TokenResponseSchema>;
@@ -267,6 +271,8 @@ export const DiscoveryResponseSchema = z.object({
   code_challenge_methods_supported: z.array(z.string()),
   token_endpoint_auth_methods_supported: z.array(z.string()),
   authorization_response_iss_parameter_supported: z.boolean().optional(),
+  /** Present (true) only while external clients are enabled and the MCP resource exists. */
+  client_id_metadata_document_supported: z.boolean().optional(),
 });
 export type DiscoveryResponse = z.infer<typeof DiscoveryResponseSchema>;
 

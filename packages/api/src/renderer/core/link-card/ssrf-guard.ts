@@ -74,7 +74,7 @@ function stripBrackets(hostname: string): string {
 }
 
 /** Dispatch to the IPv4 / IPv6 range checker for the family `node:net.isIP` (or `dns.lookup`) reported. */
-function isBlockedAddress(address: string, family: number): boolean {
+export function isBlockedAddress(address: string, family: number): boolean {
   return family === 6 ? isBlockedIPv6(address) : isBlockedIPv4(address);
 }
 

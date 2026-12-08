@@ -65,6 +65,10 @@ export const authorizeRoute = createRoute({
       description: 'Internal server error',
       content: { 'application/json': { schema: InternalServerErrorSchema } },
     },
+    503: {
+      description: 'The client metadata document is temporarily unavailable',
+      content: { 'application/json': { schema: OAuthErrorSchema } },
+    },
   },
 });
 

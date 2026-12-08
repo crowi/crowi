@@ -40,6 +40,8 @@ export interface OAuthClientDocument extends Document {
   secretHash: string | null;
   redirectUris: string[];
   allowedScopes: string[];
+  /** External clients only: the grants their metadata document allows. */
+  grantTypes: string[];
   firstParty: boolean;
   source: OAuthClientSource;
   status: OAuthClientStatus;
@@ -157,6 +159,7 @@ export default (_crowi: Crowi) => {
     revokedAt: { type: Date, default: null },
     lastAuthorizedAt: { type: Date, default: null },
     lastUsedAt: { type: Date, default: null },
+    grantTypes: { type: [String], default: [] },
   });
 
   // Runs for `create` / `save` only; the resolver re-checks the same values on read.

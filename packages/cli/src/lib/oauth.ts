@@ -119,10 +119,12 @@ async function postToken(
   }
 
   const parsed = TokenResponseSchema.safeParse(body);
-  if (!parsed.success) {
+  // The wire schema leaves `refresh_token` optional for external clients; `crowi-cli` always receives one.
+  const refreshToken = parsed.data?.refresh_token;
+  if (!parsed.success || refreshToken === undefined) {
     throw new CliError('token endpoint returned a malformed response', { exitCode: EXIT.GENERAL });
   }
-  return { ok: true, tokens: tokensFromResponse(parsed.data) };
+  return { ok: true, tokens: tokensFromResponse({ ...parsed.data, refresh_token: refreshToken }) };
 }
 
 /** Map a token-endpoint success body to the persisted {@link ProfileTokens}. */

@@ -513,7 +513,8 @@
               "authorization_pending",
               "slow_down",
               "expired_token",
-              "invalid_target"
+              "invalid_target",
+              "temporarily_unavailable"
             ]
           },
           "error_description": {
@@ -536,8 +537,7 @@
             "minLength": 1
           },
           "scope": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "code_challenge": {
             "type": "string",
@@ -559,7 +559,6 @@
         "required": [
           "client_id",
           "redirect_uri",
-          "scope",
           "code_challenge",
           "code_challenge_method"
         ]
@@ -690,7 +689,6 @@
           "access_token",
           "token_type",
           "expires_in",
-          "refresh_token",
           "scope"
         ]
       },
@@ -758,6 +756,9 @@
             }
           },
           "authorization_response_iss_parameter_supported": {
+            "type": "boolean"
+          },
+          "client_id_metadata_document_supported": {
             "type": "boolean"
           }
         },
@@ -23985,8 +23986,7 @@
                     "minLength": 1
                   },
                   "scope": {
-                    "type": "string",
-                    "minLength": 1
+                    "type": "string"
                   },
                   "code_challenge": {
                     "type": "string",
@@ -24008,7 +24008,6 @@
                 "required": [
                   "client_id",
                   "redirect_uri",
-                  "scope",
                   "code_challenge",
                   "code_challenge_method"
                 ]
@@ -24055,7 +24054,8 @@
                         "authorization_pending",
                         "slow_down",
                         "expired_token",
-                        "invalid_target"
+                        "invalid_target",
+                        "temporarily_unavailable"
                       ]
                     },
                     "error_description": {
@@ -24129,6 +24129,41 @@
                         "code",
                         "message"
                       ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The client metadata document is temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid_request",
+                        "invalid_client",
+                        "invalid_grant",
+                        "unauthorized_client",
+                        "unsupported_grant_type",
+                        "invalid_scope",
+                        "access_denied",
+                        "authorization_pending",
+                        "slow_down",
+                        "expired_token",
+                        "invalid_target",
+                        "temporarily_unavailable"
+                      ]
+                    },
+                    "error_description": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -24217,7 +24252,8 @@
                         "authorization_pending",
                         "slow_down",
                         "expired_token",
-                        "invalid_target"
+                        "invalid_target",
+                        "temporarily_unavailable"
                       ]
                     },
                     "error_description": {
@@ -24340,7 +24376,6 @@
                     "access_token",
                     "token_type",
                     "expires_in",
-                    "refresh_token",
                     "scope"
                   ]
                 }
@@ -24367,7 +24402,8 @@
                         "authorization_pending",
                         "slow_down",
                         "expired_token",
-                        "invalid_target"
+                        "invalid_target",
+                        "temporarily_unavailable"
                       ]
                     },
                     "error_description": {
@@ -24401,7 +24437,8 @@
                         "authorization_pending",
                         "slow_down",
                         "expired_token",
-                        "invalid_target"
+                        "invalid_target",
+                        "temporarily_unavailable"
                       ]
                     },
                     "error_description": {
@@ -24571,6 +24608,9 @@
                       }
                     },
                     "authorization_response_iss_parameter_supported": {
+                      "type": "boolean"
+                    },
+                    "client_id_metadata_document_supported": {
                       "type": "boolean"
                     }
                   },
@@ -24769,7 +24809,8 @@
                         "authorization_pending",
                         "slow_down",
                         "expired_token",
-                        "invalid_target"
+                        "invalid_target",
+                        "temporarily_unavailable"
                       ]
                     },
                     "error_description": {

@@ -3,6 +3,8 @@ import crypto from 'node:crypto';
 import { Types } from 'mongoose';
 import type { UserDocument } from 'src/models/user';
 import { EXTERNAL_OAUTH_POLICY_KEY, type ExternalOAuthPolicy, saveExternalOAuthPolicy } from 'src/service/external-oauth-policy';
+import * as cimdFetch from 'src/service/oauth-cimd/fetch';
+import { clearClientMetadataCache } from 'src/service/oauth-cimd/metadata-cache';
 import { app, crowi } from 'src/test/setup';
 import { createTestUser } from 'src/test/test-helpers';
 import { runOAuthClientSeed } from 'src/util/oauth-client-seed';
@@ -69,6 +71,18 @@ describe('External OAuth clients (/api/oauth)', () => {
   });
 
   beforeEach(async () => {
+    clearClientMetadataCache();
+    jest.spyOn(cimdFetch, 'fetchClientMetadataDocument').mockResolvedValue({
+      kind: 'ok',
+      headers: {},
+      document: {
+        client_id: EXTERNAL,
+        client_name: 'ChatGPT',
+        redirect_uris: [EXTERNAL_REDIRECT],
+        grant_types: ['authorization_code', 'refresh_token'],
+        token_endpoint_auth_method: 'none',
+      },
+    });
     await cleanup();
     await runOAuthClientSeed(crowi);
     await createExternalClient();
@@ -141,14 +155,17 @@ describe('External OAuth clients (/api/oauth)', () => {
     await createExternalClient();
     await savePolicy();
 
-    const noResource = await web('/api/oauth/authorize').send(authorizeBody(challenge, { resource: undefined }));
-    expect([noResource.status, noResource.body.error]).toEqual([400, 'invalid_target']);
     for (const redirect_uri of ['https://chatgpt.com/other', 'http://127.0.0.1:5000/cb']) {
       const res = await web('/api/oauth/authorize').send(authorizeBody(challenge, { redirect_uri }));
       expect([res.status, res.body.error]).toEqual([400, 'invalid_request']);
     }
     expect(await Code().countDocuments({ userId: user._id })).toBe(0);
     expect((await Client().findByClientId(EXTERNAL))?.lastAuthorizedAt).toBeNull();
+
+    const noResource = await web('/api/oauth/authorize').send(authorizeBody(challenge, { resource: undefined }));
+    expect(noResource.status).toBe(200);
+    expect((await Code().findOne({ userId: user._id }))?.resource).toBe(MCP);
+    await Code().deleteMany({ userId: user._id });
 
     await authorizeCode();
     expect((await Client().findByClientId(EXTERNAL))?.lastAuthorizedAt).toBeInstanceOf(Date);

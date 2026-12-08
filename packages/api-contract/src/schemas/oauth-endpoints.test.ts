@@ -31,6 +31,13 @@ describe('schemas/oauth-endpoints', () => {
     assert.equal(AuthorizeRequestSchema.safeParse({ ...authorizeBase, resource: ['a', 'b'] }).success, false);
   });
 
+  it('AuthorizeRequestSchema accepts an omitted or empty scope and rejects a non-string scope', () => {
+    const { scope: _scope, ...withoutScope } = authorizeBase;
+    assert.equal(AuthorizeRequestSchema.safeParse(withoutScope).success, true);
+    assert.equal(AuthorizeRequestSchema.safeParse({ ...authorizeBase, scope: '' }).success, true);
+    assert.equal(AuthorizeRequestSchema.safeParse({ ...authorizeBase, scope: ['pages:read'] }).success, false);
+  });
+
   it('DeviceAuthorizeRequestSchema accepts a string resource so the handler can reject it', () => {
     assert.equal(DeviceAuthorizeRequestSchema.safeParse({ client_id: 'x', scope: 'pages:read', resource: 'https://a/b' }).success, true);
   });
