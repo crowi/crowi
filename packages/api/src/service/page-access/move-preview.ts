@@ -4,7 +4,7 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { nullOrValue } from 'src/models/access-components';
 import { canonicalJson, isRecord, SnapshotIntegrityError } from 'src/models/authorization-model-support';
-import type { PageDocument } from 'src/models/page';
+import { type PageDocument, revertDeletedPageName } from 'src/models/page';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { isTransitionalPageStatus, STATUS_DELETED } from 'src/models/page-visibility';
@@ -19,6 +19,7 @@ import {
   authorizeStructuralPolicy,
   isTopPagePath,
   isWithinSegment,
+  nestedAnchors,
   type ResolvedAnchor,
   readOwnAnchorPolicy,
   readVerifiedBindings,
@@ -153,8 +154,13 @@ export type HierarchyRefusal =
 export type MovePlanResult = { ok: true; plan: MovePlan } | { ok: false; refusal: HierarchyRefusal };
 
 const refuse = (refusal: HierarchyRefusal): MovePlanResult => ({ ok: false, refusal });
-const badRequest = (code: string, message: string, conflicts?: { path: string; reasons: string[] }[]): MovePlanResult =>
-  refuse({ status: 400, body: { error: conflicts ? { code, message, conflicts } : { code, message } } });
+const badRequestRefusal = (code: string, message: string, conflicts?: { path: string; reasons: string[] }[]): HierarchyRefusal => ({
+  status: 400,
+  body: { error: conflicts ? { code, message, conflicts } : { code, message } },
+});
+const badRequest = (...args: Parameters<typeof badRequestRefusal>): MovePlanResult => refuse(badRequestRefusal(...args));
+
+const TREE_DESTINATION_MESSAGE = 'Some pages cannot be moved to the destination path.';
 
 /** The refusal of every request that would leave the top page `/` with a grant other than public. */
 export const TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR = { code: 'TOP_PAGE_GRANT_PUBLIC_ONLY', message: 'The top page is always public.' } as const;
@@ -162,7 +168,14 @@ export const TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR = { code: 'TOP_PAGE_GRANT_PUBLIC_O
 /** Whether a Page holding `grant` would arrive at `toPath` as a top page `/` that is not public. */
 export const landsNonPublicOnTopPage = (toPath: string, grant: unknown): boolean => isTopPagePath(toPath) && !isLegacyPublicGrant(grant);
 
+/** A restore takes only a Page that is in the trash: deleted, and stored under `/trash/`. */
+export function restoreDestinationOf(page: { path: string; status: string | null }): { ok: true; toPath: string } | { ok: false } {
+  if (page.status !== STATUS_DELETED || !page.path.startsWith('/trash/')) return { ok: false };
+  return { ok: true, toPath: revertDeletedPageName(page.path) };
+}
+
 const MAX_TARGETS = 4096;
+const PATH_BATCH = 500;
 const TOKEN_DOMAIN = 'crowi-hierarchy-preview-v1';
 const TOKEN_PREFIX = 'v1.';
 
@@ -371,24 +384,145 @@ async function loadRoot(
   return { ok: true, root: { evidence, page } };
 }
 
+type ScopeResult = { ok: true; anchor: ResolvedAnchor; edit: Decision; read: Decision } | { ok: false; refusal: HierarchyRefusal };
+
 /** The scope a path is governed by, with the caller's level on it. */
-async function resolveScope(
-  crowi: Crowi,
-  path: string,
-  actorId: Types.ObjectId,
-  ignore: readonly Types.ObjectId[],
-): Promise<{ ok: true; anchor: ResolvedAnchor; edit: Decision; read: Decision } | { ok: false; refusal: HierarchyRefusal }> {
+async function resolveScope(crowi: Crowi, path: string, actorId: Types.ObjectId, ignore: readonly Types.ObjectId[]): Promise<ScopeResult> {
   const resolved = await resolveNearestAnchor(crowi, path, { ignoreAnchorPageIds: ignore.map(objectIdHex) });
   if (resolved.kind !== 'ok') return { ok: false, refusal: { status: 409, code: 'POLICY_UNUSABLE' } };
-  const bindings = await readVerifiedBindings(crowi, resolved.anchor.policy);
+  return decideScope(crowi, resolved.anchor, actorId);
+}
+
+/** The caller's level on an already resolved scope. */
+async function decideScope(crowi: Crowi, anchor: ResolvedAnchor, actorId: Types.ObjectId): Promise<ScopeResult> {
+  const bindings = await readVerifiedBindings(crowi, anchor.policy);
   if (!bindings) return { ok: false, refusal: { status: 409, code: 'POLICY_UNUSABLE' } };
   const service = getPageAuthorizationService(crowi);
   const context = await service.resolveAccessContext(actorId, { kind: 'page', pageIds: [] });
   if (context.kind === 'unstable') throw new AuthorizationUnstableError();
-  if (context.kind !== 'ok') return { ok: true, anchor: resolved.anchor, edit: 'deny-hidden', read: 'deny-hidden' };
+  if (context.kind !== 'ok') return { ok: true, anchor, edit: 'deny-hidden', read: 'deny-hidden' };
   const read = await service.decidePolicyLevel(bindings, context.context, 'read');
   const edit = await service.decidePolicyLevel(bindings, context.context, 'edit');
-  return { ok: true, anchor: resolved.anchor, edit, read };
+  return { ok: true, anchor, edit, read };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Where a subtree move lands
+// ---------------------------------------------------------------------------------------------
+
+/** The paths named here are computed from the moved Pages, never from a Page that stays. */
+const landingScopeRefusal = (paths: readonly string[]): HierarchyRefusal =>
+  badRequestRefusal(
+    'PAGE_RENAME_TREE_FAILED',
+    'Some pages would land in an area that has its own access policy. Move them separately.',
+    paths.map((path) => ({ path, reasons: ['DESTINATION_SCOPE_DIFFERS'] })),
+  );
+
+/**
+ * Every moved Page takes the destination root's scope (or keeps its own), so none may land where a Page that stays
+ * gives the path another scope. A caller who cannot read that area learns no path.
+ */
+async function checkLandingScopes(
+  crowi: Crowi,
+  input: { actorId: Types.ObjectId; rootTo: string; destination: ResolvedAnchor; moverHex: ReadonlySet<string>; landings: readonly string[] },
+): Promise<HierarchyRefusal | null> {
+  const destinationAnchor = hexOrNull(input.destination.anchorPageId);
+  const foreign = (await nestedAnchors(crowi, input.rootTo, null)).filter((anchor) => {
+    const hex = objectIdHex(anchor._id);
+    return !input.moverHex.has(hex) && hex !== destinationAnchor;
+  });
+  if (foreign.length === 0) return null;
+
+  const ignoreAnchorPageIds = [...input.moverHex];
+  const readableScopes = new Set<string>();
+  const crossing: string[] = [];
+  for (const landing of input.landings) {
+    if (!foreign.some((anchor) => isWithinSegment(landing, anchor.path))) continue;
+    const resolved = await resolveNearestAnchor(crowi, landing, { ignoreAnchorPageIds });
+    if (resolved.kind !== 'ok') return { status: 409, code: 'POLICY_UNUSABLE' };
+    if (resolved.anchor.policy._id.equals(input.destination.policy._id)) continue;
+    const scopeKey = objectIdHex(resolved.anchor.policy._id);
+    if (!readableScopes.has(scopeKey)) {
+      const scope = await decideScope(crowi, resolved.anchor, input.actorId);
+      if (!scope.ok) return scope.refusal;
+      if (scope.read !== 'allow') return { status: 404 };
+      readableScopes.add(scopeKey);
+    }
+    crossing.push(landing);
+  }
+  return crossing.length > 0 ? landingScopeRefusal(crossing) : null;
+}
+
+/** How many real Pages these ids name now, or null when the caller cannot read every one of them. */
+async function countReadable(crowi: Crowi, actorId: Types.ObjectId, pageIds: readonly Types.ObjectId[]): Promise<number | null> {
+  const snapshots: ReturnType<typeof snapshotOfEvidence>[] = [];
+  for (const id of pageIds) {
+    const evidence = await readEvidence(crowi, id);
+    if (evidence === 'malformed') return null;
+    if (!evidence || evidence.redirectTo !== null) continue;
+    snapshots.push(snapshotOfEvidence(evidence));
+  }
+  if (snapshots.length === 0) return 0;
+  const decisions = await authorizePagesRead(crowi, snapshots, actorId, 'read', { lifecycle: 'any' });
+  return [...decisions.values()].every((decision) => decision === 'allow') ? snapshots.length : null;
+}
+
+/**
+ * A moved anchor that keeps its own policy would govern what already lies below its landing, while those Pages keep
+ * pointing at the destination's scope. Such a landing is refused.
+ */
+async function checkMovedAnchorRegions(
+  crowi: Crowi,
+  input: { actorId: Types.ObjectId; moverHex: ReadonlySet<string>; landings: readonly string[] },
+): Promise<HierarchyRefusal | null> {
+  const occupied: string[] = [];
+  for (const landing of input.landings) {
+    // A moving anchor leaves, so only the ones that stay keep their subtree out of this region.
+    const staying = (await nestedAnchors(crowi, landing, null)).filter((anchor) => !input.moverHex.has(objectIdHex(anchor._id)));
+    let found = 0;
+    let after: Types.ObjectId | null = null;
+    for (;;) {
+      const batch = await scanRegion(crowi, { rootPath: landing, excludeNestedAnchors: true, nestedAnchors: staying, after });
+      const ids = batch.members.filter((member) => member.kind === 'page' && !input.moverHex.has(objectIdHex(member._id))).map((member) => member._id);
+      const readable = await countReadable(crowi, input.actorId, ids);
+      if (readable === null) return { status: 404 };
+      found += readable;
+      if (!batch.next) break;
+      after = batch.next;
+    }
+    if (found > 0) occupied.push(landing);
+  }
+  return occupied.length > 0 ? landingScopeRefusal(occupied) : null;
+}
+
+/**
+ * The model occupancy rule of a subtree move: a real Page at a landing refuses it. A moved Page's own path is the
+ * caller's to see; a Page that stays is named only when the caller can read every such Page.
+ */
+async function checkLandingOccupants(
+  crowi: Crowi,
+  input: { actorId: Types.ObjectId; moverHex: ReadonlySet<string>; landings: readonly string[] },
+): Promise<HierarchyRefusal | null> {
+  const rows: { _id: Types.ObjectId; path: string }[] = [];
+  for (let i = 0; i < input.landings.length; i += PATH_BATCH) {
+    const found = await crowi
+      .model('Page')
+      .collection.find(
+        { path: { $in: input.landings.slice(i, i + PATH_BATCH) }, redirectTo: null },
+        { projection: { _id: 1, path: 1 }, readPreference: 'primary' },
+      )
+      .toArray();
+    rows.push(...(found as unknown as { _id: Types.ObjectId; path: string }[]));
+  }
+  if (rows.length === 0) return null;
+  const staying = rows.filter((row) => !input.moverHex.has(objectIdHex(row._id))).map((row) => row._id);
+  if ((await countReadable(crowi, input.actorId, staying)) === null) return { status: 404 };
+  const occupiedPaths = new Set(rows.map((row) => row.path));
+  return badRequestRefusal(
+    'PAGE_RENAME_TREE_FAILED',
+    TREE_DESTINATION_MESSAGE,
+    input.landings.filter((path) => occupiedPaths.has(path)).map((path) => ({ path, reasons: ['rename_tree.error.already_exists'] })),
+  );
 }
 
 /** Every real Page of a segment region with a pointer equal to `pointer`, other than the excluded ones, in pages of 100. */
@@ -519,7 +653,6 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
     isDeletableName(path: string): boolean;
     isNonExistentUserPage(path: string): Promise<boolean>;
     getDeletedPageName(path: string): string;
-    getRevertDeletedPageName(path: string): string;
     checkPagesRenamable(paths: string[], user: UserDocument): Promise<[boolean, Record<string, string[]>]>;
     findListByStartWith(path: string, user: UserDocument, opts: { limit: number }): Promise<PageDocument[]>;
   };
@@ -545,6 +678,8 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
     case 'subtree-rename': {
       const newPath = Page.normalizePath(request.newPath ?? '');
       if (root) {
+        // A trashed Page is restored first; renaming it would carry its deleted status out of the trash.
+        if (rootStatus === STATUS_DELETED) return refuse({ status: 404 });
         if (!Page.isCreatableName(newPath) || !Page.isRenamableName(newPath)) {
           return badRequest('PAGE_INVALID_NAME', `Cannot rename to this page name (${newPath})`);
         }
@@ -567,7 +702,9 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
     }
     case 'restore': {
       if (!root) return refuse({ status: 404 });
-      rootTo = Page.getRevertDeletedPageName(rootFrom);
+      const restorable = restoreDestinationOf({ path: rootFrom, status: rootStatus });
+      if (!restorable.ok) return refuse({ status: 404 });
+      rootTo = restorable.toPath;
       if (await Page.isNonExistentUserPage(rootTo)) return badRequest('PAGE_REVERT_FAILED', 'Cannot revert non existent user page.');
       break;
     }
@@ -641,14 +778,37 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
         { path: protectedSource.path, reasons: ['PAGE_INVALID_NAME'] },
       ]);
     }
-    const [hasError, errorsByPath] = await Page.checkPagesRenamable(destinations, request.actor);
-    if (hasError) {
-      const conflicts = Object.entries(errorsByPath)
-        .filter(([, reasons]) => reasons.length > 0)
-        .map(([path, reasons]) => ({ path, reasons }));
-      return badRequest('PAGE_RENAME_TREE_FAILED', 'Some pages cannot be moved to the destination path.', conflicts);
-    }
+    // Every landing, not only the root's, must be a name a Page may be moved to (never a user home page).
+    const badNames = destinations.flatMap((path) => {
+      const reasons = [
+        ...(Page.isCreatableName(path) ? [] : ['rename_tree.error.can_not_use_this_name']),
+        ...(Page.isRenamableName(path) ? [] : ['PAGE_INVALID_NAME']),
+      ];
+      return reasons.length > 0 ? [{ path, reasons }] : [];
+    });
+    if (badNames.length > 0) return badRequest('PAGE_RENAME_TREE_FAILED', TREE_DESTINATION_MESSAGE, badNames);
     const moverIds = new Set(movers.map((mover) => objectIdHex(mover.pageId)));
+    if (mode === 'model') {
+      const destination = (gated as ModelMoveGate).destination as ScopeDecision;
+      const crossing = await checkLandingScopes(crowi, {
+        actorId,
+        rootTo,
+        destination: destination.anchor,
+        moverHex: moverIds,
+        landings: destinations,
+      });
+      if (crossing) return refuse(crossing);
+      const occupied = await checkLandingOccupants(crowi, { actorId, moverHex: moverIds, landings: destinations });
+      if (occupied) return refuse(occupied);
+    } else {
+      const [hasError, errorsByPath] = await Page.checkPagesRenamable(destinations, request.actor);
+      if (hasError) {
+        const conflicts = Object.entries(errorsByPath)
+          .filter(([, reasons]) => reasons.length > 0)
+          .map(([path, reasons]) => ({ path, reasons }));
+        return badRequest('PAGE_RENAME_TREE_FAILED', TREE_DESTINATION_MESSAGE, conflicts);
+      }
+    }
     for (const destination of destinations) {
       const found = await readOccupant(crowi, destination, null);
       if (!found || moverIds.has(objectIdHex(found._id)) || found.redirectTo == null) continue;
@@ -743,7 +903,7 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
 }
 
 type ModelMoveGate = { destination: ScopeDecision | null };
-type ScopeDecision = Extract<Awaited<ReturnType<typeof resolveScope>>, { ok: true }>;
+type ScopeDecision = Extract<ScopeResult, { ok: true }>;
 
 /**
  * The model gates of a move, in their order: M-2's READ on a folder named by path, every mover held or without a
@@ -934,6 +1094,16 @@ async function buildModelPlan(
     const keepsOwn = page.anchor && (rule.movedTarget ?? page.pointer) === page.pointer;
     const getsOwn = publish !== null && root !== null && page.pageId.equals(root.page._id);
     if (keepsOwn || getsOwn) return refuse({ status: 409, code: 'ROOT_PAGE_FOLLOWS_DEFAULT' });
+  }
+  // Only a move that stays in its scope keeps inner anchors; either strategy of a cross-scope move removes them, and a
+  // cross-scope preview with no strategy chosen yet has an empty rule.
+  if (input.includeDescendants && sameScope && rule.movedTarget === null) {
+    const refusal = await checkMovedAnchorRegions(crowi, {
+      actorId,
+      moverHex,
+      landings: pages.filter((page) => page.anchor && !(root && page.pageId.equals(root.page._id))).map((page) => page.toPath),
+    });
+    if (refusal) return refuse(refusal);
   }
   if (rule.remainderFrom && root) {
     const ids = await scanPointerMembers(crowi, {

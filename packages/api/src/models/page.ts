@@ -16,8 +16,8 @@ import { type ArtifactPreWriteAccepted, PageContentTypeConflictError } from 'src
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { deletePageWithMode, PageCleanupIncompleteError, type PageDeletionInput } from 'src/service/page-history/deletion';
 import { assertOutboxAllowsContentSave, isWellFormedPendingEntry, PageHistoryOutboxMalformedError } from 'src/service/page-history/pending-entry-shape';
-import { escapeRegExp } from 'src/util/regex';
 import { PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
+import { escapeRegExp } from 'src/util/regex';
 import { type PopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
 import { type CreationReceipt, creationReceiptSchema, nullOrValue, type PageAccessTransition, pageAccessTransitionSchema } from './access-components';
 import { AuthorizationModelOperationalError, ensureCollectionAndIndexes, guarded } from './authorization-model-support';
@@ -106,6 +106,9 @@ export {
  * `isUserHomePath`.
  */
 export const USER_HOME_PAGE_PATH = /^\/user\/[^/]+\/?$/;
+
+/** Where a Page stored under `/trash/` returns to. */
+export const revertDeletedPageName = (path: string): string => path.replace('/trash', '');
 
 /** Builds the `Crowi:Page:NotFound` error that callers map onto a 404. */
 function pageNotFoundError(): Error {
@@ -1234,7 +1237,7 @@ export default (crowi: Crowi) => {
   };
 
   pageSchema.statics.getRevertDeletedPageName = function (path) {
-    return path.replace('/trash', '');
+    return revertDeletedPageName(path);
   };
 
   // The user home page is the only non-deletable / non-renamable name;

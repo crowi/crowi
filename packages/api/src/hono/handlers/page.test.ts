@@ -2681,6 +2681,71 @@ describe('Routes /api/pages/revert (Hono revertDeletedPage)', () => {
       });
     });
   });
+
+  describe('arm off: revert of a live page, rename of a trashed page, landings on a home path', () => {
+    const post = (url: string, body: object) => request(app).post(url).set(authHeaders(accessToken)).set('Idempotency-Key', idempotencyKey()).send(body);
+    const pathOf = async (id: string) => (await Page.findById(id))?.path;
+
+    it('answers 404 to a revert of a live page and to a rename of a trashed one, moving nothing', async () => {
+      const live = await createPageViaApi(accessToken, `${PATH_PREFIX}a/trash/b`, '# live');
+      const trashed = await createPageViaApi(accessToken, `${PATH_PREFIX}gone`, '# gone');
+      await Page.updateOne({ _id: trashed._id }, { $set: { path: `/trash${PATH_PREFIX}gone`, status: 'deleted' } });
+
+      expect((await post('/api/pages/revert', { page_id: live._id })).status).toBe(404);
+      for (const include_descendants of [false, true]) {
+        const res = await post('/api/pages/rename', { page_id: trashed._id, new_path: `${PATH_PREFIX}back`, include_descendants });
+        expect(res.status).toBe(404);
+      }
+      expect(await pathOf(live._id)).toBe(`${PATH_PREFIX}a/trash/b`);
+      expect(await pathOf(trashed._id)).toBe(`/trash${PATH_PREFIX}gone`);
+    });
+
+    it('puts nothing on a home path, and still moves a folder below one', async () => {
+      const home = '/user/armOffLanding';
+      const top = await createPageViaApi(accessToken, `${PATH_PREFIX}x`, '# x');
+      const deep = await createPageViaApi(accessToken, `${PATH_PREFIX}x/user/armOffLanding`, '# deep');
+
+      // This route moves a subtree to `/` onto `//…` paths, which the name rule refuses.
+      const toRoot = await post('/api/pages/rename', { page_id: top._id, new_path: '/', include_descendants: true });
+      expect(toRoot.status).toBe(400);
+      expect(toRoot.body.error.code).toBe('PAGE_RENAME_TREE_FAILED');
+      expect(toRoot.body.error.conflicts).toEqual(
+        expect.arrayContaining([expect.objectContaining({ reasons: expect.arrayContaining(['rename_tree.error.can_not_use_this_name']) })]),
+      );
+      expect(await pathOf(top._id)).toBe(`${PATH_PREFIX}x`);
+      expect(await pathOf(deep._id)).toBe(`${PATH_PREFIX}x/user/armOffLanding`);
+
+      // A folder move by path never carries the folder's own Page, so only what lies below it arrives.
+      const below = await post('/api/pages/rename-subtree', { old_path: `${PATH_PREFIX}x`, new_path: home });
+      expect(below.status).toBe(200);
+      expect(await pathOf(top._id)).toBe(`${PATH_PREFIX}x`);
+      expect(await pathOf(deep._id)).toBe(`${home}/user/armOffLanding`);
+      expect(await Page.findOne({ path: { $in: [home, `${home}/`] } })).toBeNull();
+      await cleanupPathPrefix(home);
+    });
+
+    it('refuses a descendant that would arrive on a home path', async () => {
+      const portal = await createPageViaApi(accessToken, `${PATH_PREFIX}y/`, '# portal');
+      const home = '/user/armOffHome';
+
+      // With a second trailing slash the folder's own portal is not recognised as the folder, so it is carried along.
+      const res = await post('/api/pages/rename-subtree', { old_path: `${PATH_PREFIX}y//`, new_path: home });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('PAGE_RENAME_TREE_FAILED');
+      expect(res.body.error.conflicts).toEqual([{ path: `${home}/`, reasons: ['PAGE_INVALID_NAME'] }]);
+      expect(await pathOf(portal._id)).toBe(`${PATH_PREFIX}y/`);
+    });
+
+    it('moves a folder that has no page of its own to below a home path', async () => {
+      const home = '/user/armOffBelow';
+      const leaf = await createPageViaApi(accessToken, `${PATH_PREFIX}z/leaf`, '# leaf');
+
+      const res = await post('/api/pages/rename-subtree', { old_path: `${PATH_PREFIX}z`, new_path: `${home}/z` });
+      expect(res.status).toBe(200);
+      expect(await pathOf(leaf._id)).toBe(`${home}/z/leaf`);
+      await cleanupPathPrefix(home);
+    });
+  });
 });
 
 describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
