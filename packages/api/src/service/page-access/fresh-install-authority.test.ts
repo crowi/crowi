@@ -6,6 +6,7 @@ import { readActivationAndCutover } from 'src/models/authorization-activation-st
 import { readPolicyByScope } from 'src/models/page-access-policy';
 import { setPageWriteBoundaryMode } from 'src/models/page-write-boundary';
 import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
+import { binding, makeUser, newId, pageUnder, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
 import { ALL_CUTOVER_MIGRATION_IDS, applyById, resetCutover } from 'src/test/cutover-fixtures';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
@@ -35,6 +36,7 @@ async function makePristine(): Promise<void> {
   await db().collection('users').deleteMany({});
   await db().collection('pages').deleteMany({});
   await db().collection('configs').deleteMany({ ns: 'crowi' });
+  await resetNonRootPolicies();
 }
 
 function captureWarnings(): { message: string; data?: Record<string, unknown> }[] {
@@ -59,6 +61,23 @@ async function bootAuthority(): Promise<void> {
   }
 }
 
+/** Both processes refuse: the server's whole authority boot, and the cutover step as the admin CLI runs it. */
+async function expectActivationRowMissing(): Promise<void> {
+  const refusal = {
+    code: 'cutover-state-corrupt',
+    detail: {
+      reason: 'activation-row-missing',
+      remedy:
+        'Pages point to access policies, or page-scope policies exist, but the authorizationactivationstates row is missing, so this database cannot be read as legacy. Stop every replica and restore the database, that row included, from one backup taken at a single point in time; if the row never existed because authorization-backfill ran before any other upgrade migration, restore the backup taken before authorization-backfill. If you deleted the row on a wiki that was installed under the model authority, load the legacy data into an empty database instead. Never create or delete that row by hand',
+    },
+  };
+  // A new process: the stable Page view starts open.
+  setPageWriteBoundaryMode(crowi, 'compatibility');
+  await expect(bootAuthority()).rejects.toMatchObject(refusal);
+  const step = ALL_BOOT_STEPS.find((candidate) => candidate.name === 'cutoverState');
+  await expect(step?.run(crowi, { mode: 'cli' })).rejects.toMatchObject(refusal);
+}
+
 describe('fresh-install authority', () => {
   let configRows: Record<string, unknown>[];
 
@@ -76,11 +95,8 @@ describe('fresh-install authority', () => {
   });
 
   afterAll(async () => {
-    // Back to the legacy authority this file's Crowi booted under.
-    await db()
-      .dropCollection(ACTIVATION)
-      .catch(() => undefined);
-    await db().collection('configs').deleteMany({ ns: 'crowi' });
+    // Back to the legacy authority this file's Crowi booted under. The boot refuses leftover policy data without a row.
+    await makePristine();
     if (configRows.length > 0)
       await db()
         .collection('configs')
@@ -220,7 +236,6 @@ describe('fresh-install authority', () => {
     const restored = await db().collection('pages').insertOne({ path: '/restored/private', status: 'published', redirectTo: null, grant: 4, grantedUsers: [] });
     const refused = bootAuthority();
     await expect(refused).rejects.toMatchObject({ code: 'cutover-unmigrated-data' });
-    await expect(refused).rejects.toThrow(/delete the authorizationactivationstates row/);
     for (const mode of ['server', 'cli'] as const) {
       const step = ALL_BOOT_STEPS.find((candidate) => candidate.name === 'cutoverState');
       await expect(step?.run(crowi, { mode })).rejects.toMatchObject({ code: 'cutover-unmigrated-data' });
@@ -228,7 +243,40 @@ describe('fresh-install authority', () => {
     await db().collection('pages').deleteOne({ _id: restored.insertedId });
   });
 
-  it('carries the restored Pages over once the operator follows the remedy: delete the row, then apply the upgrade migrations', async () => {
+  it('refuses to boot when pages point to policies and the activation row is gone', async () => {
+    await bootAuthority();
+    const owner = await makeUser(crowi);
+    const pageId = newId();
+    const policy = await publishPolicy(crowi, [binding('user', owner._id, 'manage')], { kind: 'page', anchorPageId: pageId });
+    await pageUnder(policy, { _id: pageId, path: '/kept-private', creator: owner._id });
+    await rows().deleteMany({});
+
+    await expectActivationRowMissing();
+  });
+
+  it('refuses to boot when only a page-scope policy remains without the activation row', async () => {
+    // A user keeps the database from reading as a fresh install, which would create a model row first.
+    const owner = await makeUser(crowi);
+    await publishPolicy(crowi, [binding('user', owner._id, 'manage')]);
+
+    await expectActivationRowMissing();
+    expect(await rows().countDocuments({})).toBe(0);
+  });
+
+  it('born-model refusal names the corrected remedy', async () => {
+    await bootAuthority();
+    await db().collection('pages').insertOne({ path: '/restored/remedy', status: 'published', redirectTo: null, grant: 4, grantedUsers: [] });
+    const error = await bootAuthority().then(
+      () => null,
+      (err: unknown) => err as { message: string; detail: { remedy: string } },
+    );
+    expect(error?.detail.remedy).toBe(
+      'This wiki was installed under the model authority, then legacy data was loaded into it. Stop every replica, load the legacy data into an empty database instead, start this release on it and apply the upgrade migrations. Deleting the authorizationactivationstates row is possible only when no page has ever been created on this wiki (trashed or deleted pages included); startup refuses it otherwise',
+    );
+    expect(error?.message).not.toContain('delete the authorizationactivationstates row, then apply');
+  });
+
+  it('carries the restored Pages over when no page was ever created on the wiki: delete the row, then apply the upgrade migrations', async () => {
     await bootAuthority();
     const owner = await createTestUser({ name: 'Owner', username: `fresh-restore-${Date.now()}`, email: `fresh-restore-${Date.now()}@example.com` });
     const restored = await db()
