@@ -9,7 +9,7 @@
   "DELETE /attachments/{id}": "1d5b32b45b5e7c835a0c9bb5f6f22e674a97297cbb9204068687086a8fec69b5",
   "DELETE /auth/providers/{name}/identity": "7332db437815712eb0606e9aa6f7f328883bcaf2dee607601d84197995762490",
   "DELETE /bookmarks": "fe38d7ca61683f1c902aac0fe96d17d605162e1b4f48c173b245a05c9ab253b0",
-  "DELETE /comments": "9d54f0a454fd35a00d19347d7951b9f20d2b09656f703e26db3d767e21a62d07",
+  "DELETE /comments": "228fcb6ce64153c45384051ff57e4e4372d7dc299176db8283dfec66f5c56ae6",
   "DELETE /me/access-tokens/{id}": "c3a1c0f5f664df8c53311779bf46f8b2ed2d2394246ffbf643ad6a43e0d3eede",
   "DELETE /me/oauth-sessions/{id}": "010d116d2bae3ff580ad166d071d19b79d79cbd823368ea07fa2dcbc9ae8433b",
   "DELETE /me/picture": "8975c4b35d23e5249e799452fa77561bcb8ca9d479585a984e2895433e300c8c",
