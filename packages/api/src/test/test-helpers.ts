@@ -13,6 +13,7 @@
  * assertions. That variant calls this module's authHeaders but manages user
  * creation itself.
  */
+import { createServer, type RequestListener, type Server } from 'node:http';
 import { Readable } from 'node:stream';
 import sharp from 'sharp';
 import type { UserDocument } from 'src/models/user';
@@ -20,6 +21,34 @@ import { createJwtUtil } from 'src/util/jwt';
 import request from 'supertest';
 
 import { app, crowi, Fixture } from './setup';
+
+// ---------------------------------------------------------------------------
+// Loopback server for a test-built app
+// ---------------------------------------------------------------------------
+
+/**
+ * Serve `listener` from a server already listening on 127.0.0.1, for a test that builds its own app instead of using
+ * the shared `app`. Close it with {@link closeServer}.
+ *
+ * Handing supertest a bare listener makes it bind a throwaway server on the wildcard address and then dial
+ * 127.0.0.1. Another process can hold that same port on 127.0.0.1 (the kernel lets the two bindings coexist), and the
+ * dial then reaches that process, which answers with its own 404 or 401. A server bound on 127.0.0.1 cannot share
+ * the port with another loopback listener.
+ */
+export const listenOnLoopback = async (listener: RequestListener): Promise<Server> => {
+  const server = createServer(listener);
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  return server;
+};
+
+export const closeServer = (server: Server): Promise<void> =>
+  new Promise((resolve) => {
+    server.closeAllConnections();
+    server.close(() => resolve());
+  });
 
 // ---------------------------------------------------------------------------
 // Auth headers

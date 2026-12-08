@@ -17,10 +17,11 @@
  */
 import type { CodeBlockRenderer, CrowiPlugin, EmbedRenderer, PluginLogger, UrlInlineExpansionRule } from '@crowi/plugin-api';
 import { getRequestListener } from '@hono/node-server';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Server } from 'node:http';
 import request from 'supertest';
 
 import { crowi } from 'src/test/setup';
+import { closeServer, listenOnLoopback } from 'src/test/test-helpers';
 import { buildHonoApp } from 'src/hono';
 import { stripApiPrefix } from 'src/hono/path-rewrite';
 import { CORE_RENDERER_IDENTITY, makeRendererScope, RendererRegistryImpl } from './registry';
@@ -330,16 +331,25 @@ describe('RendererRegistryImpl', () => {
       jest.restoreAllMocks();
     });
 
-    const buildAppFromPlugins = (plugins: CrowiPlugin[]): ((req: IncomingMessage, res: ServerResponse) => void) => {
+    const servers: Server[] = [];
+    afterEach(async () => {
+      await Promise.all(servers.splice(0).map(closeServer));
+    });
+
+    const buildAppFromPlugins = async (plugins: CrowiPlugin[]): Promise<Server> => {
       const manager = crowi.pluginManager;
       if (!manager) throw new Error('PluginManager not bootstrapped in harness');
       const spy = jest.spyOn(manager, 'getLoadedPlugins').mockReturnValue(plugins);
+      let listener: ReturnType<typeof getRequestListener>;
       try {
         const honoApp = buildHonoApp(crowi);
-        return getRequestListener((req: Request) => honoApp.fetch(stripApiPrefix(req)));
+        listener = getRequestListener((req: Request) => honoApp.fetch(stripApiPrefix(req)));
       } finally {
         spy.mockRestore();
       }
+      const server = await listenOnLoopback(listener);
+      servers.push(server);
+      return server;
     };
 
     it("publishes the healthy plugin's stylesheet and omits the broken plugin's, while both plugins' other routes/state are unaffected", async () => {
@@ -373,7 +383,7 @@ describe('RendererRegistryImpl', () => {
         },
       };
 
-      const app = buildAppFromPlugins([okPlugin, brokenPlugin]);
+      const app = await buildAppFromPlugins([okPlugin, brokenPlugin]);
 
       // The healthy plugin's route still mounts...
       const styleRes = await request(app).get(`/api/plugins/${okName}/style.css`);
@@ -399,7 +409,7 @@ describe('RendererRegistryImpl', () => {
       makeRendererScope(registry, name, silentLogger).addStylesheet(path);
 
       const plugin: CrowiPlugin = { name, version: '0.0.0' };
-      const app = buildAppFromPlugins([plugin]);
+      const app = await buildAppFromPlugins([plugin]);
 
       const infoRes = await request(app).get('/api/app/info');
       expect(infoRes.status).toBe(200);
