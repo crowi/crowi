@@ -32,6 +32,7 @@ import {
   DeviceVerifyResponseSchema,
   DiscoveryResponseSchema,
   OAuthErrorSchema,
+  ProtectedResourceMetadataSchema,
   RevokeResponseSchema,
   TokenResponseSchema,
 } from '../schemas/oauth-endpoints';
@@ -165,6 +166,23 @@ export const discoveryRoute = createRoute({
   },
 });
 
+export const protectedResourceMetadataRoute = createRoute({
+  method: 'get',
+  path: '/.well-known/oauth-protected-resource',
+  tags: ['oauth'],
+  summary: 'OAuth 2.0 protected resource metadata of the MCP endpoint (RFC 9728)',
+  responses: {
+    200: {
+      description: 'Protected resource metadata',
+      content: { 'application/json': { schema: ProtectedResourceMetadataSchema } },
+    },
+    404: {
+      description: 'OAuth is not available for MCP in this deployment (no usable CLIENT_URL)',
+      content: { 'application/json': { schema: NotFoundErrorSchema } },
+    },
+  },
+});
+
 export const deviceAuthorizeRoute = createRoute({
   method: 'post',
   path: '/oauth/device/authorize',
@@ -279,6 +297,7 @@ export const oauthRoutes = {
   tokenRoute,
   revokeRoute,
   discoveryRoute,
+  protectedResourceMetadataRoute,
   deviceAuthorizeRoute,
   deviceInfoRoute,
   deviceVerifyRoute,

@@ -196,6 +196,7 @@ import type {
   DeviceInfoResponseSchema,
   DeviceVerifyResponseSchema,
   DiscoveryResponseSchema,
+  ProtectedResourceMetadataSchema,
   RevokeResponseSchema,
   TokenResponseSchema,
 } from './schemas/oauth-endpoints';
@@ -235,6 +236,7 @@ type AuthorizeResponse = z.infer<typeof AuthorizeResponseSchema>;
 type TokenResponse = z.infer<typeof TokenResponseSchema>;
 type RevokeResponse = z.infer<typeof RevokeResponseSchema>;
 type DiscoveryResponse = z.infer<typeof DiscoveryResponseSchema>;
+type ProtectedResourceMetadata = z.infer<typeof ProtectedResourceMetadataSchema>;
 type DeviceAuthorizeResponse = z.infer<typeof DeviceAuthorizeResponseSchema>;
 type DeviceInfoResponse = z.infer<typeof DeviceInfoResponseSchema>;
 type DeviceVerifyResponse = z.infer<typeof DeviceVerifyResponseSchema>;
@@ -395,6 +397,14 @@ const stubDiscovery: DiscoveryResponse = {
   grant_types_supported: [],
   code_challenge_methods_supported: [],
   token_endpoint_auth_methods_supported: [],
+  authorization_response_iss_parameter_supported: false,
+};
+const stubProtectedResourceMetadata: ProtectedResourceMetadata = {
+  resource: '',
+  authorization_servers: [],
+  scopes_supported: [],
+  bearer_methods_supported: [],
+  resource_name: '',
 };
 // OAuth device-grant stubs (RFC-0010 Phase 4 / RFC 8628).
 const stubDeviceAuthorize: DeviceAuthorizeResponse = {
@@ -1258,6 +1268,7 @@ const oauthContractApp = new OpenAPIHono()
   .openapi(oauthRoutes.tokenRoute, (c) => c.json(stubToken, 200))
   .openapi(oauthRoutes.revokeRoute, (c) => c.json(stubRevoke, 200))
   .openapi(oauthRoutes.discoveryRoute, (c) => c.json(stubDiscovery, 200))
+  .openapi(oauthRoutes.protectedResourceMetadataRoute, (c) => c.json(stubProtectedResourceMetadata, 200))
   .openapi(oauthRoutes.deviceAuthorizeRoute, (c) => c.json(stubDeviceAuthorize, 200))
   .openapi(oauthRoutes.deviceInfoRoute, (c) => c.json(stubDeviceInfo, 200))
   .openapi(oauthRoutes.deviceVerifyRoute, (c) => c.json(stubDeviceVerify, 200))

@@ -540,6 +540,8 @@ components:
           type: array
           items:
             type: string
+        authorization_response_iss_parameter_supported:
+          type: boolean
       required:
         - issuer
         - authorization_endpoint
@@ -16932,6 +16934,8 @@ paths:
                     type: array
                     items:
                       type: string
+                  authorization_response_iss_parameter_supported:
+                    type: boolean
                 required:
                   - issuer
                   - authorization_endpoint
@@ -16942,6 +16946,64 @@ paths:
                   - grant_types_supported
                   - code_challenge_methods_supported
                   - token_endpoint_auth_methods_supported
+  /.well-known/oauth-protected-resource:
+    get:
+      tags:
+        - oauth
+      summary: OAuth 2.0 protected resource metadata of the MCP endpoint (RFC 9728)
+      responses:
+        '200':
+          description: Protected resource metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  resource:
+                    type: string
+                  authorization_servers:
+                    type: array
+                    items:
+                      type: string
+                  scopes_supported:
+                    type: array
+                    items:
+                      type: string
+                  bearer_methods_supported:
+                    type: array
+                    items:
+                      type: string
+                  resource_name:
+                    type: string
+                required:
+                  - resource
+                  - authorization_servers
+                  - scopes_supported
+                  - bearer_methods_supported
+                  - resource_name
+        '404':
+          description: >-
+            OAuth is not available for MCP in this deployment (no usable
+            CLIENT_URL)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /oauth/device/authorize:
     post:
       tags:
