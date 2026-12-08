@@ -41,18 +41,31 @@ export class EmailConflictError extends Error {
   }
 }
 
-const readWireMessage = async (response: Response): Promise<string | undefined> => {
+const readWireError = async (response: Response): Promise<{ code?: string; message?: string }> => {
   try {
-    const body = (await response.json()) as { error?: { message?: unknown } } | null;
-    const msg = body?.error?.message;
-    return typeof msg === 'string' ? msg : undefined;
+    const body = (await response.json()) as { error?: { code?: unknown; message?: unknown } } | null;
+    const { code, message } = body?.error ?? {};
+    return { code: typeof code === 'string' ? code : undefined, message: typeof message === 'string' ? message : undefined };
   } catch {
-    return undefined;
+    return {};
   }
 };
 
+/** A refusal or failure to do with mail, which the screens show in their own words rather than the wire message. */
+export class AdminMailError extends Error {
+  readonly code: 'MAIL_NOT_CONFIGURED' | 'MAIL_DELIVERY_FAILED';
+  constructor(code: AdminMailError['code']) {
+    super(code === 'MAIL_NOT_CONFIGURED' ? m['admin.users.action.mail_not_configured']() : m['admin.users.action.reset_password_mail_failed']());
+    this.name = 'AdminMailError';
+    this.code = code;
+  }
+}
+
 const throwAdminUserError = async (response: Response, fallback: string): Promise<never> => {
-  const wire = await readWireMessage(response);
+  const { code, message: wire } = await readWireError(response);
+  if (code === 'MAIL_NOT_CONFIGURED' || code === 'MAIL_DELIVERY_FAILED') {
+    throw new AdminMailError(code);
+  }
   if (response.status === 401 || response.status === 403) {
     throw new Error(wire ?? m['errors.unauthorized']());
   }
@@ -63,7 +76,7 @@ const throwAdminUserError = async (response: Response, fallback: string): Promis
 };
 
 const throwAdminUserEditError = async (response: Response, fallback: string): Promise<never> => {
-  const wire = await readWireMessage(response);
+  const { message: wire } = await readWireError(response);
   if (response.status === 409) {
     throw new EmailConflictError(wire ?? m['admin.users.action.email_conflict']());
   }

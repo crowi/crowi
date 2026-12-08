@@ -1,6 +1,7 @@
 import type { AdminUserListItem } from '@crowi/api-contract';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AdminMailError } from '@/lib/use-admin-users';
 
 // Pure component tests: every mutation hook this file's dialogs use is
 // mocked, real paraglide messages are used (aliased in vitest.config.ts),
@@ -19,7 +20,7 @@ vi.mock('@/lib/use-admin-users', async () => {
   return { ...actual, useEditAdminUser, useInviteAdminUsers, useUpdateAdminUserEmail, useUnlinkAdminUserIdentity };
 });
 
-import { EditUserDialog, UnlinkIdentityDialog, type UnlinkIdentityTarget } from './user-action-dialogs';
+import { EditUserDialog, InviteUsersDialog, ResetPasswordResultDialog, UnlinkIdentityDialog, type UnlinkIdentityTarget } from './user-action-dialogs';
 
 function makeUser(overrides: Partial<AdminUserListItem> = {}): AdminUserListItem {
   return {
@@ -91,7 +92,11 @@ describe('UnlinkIdentityDialog (AC-10)', () => {
     expect(unlinkMutate).toHaveBeenCalledWith({ id: 'u1', provider: 'google' });
   });
 
-  it('shows "password unchanged" when passwordIssued is false', () => {
+  it.each([
+    [null, '連携を解除しました。パスワードは変わりません。'],
+    ['mailed', 'パスワード再設定のリンクを dave@example.com に送りました。本人のログインはサインアウトされました'],
+    ['mail-failed', '再設定のリンクを送れませんでした。後で『パスワードリセット』から送り直してください'],
+  ])('reports passwordSetup %s without showing any password', (passwordSetup, text) => {
     useUnlinkAdminUserIdentity.mockReturnValue({
       mutate: unlinkMutate,
       reset: vi.fn(),
@@ -99,34 +104,13 @@ describe('UnlinkIdentityDialog (AC-10)', () => {
       isSuccess: true,
       isError: false,
       error: null,
-      data: { user: target.user, passwordIssued: false },
+      data: { user: target.user, passwordSetup },
     });
 
     render(<UnlinkIdentityDialog target={target} onOpenChange={vi.fn()} />);
 
-    expect(screen.getByText('連携を解除しました。既存のパスワードは変更していません。')).toBeInTheDocument();
-    expect(screen.queryByLabelText('新しいパスワード')).not.toBeInTheDocument();
-  });
-
-  it('shows the newly-issued password when passwordIssued is true', () => {
-    useUnlinkAdminUserIdentity.mockReturnValue({
-      mutate: unlinkMutate,
-      reset: vi.fn(),
-      isPending: false,
-      isSuccess: true,
-      isError: false,
-      error: null,
-      data: { user: target.user, passwordIssued: true, newPassword: 'freshly-generated-pw' },
-    });
-
-    render(<UnlinkIdentityDialog target={target} onOpenChange={vi.fn()} />);
-
-    expect(
-      screen.getByText(
-        'このユーザーはパスワード未設定でした。新しいパスワードを発行しました。安全な経路で本人に伝えてください。このパスワードは再表示できません。',
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText('新しいパスワード')).toHaveValue('freshly-generated-pw');
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
   it('surfaces a server refusal (e.g. CANNOT_UNLINK_SELF) without switching to the result view', () => {
@@ -151,7 +135,7 @@ describe('UnlinkIdentityDialog (AC-10)', () => {
   // the parent reads — guaranteeing a parent re-render while the dialog is
   // still open. An identity-keyed reset effect would fire on THAT re-render
   // too, reset()-ing the mutation and flipping the dialog back to the
-  // confirm step before the admin could read a one-time `newPassword`. The
+  // confirm step before the admin could read the result. The
   // effect must key off `target.user._id` / `target.provider`, not `target`
   // itself, so a same-identity object with a new reference does not re-fire it.
   it('keeps showing the result after a parent re-render that passes a new (but same-identity) target object', () => {
@@ -163,11 +147,11 @@ describe('UnlinkIdentityDialog (AC-10)', () => {
       isSuccess: true,
       isError: false,
       error: null,
-      data: { user: target.user, passwordIssued: true, newPassword: 'freshly-generated-pw' },
+      data: { user: target.user, passwordSetup: 'mailed' },
     });
 
     const { rerender } = render(<UnlinkIdentityDialog target={target} onOpenChange={vi.fn()} />);
-    expect(screen.getByLabelText('新しいパスワード')).toHaveValue('freshly-generated-pw');
+    expect(screen.getByText(/dave@example.com に送りました/)).toBeInTheDocument();
     // The mount-time effect run (clearing stale state for a freshly-opened
     // target) is the one legitimate call. Pin it explicitly so the next
     // assertion is "still exactly one", not just "unchanged from an
@@ -180,10 +164,10 @@ describe('UnlinkIdentityDialog (AC-10)', () => {
     rerender(<UnlinkIdentityDialog target={{ ...target }} onOpenChange={vi.fn()} />);
 
     expect(resetSpy).toHaveBeenCalledTimes(1);
-    expect(screen.getByLabelText('新しいパスワード')).toHaveValue('freshly-generated-pw');
+    expect(screen.getByText(/dave@example.com に送りました/)).toBeInTheDocument();
   });
 
-  it('clears the mutation state (reset) when the result step is closed, so a one-time newPassword does not linger', () => {
+  it('clears the mutation state (reset) when the result step is closed, so the result does not linger', () => {
     const resetSpy = vi.fn();
     const onOpenChange = vi.fn();
     useUnlinkAdminUserIdentity.mockReturnValue({
@@ -193,7 +177,7 @@ describe('UnlinkIdentityDialog (AC-10)', () => {
       isSuccess: true,
       isError: false,
       error: null,
-      data: { user: target.user, passwordIssued: true, newPassword: 'freshly-generated-pw' },
+      data: { user: target.user, passwordSetup: 'mailed' },
     });
 
     render(<UnlinkIdentityDialog target={target} onOpenChange={onOpenChange} />);
@@ -202,8 +186,34 @@ describe('UnlinkIdentityDialog (AC-10)', () => {
     // Radix's own AlertDialogAction dismissal (uncontrolled `open` in this
     // test double) can route through the close handler more than once; what
     // matters is that it is reset at all — before this fix it was never
-    // called on close, leaving the plaintext newPassword in mutation state.
+    // called on close, leaving the result in mutation state.
     expect(resetSpy).toHaveBeenCalled();
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+});
+
+describe('ResetPasswordResultDialog', () => {
+  it('names the address the link went to and shows no password field', () => {
+    render(<ResetPasswordResultDialog sentTo="dave@example.com" pending={false} errorMessage={null} onOpenChange={vi.fn()} />);
+
+    expect(screen.getByText(/^dave@example.com に再設定のリンクを送りました。/)).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  });
+
+  it.each(['MAIL_DELIVERY_FAILED', 'MAIL_NOT_CONFIGURED'] as const)('shows the localized message of %s', (code) => {
+    const { message } = new AdminMailError(code);
+    render(<ResetPasswordResultDialog sentTo={null} pending={false} errorMessage={message} onOpenChange={vi.fn()} />);
+
+    expect(message).toMatch(code === 'MAIL_DELIVERY_FAILED' ? /^メールを送れませんでした/ : /^メールが設定されていません/);
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+  });
+});
+
+describe('InviteUsersDialog', () => {
+  it('says an invitation is mailed and offers no choice about it', () => {
+    render(<InviteUsersDialog open onOpenChange={vi.fn()} />);
+
+    expect(screen.getByText(/招待メールを送ります/)).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   });
 });
