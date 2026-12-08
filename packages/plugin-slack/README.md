@@ -2,9 +2,10 @@
 
 Slack integration for Crowi 2.0. **Phase 1 (link unfurling)**: when a
 Crowi page link is shared in Slack, the bot replaces it with a rich
-preview (title, excerpt, breadcrumb, last-updated). Public pages only —
-non-public pages render a minimal "🔒 Restricted page" card with no
-contents.
+preview (title, excerpt, breadcrumb, last-updated). Only pages that every
+signed-in user can read get it — links to any other page, and to pages that
+do not exist, get one identical "This page is restricted or does not exist."
+card, so the card does not tell whether the page exists.
 
 See [RFC-0013](https://github.com/crowi/crowi/blob/main/docs/rfcs/0013-slack-plugin.md)
 for the full design, and the operator setup guide at
@@ -34,7 +35,7 @@ for the full design, and the operator setup guide at
 3. Create a Slack App from that manifest, install it to your workspace.
 4. Paste the **Bot User OAuth token** and **Signing secret** into the
    admin form and save. `reconfigure` rebuilds the Slack client live.
-5. Share a public Crowi page link in Slack — it unfurls.
+5. Share a link to a page every signed-in user can read in Slack — it unfurls.
 
 ### Dev tunnel
 

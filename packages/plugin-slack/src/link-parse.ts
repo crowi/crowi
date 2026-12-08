@@ -54,9 +54,11 @@ function pagePathFromUrl(url: string, wikiHost: string): string | null {
   // `URL.pathname` is percent-encoded; decode so it matches the stored
   // page path (which holds raw UTF-8). Decoding can throw on malformed
   // sequences — treat those as no-match rather than crashing.
+  // The web app writes a space as `+` in page URLs, and a stored path can
+  // never hold a literal `+`.
   let path: string;
   try {
-    path = decodeURIComponent(parsed.pathname);
+    path = decodeURIComponent(parsed.pathname).replace(/\+/g, ' ');
   } catch {
     return null;
   }
