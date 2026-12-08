@@ -1,4 +1,4 @@
-import { type SerializedAccessVectorV1, type WsTokenPayload, WsTokenPayloadSchema } from '@crowi/api-contract';
+import { type SerializedAccessVectorV1, type WsCredentialRef, type WsTokenPayload, WsTokenPayloadSchema } from '@crowi/api-contract';
 
 import { createSignedTokenUtil } from './signed-token-factory';
 
@@ -42,6 +42,8 @@ export interface WsTokenClaims {
    * token's own; `onAuthenticate` re-probes and refuses a token whose vector no longer matches in every component.
    */
   av: SerializedAccessVectorV1;
+  /** The credential the token was minted with. */
+  cred: WsCredentialRef;
 }
 
 export interface SignWsTokenResult {

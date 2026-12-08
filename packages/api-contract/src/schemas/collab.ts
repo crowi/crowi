@@ -124,6 +124,29 @@ export const SerializedAccessVectorV1Schema = z.discriminatedUnion('authorityMod
 export type SerializedAccessVectorV1 = z.infer<typeof SerializedAccessVectorV1Schema>;
 
 /**
+ * The credential a realtime token (collab, presence, notifications) was minted with, so the connection it opens can be
+ * re-checked and closed once that credential stops being valid:
+ *
+ *   - `web`   — a login session of the user's session generation (`authVersion`)
+ *   - `pat`   — a personal access token row
+ *   - `oauth` — an OAuth access token, which ends at its own `expiresAt` (seconds)
+ */
+export const WsCredentialRefSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('web'), authVersion: z.number().int().nonnegative() }).strict(),
+  z.object({ kind: z.literal('pat'), tokenId: z.string().regex(/^[0-9a-f]{24}$/) }).strict(),
+  z.object({ kind: z.literal('oauth'), clientId: z.string().min(1), expiresAt: z.number().int() }).strict(),
+]);
+export type WsCredentialRef = z.infer<typeof WsCredentialRefSchema>;
+
+/** Same kind and every field equal. */
+export function equalWsCredentialRef(a: WsCredentialRef, b: WsCredentialRef): boolean {
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
+}
+
+/**
  * Decoded payload of the short-lived wsToken JWT. The server signs
  * this with `SECRET_TOKEN` and Hocuspocus verifies it on
  * `onAuthenticate`; both ends validate the payload shape with this schema.
@@ -143,6 +166,8 @@ export type SerializedAccessVectorV1 = z.infer<typeof SerializedAccessVectorV1Sc
  *                  component; its actor and Page must be the token's own. A
  *                  token without one (minted before the field existed) fails
  *                  this schema and is re-fetched by the client.
+ *   - `cred`     — the credential the token was minted with; the connection
+ *                  is closed once that credential is revoked
  *   - `iat`/`exp` — standard JWT claims (seconds since epoch);
  *                  `exp - iat` is 5 minutes
  */
@@ -153,6 +178,7 @@ export const WsTokenPayloadSchema = z
     readonly: z.boolean(),
     epoch: z.number().int().nonnegative(),
     av: SerializedAccessVectorV1Schema,
+    cred: WsCredentialRefSchema,
     iat: z.number().int(),
     exp: z.number().int(),
   })

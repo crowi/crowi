@@ -5,7 +5,7 @@ import { createDocEpochStore } from '../doc-epoch';
 import { createOnAuthenticate } from '../hooks/on-authenticate';
 import { createOnDisconnect } from '../hooks/on-disconnect';
 import type { CollabContext, CollabWsTokenUtil, EditorCapCounter } from '../types';
-import { createTestAuthorization, makeFixtures, testVector } from './fixtures';
+import { createTestAuthorization, makeFixtures, testVector, testCredential } from './fixtures';
 import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
 
 /**
@@ -74,7 +74,7 @@ describe('editor cap ownership', () => {
     const onDisconnect = createOnDisconnect({ rechecker });
     const token = (readonly = false) => {
       const value = `cap-${tokens.size}`;
-      tokens.set(value, { userId, pageId, readonly, epoch: 0, av: testVector(pageId, userId), iat: 1, exp: 9_999_999_999 });
+      tokens.set(value, { userId, pageId, readonly, epoch: 0, av: testVector(pageId, userId), cred: testCredential, iat: 1, exp: 9_999_999_999 });
       return value;
     };
     const request = {};

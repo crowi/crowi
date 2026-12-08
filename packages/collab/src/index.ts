@@ -53,7 +53,6 @@ export { createOnLoadDocument, type OnLoadDocumentDeps, type ForceReloadReason }
 export { createOnStoreDocument, type OnStoreDocumentDeps } from './hooks/on-store-document';
 export { createOnChange, type OnChangeDeps } from './hooks/on-change';
 export { createOnStateless, type OnStatelessDeps } from './hooks/on-stateless';
-export { createOnAwarenessUpdate, type OnAwarenessUpdateDeps } from './hooks/on-awareness-update';
 export { createOnDisconnect, type OnDisconnectDeps } from './hooks/on-disconnect';
 
 // Shared types — the persistence / authorization ports, the hook context and the auxiliary surfaces.
@@ -66,6 +65,7 @@ export type {
   CollabProbeFacts,
   CollabProbeResult,
   CollabAdmissionFacts,
+  CollabCredentialState,
   CollabPersistencePort,
   CollabPageSnapshot,
   CollabJournalRow,

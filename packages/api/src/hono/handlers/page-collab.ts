@@ -25,6 +25,7 @@ import type Crowi from 'src/crowi';
 import { probeCollabAccess } from 'src/collab/authorization';
 import { checkEditorCap } from 'src/util/collab-cap';
 import { isValidObjectId } from 'src/util/ts-rest-helpers';
+import { credentialRefOf } from 'src/util/ws-credential';
 import { createWsTokenUtil } from 'src/util/ws-token';
 
 import type { CrowiHonoBindings } from '../app';
@@ -67,7 +68,7 @@ export const registerPageCollabRoutes = <E extends OpenAPIHono<CrowiHonoBindings
       // The credential caps the account: without the edit scope the connection is readonly whatever the account may do.
       const canWrite = scopeSatisfies(PAGE_OPERATION_REQUIREMENTS.editContent.scope, c.get('authScopes') ?? new Set());
       const readonly = !canWrite || decisions.edit !== 'allow' || (await checkEditorCap(crowi, pageId)).readonly;
-      const { token, expiresAt } = wsTokenUtil.signWsToken({ userId, pageId, readonly, epoch: facts.epoch, av: probe.av });
+      const { token, expiresAt } = wsTokenUtil.signWsToken({ userId, pageId, readonly, epoch: facts.epoch, av: probe.av, cred: credentialRefOf(c) });
       return c.json({ wsToken: token, pageId, expiresAt: expiresAt.toISOString(), readonly }, 200);
     } catch (err) {
       debug('wsToken signing failed:', (err as Error).message);

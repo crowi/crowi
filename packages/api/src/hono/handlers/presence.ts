@@ -36,6 +36,7 @@ import type { UserDocument } from 'src/models/user';
 import ActivityDefine from 'src/util/activity-define';
 import { createPresenceTokenUtil } from 'src/util/presence-token';
 import { isValidObjectId, loadGrantedPage } from 'src/util/ts-rest-helpers';
+import { credentialRefOf } from 'src/util/ws-credential';
 
 import type { CrowiHonoBindings } from '../app';
 import { applyScope } from '../middleware/require-scope';
@@ -79,7 +80,7 @@ export const registerPresenceRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
 
         try {
           const userId = user._id.toString();
-          const { token, expiresAt } = presenceTokenUtil.signPresenceToken({ userId, pageId });
+          const { token, expiresAt } = presenceTokenUtil.signPresenceToken({ userId, pageId, cred: credentialRefOf(c) });
 
           return c.json(
             {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Server as HttpServer, IncomingMessage } from 'node:http';
-import type { PresenceViewer } from '@crowi/api-contract';
+import type { PresenceViewer, WsCredentialRef } from '@crowi/api-contract';
 import { PresenceClientMessageSchema, WS_CLOSE_CODES } from '@crowi/api-contract';
 import Debug from 'debug';
 import type Crowi from 'src/crowi';
@@ -12,6 +12,7 @@ import { readActiveUserPrimary } from 'src/service/page-authorization-evaluator'
 import { authorizePageRead } from 'src/service/page-authorization-read';
 import { type CommentChangedPayload, getPresenceService, type PageUpdatedPayload, type PresenceService } from 'src/service/presence';
 import { createPresenceTokenUtil } from 'src/util/presence-token';
+import { checkWsCredential } from 'src/util/ws-credential';
 import { attachWsNamespace, politeCloseWithReason, splitUrl } from 'src/ws/attach-namespace';
 import type { WebSocket as WsWebSocket } from 'ws';
 
@@ -44,10 +45,12 @@ const { INVALID_TOKEN, FORBIDDEN: NO_ACCESS, SHUTDOWN, INTERNAL_ERROR: JOIN_FAIL
  * Per-connection read-permission cache TTL. After a viewer's read
  * grant is confirmed once, subsequent heartbeats skip the Mongo lookup
  * for this long; a heartbeat after the window re-checks, so a mid-
- * session permission revocation is detected within ~60s + one
+ * session permission or credential revocation is detected within ~60s + one
  * heartbeat interval. RFC-0005 §"Permission boundary".
  */
 const PERMISSION_CACHE_TTL_MS = 60_000;
+/** How often the server itself looks for connections whose cached decision has lapsed. */
+const LAPSED_SWEEP_INTERVAL_MS = 15_000;
 
 /**
  * Public surface returned from `attachPresenceServer`. The api boot
@@ -59,8 +62,9 @@ export interface AttachedPresence {
   shutdown(): Promise<void>;
   /**
    * Re-check the read access of the live presence connections a target names. A definite loss (an inactive actor, a
-   * lost read) closes with NO_ACCESS and leaves; an uncertain answer (a pending transition, a failed read) keeps the
-   * last definite decision. Resolves when every selected connection was decided for this round.
+   * lost read) closes with NO_ACCESS and leaves; a revoked credential closes with INVALID_TOKEN, so a client whose
+   * credential still holds reconnects with a fresh token; an uncertain answer (a pending transition, a failed read)
+   * keeps the last definite decision. Resolves when every selected connection was decided for this round.
    */
   recheckConnections(target: RecheckTarget): Promise<void>;
 }
@@ -87,6 +91,8 @@ interface PresenceConnection {
   ws: WsWebSocket;
   userId: string;
   pageId: string;
+  /** The credential the presence token was minted with. */
+  credential: WsCredentialRef;
   /** epoch-ms after which the read-grant must be re-verified. */
   permittedUntil: number;
   identity: ViewerIdentity;
@@ -234,7 +240,8 @@ export type PresenceFeed = keyof ReturnType<typeof createFeedHandlers>;
  *   3. Verify `token.pageId` matches the `/presence/<pageId>` path
  *      segment when one is present.
  *   4. Re-check read permission against Mongo (the token was minted up
- *      to 5 min ago — grants can be revoked in between).
+ *      to 5 min ago — grants can be revoked in between), and the
+ *      credential the token was minted with.
  *   5. `presence.join` registers the viewer; the page's viewer list is
  *      broadcast to every connected client (this instance + others via
  *      Redis pub/sub).
@@ -246,7 +253,7 @@ export type PresenceFeed = keyof ReturnType<typeof createFeedHandlers>;
  * Boot order: call after `setupModels`. The api's `Crowi.start`
  * invokes this right before `server.listen`, next to `attachCollabServer`.
  */
-export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi): Promise<AttachedPresence> {
+export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi, options: { sweepIntervalMs?: number } = {}): Promise<AttachedPresence> {
   const presenceTokenUtil = createPresenceTokenUtil();
   const presence: PresenceService = await getPresenceService(crowi);
   const Page = crowi.model('Page') as unknown as PresencePageModel;
@@ -345,6 +352,22 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
     conn.ws.close(NO_ACCESS, 'no access');
   };
 
+  /** Close a connection whose credential was revoked: "stale token", so the client fetches a fresh one. */
+  const revokeCredential = (conn: PresenceConnection): void => {
+    conn.open = false;
+    conn.ws.close(INVALID_TOKEN, 'invalid token');
+  };
+
+  /** Whether the connection's credential still holds; a failed read is `unknown`. */
+  const decideCredential = async (userId: string, credential: WsCredentialRef): Promise<'live' | 'revoked' | 'unknown'> => {
+    try {
+      return await checkWsCredential(crowi, userId, credential, 'pages:read');
+    } catch {
+      debug('credential check failed for user=%s', userId);
+      return 'unknown';
+    }
+  };
+
   /** One re-check of one connection; a definite loss revokes it, an uncertain answer keeps its last decision. */
   const recheckOne = (conn: PresenceConnection): Promise<void> => {
     if (conn.checking) {
@@ -354,10 +377,11 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
     const run = async (): Promise<void> => {
       do {
         conn.dirty = false;
-        const decision = await decideRead(conn.pageId, conn.userId);
+        const [decision, credential] = await Promise.all([decideRead(conn.pageId, conn.userId), decideCredential(conn.userId, conn.credential)]);
         if (!conn.open) return;
         if (decision === 'deny') revoke(conn);
-        else if (decision === 'allow') conn.permittedUntil = Date.now() + PERMISSION_CACHE_TTL_MS;
+        else if (credential === 'revoked') revokeCredential(conn);
+        else if (decision === 'allow' && credential === 'live') conn.permittedUntil = Date.now() + PERMISSION_CACHE_TTL_MS;
       } while (conn.dirty && conn.open);
     };
     conn.checking = run().finally(() => {
@@ -416,6 +440,13 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
       return null;
     }
 
+    // 4. the credential behind the token must still hold; one that cannot be read opens nothing.
+    if ((await decideCredential(claims.userId, claims.cred)) !== 'live') {
+      debug('reject: the credential behind the token of user %s does not hold', claims.userId);
+      ws.close(INVALID_TOKEN, 'invalid token');
+      return null;
+    }
+
     const identity = await loadViewerIdentity(claims.userId);
     if (!identity) {
       debug('reject: connecting user %s not found', claims.userId);
@@ -427,6 +458,7 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
       ws,
       userId: claims.userId,
       pageId: claims.pageId,
+      credential: claims.cred,
       permittedUntil: Date.now() + PERMISSION_CACHE_TTL_MS,
       identity,
       open: true,
@@ -603,13 +635,25 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
 
   debug('presence attached to http.Server (path=%s)', PRESENCE_PATH);
 
-  const recheckConnections = async (target: RecheckTarget): Promise<void> => {
-    const selected = [...connections.values()].filter(
-      (conn) => conn.open && (target === 'all' || ('pageId' in target ? conn.pageId === target.pageId : conn.userId === target.userId)),
-    );
+  const recheckWhere = async (matches: (conn: PresenceConnection) => boolean): Promise<void> => {
+    const selected = [...connections.values()].filter((conn) => conn.open && matches(conn));
     // At most 32 decisions at once, the same bound the collab registry uses.
     for (let i = 0; i < selected.length; i += 32) await Promise.all(selected.slice(i, i + 32).map((conn) => recheckOne(conn)));
   };
+
+  const recheckConnections = (target: RecheckTarget): Promise<void> =>
+    recheckWhere((conn) => target === 'all' || ('pageId' in target ? conn.pageId === target.pageId : conn.userId === target.userId));
+
+  // Heartbeats are sent by the client, and feeds keep flowing to one that sends none, so the re-check cannot depend on them.
+  let sweeping = false;
+  const sweepTimer = setInterval(() => {
+    if (sweeping) return;
+    sweeping = true;
+    void recheckWhere((conn) => Date.now() >= conn.permittedUntil).finally(() => {
+      sweeping = false;
+    });
+  }, options.sweepIntervalMs ?? LAPSED_SWEEP_INTERVAL_MS);
+  sweepTimer.unref();
 
   let didShutdown = false;
   return {
@@ -617,6 +661,7 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
     async shutdown() {
       if (didShutdown) return;
       didShutdown = true;
+      clearInterval(sweepTimer);
 
       // Stop reacting to viewer-list + page-updated + comment-changed
       // changes BEFORE the drain sequence starts closing sockets.

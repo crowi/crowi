@@ -149,7 +149,7 @@ export function createSaveFlow(opts: CreateSaveFlowOptions): SaveFlow {
       if (checkpoint !== 'accepted') throw fail('DB_ERROR');
 
       // 4. The Revision and the pointer.
-      const contributors = opts.contributorsTracker.drain(pageId).filter((id) => id !== userId && Types.ObjectId.isValid(id));
+      const contributors = (await opts.contributorsTracker.drain(pageId, snapshot.epoch)).filter((id) => id !== userId && Types.ObjectId.isValid(id));
       const prepared = await port.prepareRevision(attempt, { message, contributors });
       if (prepared.kind === 'error') throw fail(prepared.code);
       const outcome = await port.commitPointer(attempt, prepared.prepared);

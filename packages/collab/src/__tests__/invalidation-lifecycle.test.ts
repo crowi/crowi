@@ -3,6 +3,7 @@ import * as Y from 'yjs';
 import { createCompactor } from '../compaction';
 import { createDocBaseRevisionStore, type DocBaseRevisionStore } from '../doc-base-revision';
 import { createDocEpochStore, type DocEpochStore } from '../doc-epoch';
+import { createContributorsTracker } from '../contributors';
 import { createOnChange } from '../hooks/on-change';
 import { createOnLoadDocument } from '../hooks/on-load-document';
 import { createOnStoreDocument } from '../hooks/on-store-document';
@@ -10,7 +11,16 @@ import { createInvalidatedPagesStore, createPageInvalidator, type InvalidatedPag
 import type { CollabContext } from '../types';
 import { CONTENT_FIELD } from '../yjs-doc';
 import { payloadToUint8Array } from '../yjs-payload';
-import { type CollabFixtures, createTestAuthorization, createTestPersistence, createTestRechecker, encodeYjsDelta, makeFixtures, testVector } from './fixtures';
+import {
+  type CollabFixtures,
+  createTestAuthorization,
+  createTestPersistence,
+  createTestRechecker,
+  encodeYjsDelta,
+  makeFixtures,
+  testVector,
+  testCredential,
+} from './fixtures';
 import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
 
 /**
@@ -108,7 +118,7 @@ class HocuspocusLifecycleHarness {
       docEpochRevisions: this.docEpochs,
       invalidatedPages: this.invalidatedPages,
     });
-    this.onChange = createOnChange({ persistence, compactor, docEpochs: this.docEpochs });
+    this.onChange = createOnChange({ persistence, compactor, docEpochs: this.docEpochs, contributorsTracker: createContributorsTracker() });
     // The sentinel base and the tombstone are wired exactly as in `server.ts`: a forced close during a drain must
     // skip the checkpoint instead of persisting the stale live document over the external edit.
     this.onStoreDocument = createOnStoreDocument({
@@ -283,7 +293,7 @@ describe('external-edit invalidation real lifecycle edges (G1)', () => {
 
   const contextFor = (pageId: string): CollabContext => {
     const userId = new Types.ObjectId().toString();
-    return { userId, pageId, readonly: false, epoch: 0, av: testVector(pageId, userId), connectionId: `conn-${userId}` };
+    return { userId, pageId, readonly: false, epoch: 0, av: testVector(pageId, userId), connectionId: `conn-${userId}`, credential: testCredential };
   };
 
   const seedPageWithRevision = async (body: string): Promise<{ pageId: string; revisionId: string }> => {

@@ -19,10 +19,12 @@ import { publishDraftPage } from 'src/service/page-history/commands/publish-draf
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { createPresenceCollabDeps } from 'src/service/presence';
 import { getEditorCapCounter } from 'src/util/collab-cap';
+import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import { createWsTokenUtil } from 'src/util/ws-token';
 import { attachWsNamespace } from 'src/ws/attach-namespace';
 import type { WebSocket as WsWebSocket } from 'ws';
 import { createCollabAuthorizationAdapter } from './authorization';
+import { createRedisContributorsTracker } from './contributors-redis';
 import { buildCollabRedisExtension } from './extension-redis';
 import { createCollabPersistenceAdapter } from './persistence';
 
@@ -167,6 +169,10 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
     extensions.push(redisExtension);
   }
 
+  // With Redis, replicas share one contributors set per page; without it the engine keeps its own in-process set.
+  const keyspace = resolveRedisKeyspaceIfEnabled(crowi);
+  const contributorsTracker = keyspace ? createRedisContributorsTracker({ redisClient: crowi.redis, keyspace }) : undefined;
+
   // Lazy `require()` so Jest never tries to parse `crossws`'s ESM
   // bundle during test collection (the api boot graph reaches this
   // file via `src/crowi/index.ts` even when tests don't actually
@@ -221,6 +227,7 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
     checkEditorCap,
     editorCapCounter,
     pageEventPublisher,
+    contributorsTracker,
     extensions,
     presence: presenceDeps,
     contentSequenceAllocator,

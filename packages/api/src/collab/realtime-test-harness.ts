@@ -16,6 +16,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import readline from 'node:readline';
+import type { WsCredentialRef } from '@crowi/api-contract';
 import type { CollabAuthorizationPort, CollabDecision, CollabPersistencePort, EditorCapCounter, InvalidateReason, RecheckTarget } from '@crowi/collab';
 import type { Extension } from '@hocuspocus/server';
 import Crowi from 'src/crowi';
@@ -130,6 +131,10 @@ async function main(): Promise<void> {
       await pass('authorization.readCollabAdmissionFacts');
       return realAuthorization.readCollabAdmissionFacts(pageId);
     },
+    async checkCredential(userId, cred, scope) {
+      await pass('authorization.checkCredential');
+      return realAuthorization.checkCredential(userId, cred, scope);
+    },
   };
   const realPersistence = createCollabPersistenceAdapter(crowi);
   const persistence: CollabPersistencePort = wrapPort('persistence', realPersistence);
@@ -200,7 +205,12 @@ async function main(): Promise<void> {
       const userId = String(args.userId);
       const probe = await realAuthorization.probe(pageId, userId);
       if (probe.kind !== 'versioned') throw new Error('not authorized');
-      return tokens.signWsToken({ userId, pageId, readonly: Boolean(args.readonly), epoch: probe.facts.epoch, av: probe.av }).token;
+      let cred = args.cred as WsCredentialRef | undefined;
+      if (!cred) {
+        const user = await crowi.model('User').findById(userId);
+        cred = { kind: 'web', authVersion: user?.authVersion ?? 0 };
+      }
+      return tokens.signWsToken({ userId, pageId, readonly: Boolean(args.readonly), epoch: probe.facts.epoch, av: probe.av, cred }).token;
     },
     decide(args) {
       const key = String(args.userId ?? '*');

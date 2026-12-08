@@ -1,10 +1,11 @@
 import type { Server as HttpServer, IncomingMessage } from 'node:http';
-import { NotificationsServerMessageSchema, WS_CLOSE_CODES } from '@crowi/api-contract';
+import { NotificationsServerMessageSchema, type WsCredentialRef, WS_CLOSE_CODES } from '@crowi/api-contract';
 import Debug from 'debug';
 import type Crowi from 'src/crowi';
 import { createNotificationsTokenUtil } from 'src/util/notifications-token';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import { duplicateWithErrorHandler } from 'src/util/redis-opts';
+import { checkWsCredential } from 'src/util/ws-credential';
 import { attachWsNamespace, politeCloseWithReason, splitUrl } from 'src/ws/attach-namespace';
 import type { WebSocket as WsWebSocket } from 'ws';
 import { channelForUser } from './channel';
@@ -20,6 +21,17 @@ const debug = Debug('crowi:notifications:attach');
  * http.Server listener).
  */
 const NOTIFICATIONS_PATH = '/notifications';
+
+/** How often the credentials of the live connections are re-checked. */
+const CREDENTIAL_RECHECK_MS = 15_000;
+
+/** Concurrent credential checks of one round. */
+const CREDENTIAL_RECHECK_CONCURRENCY = 32;
+
+export interface AttachNotificationsOptions {
+  /** Whether a connection's credential still holds; defaults to `checkWsCredential` for `notifications:read`. */
+  checkCredential?: (userId: string, cred: WsCredentialRef) => Promise<'live' | 'revoked'>;
+}
 
 /**
  * Minimum node-redis v4 surface the notifications handler leans on.
@@ -56,6 +68,11 @@ export interface NotificationsRedisClient {
 export interface AttachedNotifications {
   /** Detach + tear down. Idempotent; safe to call from a SIGINT handler. */
   shutdown(): Promise<void>;
+  /**
+   * Re-check the credential of every live connection and close those revoked; a failed read keeps the connection.
+   * Runs on a timer; a call while a round is still running does nothing.
+   */
+  recheckCredentials(): Promise<void>;
 }
 
 /**
@@ -65,6 +82,8 @@ export interface AttachedNotifications {
 interface NotificationsConnection {
   ws: WsWebSocket;
   userId: string;
+  /** The credential the notifications token was minted with. */
+  credential: WsCredentialRef;
 }
 
 /**
@@ -83,13 +102,16 @@ interface NotificationsConnection {
  *   3. Verify `token.selfUserId` matches the `/notifications/<userId>`
  *      path segment — a token for user A cannot subscribe to user B's
  *      channel even when validly signed.
- *   4. The first connection for a given userId in this process
+ *   4. Verify the credential the token was minted with, and re-check it
+ *      every 15s while connected; a revoked one closes with
+ *      INVALID_TOKEN, an unreadable one keeps the connection.
+ *   5. The first connection for a given userId in this process
  *      `subscribe`s that user's Redis channel; later connections for
  *      the same userId reuse the subscription (one Redis subscribe
  *      regardless of tab count).
- *   5. On message receive, fan the `{type:'changed'}` payload out to
+ *   6. On message receive, fan the `{type:'changed'}` payload out to
  *      every locally-connected socket for that userId.
- *   6. On close, unregister the connection; the last `close` for a
+ *   7. On close, unregister the connection; the last `close` for a
  *      userId `unsubscribe`s the Redis channel so the subscriber's
  *      working set stays bounded.
  *
@@ -104,8 +126,13 @@ interface NotificationsConnection {
  * `Crowi.start` invokes this right next to `attachCollabServer` /
  * `attachPresenceServer`.
  */
-export async function attachNotificationsServer(httpServer: HttpServer, crowi: Crowi): Promise<AttachedNotifications> {
+export async function attachNotificationsServer(
+  httpServer: HttpServer,
+  crowi: Crowi,
+  options: AttachNotificationsOptions = {},
+): Promise<AttachedNotifications> {
   const tokenUtil = createNotificationsTokenUtil();
+  const checkCredential = options.checkCredential ?? ((userId, cred) => checkWsCredential(crowi, userId, cred, 'notifications:read'));
 
   // `crowi.redis` is typed `any` on the Crowi class; narrow to the
   // structural client surface (or null) the handler expects. When
@@ -336,7 +363,51 @@ export async function attachNotificationsServer(httpServer: HttpServer, crowi: C
       return null;
     }
 
-    return { ws, userId: claims.selfUserId };
+    // 3. The credential behind the token must still hold; one that cannot be read opens nothing.
+    const state = await checkCredential(claims.selfUserId, claims.cred).catch(() => 'unknown' as const);
+    if (state !== 'live') {
+      debug('reject: the credential behind the token of user %s does not hold', claims.selfUserId);
+      ws.close(WS_CLOSE_CODES.INVALID_TOKEN, 'invalid token');
+      return null;
+    }
+
+    return { ws, userId: claims.selfUserId, credential: claims.cred };
+  };
+
+  /** One round over the live connections: one check per (user, credential), however many tabs share it. */
+  const runCredentialRound = async (): Promise<void> => {
+    const groups = new Map<string, NotificationsConnection[]>();
+    for (const sockets of connectionsByUser.values()) {
+      for (const conn of sockets) {
+        const key = JSON.stringify([conn.userId, conn.credential]);
+        const group = groups.get(key);
+        if (group) group.push(conn);
+        else groups.set(key, [conn]);
+      }
+    }
+    const pending = [...groups.values()];
+    for (let i = 0; i < pending.length; i += CREDENTIAL_RECHECK_CONCURRENCY) {
+      await Promise.all(
+        pending.slice(i, i + CREDENTIAL_RECHECK_CONCURRENCY).map(async (group) => {
+          const [{ userId, credential }] = group;
+          const state = await checkCredential(userId, credential).catch(() => 'unknown' as const);
+          if (state !== 'revoked') return;
+          debug('closing notifications connections of user %s: credential revoked', userId);
+          for (const conn of group) conn.ws.close(WS_CLOSE_CODES.INVALID_TOKEN, 'invalid token');
+        }),
+      );
+    }
+  };
+
+  let roundRunning = false;
+  const recheckCredentials = async (): Promise<void> => {
+    if (roundRunning) return;
+    roundRunning = true;
+    try {
+      await runCredentialRound();
+    } finally {
+      roundRunning = false;
+    }
   };
 
   /** Handle a socket close — drop the connection and maybe unsubscribe. */
@@ -396,11 +467,16 @@ export async function attachNotificationsServer(httpServer: HttpServer, crowi: C
 
   debug('notifications attached to http.Server (path=%s, redis=%s)', NOTIFICATIONS_PATH, subscriber !== null ? 'on' : 'off');
 
+  const recheckTimer = setInterval(() => void recheckCredentials(), CREDENTIAL_RECHECK_MS);
+  recheckTimer.unref?.();
+
   let didShutdown = false;
   return {
+    recheckCredentials,
     async shutdown() {
       if (didShutdown) return;
       didShutdown = true;
+      clearInterval(recheckTimer);
 
       // off upgrade → politely close every live socket → drain wait →
       // force-terminate stragglers → wss.close().

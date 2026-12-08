@@ -18,7 +18,7 @@ import { createWsTokenUtil } from './ws-token';
 describe('createNotificationsTokenUtil', () => {
   it('signs a token whose verify round-trip recovers selfUserId', () => {
     const util = createNotificationsTokenUtil();
-    const { token, expiresAt } = util.signNotificationsToken({ selfUserId: 'user-1' });
+    const { token, expiresAt } = util.signNotificationsToken({ cred: { kind: 'web', authVersion: 0 }, selfUserId: 'user-1' });
 
     expect(typeof token).toBe('string');
     expect(token.length).toBeGreaterThan(0);
@@ -35,7 +35,7 @@ describe('createNotificationsTokenUtil', () => {
 
   it('encodes the crowi-notifications issuer + a 60-second TTL', () => {
     const util = createNotificationsTokenUtil();
-    const { token } = util.signNotificationsToken({ selfUserId: 'user-1' });
+    const { token } = util.signNotificationsToken({ cred: { kind: 'web', authVersion: 0 }, selfUserId: 'user-1' });
 
     const [, payloadB64] = token.split('.');
     const decoded = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
@@ -51,7 +51,7 @@ describe('createNotificationsTokenUtil', () => {
     // A leaked presence token must NOT verify against the notifications
     // channel.
     const presenceUtil = createPresenceTokenUtil();
-    const presenceResult = presenceUtil.signPresenceToken({ userId: 'user-1', pageId: 'page-1' });
+    const presenceResult = presenceUtil.signPresenceToken({ cred: { kind: 'web', authVersion: 0 }, userId: 'user-1', pageId: 'page-1' });
     const notificationsUtil = createNotificationsTokenUtil();
 
     expect(notificationsUtil.verifyNotificationsToken(presenceResult.token)).toBeNull();
@@ -59,7 +59,7 @@ describe('createNotificationsTokenUtil', () => {
 
   it('rejects a collab wsToken presented to the notifications verifier (issuer isolation)', () => {
     const collabUtil = createWsTokenUtil();
-    const collabResult = collabUtil.signWsToken({ userId: 'user-1', pageId: 'page-1', readonly: false, epoch: 0 });
+    const collabResult = collabUtil.signWsToken({ cred: { kind: 'web', authVersion: 0 }, userId: 'user-1', pageId: 'page-1', readonly: false, epoch: 0 });
     const notificationsUtil = createNotificationsTokenUtil();
 
     expect(notificationsUtil.verifyNotificationsToken(collabResult.token)).toBeNull();
@@ -67,7 +67,7 @@ describe('createNotificationsTokenUtil', () => {
 
   it('rejects a token whose signature was tampered with', () => {
     const util = createNotificationsTokenUtil();
-    const { token } = util.signNotificationsToken({ selfUserId: 'user-1' });
+    const { token } = util.signNotificationsToken({ cred: { kind: 'web', authVersion: 0 }, selfUserId: 'user-1' });
     const segments = token.split('.');
     // Flip the last character of the signature segment.
     const sig = segments[2];
@@ -112,8 +112,8 @@ describe('createNotificationsTokenUtil', () => {
     // re-trigger the WebSocket reconnect). The fix is a random `jti`
     // mixed into every payload; verify the two outputs differ.
     const util = createNotificationsTokenUtil();
-    const a = util.signNotificationsToken({ selfUserId: 'user-1' });
-    const b = util.signNotificationsToken({ selfUserId: 'user-1' });
+    const a = util.signNotificationsToken({ cred: { kind: 'web', authVersion: 0 }, selfUserId: 'user-1' });
+    const b = util.signNotificationsToken({ cred: { kind: 'web', authVersion: 0 }, selfUserId: 'user-1' });
     expect(a.token).not.toBe(b.token);
 
     // Both tokens must still verify (the verifier doesn't inspect jti
@@ -141,7 +141,7 @@ describe('createNotificationsTokenUtil', () => {
 
     // Crucially, tokens minted by one must still verify against the
     // other (because both resolve the same secret via `resolveSignedTokenSecret()`).
-    const { token } = a.signNotificationsToken({ selfUserId: 'user-roundtrip' });
+    const { token } = a.signNotificationsToken({ cred: { kind: 'web', authVersion: 0 }, selfUserId: 'user-roundtrip' });
     expect(b.verifyNotificationsToken(token)?.selfUserId).toBe('user-roundtrip');
   });
 
@@ -164,12 +164,12 @@ describe('createNotificationsTokenUtil', () => {
         return claims;
       };
 
-      const notifResult = createNotificationsTokenUtil().signNotificationsToken({ selfUserId: 'user-1' });
+      const notifResult = createNotificationsTokenUtil().signNotificationsToken({ cred: { kind: 'web', authVersion: 0 }, selfUserId: 'user-1' });
       const forgedNotif = jwt.sign(decode(notifResult.token), 'changeme', { issuer: 'crowi-notifications', algorithm: 'HS256' });
       expect(forgedNotif).not.toBe(notifResult.token);
       expect(createNotificationsTokenUtil().verifyNotificationsToken(forgedNotif)).toBeNull();
 
-      const presenceResult = createPresenceTokenUtil().signPresenceToken({ userId: 'user-1', pageId: 'page-1' });
+      const presenceResult = createPresenceTokenUtil().signPresenceToken({ cred: { kind: 'web', authVersion: 0 }, userId: 'user-1', pageId: 'page-1' });
       const forgedPresence = jwt.sign(decode(presenceResult.token), 'changeme', { issuer: 'crowi-presence', algorithm: 'HS256' });
       expect(forgedPresence).not.toBe(presenceResult.token);
       expect(createPresenceTokenUtil().verifyPresenceToken(forgedPresence)).toBeNull();
@@ -196,7 +196,7 @@ describe('createNotificationsTokenUtil', () => {
     // must be unset to force resolution down to the random fallback.
     withSecretTokenEnv({ SECRET_TOKEN: undefined, WS_TOKEN_SECRET: undefined }, () => {
       const mintUtil = createNotificationsTokenUtil();
-      const { token } = mintUtil.signNotificationsToken({ selfUserId: 'user-1' });
+      const { token } = mintUtil.signNotificationsToken({ cred: { kind: 'web', authVersion: 0 }, selfUserId: 'user-1' });
 
       const verifyUtil = createNotificationsTokenUtil();
       const verified = verifyUtil.verifyNotificationsToken(token);
