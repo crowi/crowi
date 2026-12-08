@@ -47,6 +47,10 @@ only warns elsewhere. The legacy `WS_TOKEN_SECRET` name is still read as a
 deprecated alias. Its full requirement is stated on its row in
 [Environment variables](../reference/env).
 
+Changing `SECRET_TOKEN` invalidates Web sessions, external-account access tokens and sign-in state, and every page share URL handed out so far (people who already joined are not affected; a page's managers need to hand out the new URL).
+
+A page share URL carries its key in the query, so it can remain in web server and reverse proxy access logs from the first visit and the pass through the sign-in screen. If a URL leaks, replace it in the page's permission panel. On a wiki using legacy visibility, changing the page's visibility and changing it back replaces it (people who joined through the link are removed).
+
 An env var carrying one of the known Crowi prefixes (`CROWI_`, `WS_TOKEN_`,
 `JWT_`, `COLLAB_`, `REDIS`, `MONGO`, `MIGRATION_`) that matches no known
 variable name exactly is checked against every known name using Levenshtein
