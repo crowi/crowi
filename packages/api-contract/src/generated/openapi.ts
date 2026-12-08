@@ -6052,7 +6052,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Caller cannot access the parent page */
+                /** @description Caller can read the parent page but may not delete this comment */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -6068,7 +6068,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Comment not found */
+                /** @description Comment not found, or the parent page cannot be read */
                 404: {
                     headers: {
                         [name: string]: unknown;

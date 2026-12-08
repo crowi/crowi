@@ -260,9 +260,9 @@ export const registerAttachmentStreamRoutes = (app: OpenAPIHono<CrowiHonoBinding
   /**
    * Stream the `file-not-found.png` placeholder as `200 image/png`.
    * Phase 3 (RFC-0004) — used by `GET /attachments/:id` when the
-   * attachment record is missing OR its backing object is gone from
-   * storage. We deliberately return `200` (not `404`) so an embedded
-   * `<img>` renders the placeholder inline.
+   * attachment record is missing, its page is unreadable, OR its backing
+   * object is gone from storage. We deliberately return `200` (not `404`)
+   * so an embedded `<img>` renders the placeholder inline.
    */
   const buildPlaceholderResponse = (): Response => {
     const stream = fs.createReadStream(FILE_NOT_FOUND_IMAGE);
@@ -275,8 +275,7 @@ export const registerAttachmentStreamRoutes = (app: OpenAPIHono<CrowiHonoBinding
    * `GET /attachments/:id` (display-priority) and `GET /attachments/:id/original`
    * (always-original). Extracted so both handlers share the exact same
    * OBSERVABLE behaviour for this part (401 / 400 INVALID_ATTACHMENT_ID /
-   * placeholder-on-missing-record / 404-on-no-grant) — spec §2 explicitly
-   * allows this refactor as long as that behaviour is unchanged.
+   * placeholder for a missing record and for an unreadable page).
    */
   const loadAuthorizedAttachment = async (
     c: Context<CrowiHonoBindings>,
@@ -307,10 +306,9 @@ export const registerAttachmentStreamRoutes = (app: OpenAPIHono<CrowiHonoBinding
 
     const grant = await loadGrantedPage(Page, attachment.page.toString(), user);
     if ('error' in grant) {
-      // Collapse INVALID_PAGE_ID + PAGE_NOT_FOUND alike to 404 — the
-      // page id comes from the persisted attachment, so an
-      // INVALID_PAGE_ID would only mean the document is corrupt.
-      return { ok: false, response: c.json(errorBody('ATTACHMENT_NOT_FOUND', 'Attachment not found'), 404) };
+      // Answered exactly as a missing record, so the response does not reveal that an attachment exists on a page
+      // the caller cannot read.
+      return { ok: false, response: buildPlaceholderResponse() };
     }
 
     return { ok: true, attachment };
@@ -318,21 +316,21 @@ export const registerAttachmentStreamRoutes = (app: OpenAPIHono<CrowiHonoBinding
 
   /**
    * {@link loadAuthorizedAttachment} for callers that must not receive a
-   * placeholder: a missing record becomes `404 ATTACHMENT_NOT_FOUND`
-   * instead of `200 image/png`.
+   * placeholder: a missing record and an unreadable page both become
+   * `404 ATTACHMENT_NOT_FOUND` instead of `200 image/png`.
    *
    * Everything else — auth, id validation, the page-grant check, and the
-   * decision to collapse "no such page" and "not granted" into one 404 so
-   * the response cannot be used to probe for attachment ids — is the
-   * shared implementation. Only the one branch that differs is overridden,
-   * so the two routes cannot drift apart on the authorization boundary.
+   * decision to answer "no such attachment" and "not granted" alike so the
+   * response cannot be used to probe for attachment ids — is the shared
+   * implementation. Only the one answer that differs is overridden, so the
+   * routes cannot drift apart on the authorization boundary.
    */
   const loadAuthorizedAttachmentStrict = async (
     c: Context<CrowiHonoBindings>,
   ): Promise<{ ok: true; attachment: AttachmentDocument } | { ok: false; response: Response }> => {
     const result = await loadAuthorizedAttachment(c);
     if (result.ok) return result;
-    // The shared loader signals "record not found" by handing back the
+    // The shared loader signals "nothing to serve" by handing back the
     // placeholder response; that is the only 200 it can produce on the
     // failure path, which makes it an unambiguous discriminator.
     if (result.response.status === 200) {
@@ -395,17 +393,18 @@ export const registerAttachmentStreamRoutes = (app: OpenAPIHono<CrowiHonoBinding
   // (the CLI) rather than browsers.
   //
   // `/attachments/:id` and `/original` deliberately answer a missing
-  // record or a missing storage object with `200 image/png` — the
-  // `file-not-found.png` placeholder — so an embedded `<img>` degrades
-  // gracefully. That is right for a browser and wrong for a client
-  // extracting bytes: it cannot tell "here is your file" from "the file
-  // is gone", so it would happily save the placeholder and, when moving
-  // content between instances, carry a broken image across without ever
-  // noticing.
+  // record, an unreadable page or a missing storage object with
+  // `200 image/png` — the `file-not-found.png` placeholder — so an
+  // embedded `<img>` degrades gracefully. That is right for a browser and
+  // wrong for a client extracting bytes: it cannot tell "here is your
+  // file" from "there is nothing to give you", so it would happily save
+  // the placeholder and, when moving content between instances, carry a
+  // broken image across without ever noticing.
   //
-  // So this route never substitutes a placeholder. A missing record and
-  // a missing object are both 404s, with distinct codes so the caller can
-  // say which happened.
+  // So this route never substitutes a placeholder. All three cases are
+  // 404s. A missing object has its own code; an unreadable page shares
+  // the missing record's code, so the response does not reveal that the
+  // attachment exists.
   //
   // The response is always `application/octet-stream` + an attachment
   // disposition. Callers here want the bytes, not a rendering decision,

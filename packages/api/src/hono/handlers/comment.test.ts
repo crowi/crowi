@@ -157,7 +157,7 @@ describe('Routes /api/comments (Hono)', () => {
         creatorSpy.mockRestore();
       }
 
-      // A normal restricted page keeps its existing answers: the owner lists, another user is 404 and delete is 403.
+      // A normal restricted page keeps its list answers: the owner lists, another user is 404.
       const normal = await createTestPage(`${PATH_PREFIX}normal-restricted`, '# restricted', 2);
       expect((await request(app).get('/api/comments').query({ page_id: normal.pageId }).set(authHeaders(accessToken))).status).toBe(200);
       expect((await request(app).get('/api/comments').query({ page_id: normal.pageId }).set(authHeaders(otherAccessToken))).status).toBe(404);
@@ -197,7 +197,7 @@ describe('Routes /api/comments (Hono)', () => {
       });
     });
 
-    describe('keeps a trashed page readable and a forbidden marked page a 403 on delete', () => {
+    describe('keeps a trashed page readable and answers a forbidden marked page like a missing one on delete', () => {
       it('D-3 のpage_id / revision_id / delete、D-4(1)(5)、不在page_idは404', async () => {
         const trashed = await commentedPage('trashed', { status: 'deleted' });
         expect((await request(app).get('/api/comments').query({ page_id: trashed.pageId }).set(authHeaders(accessToken))).status).toBe(200);
@@ -207,8 +207,8 @@ describe('Routes /api/comments (Hono)', () => {
           .delete('/api/comments')
           .set(authHeaders(otherAccessToken))
           .send({ comment_id: forbidden.commentId, page_id: forbidden.pageId });
-        expect(removed.status).toBe(403);
-        expect(removed.body.error.code).toBe('PAGE_NOT_GRANTED');
+        expect(removed.status).toBe(404);
+        expect(removed.body.error.code).toBe('COMMENT_NOT_FOUND');
       });
     });
 
@@ -497,17 +497,20 @@ describe('Routes /api/comments (Hono)', () => {
       expect(await Comment.countDocuments({ _id: new Types.ObjectId(commentId) })).toBe(0);
     });
 
-    it('returns 403 PAGE_NOT_GRANTED when caller cannot access the page', async () => {
+    it('answers a delete on an unreadable page exactly as on a missing page', async () => {
       const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}delete-grant`, '# private', 4);
       const headers = authHeaders(accessToken);
 
       const addRes = await request(app).post('/api/comments').set(headers).send({ page_id: pageId, revision_id: revisionId, comment: 'mine' });
       const commentId = addRes.body.comment._id as string;
 
-      const delRes = await request(app).delete('/api/comments').set(authHeaders(otherAccessToken)).send({ comment_id: commentId, page_id: pageId });
+      const removeAsOther = (page_id: string) =>
+        request(app).delete('/api/comments').set(authHeaders(otherAccessToken)).send({ comment_id: commentId, page_id });
+      const unreadable = await removeAsOther(pageId);
+      const missing = await removeAsOther(new Types.ObjectId().toString());
 
-      expect(delRes.status).toBe(403);
-      expect(delRes.body.error.code).toBe('PAGE_NOT_GRANTED');
+      expect({ status: missing.status, code: missing.body.error.code }).toEqual({ status: 404, code: 'COMMENT_NOT_FOUND' });
+      expect({ status: unreadable.status, body: unreadable.body }).toEqual({ status: missing.status, body: missing.body });
       expect(await Comment.countDocuments({ _id: new Types.ObjectId(commentId) })).toBe(1);
     });
 
