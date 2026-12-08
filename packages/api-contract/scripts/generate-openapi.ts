@@ -162,9 +162,10 @@ import {
   ListPluginsResponseSchema,
   MailSettingsValidationErrorSchema,
   MentionSchema,
+  AuthorizeContextRequestSchema,
+  AuthorizeContextResponseSchema,
   AuthorizeRequestSchema,
   AuthorizeResponseSchema,
-  ClientInfoResponseSchema,
   DeviceAuthorizeRequestSchema,
   DeviceAuthorizeResponseSchema,
   DeviceInfoResponseSchema,
@@ -253,6 +254,8 @@ const schemas = [
 
   // oauth (RFC-0010 Phase 3)
   ['OAuthError', OAuthErrorSchema],
+  ['AuthorizeContextRequest', AuthorizeContextRequestSchema],
+  ['AuthorizeContextResponse', AuthorizeContextResponseSchema],
   ['AuthorizeRequest', AuthorizeRequestSchema],
   ['AuthorizeResponse', AuthorizeResponseSchema],
   ['TokenRequest', TokenRequestSchema],
@@ -270,9 +273,6 @@ const schemas = [
   // OAuth session list/revoke
   ['OAuthSession', OAuthSessionSchema],
   ['ListOAuthSessionsResponse', ListOAuthSessionsResponseSchema],
-
-  // oauth client-info (RFC-0016 Phase 0)
-  ['ClientInfoResponse', ClientInfoResponseSchema],
 
   // user / shared
   ['UserPublic', UserPublicSchema],

@@ -3361,7 +3361,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/oauth/authorize": {
+    "/oauth/authorize/context": {
         parameters: {
             query?: never;
             header?: never;
@@ -3370,7 +3370,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Issue an authorization code for the consenting web user (PKCE) */
+        /** Validate an authorization request and store it as a single-use consent context */
         post: {
             parameters: {
                 query?: never;
@@ -3393,18 +3393,38 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Authorization code issued; `redirectUri` carries `code` + `state` */
+                /** @description The verified request, as the consent screen displays it */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": {
-                            redirectUri: string;
+                            context: string;
+                            expiresAt: string;
+                            client: {
+                                clientId: string;
+                                name: string;
+                                metadataHost: string | null;
+                                external: boolean;
+                                trusted: boolean;
+                            };
+                            redirectTarget: string;
+                            resource: string | null;
+                            account: {
+                                name: string;
+                                username: string;
+                            };
+                            scopes: string[];
+                            scopeChoice: {
+                                options: ("read" | "read_write")[];
+                                /** @enum {string} */
+                                preselect: "read" | "read_write";
+                            } | null;
                         };
                     };
                 };
-                /** @description Invalid request / scope / client (RFC 6749 §4.1.2.1) */
+                /** @description Invalid request / scope / client, or a client awaiting approval (RFC 6749 §4.1.2.1) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -3469,6 +3489,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/oauth/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issue an authorization code for the consenting web user (PKCE) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        context: string;
+                        scope?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Authorization code issued; `redirectUri` carries `code` + `state` */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            redirectUri: string;
+                        };
+                    };
+                };
+                /** @description The authorization context is no longer usable, or invalid scope / client (RFC 6749 §4.1.2.1) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
+                            error_description?: string;
+                        };
+                    };
+                };
+                /** @description Authorization codes can only be issued from a web session */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "FORBIDDEN";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/oauth/authorize/deny": {
         parameters: {
             query?: never;
@@ -3489,9 +3598,7 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        client_id: string;
-                        redirect_uri: string;
-                        state?: string;
+                        context: string;
                     };
                 };
             };
@@ -3507,7 +3614,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Unknown client or unregistered redirect_uri (RFC 6749 §4.1.2.1: never redirect) */
+                /** @description The authorization context is no longer usable, or the client is unknown (RFC 6749 §4.1.2.1: never redirect) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -4025,64 +4132,6 @@ export interface paths {
                 };
             };
         };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/oauth/client-info": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Look up non-secret metadata for a registered OAuth client (authorize/consent screen) */
-        get: {
-            parameters: {
-                query: {
-                    client_id: string;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Client metadata */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            clientId: string;
-                            name: string;
-                            firstParty: boolean;
-                            trusted: boolean;
-                        };
-                    };
-                };
-                /** @description No client registered with this client_id */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "NOT_FOUND";
-                                message: string;
-                            };
-                        };
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -38477,7 +38526,7 @@ export interface components {
             error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
             error_description?: string;
         };
-        AuthorizeRequest: {
+        AuthorizeContextRequest: {
             client_id: string;
             redirect_uri: string;
             scope?: string;
@@ -38486,6 +38535,33 @@ export interface components {
             code_challenge_method: "S256";
             state?: string;
             resource?: string;
+        };
+        AuthorizeContextResponse: {
+            context: string;
+            expiresAt: string;
+            client: {
+                clientId: string;
+                name: string;
+                metadataHost: string | null;
+                external: boolean;
+                trusted: boolean;
+            };
+            redirectTarget: string;
+            resource: string | null;
+            account: {
+                name: string;
+                username: string;
+            };
+            scopes: string[];
+            scopeChoice: {
+                options: ("read" | "read_write")[];
+                /** @enum {string} */
+                preselect: "read" | "read_write";
+            } | null;
+        };
+        AuthorizeRequest: {
+            context: string;
+            scope?: string;
         };
         AuthorizeResponse: {
             redirectUri: string;
@@ -38586,12 +38662,6 @@ export interface components {
                 /** Format: date-time */
                 expiresAt: string;
             }[];
-        };
-        ClientInfoResponse: {
-            clientId: string;
-            name: string;
-            firstParty: boolean;
-            trusted: boolean;
         };
         UserPublic: {
             _id: string;

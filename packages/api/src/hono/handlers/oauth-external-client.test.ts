@@ -7,6 +7,7 @@ import * as cimdFetch from 'src/service/oauth-cimd/fetch';
 import { clearClientMetadataCache } from 'src/service/oauth-cimd/metadata-cache';
 import { app, crowi } from 'src/test/setup';
 import { createTestUser } from 'src/test/test-helpers';
+import { authorizeThroughContext, denyThroughContext } from 'src/test/oauth-authorize-helpers';
 import { runOAuthClientSeed } from 'src/util/oauth-client-seed';
 import request from 'supertest';
 
@@ -20,6 +21,20 @@ const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 const OPEN: ExternalOAuthPolicy = { enabled: true, allowedHosts: ['chatgpt.com'], scopeCap: 'read_write' };
 const INELIGIBLE = { error: 'invalid_grant', error_description: 'The client is not eligible' };
 const UNKNOWN = { error: 'invalid_client', error_description: 'Unknown client' };
+const PENDING = { error: 'unauthorized_client', error_description: 'Client approval is pending' };
+
+const metadata = (extra: Record<string, unknown> = {}) => ({
+  kind: 'ok' as const,
+  headers: {},
+  document: {
+    client_id: EXTERNAL,
+    client_name: 'ChatGPT',
+    redirect_uris: [EXTERNAL_REDIRECT],
+    grant_types: ['authorization_code', 'refresh_token'],
+    token_endpoint_auth_method: 'none',
+    ...extra,
+  },
+});
 
 const pkce = () => {
   const verifier = crypto.randomBytes(32).toString('base64url');
@@ -41,6 +56,12 @@ describe('External OAuth clients (/api/oauth)', () => {
   const savePolicy = (patch: Partial<ExternalOAuthPolicy> = {}) => saveExternalOAuthPolicy(crowi, { ...OPEN, ...patch });
   const clearPolicy = () => crowi.model('Config').deleteMany({ ns: 'crowi', key: EXTERNAL_OAUTH_POLICY_KEY });
   const setStatus = (status: 'pending' | 'active' | 'revoked') => Client().updateOne({ clientId: EXTERNAL }, { $set: { status } });
+
+  /** The only way to a write-only grant: every other external request also gets `pages:read`. */
+  const serveWriteOnlyDocument = () => {
+    clearClientMetadataCache();
+    jest.spyOn(cimdFetch, 'fetchClientMetadataDocument').mockResolvedValue(metadata({ scope: 'pages:write' }));
+  };
 
   const createExternalClient = () =>
     Client().create({
@@ -72,17 +93,7 @@ describe('External OAuth clients (/api/oauth)', () => {
 
   beforeEach(async () => {
     clearClientMetadataCache();
-    jest.spyOn(cimdFetch, 'fetchClientMetadataDocument').mockResolvedValue({
-      kind: 'ok',
-      headers: {},
-      document: {
-        client_id: EXTERNAL,
-        client_name: 'ChatGPT',
-        redirect_uris: [EXTERNAL_REDIRECT],
-        grant_types: ['authorization_code', 'refresh_token'],
-        token_endpoint_auth_method: 'none',
-      },
-    });
+    jest.spyOn(cimdFetch, 'fetchClientMetadataDocument').mockResolvedValue(metadata());
     await cleanup();
     await runOAuthClientSeed(crowi);
     await createExternalClient();
@@ -99,6 +110,8 @@ describe('External OAuth clients (/api/oauth)', () => {
   const web = (path: string) => request(app).post(path).set('Authorization', `Bearer ${webToken}`);
   const token = (body: Record<string, unknown>) => request(app).post('/api/oauth/token').send(body);
 
+  const authorize = (params: Record<string, unknown>) => authorizeThroughContext(app, webToken, params);
+
   const authorizeBody = (challenge: string, extra: Record<string, unknown> = {}) => ({
     client_id: EXTERNAL,
     redirect_uri: EXTERNAL_REDIRECT,
@@ -111,7 +124,7 @@ describe('External OAuth clients (/api/oauth)', () => {
 
   const authorizeCode = async (clientId = EXTERNAL, redirectUri = EXTERNAL_REDIRECT, extra: Record<string, unknown> = {}) => {
     const { verifier, challenge } = pkce();
-    const res = await web('/api/oauth/authorize').send(authorizeBody(challenge, { client_id: clientId, redirect_uri: redirectUri, ...extra }));
+    const res = await authorize(authorizeBody(challenge, { client_id: clientId, redirect_uri: redirectUri, ...extra }));
     expect(res.status).toBe(200);
     const code = new URL(res.body.redirectUri).searchParams.get('code') as string;
     return { grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirectUri, client_id: clientId };
@@ -148,21 +161,21 @@ describe('External OAuth clients (/api/oauth)', () => {
     for (const [label, refuse] of AUTHORIZE_REFUSALS) {
       await restore();
       await refuse();
-      const res = await web('/api/oauth/authorize').send(authorizeBody(challenge));
-      expect([label, res.status, res.body]).toEqual([label, 400, UNKNOWN]);
+      const res = await authorize(authorizeBody(challenge));
+      expect([label, res.status, res.body]).toEqual([label, 400, label === 'pending' || label === 'no row' ? PENDING : UNKNOWN]);
     }
     await cleanup();
     await createExternalClient();
     await savePolicy();
 
     for (const redirect_uri of ['https://chatgpt.com/other', 'http://127.0.0.1:5000/cb']) {
-      const res = await web('/api/oauth/authorize').send(authorizeBody(challenge, { redirect_uri }));
+      const res = await authorize(authorizeBody(challenge, { redirect_uri }));
       expect([res.status, res.body.error]).toEqual([400, 'invalid_request']);
     }
     expect(await Code().countDocuments({ userId: user._id })).toBe(0);
     expect((await Client().findByClientId(EXTERNAL))?.lastAuthorizedAt).toBeNull();
 
-    const noResource = await web('/api/oauth/authorize').send(authorizeBody(challenge, { resource: undefined }));
+    const noResource = await authorize(authorizeBody(challenge, { resource: undefined }));
     expect(noResource.status).toBe(200);
     expect((await Code().findOne({ userId: user._id }))?.resource).toBe(MCP);
     await Code().deleteMany({ userId: user._id });
@@ -173,12 +186,12 @@ describe('External OAuth clients (/api/oauth)', () => {
   });
 
   it('deny admits only an active external client under the policy', async () => {
-    const deny = () => web('/api/oauth/authorize/deny').send({ client_id: EXTERNAL, redirect_uri: EXTERNAL_REDIRECT, state: 's1' });
+    const deny = () => denyThroughContext(app, webToken, { client_id: EXTERNAL, redirect_uri: EXTERNAL_REDIRECT, state: 's1' });
     for (const [label, refuse] of AUTHORIZE_REFUSALS.slice(0, 4)) {
       await restore();
       await refuse();
       const res = await deny();
-      expect([label, res.status, res.body]).toEqual([label, 400, UNKNOWN]);
+      expect([label, res.status, res.body]).toEqual([label, 400, label === 'pending' ? PENDING : UNKNOWN]);
     }
     await restore();
     const res = await deny();
@@ -234,6 +247,7 @@ describe('External OAuth clients (/api/oauth)', () => {
     const unbound = (await connect()).refresh_token;
     await Refresh().updateOne({ tokenHash: Refresh().hashToken(unbound), userId: user._id }, { $unset: { resource: 1 } });
     await refusedUntouched(unbound);
+    serveWriteOnlyDocument();
     const writeOnly = (await connect({ scope: 'pages:write' })).refresh_token;
     await savePolicy({ scopeCap: 'read' });
     await refusedUntouched(writeOnly);
@@ -268,21 +282,17 @@ describe('External OAuth clients (/api/oauth)', () => {
     expect((await token(refreshBody(refreshed.body.refresh_token))).body.scope).toBe('pages:read');
 
     // Nothing left under the cap: refused.
+    serveWriteOnlyDocument();
     const writeOnly = await authorizeCode(EXTERNAL, EXTERNAL_REDIRECT, { scope: 'pages:write' });
     await savePolicy({ scopeCap: 'read' });
     expect((await token(writeOnly)).body).toEqual(INELIGIBLE);
   });
 
-  it('external clients cannot use device or client-info', async () => {
-    const clientInfo = (clientId: string) => request(app).get('/api/oauth/client-info').query({ client_id: clientId });
-    const unknown = await clientInfo('no-such-client');
-    expect(unknown.status).toBe(404);
+  it('external clients cannot use device', async () => {
     for (const status of ['pending', 'active', 'revoked'] as const) {
       await setStatus(status);
       const device = await request(app).post('/api/oauth/device/authorize').send({ client_id: EXTERNAL, scope: 'pages:read' });
       expect([status, device.status, device.body]).toEqual([status, 400, UNKNOWN]);
-      const info = await clientInfo(EXTERNAL);
-      expect([status, info.status, info.body]).toEqual([status, 404, unknown.body]);
     }
 
     // An approved device row naming an external client yields no token either.
@@ -298,7 +308,6 @@ describe('External OAuth clients (/api/oauth)', () => {
     expect((await token({ grant_type: DEVICE_GRANT, device_code: deviceCode, client_id: EXTERNAL })).body).toEqual(INELIGIBLE);
 
     expect((await request(app).post('/api/oauth/device/authorize').send({ client_id: 'crowi-cli', scope: 'pages:read' })).status).toBe(200);
-    expect((await clientInfo('crowi-cli')).body).toEqual({ clientId: 'crowi-cli', name: 'Crowi CLI', firstParty: true, trusted: false });
   });
 
   it('seeded clients ignore the external policy', async () => {

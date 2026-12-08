@@ -5,6 +5,7 @@ import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/tes
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, cookieAuthHeaders, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
+import { authorizeThroughContext } from 'src/test/oauth-authorize-helpers';
 import request from 'supertest';
 
 /**
@@ -119,7 +120,7 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
 
   const authorize = async (scope = 'pages:read pages:write') => {
     const { verifier, challenge } = pkce();
-    const res = await web(request(app).post('/api/oauth/authorize')).send({
+    const res = await authorizeThroughContext(app, webToken, {
       client_id: 'crowi-cli',
       redirect_uri: REDIRECT,
       scope,
