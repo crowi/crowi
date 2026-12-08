@@ -41,6 +41,8 @@ Every scope a token can carry. `write` implies the `read` of the same resource, 
 
 `admin:read` and `admin:write` are reserved and cannot be issued to a token — the admin API is reachable only from a browser session. That leaves the other 17 issuable to a personal access token.
 
+Reading a user page, a user's bookmarks and created pages, and your recently viewed pages needs both `profile:read` and `pages:read`.
+
 For how to issue one, see [Account and security](../guide/account-security).
 
 ## The caller's access (`access`)
@@ -134,7 +136,7 @@ Returns, in one response, the Roles you belong to, your permission at the wiki d
 - When `next` is not `null`, pass it as `after` for the following page. If something changes between pages you may need to read again from the start.
 - `409 POLICY_MODEL_REQUIRED` (page permissions are not in effect on this server), `409 POLICY_REVISION_STALE` (the permissions kept changing while reading; retry), and `503 AUTHORIZATION_UNAVAILABLE` (the state could not be evaluated; no partial result is returned). The response carries `Cache-Control: private, no-store`.
 
-`GET /api/me/roles` needs a valid credential and no scope. `GET /api/auth/me` adds, to the existing user fields, the credential the server authenticated for this request: `credential: { kind: "web" | "pat" | "oauth", scopes: [...] }`. `scopes` is the sorted set in force for that request, with no umbrella expansion and no merging with stored values. An older server sends no `credential`.
+`GET /api/me/roles` needs the `pages:read` scope. `GET /api/auth/me` adds, to the existing user fields, the credential the server authenticated for this request: `credential: { kind: "web" | "pat" | "oauth", scopes: [...] }`. `scopes` is the sorted set in force for that request, with no umbrella expansion and no merging with stored values. An older server sends no `credential`. A token that does not satisfy `profile:read` gets no email address (`user.email`).
 
 ### When a write is refused
 
@@ -192,7 +194,7 @@ The tools a client sees after connecting to `/api/mcp`.
 | `crowi_get_role_usage` | List the policies that use a Role | `roles:read` |
 | `crowi_list_role_members` | List the members of a Role | `roles:read` |
 | `crowi_get_user_roles` | Read the Roles a user belongs to | `roles:read` |
-| `crowi_get_my_roles` | Read the Roles you belong to | None (a valid token only) |
+| `crowi_get_my_roles` | Read the Roles you belong to | `pages:read` |
 | `crowi_whoami` | Read the signed-in user and the kind and scopes of this token | None (a valid token only) |
 | `crowi_get_my_access` | Read your Roles, your permission at the wiki default and the readable policy anchor pages (`after` / `limit`) | `pages:read` |
 | `crowi_preview_access_change` | Check a change and its impact without storing a proposal | `pages:read` and `page-access:propose`, or `roles:read` and `roles:propose` |

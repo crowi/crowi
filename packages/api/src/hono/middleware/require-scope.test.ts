@@ -144,7 +144,7 @@ describe('requireScope (Hono scope-aware auth)', () => {
   // (`/user/:username`), not the OpenAPI path (`/user/{username}`). If the
   // literal `{username}` path is used, the guard never matches a real request
   // and the scope check is silently skipped for every parameterized route
-  // (GET /user/{username} → profile:read here). The non-parameterized /me
+  // (GET /user/{username} → profile:read and pages:read here). The non-parameterized /me
   // routes above cannot catch this because their two path forms are identical.
   describe('parameterized-path route (RFC-0010 scope guard must still run)', () => {
     it('rejects GET /user/:username with a token lacking profile:read', async () => {
@@ -157,10 +157,10 @@ describe('requireScope (Hono scope-aware auth)', () => {
       expect(res.headers['www-authenticate']).toContain('insufficient_scope');
     });
 
-    it('passes GET /user/:username with profile:read (guard runs and allows)', async () => {
+    it('passes GET /user/:username with profile:read and pages:read (guards run and allow)', async () => {
       const res = await request(app)
         .get('/api/user/scope-test')
-        .set('Authorization', `Bearer ${oauthToken(['profile:read'])}`);
+        .set('Authorization', `Bearer ${oauthToken(['profile:read', 'pages:read'])}`);
       expect(res.status).toBe(200);
     });
   });

@@ -43,11 +43,10 @@
  * (GET/HEAD on these three delivery routes only) regardless of which
  * handler file the matching route happens to live in.
  *
- * `/attachments/:id/original` additionally requires the `attachments:read`
- * scope (RFC-0010, feature-image-derivative-optimization Phase 2 §3) —
- * installed directly via `requireScope(...)`, NOT `applyScope(...)` (this
- * route is hand-coded, not a `createRoute(...)` contract). `/attachments/:id`
- * itself keeps its pre-existing scope gap (§3 — not this feature's to fix).
+ * The by-id delivery routes (`/attachments/:id`, `/original`, `/download`)
+ * additionally require the `attachments:read` scope (RFC-0010) — installed
+ * directly via `requireScope(...)`, NOT `applyScope(...)` (these routes are
+ * hand-coded, not `createRoute(...)` contracts).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -374,15 +373,15 @@ export const registerAttachmentStreamRoutes = (app: OpenAPIHono<CrowiHonoBinding
   // (registered first, `hono/index.ts`) is the single auth pass every route
   // in this file gets; a second literal install would double it.
   //
-  // feature-image-derivative-optimization Phase 2 §3 — `/original` requires
-  // `attachments:read` explicitly; `/attachments/:id` itself keeps its
-  // pre-existing scope gap (not this feature's to fix, see spec §3).
+  // All three by-id delivery routes require `attachments:read`.
   // Installed directly via `requireScope(...)` (not `applyScope(...)`,
-  // which only binds to `createRoute(...)` contracts) — this is a
-  // hand-coded stream route. MUST run after `createAttachmentAuth` populates
+  // which only binds to `createRoute(...)` contracts) — these are
+  // hand-coded stream routes. MUST run after `createAttachmentAuth` populates
   // `authScopes`: the JSON attachment handler's broad `/attachments/*`
   // auth apply (`registerAttachmentRoutes`) always registers before this
   // handler (`hono/index.ts`), so that invariant holds.
+  // `app.on('GET', ...)`, not `app.use`: DELETE shares this path and keeps its own `attachments:write` guard. HEAD is dispatched as GET.
+  app.on('GET', '/attachments/:id{[0-9a-fA-F]{24}}', requireScope('attachments:read'));
   app.use('/attachments/:id{[0-9a-fA-F]{24}}/original', requireScope('attachments:read'));
   app.use('/attachments/:id{[0-9a-fA-F]{24}}/download', requireScope('attachments:read'));
 

@@ -93,7 +93,7 @@ crowi access me --limit 20
 crowi access me --after <next>
 ```
 
-`access me` needs only the `pages:read` scope (part of the default login). The three levels (`binding level` / `account level` / `effective level`) mean what they mean in "Checking what you can do on a page" above. Only the anchor pages of policies are listed, not every page that inherits one. `crowi me roles` needs no special scope.
+`access me` needs only the `pages:read` scope (part of the default login). The three levels (`binding level` / `account level` / `effective level`) mean what they mean in "Checking what you can do on a page" above. Only the anchor pages of policies are listed, not every page that inherits one. `crowi me roles` needs the `pages:read` scope too.
 
 `--scope` is validated against the server's issuable catalog before any request
 leaves your machine, so a typo — or an admin scope, which is never issuable to a
