@@ -1030,6 +1030,124 @@ async function scanMembers(crowi: Crowi, operation: AuthorizationOperationDocume
   return members;
 }
 
+/** One Page's release: the history entries it still owes and the write that removes its marker. */
+async function releaseHierarchyPage(
+  crowi: Crowi,
+  operation: AuthorizationOperationDocument,
+  page: Parameters<HierarchyOperationExtension['release']>[2],
+): ReturnType<HierarchyOperationExtension['release']> {
+  const h = readStoredHierarchy(operation);
+  if (!h) return 'conflict';
+  const digest = readTransitionDigest(operation) ?? '';
+  if (!(await isMover(crowi, operation, h, page.pageId))) {
+    if (page.evidence.redirectTo !== null) return 'conflict';
+    // A Page the move re-points without moving it (a remainder, an absorbed destination Page) records that it now
+    // follows another policy, in the same write that releases it.
+    const released = await releaseMarkerWithHistory(crowi, {
+      pageId: page.pageId,
+      marker: page.marker,
+      kind: 'hierarchy',
+      targetDigest: digest,
+      final: page.final,
+      renew: page.renew,
+      actor: h.actorId,
+      source: h.source,
+      operationId: operation._id,
+      event: await followEventOf(operation, h, page, page.sides),
+    });
+    if (released === 'lease-lost') return 'lease-lost';
+    if (released === 'contended') return 'pending';
+    return released === 'released' ? 'released' : 'conflict';
+  }
+  const role = moverRole(h) as JointChildRole;
+  const child = await readChild(crowi, operation._id, role, page.pageId);
+  if (!child) return 'conflict';
+  const context = acquireJointHierarchyContext({ parent: operation, child, page });
+  if (!context) return 'conflict';
+  // A move that kept the root's own grants installed them on the root, a move that replaced a moved anchor's pointer
+  // removed its own policy, and a move that changed which anchor governs any other moved Page made it follow another
+  // policy: that entry drains first, under the marker, once per child.
+  const intent = operation.intent as Record<string, unknown>;
+  let policyEvent: Awaited<ReturnType<typeof accessPolicyChangedEvent>> | null = null;
+  if (progressOf(child).policyEventDone !== true) {
+    const flattened = readFlattenedAnchor(intent, page.pageId);
+    if (isRecord(intent.policy) && h.rootPageId?.equals(page.pageId)) {
+      const policy = intent.policy;
+      // An intent accepted before the source was recorded has no `before`: its entry says only what happened.
+      policyEvent = await accessPolicyChangedEvent(crowi, {
+        action: 'install',
+        operationId: objectIdHex(operation._id),
+        before: { policyId: idOf(policy.sourcePolicyId), policyRevision: hexOf(policy.sourceHeadRevision), own: false },
+        after: { policyId: idOf(policy.policyId), policyRevision: hexOf(policy.policyRevision), own: true },
+      });
+    } else if (flattened) {
+      policyEvent = await accessPolicyChangedEvent(crowi, {
+        action: 'remove',
+        operationId: objectIdHex(operation._id),
+        before: { ...flattened.own, own: true },
+        after: { ...flattened.target, own: false },
+      });
+    } else {
+      policyEvent = await followEventOf(operation, h, page, page.sides);
+    }
+  }
+  if (policyEvent && (await hasAccessPolicyEntry(crowi, page.pageId, operation._id))) {
+    // Written by an attempt that stopped before its latch: the entry is the durable evidence, so it is not written again.
+    await recordJointChildProgress(crowi, child, { policyEventDone: true });
+    policyEvent = null;
+  }
+  if (policyEvent) {
+    const event = policyEvent;
+    const operationHex = objectIdHex(operation._id);
+    const recorded = await runPageEventCommand(crowi, {
+      pageId: page.pageId,
+      actor: h.actorId,
+      source: h.source,
+      operationId: operationHex,
+      marker: {
+        'accessPolicyTransition.operationId': operation._id,
+        'accessPolicyTransition.fence': page.marker.fence,
+        'accessPolicyTransition.kind': 'hierarchy',
+        accessGeneration: page.marker.sourceDigestInputs.sourceGeneration + 1,
+      },
+      plan: (snapshot) =>
+        isOwnPendingAccessEntry(snapshot.pendingHistoryEntry, operationHex)
+          ? { decision: 'noop', reason: 'already-staged' }
+          : { decision: 'write', expected: { redirectTo: null }, set: {}, event },
+    });
+    if (recorded.status === 'contended') return 'pending';
+    if (recorded.status !== 'committed' && recorded.status !== 'noop') return 'conflict';
+    await recordJointChildProgress(crowi, child, { policyEventDone: true });
+  }
+  const fromPath = child.fromPath as string;
+  const toPath = child.toPath as string;
+  let groupOperationId: string | null = null;
+  if (h.command === 'subtree-rename') {
+    const root = await readChild(crowi, operation._id, 'subtree-root', null);
+    groupOperationId = root?.groupOperationId ?? null;
+    if (!groupOperationId) return 'conflict';
+  }
+  const redirectCreated = progressOf(child).stubCreated === true;
+  const event =
+    h.command === 'trash'
+      ? { kind: 'page_trashed' as const, payload: { fromPath, toPath } }
+      : h.command === 'restore'
+        ? { kind: 'page_restored' as const, payload: { fromPath, toPath } }
+        : { kind: 'page_renamed' as const, payload: { fromPath, toPath, redirectCreated, subtree: h.command === 'subtree-rename' } };
+  const released = await exitJointTransition(crowi, context, {
+    actor: h.actorId,
+    source: h.source,
+    eventOperationId: groupOperationId ?? child.operationId,
+    final: page.final as JointTransitionFinal,
+    event,
+  });
+  if (released.status === 'contended') return 'pending';
+  if (released.status !== 'committed') return 'conflict';
+  await recordJointChildProgress(crowi, child, { released: true, eventless: released.eventId === null });
+  if (h.command !== 'trash' && !redirectCreated) crowi.event('Page').emit('update', released.page, await loadActor(crowi, h.actorId));
+  return 'released';
+}
+
 export const hierarchyMoveExtension: HierarchyOperationExtension = {
   mode: HIERARCHY_MOVE_MODE,
   markerKind: 'hierarchy',
@@ -1110,117 +1228,16 @@ export const hierarchyMoveExtension: HierarchyOperationExtension = {
     return finishDeletedPages(crowi, operation);
   },
 
+  // Every release of a moved or re-pointed Page passes here, whether the request, a resume or a repair drives it, and
+  // the marker that names the previous policy is gone right after: a Page that changes policy loses its link claims now.
   async release(crowi, operation, page) {
-    const h = readStoredHierarchy(operation);
-    if (!h) return 'conflict';
-    const digest = readTransitionDigest(operation) ?? '';
-    if (!(await isMover(crowi, operation, h, page.pageId))) {
-      if (page.evidence.redirectTo !== null) return 'conflict';
-      // A Page the move re-points without moving it (a remainder, an absorbed destination Page) records that it now
-      // follows another policy, in the same write that releases it.
-      const released = await releaseMarkerWithHistory(crowi, {
-        pageId: page.pageId,
-        marker: page.marker,
-        kind: 'hierarchy',
-        targetDigest: digest,
-        final: page.final,
-        renew: page.renew,
-        actor: h.actorId,
-        source: h.source,
-        operationId: operation._id,
-        event: await followEventOf(operation, h, page, page.sides),
-      });
-      if (released === 'lease-lost') return 'lease-lost';
-      if (released === 'contended') return 'pending';
-      return released === 'released' ? 'released' : 'conflict';
+    const released = await releaseHierarchyPage(crowi, operation, page);
+    const h = released === 'released' ? readStoredHierarchy(operation) : null;
+    if (h?.authority === 'model' && pointerChangeOf(page.marker, page.final)) {
+      const { retireLinkClaims } = await import('./link-share');
+      await retireLinkClaims(crowi, { pageIds: [page.pageId], rule: 'policy-changed', actorId: h.actorId });
     }
-    const role = moverRole(h) as JointChildRole;
-    const child = await readChild(crowi, operation._id, role, page.pageId);
-    if (!child) return 'conflict';
-    const context = acquireJointHierarchyContext({ parent: operation, child, page });
-    if (!context) return 'conflict';
-    // A move that kept the root's own grants installed them on the root, a move that replaced a moved anchor's pointer
-    // removed its own policy, and a move that changed which anchor governs any other moved Page made it follow another
-    // policy: that entry drains first, under the marker, once per child.
-    const intent = operation.intent as Record<string, unknown>;
-    let policyEvent: Awaited<ReturnType<typeof accessPolicyChangedEvent>> | null = null;
-    if (progressOf(child).policyEventDone !== true) {
-      const flattened = readFlattenedAnchor(intent, page.pageId);
-      if (isRecord(intent.policy) && h.rootPageId?.equals(page.pageId)) {
-        const policy = intent.policy;
-        // An intent accepted before the source was recorded has no `before`: its entry says only what happened.
-        policyEvent = await accessPolicyChangedEvent(crowi, {
-          action: 'install',
-          operationId: objectIdHex(operation._id),
-          before: { policyId: idOf(policy.sourcePolicyId), policyRevision: hexOf(policy.sourceHeadRevision), own: false },
-          after: { policyId: idOf(policy.policyId), policyRevision: hexOf(policy.policyRevision), own: true },
-        });
-      } else if (flattened) {
-        policyEvent = await accessPolicyChangedEvent(crowi, {
-          action: 'remove',
-          operationId: objectIdHex(operation._id),
-          before: { ...flattened.own, own: true },
-          after: { ...flattened.target, own: false },
-        });
-      } else {
-        policyEvent = await followEventOf(operation, h, page, page.sides);
-      }
-    }
-    if (policyEvent && (await hasAccessPolicyEntry(crowi, page.pageId, operation._id))) {
-      // Written by an attempt that stopped before its latch: the entry is the durable evidence, so it is not written again.
-      await recordJointChildProgress(crowi, child, { policyEventDone: true });
-      policyEvent = null;
-    }
-    if (policyEvent) {
-      const event = policyEvent;
-      const operationHex = objectIdHex(operation._id);
-      const recorded = await runPageEventCommand(crowi, {
-        pageId: page.pageId,
-        actor: h.actorId,
-        source: h.source,
-        operationId: operationHex,
-        marker: {
-          'accessPolicyTransition.operationId': operation._id,
-          'accessPolicyTransition.fence': page.marker.fence,
-          'accessPolicyTransition.kind': 'hierarchy',
-          accessGeneration: page.marker.sourceDigestInputs.sourceGeneration + 1,
-        },
-        plan: (snapshot) =>
-          isOwnPendingAccessEntry(snapshot.pendingHistoryEntry, operationHex)
-            ? { decision: 'noop', reason: 'already-staged' }
-            : { decision: 'write', expected: { redirectTo: null }, set: {}, event },
-      });
-      if (recorded.status === 'contended') return 'pending';
-      if (recorded.status !== 'committed' && recorded.status !== 'noop') return 'conflict';
-      await recordJointChildProgress(crowi, child, { policyEventDone: true });
-    }
-    const fromPath = child.fromPath as string;
-    const toPath = child.toPath as string;
-    let groupOperationId: string | null = null;
-    if (h.command === 'subtree-rename') {
-      const root = await readChild(crowi, operation._id, 'subtree-root', null);
-      groupOperationId = root?.groupOperationId ?? null;
-      if (!groupOperationId) return 'conflict';
-    }
-    const redirectCreated = progressOf(child).stubCreated === true;
-    const event =
-      h.command === 'trash'
-        ? { kind: 'page_trashed' as const, payload: { fromPath, toPath } }
-        : h.command === 'restore'
-          ? { kind: 'page_restored' as const, payload: { fromPath, toPath } }
-          : { kind: 'page_renamed' as const, payload: { fromPath, toPath, redirectCreated, subtree: h.command === 'subtree-rename' } };
-    const released = await exitJointTransition(crowi, context, {
-      actor: h.actorId,
-      source: h.source,
-      eventOperationId: groupOperationId ?? child.operationId,
-      final: page.final as JointTransitionFinal,
-      event,
-    });
-    if (released.status === 'contended') return 'pending';
-    if (released.status !== 'committed') return 'conflict';
-    await recordJointChildProgress(crowi, child, { released: true, eventless: released.eventId === null });
-    if (h.command !== 'trash' && !redirectCreated) crowi.event('Page').emit('update', released.page, await loadActor(crowi, h.actorId));
-    return 'released';
+    return released;
   },
 
   async abandon(crowi, operation, page, renew) {

@@ -13,6 +13,7 @@ import { STATUS_DELETED } from 'src/models/page-visibility';
 import { readEveryoneRole } from 'src/models/role';
 import { findActiveUserIdsPrimary } from 'src/models/user';
 import { readUserAuthorizationState, scanUserAuthorizationStates, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
+import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { isTopPagePath, readVerifiedBindings, resolveNearestAnchor } from './anchor-resolver';
 import { computeActionableManagers, deriveLegacyAccessTarget, isLegacyPublicGrant, type LegacyAccessTarget, type RawLegacyAcl } from './policy-bindings';
 import { inspectCutoverSearchConfiguration, matchesSearchReceipt } from './cutover-search';
@@ -444,15 +445,18 @@ async function checkPage(crowi: Crowi, state: ReconcileState, row: MigrationPage
 export async function checkActor(crowi: Crowi, actorId: Types.ObjectId, differences: DifferenceCollector, claimsDigest: Hash | null): Promise<void> {
   const id = hex(actorId);
   const state: UserAuthorizationSnapshot = await readUserAuthorizationState(crowi, actorId);
-  const expected = await expectedClaimsOf(crowi, actorId);
-  if (expected.kind === 'limit') differences.add('limit', id);
-  else if (
-    !sameIdSet(
-      state.claims.map((c) => c.pageId),
-      expected.pageIds,
+  // Under model authority the claims are the source: retiring or adding one never writes the legacy `grantedUsers`.
+  if (readRequestAuthority(crowi).mode !== 'model') {
+    const expected = await expectedClaimsOf(crowi, actorId);
+    if (expected.kind === 'limit') differences.add('limit', id);
+    else if (
+      !sameIdSet(
+        state.claims.map((c) => c.pageId),
+        expected.pageIds,
+      )
     )
-  )
-    differences.add('claim', id);
+      differences.add('claim', id);
+  }
   const relation = await checkPageLinkClaimRelations(crowi, state);
   if (relation.blocked > 0 || relation.repairable > 0) differences.add('relation', id);
   claimsDigest?.update(

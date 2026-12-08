@@ -11,7 +11,7 @@
 import { Client } from '@elastic/elasticsearch';
 
 type ClientOptions = NonNullable<ConstructorParameters<typeof Client>[0]>;
-import type { SearchDriver, SearchHits, SearchQuery, SearchableDoc, PluginLogger, StateCell } from '@crowi/plugin-api';
+import type { SearchDriver, SearchHits, SearchQuery, SearchableDoc, PluginLogger, StateCell, SearchRebuildOptions } from '@crowi/plugin-api';
 import { parseQuery } from './parse-query';
 import { accessClaimKey, buildSearchBody, type FunctionScoreParams } from './query-builder';
 import defaultMapping from './mappings/default.json';
@@ -295,7 +295,7 @@ export function createElasticsearchDriver(cell: StateCell<ESDriverState>, deps: 
       });
     },
 
-    async rebuild(): Promise<void> {
+    async rebuild(options?: SearchRebuildOptions): Promise<void> {
       return cell.withValue(async (state) => {
         // Snapshot up front: a `reconfigure` mid-rebuild must not retarget
         // a long-running rebuild onto a different cluster / index name —
@@ -327,6 +327,7 @@ export function createElasticsearchDriver(cell: StateCell<ESDriverState>, deps: 
           countAllPages: deps.countAllPages,
           bookmarkCounts,
           getLikeCountsBulk: deps.getLikeCountsBulk,
+          legacyAcl: options?.legacyAcl !== false,
           log,
         });
 
@@ -565,6 +566,8 @@ interface PageRebuildContext {
   countAllPages: NonNullable<ElasticsearchDriverDeps['countAllPages']>;
   bookmarkCounts: Map<string, number>;
   getLikeCountsBulk: NonNullable<ElasticsearchDriverDeps['getLikeCountsBulk']>;
+  /** Whether the documents carry `granted_users` (see `SearchRebuildOptions`). */
+  legacyAcl: boolean;
   log?: PluginLogger;
 }
 
@@ -597,7 +600,7 @@ async function indexAllPages(ctx: PageRebuildContext): Promise<void> {
       const id = typeof doc._id === 'string' ? doc._id : doc._id.toString();
       const bookmarkCount = ctx.bookmarkCounts.get(id) ?? 0;
       const likeCount = likeCounts.get(id) ?? 0;
-      const source = pageStreamDocToEsSource(doc, bookmarkCount, likeCount);
+      const source = pageStreamDocToEsSource(doc, bookmarkCount, likeCount, ctx.legacyAcl);
       operations.push({ index: { _index: ctx.indexTarget, _id: id } });
       operations.push(source as unknown as Record<string, unknown>);
     }
@@ -856,8 +859,7 @@ export function accessMetaOf(pageId: string, policy: PageStreamDoc['effectiveAcc
  * (feature-page-relations-collections D-1/AC-9) — the `Like` collection
  * is the sole source now, there is no `doc.liker` fallback.
  */
-function pageStreamDocToEsSource(doc: PageStreamDoc, bookmarkCount: number, likeCount: number): EsPageSource {
-  const grantedUsers = (doc.grantedUsers ?? []).map((u) => (typeof u === 'string' ? u : u.toString()));
+function pageStreamDocToEsSource(doc: PageStreamDoc, bookmarkCount: number, likeCount: number, legacyAcl: boolean): EsPageSource {
   // RFC-0020 — an artifact page's body is HTML, not prose; a full
   // rebuild must apply the same exclusion `indexPageInSearch` applies on
   // the event path, or the two would disagree after a rebuild.
@@ -870,7 +872,7 @@ function pageStreamDocToEsSource(doc: PageStreamDoc, bookmarkCount: number, like
     meta: {
       username: doc.creator?.username,
       grant: doc.grant,
-      granted_users: grantedUsers,
+      ...(legacyAcl ? { granted_users: (doc.grantedUsers ?? []).map((u) => (typeof u === 'string' ? u : u.toString())) } : {}),
       comment_count: doc.commentCount ?? 0,
       bookmark_count: bookmarkCount,
       like_count: likeCount,

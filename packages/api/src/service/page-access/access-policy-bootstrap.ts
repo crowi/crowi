@@ -10,6 +10,7 @@ import { ensurePageAccessGrantIndexes, readCurrentPolicyGrants, SnapshotIntegrit
 import { ensurePageAccessPolicyIndexes, insertHeadedPolicy, type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
 import { ensurePageAccessSnapshotManifestIndexes } from 'src/models/page-access-snapshot-manifest';
 import { ensurePageLinkClaimIndexes } from 'src/models/page-link-claim';
+import { ensurePageLinkShareIndexes } from 'src/models/page-link-share';
 import { ensurePageSearchWorkIndexes } from 'src/models/page-search-work';
 import { ensurePointerOperationGateIndexes } from 'src/models/pointer-operation-gate';
 import { ensureEveryoneRoleAtBoot, ensureRoleIndexes, RoleHealthError, readEveryoneRole } from 'src/models/role';
@@ -86,6 +87,7 @@ export async function ensureAccessPolicyBootstrap(crowi: Crowi): Promise<AccessP
   await ensurePageAccessSnapshotManifestIndexes(crowi);
   await ensurePageAccessGrantIndexes(crowi);
   await ensurePageLinkClaimIndexes(crowi);
+  await ensurePageLinkShareIndexes(crowi);
   await ensureUserAuthorizationStateIndexes(crowi);
   await ensureAuthorizationOperationIndexes(crowi);
   await ensureAuthorizationAuditEventIndexes(crowi);

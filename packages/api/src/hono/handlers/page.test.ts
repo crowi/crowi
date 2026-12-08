@@ -10,7 +10,7 @@ import { PageContentTypeConflictError } from 'src/models/page';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as deletionModule from 'src/service/page-history/deletion';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
-import { deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure, withPointerGateHeld } from 'src/test/authorization-fixtures';
+import { deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure, withPointerGateHeld, accessKeyFor } from 'src/test/authorization-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { enableArmsForTest, pushRevisionForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { app, crowi, Fixture, responseBarrier } from 'src/test/setup';
@@ -6408,7 +6408,11 @@ describe('Routes /api/pages/link-access (Hono claimPageLinkAccessRoute — grant
 
   afterEach(() => cleanupPathPrefix(PATH_PREFIX));
 
-  const claim = (token: string, pageId: string) => request(app).post('/api/pages/link-access').set(authHeaders(token)).send({ page_id: pageId });
+  const claim = async (token: string, pageId: string) =>
+    request(app)
+      .post('/api/pages/link-access')
+      .set(authHeaders(token))
+      .send({ page_id: pageId, access: await accessKeyFor(crowi, pageId) });
 
   const grantedUsersOf = async (pageId: string): Promise<string[]> => {
     const Page = crowi.model('Page');
@@ -7439,7 +7443,11 @@ describe('Routes /api/pages — mutation levels (RFC-0026 mutation leaf)', () =>
     request(app).put('/api/pages').set(authHeaders(token)).set(headers).send(payload);
   const putGrant = (token: string, pageId: string, grant: number) =>
     request(app).put('/api/pages/grant').set(authHeaders(token)).send({ page_id: pageId, grant });
-  const claim = (token: string, pageId: string) => request(app).post('/api/pages/link-access').set(authHeaders(token)).send({ page_id: pageId });
+  const claim = async (token: string, pageId: string) =>
+    request(app)
+      .post('/api/pages/link-access')
+      .set(authHeaders(token))
+      .send({ page_id: pageId, access: await accessKeyFor(crowi, pageId) });
   const rowOf = (id: string | Types.ObjectId) => pages().findOne({ _id: new Types.ObjectId(String(id)) });
   const revisionCount = (id: string | Types.ObjectId) => Revision.countDocuments({ page: new Types.ObjectId(String(id)) });
 
@@ -8814,7 +8822,10 @@ describe('frozenのvisibility/claim-addがoperation・予約・Page mutation前4
     await frozen(async () => {
       const grant = await request(app).put('/api/pages/grant').set(authHeaders(owner.accessToken)).send({ page_id: restricted._id, grant: 4 });
       expect({ status: grant.status, body: grant.body }).toEqual({ status: 409, body: FROZEN });
-      const claim = await request(app).post('/api/pages/link-access').set(authHeaders(claimant.accessToken)).send({ page_id: restricted._id });
+      const claim = await request(app)
+        .post('/api/pages/link-access')
+        .set(authHeaders(claimant.accessToken))
+        .send({ page_id: restricted._id, access: await accessKeyFor(crowi, restricted._id) });
       expect({ status: claim.status, body: claim.body }).toEqual({ status: 409, body: FROZEN });
 
       // Authentication and the hiding of a Page the caller cannot read come first.
@@ -8822,11 +8833,21 @@ describe('frozenのvisibility/claim-addがoperation・予約・Page mutation前4
       const hiddenGrant = await request(app).put('/api/pages/grant').set(authHeaders(stranger.accessToken)).send({ page_id: ownerOnly._id, grant: 1 });
       expect(hiddenGrant.status).not.toBe(409);
       expect(hiddenGrant.body.error?.code).not.toBe('AUTHORIZATION_FROZEN');
-      const hiddenClaim = await request(app).post('/api/pages/link-access').set(authHeaders(stranger.accessToken)).send({ page_id: ownerOnly._id });
+      const hiddenClaim = await request(app)
+        .post('/api/pages/link-access')
+        .set(authHeaders(stranger.accessToken))
+        .send({ page_id: ownerOnly._id, access: await accessKeyFor(crowi, ownerOnly._id) });
       expect(hiddenClaim.body.error?.code).not.toBe('AUTHORIZATION_FROZEN');
 
       // A read that needs no write is still answered: the owner's own claim and the plain page read.
-      expect((await request(app).post('/api/pages/link-access').set(authHeaders(owner.accessToken)).send({ page_id: restricted._id })).status).toBe(200);
+      expect(
+        (
+          await request(app)
+            .post('/api/pages/link-access')
+            .set(authHeaders(owner.accessToken))
+            .send({ page_id: restricted._id, access: await accessKeyFor(crowi, restricted._id) })
+        ).status,
+      ).toBe(200);
       expect((await request(app).get('/api/pages').query({ page_id: restricted._id }).set(authHeaders(owner.accessToken))).status).toBe(200);
     });
     expect(await operations()).toBe(operationsBefore);

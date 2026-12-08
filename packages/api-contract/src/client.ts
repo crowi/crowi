@@ -1073,7 +1073,11 @@ const pageAccessContractApp = new OpenAPIHono()
     ),
   )
   .openapi(pageAccessRoutes.replacePageAccessPolicyRoute, (c) => c.json(stubPageAccessResult, 200))
-  .openapi(pageAccessRoutes.removePageAccessPolicyRoute, (c) => c.json({ ...stubPageAccessResult, action: 'delete' as const }, 200));
+  .openapi(pageAccessRoutes.removePageAccessPolicyRoute, (c) => c.json({ ...stubPageAccessResult, action: 'delete' as const }, 200))
+  .openapi(pageAccessRoutes.getPageLinkShareRoute, (c) => c.json({ accessKey: '' }, 200))
+  .openapi(pageAccessRoutes.regeneratePageLinkShareRoute, (c) => c.json({ accessKey: '' }, 200))
+  .openapi(pageAccessRoutes.getPageLinkClaimantsRoute, (c) => c.json({ claimantCount: 0, claimants: [], claimantsTruncated: false }, 200))
+  .openapi(pageAccessRoutes.revokePageLinkClaimRoute, (c) => c.json({ revoked: false }, 200));
 
 /** The permission-change plan routes (`/access-change-plans`), on their own chain (TS2589 mitigation, see the file header). */
 const stubAccessChangePlan = {

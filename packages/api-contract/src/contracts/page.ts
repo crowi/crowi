@@ -44,6 +44,7 @@ import {
   ArtifactContentTypeHeaderSchema,
   ArtifactWriteRejectionSchema,
   AuthorizationFrozenErrorSchema,
+  ClaimPageLinkAccessBodySchema,
   ClaimPageLinkAccessResponseSchema,
   CreatePageRequestSchema,
   GetPageRequestSchema,
@@ -670,7 +671,8 @@ export const unlikePageRoute = createRoute({
 });
 
 // feature-restricted-grant-share-banner Phase 1 — the only endpoint that
-// resolves a page by id AND performs grant-on-first-access. Every other
+// resolves a page by id AND performs grant-on-first-access, which needs the
+// page's access key. Every other
 // by-id path (`getPageRoute`'s `page_id` branch, `likePageRoute` /
 // `unlikePageRoute` / etc. via `loadGrantedPage`) is unchanged and does
 // NOT invite the caller into `grantedUsers` — only `IdRedirector` (the
@@ -682,10 +684,10 @@ export const claimPageLinkAccessRoute = createRoute({
   path: '/pages/link-access',
   tags: ['page'],
   security: [{ bearerAuth: [] }],
-  summary: 'Resolve a page by id, granting first-time link-share access to GRANT_RESTRICTED pages',
+  summary: 'Claim link-share access to a page with the access key of its share URL',
   request: {
     body: {
-      content: { 'application/json': { schema: PageIdBodySchema } },
+      content: { 'application/json': { schema: ClaimPageLinkAccessBodySchema } },
     },
   },
   responses: {
@@ -694,8 +696,8 @@ export const claimPageLinkAccessRoute = createRoute({
       content: { 'application/json': { schema: ClaimPageLinkAccessResponseSchema } },
     },
     400: {
-      description: 'Invalid page_id',
-      content: { 'application/json': { schema: InvalidPageIdErrorSchema } },
+      description: 'Invalid page_id or access',
+      content: { 'application/json': { schema: ValidationErrorSchema } },
     },
     401: {
       description: 'Authentication required',

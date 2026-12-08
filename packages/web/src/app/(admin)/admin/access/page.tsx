@@ -311,6 +311,9 @@ const AUDIT_KIND_LABELS: Record<AuthorizationAuditEvent['kind'], () => string> =
   'external-key.unset': () => m['admin.access.audit_kind_external_key_unset'](),
   'root-policy.replace': () => m['admin.access.audit_kind_root_policy_replace'](),
   'recovery.repair': () => m['admin.access.audit_kind_recovery_repair'](),
+  'link-claim.add': () => m['admin.access.audit_kind_link_claim_add'](),
+  'link-claim.remove': () => m['admin.access.audit_kind_link_claim_remove'](),
+  'link-share.regenerate': () => m['admin.access.audit_kind_link_share_regenerate'](),
 };
 
 const AUDIT_OUTCOME_LABELS: Record<AuthorizationAuditEvent['outcome'], () => string> = {

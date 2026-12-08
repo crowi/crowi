@@ -436,6 +436,7 @@ describe('accessPolicyBootstrap boot step (RFC-0026)', () => {
       'pageaccesssnapshotmanifests',
       'pageaccessgrants',
       'pagelinkclaims',
+      'pagelinkshares',
       'userauthorizationstates',
       'authorizationoperations',
       'authorizationauditevents',

@@ -26,10 +26,14 @@ const { notFound } = vi.hoisted(() => ({
     throw new Error('NEXT_NOT_FOUND');
   }),
 }));
-vi.mock('next/navigation', () => ({ notFound }));
+vi.mock('next/navigation', () => ({ notFound, useSearchParams: () => new URLSearchParams('access=the-key') }));
 
 vi.mock('@/components/id-redirector', () => ({
-  IdRedirector: ({ pageId }: { pageId: string }) => <div data-testid="id-redirector">{pageId}</div>,
+  IdRedirector: ({ pageId, accessKey }: { pageId: string; accessKey: string | null }) => (
+    <div data-testid="id-redirector" data-access={accessKey}>
+      {pageId}
+    </div>
+  ),
 }));
 
 import IdRedirectAliasPage from './page';
@@ -72,6 +76,18 @@ describe('(auth)/%5Fr/[id]/page — legacy /_r/<id> alias route revival', () => 
 
     expect(screen.getByTestId('id-redirector')).toHaveTextContent(VALID_ID);
     expect(notFound).not.toHaveBeenCalled();
+  });
+
+  it('passes access to IdRedirector', async () => {
+    await act(async () => {
+      render(
+        <Suspense fallback={null}>
+          <IdRedirectAliasPage params={Promise.resolve({ id: VALID_ID })} />
+        </Suspense>,
+      );
+    });
+
+    expect(screen.getByTestId('id-redirector')).toHaveAttribute('data-access', 'the-key');
   });
 
   it('calls notFound() for a non-ObjectId id segment, never mounting IdRedirector', async () => {

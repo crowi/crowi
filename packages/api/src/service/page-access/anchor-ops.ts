@@ -15,6 +15,7 @@ import { snapshotOfEvidence } from '../page-authorization';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence, readRequestAuthority } from '../page-authorization-evaluator';
 import { authorizePageMutation } from '../page-authorization-write';
 import { runPageEventCommand, toPageHistoryEventSource } from '../page-history/page-event-command';
+import { linkShareOf } from './access-change-impact';
 import {
   authorizeStructuralPolicy,
   isTopPagePath,
@@ -129,6 +130,8 @@ export type PageAccessPolicyCommandOutcome =
   | { outcome: 'pending'; operationId: string }
   | { outcome: 'busy'; operationId?: string; retryAt?: string }
   | { outcome: 'idempotency-conflict' }
+  /** Link claims left over from before could not all be retired, so the edit that would share by link again was not started. */
+  | { outcome: 'link-claims-pending' }
   | { outcome: 'invalid-request'; code: string; bindingErrors?: { index: number; code: string }[] }
   | { outcome: 'failed'; code: string; replay: boolean; digest?: string; reason?: string }
   | { outcome: 'internal-error' };
@@ -292,6 +295,56 @@ async function startOperation(crowi: Crowi, input: PageAccessPolicyCommandInput,
   }
 }
 
+/**
+ * Which Pages an edit retires link claims on, before it starts and after it applied (the Pages are chosen by the
+ * policy they follow). `before` runs only when the policy the edit leaves behind shares by link: it is what keeps
+ * claims a failed or unfinished disable left over from coming back.
+ */
+async function linkRetirementOf(
+  crowi: Crowi,
+  intent: Record<string, unknown>,
+): Promise<{ sharesAfter: boolean; before: LinkRetirementTarget; after: LinkRetirementTarget } | null> {
+  const bindings = readIntentBindings(intent.bindings);
+  const id = (value: unknown): Types.ObjectId | null => (isLowercaseObjectIdHex(value) ? new Types.ObjectId(value as string) : null);
+  const shares = (list: readonly UnvalidatedBinding[]): boolean => linkShareOf(list) !== null;
+  if (intent.mode === 'replace') {
+    const policyId = isRecord(intent.policy) ? id(intent.policy.policyId) : null;
+    return policyId && bindings ? { sharesAfter: shares(bindings), before: { policyId }, after: { policyId } } : null;
+  }
+  const pointer = isRecord(intent.pointer) ? intent.pointer : null;
+  if (!pointer || !isRecord(pointer.expected) || typeof pointer.anchorPath !== 'string') return null;
+  const targetId = id(pointer.targetPolicyId);
+  const regionPath = pointer.anchorPath;
+  if (!targetId) return null;
+  if (intent.mode === 'install') {
+    const inherited = id(pointer.expected.inheritedPolicyId);
+    return inherited && bindings ? { sharesAfter: shares(bindings), before: { policyId: inherited, regionPath }, after: { policyId: targetId } } : null;
+  }
+  const own = id(pointer.expected.anchorPolicyId);
+  if (!own) return null;
+  const head = await readCurrentPolicy(crowi, targetId);
+  const landing = head ? await readVerifiedBindings(crowi, head) : null;
+  // A landing policy that cannot be read is treated as sharing, so the leftovers are retired before anything moves.
+  return { sharesAfter: !landing || linkShareOf(landing) !== null, before: { policyId: own }, after: { policyId: targetId, regionPath } };
+}
+
+type LinkRetirementTarget = { policyId: Types.ObjectId; regionPath?: string };
+
+/** A new request (never a resend): retire leftover link claims around the operation. */
+async function startNewOperation(crowi: Crowi, input: PageAccessPolicyCommandInput, request: StartRequest): Promise<PageAccessPolicyCommandOutcome> {
+  const retirement = await linkRetirementOf(crowi, request.intent);
+  const { retireDisabledLinkClaimsUnder } = await import('./link-share');
+  if (retirement?.sharesAfter) {
+    const before = await retireDisabledLinkClaimsUnder(crowi, { ...retirement.before, actorId: input.actorId });
+    if (before.kind === 'incomplete') return { outcome: 'link-claims-pending' };
+  }
+  const outcome = await startOperation(crowi, input, request);
+  if (retirement && (outcome.outcome === 'applied' || outcome.outcome === 'applied-then-superseded')) {
+    await retireDisabledLinkClaimsUnder(crowi, { ...retirement.after, actorId: input.actorId });
+  }
+  return outcome;
+}
+
 /** READ then MANAGE on the Page, before anything durable. Hidden and not-found are told apart only as the read decision tells them. */
 async function authorizeManage(
   crowi: Crowi,
@@ -365,7 +418,7 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
   }
 
   if (input.planContext) {
-    return startOperation(crowi, input, { kind: input.planContext.kind, command, fingerprint, intent: input.planContext.intent });
+    return startNewOperation(crowi, input, { kind: input.planContext.kind, command, fingerprint, intent: input.planContext.intent });
   }
 
   // A new request: READ, then MANAGE.
@@ -419,7 +472,7 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
       return { outcome: 'failed', code: 'policy-revision-stale', replay: false };
     const policyHex = objectIdHex(state.own._id);
     const ok = validated as Extract<NonNullable<typeof validated>, { kind: 'ok' }>;
-    return startOperation(crowi, input, {
+    return startNewOperation(crowi, input, {
       kind: 'policy-edit',
       command,
       fingerprint,
@@ -459,7 +512,7 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
     const policyId = retained?._id ?? new Types.ObjectId();
     const policyRevision = objectIdHex(new Types.ObjectId()) as LowercaseObjectIdHex;
     const mode = 'install';
-    return startOperation(crowi, input, {
+    return startNewOperation(crowi, input, {
       kind: 'page-transition',
       command,
       fingerprint,
@@ -507,7 +560,7 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
   const removalDigest = canonicalizeBindings(inheritedBindings).digest;
   const target = state.inherited.policy;
   const mode = 'remove';
-  return startOperation(crowi, input, {
+  return startNewOperation(crowi, input, {
     kind: 'page-transition',
     command,
     fingerprint,

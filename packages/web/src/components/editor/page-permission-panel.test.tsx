@@ -15,6 +15,10 @@ const api = vi.hoisted(() => ({
   adminRoles: vi.fn(),
   users: vi.fn(),
   myRoles: vi.fn(),
+  linkKey: vi.fn(),
+  linkRegenerate: vi.fn(),
+  claimants: vi.fn(),
+  revoke: vi.fn(),
 }));
 const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
 
@@ -22,7 +26,12 @@ vi.mock('@/lib/api-client', () => ({
   apiClient: {
     pages: {
       ':pageId': {
-        access: { summary: { $get: api.summary }, policy: { $get: api.policy, $put: api.put, $delete: api.del }, affected: { $get: api.affected } },
+        access: {
+          summary: { $get: api.summary },
+          policy: { $get: api.policy, $put: api.put, $delete: api.del },
+          affected: { $get: api.affected },
+          'link-share': { $get: api.linkKey, regenerate: { $post: api.linkRegenerate }, claims: { $get: api.claimants, ':userId': { $delete: api.revoke } } },
+        },
       },
     },
     admin: new Proxy({}, { get: (_target, key) => (key === 'roles' ? { $get: api.adminRoles } : api.admin) }),
@@ -1386,5 +1395,38 @@ describe('a reader who cannot manage sees who has access, read-only', () => {
     expect(within(list).getByTestId('page-access-everyone')).toHaveTextContent(levelLabel('manage'));
     expect(within(list).getByText(m['edit.page_access.individual_none']())).toBeTruthy();
     expect(within(list).queryAllByRole('listitem')).toHaveLength(0);
+  });
+});
+
+describe('link share of a link-shared Page', () => {
+  it('shows the link, claimant count and list, revoke and rotate', async () => {
+    const shared = explicitPolicy({
+      bindings: [
+        { principalType: 'user', principalId: id('1'), level: 'manage' },
+        { principalType: 'linkClaimant', principalId: '*', level: 'read' },
+      ],
+    });
+    api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', linkClaimantEnabled: true })));
+    api.policy.mockImplementation(() => respond(200, shared));
+    api.linkKey.mockImplementationOnce(() => respond(200, { accessKey: 'old-key' })).mockImplementation(() => respond(200, { accessKey: 'new-key' }));
+    api.linkRegenerate.mockImplementation(() => respond(200, { accessKey: 'new-key' }));
+    api.claimants.mockImplementation(() =>
+      respond(200, { claimantCount: 103, claimants: [{ userId: id('2'), username: 'ken', name: 'Ken' }], claimantsTruncated: true }),
+    );
+    api.revoke.mockImplementation(() => respond(409, { error: { code: 'AUTHORIZATION_OPERATION_IN_PROGRESS', message: 'x' } }));
+    const urlOf = (key: string) => `${window.location.origin}/page1?access=${key}`;
+    renderPanel();
+
+    await screen.findByDisplayValue(urlOf('old-key'));
+    await screen.findByText(m['edit.page_access.link_share_claimant_count']({ count: 103 }));
+    expect(screen.getByText(m['edit.page_access.link_share_more']({ count: 102 }))).toBeTruthy();
+    expect(screen.getByText(m['edit.page_access.link_share_revoke_help']())).toBeTruthy();
+
+    fireEvent.click(button(m['edit.page_access.link_share_revoke_user']({ username: 'ken' })));
+    await screen.findByText(m['edit.page_access.link_share_revoke_failed']());
+    expect(api.revoke).toHaveBeenCalledWith({ param: { pageId: 'page1', userId: id('2') } });
+
+    fireEvent.click(button(m['edit.page_access.link_share_regenerate']()));
+    await screen.findByDisplayValue(urlOf('new-key'));
   });
 });

@@ -1,20 +1,15 @@
 import type { PageAccessSummary, PageWithRevision } from '@crowi/api-contract';
 import { PageGrantEnum, PageStatusEnum } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { PropsWithChildren } from 'react';
-import { createElement } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildPageShareUrl } from '@/lib/build-page-share-url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildPageInviteUrl } from '@/lib/build-page-share-url';
 import { RestrictedShareBanner, shouldShowRestrictedShareBanner } from './restricted-share-banner';
 
-const { useAppInfo } = vi.hoisted(() => ({ useAppInfo: vi.fn() }));
-vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
-
-// Only needed by the AC7-parity describe block below (rendered alongside
-// `RestrictedShareBanner` to prove they build the identical share URL).
-import { LinkSharePopover } from './link-share-popover';
+const KEY = 'k'.repeat(22);
+const { usePageLinkShareKey } = vi.hoisted(() => ({ usePageLinkShareKey: vi.fn() }));
+vi.mock('@/lib/use-page-link-share', () => ({ usePageLinkShareKey }));
+usePageLinkShareKey.mockReturnValue({ data: KEY });
 
 afterEach(() => {
   cleanup();
@@ -83,12 +78,12 @@ describe('shouldShowRestrictedShareBanner', () => {
   });
 });
 
-const modelSummary = (linkClaimantEnabled: boolean): PageAccessSummary => ({
+const modelSummary = (linkClaimantEnabled: boolean, canManage = true): PageAccessSummary => ({
   authorityMode: 'model',
   accountLevel: 'read',
   effectiveLevel: 'read',
   operations: { readContent: true, addComment: false, editContent: false, revertRevision: false, writeAttachments: false, changePolicy: false },
-  canManage: false,
+  canManage,
   policyState: 'inherited',
   inheritedFrom: { kind: 'root', path: null },
   linkClaimantEnabled,
@@ -158,15 +153,29 @@ describe('U-5: legacy は grant RESTRICTED で現行文言、model は linkClaim
 describe('RestrictedShareBanner', () => {
   const pageId = 'page-restricted-1';
 
+  it('banner shows the keyed URL to managers only', () => {
+    const live = { isStaleRevision: false, isDraft: false, authorityMode: 'model' as const };
+    expect(shouldShowRestrictedShareBanner(page(), { ...live, summary: modelSummary(true, false) })).toBe(false);
+    expect(shouldShowRestrictedShareBanner(page(), { ...live, summary: modelSummary(true) })).toBe(true);
+    // A caller the key read refuses (or has not answered yet) sees no banner at all.
+    usePageLinkShareKey.mockReturnValueOnce({ data: undefined });
+    const refused = render(<RestrictedShareBanner pageId={pageId} />);
+    expect(refused.container).toBeEmptyDOMElement();
+    refused.unmount();
+
+    render(<RestrictedShareBanner pageId={pageId} />);
+    expect(screen.getByDisplayValue(`${window.location.origin}/${pageId}?access=${KEY}`)).toBeTruthy();
+  });
+
   it('renders the invite title and body copy', () => {
     render(<RestrictedShareBanner pageId={pageId} />);
     expect(screen.getByText(m['page.share.restricted_banner_title']())).toBeTruthy();
     expect(screen.getByText(m['page.share.restricted_banner_body']())).toBeTruthy();
   });
 
-  it('displays the same share URL that LinkSharePopover would build (buildPageShareUrl parity)', () => {
+  it('displays the share URL with the access key', () => {
     render(<RestrictedShareBanner pageId={pageId} />);
-    const input = screen.getByDisplayValue(buildPageShareUrl(pageId)) as HTMLInputElement;
+    const input = screen.getByDisplayValue(buildPageInviteUrl(pageId, KEY)) as HTMLInputElement;
     expect(input.readOnly).toBe(true);
   });
 
@@ -177,7 +186,7 @@ describe('RestrictedShareBanner', () => {
     render(<RestrictedShareBanner pageId={pageId} />);
     fireEvent.click(screen.getByRole('button', { name: m['page.share.copy']() }));
 
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(buildPageShareUrl(pageId)));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(buildPageInviteUrl(pageId, KEY)));
   });
 
   it('has no dismiss / close UI (the banner is permanent, per spec)', () => {
@@ -185,69 +194,5 @@ describe('RestrictedShareBanner', () => {
     expect(screen.queryByRole('button', { name: /dismiss|close/i })).toBeNull();
     // Only the one copy button — no second (dismiss) control.
     expect(screen.getAllByRole('button')).toHaveLength(1);
-  });
-});
-
-describe('RestrictedShareBanner vs. LinkSharePopover — same URL (AC7)', () => {
-  const pageId = 'page-restricted-parity-1';
-
-  function makeSharePage(): PageWithRevision {
-    return {
-      _id: pageId,
-      path: '/docs/guide/example',
-      revision: {
-        _id: 'rev-1',
-        path: '/docs/guide/example',
-        body: '# hi',
-        format: 'markdown',
-        createdAt: '2026-05-01T00:00:00.000Z',
-      },
-      creator: null,
-      lastUpdateUser: null,
-      commentCount: 0,
-      createdAt: '2026-05-01T00:00:00.000Z',
-      updatedAt: '2026-05-10T00:00:00.000Z',
-      likerCount: 0,
-      seenUsersCount: 0,
-    } as PageWithRevision;
-  }
-
-  beforeEach(() => {
-    useAppInfo.mockReturnValue({ data: { title: 'Crowi' } });
-    // Radix dropdown primitives call these in jsdom, which lacks them.
-    Element.prototype.hasPointerCapture ??= () => false;
-    Element.prototype.setPointerCapture ??= () => {};
-    Element.prototype.releasePointerCapture ??= () => {};
-  });
-
-  // AC7 asks specifically that the banner's URL match what `LinkSharePopover`
-  // shares — not merely that both happen to equal a value the test computes
-  // independently with `buildPageShareUrl`. Rendering both components at
-  // once from the same `pageId`/`page` fixture and reading LinkSharePopover's
-  // OWN auto-copy-on-open behavior (it copies `idUrl` to the clipboard as
-  // soon as the dropdown opens) proves the two components' internally
-  // computed URLs are identical, not just independently correct.
-  it('LinkSharePopover copies exactly the URL RestrictedShareBanner displays, for the same page', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.assign(navigator, { clipboard: { writeText } });
-
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
-    render(
-      <>
-        <RestrictedShareBanner pageId={pageId} />
-        <LinkSharePopover page={makeSharePage()} />
-      </>,
-      { wrapper },
-    );
-
-    const bannerUrl = (screen.getByDisplayValue(buildPageShareUrl(pageId)) as HTMLInputElement).value;
-
-    // Radix opens the dropdown on pointerdown; jsdom needs an explicit event.
-    const trigger = screen.getByLabelText(m['page.share.aria_open']());
-    fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
-    fireEvent.click(trigger);
-
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(bannerUrl));
   });
 });

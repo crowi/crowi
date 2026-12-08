@@ -2,6 +2,7 @@ import mongoose, { Schema, Types } from 'mongoose';
 import { createPluginContext } from 'src/plugin/plugin-context';
 import type Crowi from 'src/crowi';
 import { deriveLiveCommandStatics, PAGE_WRITE_COMMANDS, PAGE_WRITE_SITES } from 'src/service/page-access/page-write-registry';
+import { claimWithKey } from 'src/test/authorization-fixtures';
 import { creationFor, updatePageForTest } from 'src/test/page-write-helpers';
 import { crowi, Fixture } from 'src/test/setup';
 import type { PageModel } from './page';
@@ -975,7 +976,7 @@ describe('closedと全arm onでcreatePage/createDraftPage/finish再開/updatePag
     expect((await pages().findOne({ _id: editable._id }))?.commentCount).toBe(1);
 
     // A link holder claims the Page through its link.
-    const claimed = await Page.findPageByIdForSharedLinkAccess(claimable._id, bobDoc);
+    const claimed = await claimWithKey(crowi, claimable._id, bobDoc);
     expect(claimed.granted).toBe(true);
     expect(
       ((await collectionOf('userauthorizationstates').findOne({ userId: bob._id }))?.claims as { pageId: Types.ObjectId }[]).map((c) => String(c.pageId)),

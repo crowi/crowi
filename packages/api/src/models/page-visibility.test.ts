@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Types } from 'mongoose';
-import { clearCollections, collectionOf, hexOf, insertRawPage, makeUser, newId } from 'src/test/authorization-fixtures';
+import { clearCollections, collectionOf, hexOf, insertRawPage, makeUser, newId, claimWithKey } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
 import { isDraftHiddenFrom } from 'src/util/ts-rest-helpers';
 import * as pageModule from './page';
@@ -71,8 +71,8 @@ describe('page-visibility', () => {
           await expect(Page.findPageByIdAndGrantedUser(creatorless, viewer)).rejects.toMatchObject(notFound);
           await expect(Page.findPageByIdForReentry(ownDraft, viewer)).rejects.toMatchObject(notFound);
           await expect(Page.findPageByIdForReentry(creatorless, viewer)).rejects.toMatchObject(notFound);
-          await expect(Page.findPageByIdForSharedLinkAccess(ownDraft, viewer)).rejects.toMatchObject(notFound);
-          await expect(Page.findPageByIdForSharedLinkAccess(creatorless, viewer)).rejects.toMatchObject(notFound);
+          await expect(claimWithKey(crowi, ownDraft, viewer)).rejects.toMatchObject(notFound);
+          await expect(claimWithKey(crowi, creatorless, viewer)).rejects.toMatchObject(notFound);
           await expect(Page.findPage('/vis/own', viewer)).rejects.toMatchObject(notFound);
           await expect(Page.findPage('/vis/orphan', viewer)).rejects.toMatchObject(notFound);
           await expect(Page.findPage('/vis/own', owner)).resolves.toBeDefined();

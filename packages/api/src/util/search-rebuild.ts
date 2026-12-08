@@ -1,4 +1,5 @@
 import type Crowi from 'src/crowi';
+import { getCutoverSnapshot } from 'src/service/page-access/cutover-state';
 import { isSearchMaintenanceContext } from 'src/service/page-search-work';
 
 /**
@@ -16,6 +17,15 @@ import { isSearchMaintenanceContext } from 'src/service/page-search-work';
 export interface SearchRebuildSummary {
   driverName: string;
   pluginName: string;
+}
+
+/** An unreadable cutover state keeps the legacy fields: leaving them out would break a legacy search filter. */
+function needsLegacyAcl(crowi: Crowi): boolean {
+  try {
+    return getCutoverSnapshot(crowi).mode !== 'model';
+  } catch {
+    return true;
+  }
 }
 
 export async function runSearchRebuild(crowi: Crowi, context: unknown): Promise<SearchRebuildSummary> {
@@ -45,6 +55,6 @@ export async function runSearchRebuild(crowi: Crowi, context: unknown): Promise<
     }
   }
 
-  await driver.rebuild();
+  await driver.rebuild({ legacyAcl: needsLegacyAcl(crowi) });
   return { driverName, pluginName };
 }
