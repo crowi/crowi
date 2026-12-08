@@ -12,3 +12,8 @@ export function buildPageShareUrl(pageId: string): string {
   if (typeof window === 'undefined') return `/${pageId}`;
   return `${window.location.origin}/${pageId}`;
 }
+
+/** The URL that lets its opener join a link-shared Page: the id URL plus the Page's access key. */
+export function buildPageInviteUrl(pageId: string, accessKey: string): string {
+  return `${buildPageShareUrl(pageId)}?access=${encodeURIComponent(accessKey)}`;
+}

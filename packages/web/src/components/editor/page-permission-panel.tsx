@@ -48,6 +48,7 @@ import { isPortalPagePath, usePageAccessAffectedPages, usePageAccessCycle, usePa
 import { memberDirectorySource } from '@/lib/user-picker-sources';
 import { cn } from '@/lib/utils';
 import { PageAccessOperationRecovery } from './page-access-operation-recovery';
+import { PageLinkShareSection } from './page-link-share-section';
 
 type Row = BindingRow;
 
@@ -364,6 +365,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
             <BindingList bindings={policy.bindings} names={policy} />
           ) : (
             <PolicyEditor
+              pageId={pageId}
               policy={policy}
               ownPolicyAllowed={modelSummary.ownPolicyAllowed}
               portal={portal}
@@ -535,6 +537,7 @@ function NoticeLine({ notice, onReview }: { notice: Notice; onReview: () => void
 }
 
 interface PolicyEditorProps {
+  pageId: string;
   policy: ManagerPolicy;
   /** From the summary: whether this Page may hold a policy of its own. */
   ownPolicyAllowed: boolean;
@@ -550,7 +553,20 @@ interface PolicyEditorProps {
   onRemove: () => void;
 }
 
-function PolicyEditor({ policy, ownPolicyAllowed, portal, draft, removal, bindingErrors, locked, onDraft, onRemoval, onSave, onRemove }: PolicyEditorProps) {
+function PolicyEditor({
+  pageId,
+  policy,
+  ownPolicyAllowed,
+  portal,
+  draft,
+  removal,
+  bindingErrors,
+  locked,
+  onDraft,
+  onRemoval,
+  onSave,
+  onRemove,
+}: PolicyEditorProps) {
   const everyoneRoleId = policy.everyoneRoleId;
   // The policy read names every user it binds; users picked since are found through the member directory every signed-in user reads.
   const knownUsers = useKnownUsers(policy.userNames);
@@ -580,6 +596,7 @@ function PolicyEditor({ policy, ownPolicyAllowed, portal, draft, removal, bindin
     return (
       <section className="space-y-3">
         <BindingList bindings={policy.bindings} names={policy} resolveUser={knownUsers.resolve} />
+        {policy.bindings.some((binding) => binding.principalType === 'linkClaimant') && <PageLinkShareSection pageId={pageId} />}
         <div className="flex flex-wrap gap-2">
           {policy.policyState === 'inherited' ? (
             ownPolicyAllowed && (
