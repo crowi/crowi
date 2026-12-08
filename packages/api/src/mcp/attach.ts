@@ -31,6 +31,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import { HTTPException } from 'hono/http-exception';
 
 import type Crowi from 'src/crowi';
+import { readPermittedExternalScopes } from 'src/service/external-oauth-policy';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import { resolveWikiGuidelines } from 'src/util/wiki-guidelines';
@@ -105,7 +106,7 @@ export const attachMcp = (app: OpenAPIHono<CrowiHonoBindings>, crowi: Crowi): vo
     if (authContext.kind === 'web') {
       // `createMcpAuth` never resolves a web session; this only narrows the type.
       return c.json(jsonRpcError(JSONRPC_AUTH_REQUIRED, 'MCP requires a Bearer Authorization header.'), 401, {
-        'WWW-Authenticate': buildMcpChallenge(crowi, { invalidToken: true }),
+        'WWW-Authenticate': buildMcpChallenge(crowi, { invalidToken: true, scopes: await readPermittedExternalScopes(crowi) }),
       });
     }
 

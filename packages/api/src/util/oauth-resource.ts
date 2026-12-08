@@ -9,9 +9,6 @@ export const MCP_RESOURCE_PATH = '/api/mcp';
 /** RFC 9728 well-known path of the protected resource metadata, at the origin root. */
 export const PROTECTED_RESOURCE_METADATA_PATH = '/.well-known/oauth-protected-resource';
 
-/** Scopes an external MCP client can obtain: advertised by both the resource metadata and the 401 challenge. */
-export const MCP_PERMITTED_SCOPES: readonly string[] = ['pages:read', 'pages:write'];
-
 /** The only inputs issuer / resource are ever derived from: never the request `Host`. */
 export type ResourceSource = Pick<Crowi, 'getBaseUrl' | 'node_env'>;
 
